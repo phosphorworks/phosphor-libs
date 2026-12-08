@@ -109,6 +109,6 @@ To address a method that has no wrapper, use the client that `daemonClient()` re
 
 - [`phosphor-screens`](../phosphor-screens/README.md): `DBusScreenAdaptor` implements the `.Screen` interface from
   these constants.
-- [`phosphor-snap-engine`](https://github.com/phosphor-works/phosphor-engine-libs/blob/main/libs/phosphor-snap-engine/README.md):
+- [`phosphor-snap-engine`](https://github.com/phosphorworks/phosphor-engine-libs/blob/main/libs/phosphor-snap-engine/README.md):
   the navigation result types (`MoveTargetResult`, `FocusTargetResult`, etc.) come from `NavigationTypes.h`. The
   snap engine links them without QtDBus through `PhosphorProtocol::Types`.
