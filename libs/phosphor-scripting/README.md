@@ -115,4 +115,4 @@ names collide in unity batches. These settings do not change the global build se
 
 ## See also
 
-- [`phosphor-tiles`](https://github.com/phosphor-works/phosphor-engine-libs/blob/main/libs/phosphor-tiles/README.md) in phosphor-engine-libs: the first consumer, with `LuauTileAlgorithm` and the `pluau` tiling standard library.
+- [`phosphor-tiles`](https://github.com/phosphorworks/phosphor-engine-libs/blob/main/libs/phosphor-tiles/README.md) in phosphor-engine-libs: the first consumer, with `LuauTileAlgorithm` and the `pluau` tiling standard library.

@@ -78,11 +78,11 @@ set(PHOSPHOR_DEP_jsoncons_SHA256 "c829350a2eece662beb378143e2ab1c1cbb07d703687bf
 set(PHOSPHOR_TEST_DEPS phosphor-shader-packs)
 
 # The shader packs (LGPL-2.1-or-later with some GPL-3.0-or-later shaders,
-# phosphor-works/phosphor-shader-packs), whose surface packs phosphor-surface's
+# phosphorworks/phosphor-shader-packs), whose surface packs phosphor-surface's
 # tests load to check the library against the packs the apps ship. A commit,
 # not a release, so VERSION is the commit hash.
 set(PHOSPHOR_DEP_phosphor-shader-packs_VERSION "af9638df9dfcd0baf01a780b66fa25a85e90a5f4")
-set(PHOSPHOR_DEP_phosphor-shader-packs_URL "https://github.com/phosphor-works/phosphor-shader-packs/archive/af9638df9dfcd0baf01a780b66fa25a85e90a5f4.tar.gz")
+set(PHOSPHOR_DEP_phosphor-shader-packs_URL "https://github.com/phosphorworks/phosphor-shader-packs/archive/af9638df9dfcd0baf01a780b66fa25a85e90a5f4.tar.gz")
 set(PHOSPHOR_DEP_phosphor-shader-packs_FILE "phosphor-shader-packs-af9638df9dfcd0baf01a780b66fa25a85e90a5f4.tar.gz")
 set(PHOSPHOR_DEP_phosphor-shader-packs_SHA256 "6ad7adfc7aa8e93a4339c50f8259590cd9a3aac5d0ec91d146a269116f005cdc")
 

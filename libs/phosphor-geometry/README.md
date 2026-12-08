@@ -73,6 +73,6 @@ const int index = directionalNeighbor(focusRect, candidateRects, Direction::Righ
 
 ## See also
 
-- [`phosphor-snap-engine`](https://github.com/phosphor-works/phosphor-engine-libs/blob/main/libs/phosphor-snap-engine/README.md)
-  and [`phosphor-tile-engine`](https://github.com/phosphor-works/phosphor-engine-libs/blob/main/libs/phosphor-tile-engine/README.md)
+- [`phosphor-snap-engine`](https://github.com/phosphorworks/phosphor-engine-libs/blob/main/libs/phosphor-snap-engine/README.md)
+  and [`phosphor-tile-engine`](https://github.com/phosphorworks/phosphor-engine-libs/blob/main/libs/phosphor-tile-engine/README.md)
   in phosphor-engine-libs. Both send their zone output through these helpers before they publish it.

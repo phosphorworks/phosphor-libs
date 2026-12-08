@@ -104,7 +104,7 @@ alive while the composite exists.
 
 ## See also
 
-- [`phosphor-zones`](https://github.com/phosphor-works/phosphor-engine-libs/blob/main/libs/phosphor-zones/README.md):
+- [`phosphor-zones`](https://github.com/phosphorworks/phosphor-engine-libs/blob/main/libs/phosphor-zones/README.md):
   the primary `ILayoutSource` implementation (`ZonesLayoutSource`)
-- [`phosphor-tiles`](https://github.com/phosphor-works/phosphor-engine-libs/blob/main/libs/phosphor-tiles/README.md):
+- [`phosphor-tiles`](https://github.com/phosphorworks/phosphor-engine-libs/blob/main/libs/phosphor-tiles/README.md):
   the alternative implementation (`AutotileLayoutSource`)

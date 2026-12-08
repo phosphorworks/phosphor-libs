@@ -3,9 +3,9 @@
 
 # phosphor-libs
 
-phosphor-libs is the shared LGPL Qt 6 and Wayland code of the [phosphor-works](https://github.com/phosphor-works)
+phosphor-libs is the shared LGPL Qt 6 and Wayland code of the [phosphor-works](https://github.com/phosphorworks)
 apps. Its libraries do rendering, layer-shell surfaces, desktop shells and the foundations that window placement
-uses. The placement engines are in [phosphor-engine-libs](https://github.com/phosphor-works/phosphor-engine-libs),
+uses. The placement engines are in [phosphor-engine-libs](https://github.com/phosphorworks/phosphor-engine-libs),
 which builds on this repository.
 These engines are zones, tiles, workspaces, the snap, tile and scroll engines, and the engine runtime.
 
@@ -65,7 +65,7 @@ The build needs these tools and libraries:
 
 The first configure downloads the pinned Luau and jsoncons archives (`cmake/PhosphorDependencies.cmake`) into
 `.cache/cpm`. If the tests are on, it also downloads the pinned
-[phosphor-shader-packs](https://github.com/phosphor-works/phosphor-shader-packs) commit whose surface packs the
+[phosphor-shader-packs](https://github.com/phosphorworks/phosphor-shader-packs) commit whose surface packs the
 surface tests load.
 
 To configure into `build/`, build and run the tests, enter:
@@ -81,7 +81,7 @@ one commit by its archive URL and SHA-256:
 
 ```cmake
 CPMAddPackage(NAME phosphor-libs
-              URL "https://github.com/phosphor-works/phosphor-libs/archive/<commit>.tar.gz"
+              URL "https://github.com/phosphorworks/phosphor-libs/archive/<commit>.tar.gz"
               URL_HASH SHA256=<sha256>)
 ```
 
