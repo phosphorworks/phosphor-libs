@@ -13,7 +13,7 @@ set(CMAKE_AUTOMOC ON)
 # The static PhosphorSurfaceQuickQml links Qt's GuiPrivate, which warns about it.
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
 
-find_package(Qt6 6.10 REQUIRED COMPONENTS Core Gui Qml Quick)
+find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Qml Quick)
 
 set(_packages PhosphorAnimation PhosphorIpc PhosphorSurfaceQuick PhosphorControl)
 foreach(_package IN LISTS _packages)

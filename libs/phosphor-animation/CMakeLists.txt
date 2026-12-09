@@ -37,7 +37,7 @@ set(PHOSPHORANIMATION_VERSION "0.2.0")
 if(DEFINED QT_MIN_VERSION)
     set(PHOSPHORANIMATION_QT_MIN ${QT_MIN_VERSION})
 else()
-    set(PHOSPHORANIMATION_QT_MIN "6.10.0")
+    set(PHOSPHORANIMATION_QT_MIN "6.11.0")
 endif()
 
 if(NOT PROJECT_VERSION)
@@ -53,7 +53,7 @@ include(GenerateExportHeader)
 # Dependencies
 # ===============================================================================
 
-# Pin to 6.10 to match sibling phosphor-* libraries.
+# Pin to 6.11 to match sibling phosphor-* libraries.
 find_package(Qt6 ${PHOSPHORANIMATION_QT_MIN} REQUIRED COMPONENTS Core Gui Quick Qml)
 
 # contract_pins.cpp includes <rhi/qrhi.h> through ShaderNodeRhi.h.

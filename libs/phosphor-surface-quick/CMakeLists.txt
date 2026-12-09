@@ -41,8 +41,8 @@ include(GenerateExportHeader)
 # Dependencies
 # ===============================================================================
 
-# Pin to 6.10 to match phosphor-rendering, whose ShaderEffect this subclasses.
-find_package(Qt6 6.10 REQUIRED COMPONENTS Core Gui Qml Quick)
+# Pin to 6.11 to match phosphor-rendering, whose ShaderEffect this subclasses.
+find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Qml Quick)
 if(NOT TARGET Qt6::GuiPrivate)
     find_package(Qt6GuiPrivate CONFIG REQUIRED)
 endif()

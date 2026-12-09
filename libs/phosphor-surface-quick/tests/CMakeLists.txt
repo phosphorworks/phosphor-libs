@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Phosphor Works Team
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-find_package(Qt6 6.10 REQUIRED COMPONENTS Test Qml Quick)
+find_package(Qt6 6.11 REQUIRED COMPONENTS Test Qml Quick)
 
 include(${CMAKE_CURRENT_LIST_DIR}/../../../cmake/PhosphorTestIsolation.cmake)
 

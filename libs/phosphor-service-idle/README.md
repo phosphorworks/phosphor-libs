@@ -120,5 +120,5 @@ Five test binaries cover the deterministic behavior, with no compositor:
 
 - `phosphor-wayland` (private link). It supplies `IdleNotifier` / `IdleInhibitor` and the generated protocol code.
   There is no separate `wayland-protocols` dependency.
-- Qt6 >= 6.10.0 (Core, Qml). The CLI also uses Qt6 Gui for `QGuiApplication`.
+- Qt6 >= 6.11.0 (Core, Qml). The CLI also uses Qt6 Gui for `QGuiApplication`.
 - For the live path, a compositor that advertises `ext-idle-notify-v1`. Without it, the library loads inert.
