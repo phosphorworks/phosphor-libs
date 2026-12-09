@@ -55,10 +55,10 @@
 include_guard(GLOBAL)
 
 # The address that serves the phosphor-works repositories. Each pin of one of
-# them names its archive under this address. -DPHOSPHOR_FORGE=<url> fetches
-# from another address that serves the same archives, such as the
-# organization under a new name. The pin files of the pinned libraries read
-# the same variable. workspace/tools/sync writes the default.
+# them names its archive under this address. With -DPHOSPHOR_FORGE=<url>, a
+# build fetches from another address that serves the same archives, such as
+# the organization under a new name. The pin files of the pinned libraries
+# read the same variable. workspace/tools/sync writes the default.
 if(NOT PHOSPHOR_FORGE)
     set(PHOSPHOR_FORGE "https://github.com/phosphorworks")
 endif()
