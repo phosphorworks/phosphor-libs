@@ -54,6 +54,15 @@
 
 include_guard(GLOBAL)
 
+# The address that serves the phosphor-works repositories. Each pin of one of
+# them names its archive under this address. -DPHOSPHOR_FORGE=<url> fetches
+# from another address that serves the same archives, such as the
+# organization under a new name. The pin files of the pinned libraries read
+# the same variable. workspace/tools/sync writes the default.
+if(NOT PHOSPHOR_FORGE)
+    set(PHOSPHOR_FORGE "https://github.com/phosphorworks")
+endif()
+
 # ─── Pins ────────────────────────────────────────────────────────────────────
 # Source archives: built into the tree. PHOSPHOR_DEPS lists them for the fetch
 # script and for the dep-pins rule.
@@ -82,7 +91,7 @@ set(PHOSPHOR_TEST_DEPS phosphor-shader-packs)
 # tests load to check the library against the packs the apps ship. A commit,
 # not a release, so VERSION is the commit hash.
 set(PHOSPHOR_DEP_phosphor-shader-packs_VERSION "af9638df9dfcd0baf01a780b66fa25a85e90a5f4")
-set(PHOSPHOR_DEP_phosphor-shader-packs_URL "https://github.com/phosphorworks/phosphor-shader-packs/archive/af9638df9dfcd0baf01a780b66fa25a85e90a5f4.tar.gz")
+set(PHOSPHOR_DEP_phosphor-shader-packs_URL "${PHOSPHOR_FORGE}/phosphor-shader-packs/archive/af9638df9dfcd0baf01a780b66fa25a85e90a5f4.tar.gz")
 set(PHOSPHOR_DEP_phosphor-shader-packs_FILE "phosphor-shader-packs-af9638df9dfcd0baf01a780b66fa25a85e90a5f4.tar.gz")
 set(PHOSPHOR_DEP_phosphor-shader-packs_SHA256 "6ad7adfc7aa8e93a4339c50f8259590cd9a3aac5d0ec91d146a269116f005cdc")
 
