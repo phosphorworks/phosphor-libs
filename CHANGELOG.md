@@ -177,7 +177,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   program against an install of the build.
 - phosphor-paths: `appPackagesSubdir()`, `appPackagesDir()` and `appPackagesLockFile()` name the package library
   of an app (`phosphor-works/<app>/packages` in the data roots) and the lock file of its installed packages
-  (`packages.lock.json` beside its config). ([workspace#121](https://git.phosphor-works.org/phosphor-works/workspace/issues/121))
+  (`packages.lock.json` beside its config). ([workspace#121](https://git.phosphor-works.org/phosphor-works-archive/workspace/issues/121))
 - phosphor-rules: the window action `keepPlacement` (slot `keep-placement`, a bool `value`, tag `EffectVerdict`). A
   rule with value true keeps a matched window in the rect that its engine placed it in: the zone, the tile or the
   column. The compositor reads it in every engine mode.
@@ -189,28 +189,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `PhosphorShaders::clampLegSeed()` holds the range for every writer. A leg that continues the visible motion of the
   leg before it, such as a retarget, keeps that leg's value. A pack that offsets a hash by the value gets a new
   pattern on each play and a stable pattern during the play.
-  ([workspace#115](https://git.phosphor-works.org/phosphor-works/workspace/issues/115))
+  ([workspace#115](https://git.phosphor-works.org/phosphor-works-archive/workspace/issues/115))
 - phosphor-control: `ConfigPageController`, one generic page controller for a page whose settings are data: a list of
   `ConfigEntry` (anchor, group, key, section) over a `ConfigValueSource`. QML binds each setting by its anchor through
   the `values` map, and reads its type, default, range, choices and description from `meta(anchor)`. The staging
   (dirty, apply, discard, reset of the page or of one section) is generic over the keys.
-  ([workspace#58](https://git.phosphor-works.org/phosphor-works/workspace/issues/58))
+  ([workspace#58](https://git.phosphor-works.org/phosphor-works-archive/workspace/issues/58))
 - phosphor-config: `RangeValidator`, a validator that tells its range. `KeyDef::range()` and `Schema::rangeFor()`
   read the range of a key back as data. `clampDouble`, `clampInt` and `clampIntOrDefault` make the usual range
-  validators. ([workspace#58](https://git.phosphor-works.org/phosphor-works/workspace/issues/58))
+  validators. ([workspace#58](https://git.phosphor-works.org/phosphor-works-archive/workspace/issues/58))
 - phosphor-ipc: `PhosphorIpcCli::runCommand()` and `isCommand()` run one generic subcommand in a program that has
   its own command line and `QCoreApplication`, such as `afterglow ctl`.
 - phosphor-ipc: `PhosphorIpcCli`, the command-line client of a socket (`call`, `list`, `schema`, `subscribe`) as a
   library. An app's program, such as `lambentctl`, calls `PhosphorIpcCli::run()` with `programForApp()`. It came
   from Lambent's `phosphorctl`. Its exit codes are those of `afterglow ctl`: 0 for success, 1 for an error, 2 for a
-  usage error. (phosphor-works/workspace#76)
+  usage error. (phosphor-works-archive/workspace#76)
 - phosphor-ipc: `IpcRouter::displayName()` and `displaySocketPath(appName)` give the socket of an app with one
   instance on each Wayland display, `$XDG_RUNTIME_DIR/<app>-<display>.sock`, by Afterglow's rule for its sockets.
 - phosphor-ipc: `IpcRouter::defaultSocketPath(appName)`, `socketEnvironmentVariable(appName)` and
   `socketPathForApp(appName)` give each app its own socket, `$XDG_RUNTIME_DIR/<app>.sock`, which the variable
-  `<APP>_SOCKET` overrides. (phosphor-works/workspace#76)
+  `<APP>_SOCKET` overrides. (phosphor-works-archive/workspace#76)
 - phosphor-ipc: the router closes a connection from a process of another user at accept, with a warning, and emits
-  `connectionRefused()`. (phosphor-works/workspace#36)
+  `connectionRefused()`. (phosphor-works-archive/workspace#36)
 - An app can embed the libraries: with `PHOSPHOR_EMBED_APP` set to its name before it adds the tree, and its programs
   and plugins named with `phosphor_install_embedded(FOR ...)`, the install holds only the shared libraries that those
   link, with the Qt plugins, licence notices and user data of their directories, in `<libdir>/phosphor-works/<app>`,
@@ -224,7 +224,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - `phosphor-wayland` installs the licence notices of the Wayland protocols it compiles in, as
   `share/licenses/phosphor-libs/LICENSE.wayland-protocols`: each protocol's notice under its name and SPDX identifier
   (MIT or HPND-sell-variant), read from the vendored XML at configure time. A protocol with no notice, or with another
-  licence, stops the configure. (phosphor-works/PlasmaZones#1193)
+  licence, stops the configure. (phosphor-works-archive/PlasmaZones#1193)
 
 ### Removed
 
@@ -239,7 +239,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 - **Breaking:** phosphor-ipc has no default socket. `IpcRouter::start()` needs a path and fails with an empty one,
   and `IpcRouter::defaultSocketPath()` takes the app name. The name `phosphor.sock` belongs to the Phosphor compositor.
-  (phosphor-works/workspace#76)
+  (phosphor-works-archive/workspace#76)
 - The libraries' tests build only in this repository's own build, or in a library configured on its own. An app or
   the workspace superbuild that adds the tree with `BUILD_TESTING` on no longer builds them.
 - `PhosphorWayland::ClipboardDevice` uses `ext-data-control-v1` when the compositor has it, and the older
@@ -259,7 +259,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 The first release. It has 32 libraries: `phosphor-animation`, `phosphor-audio`, `phosphor-channel`, `phosphor-compositor`, `phosphor-config`, `phosphor-control`, `phosphor-dbus`, `phosphor-fsloader`, `phosphor-geometry`, `phosphor-identity`, `phosphor-ipc`, `phosphor-layer`, `phosphor-layout-api`, `phosphor-mcp-ipc`, `phosphor-mcp`, `phosphor-overlay`, `phosphor-paths`, `phosphor-pointer`, `phosphor-protocol`, `phosphor-registry`, `phosphor-rendering`, `phosphor-rules`, `phosphor-screens`, `phosphor-scripting`, `phosphor-service-idle`, `phosphor-shaders`, `phosphor-shell-patterns`, `phosphor-shortcuts`, `phosphor-surface-quick`, `phosphor-surface`, `phosphor-surfaces`, `phosphor-wayland`. The tag `v0.1.0` is commit `5f7ce79f`, which PlasmaZones, Lambent and Afterglow pin.
 
-[Unreleased]: https://git.phosphor-works.org/phosphor-works/phosphor-libs/compare/v0.3.0...HEAD
-[0.3.0]: https://git.phosphor-works.org/phosphor-works/phosphor-libs/compare/v0.2.0...v0.3.0
-[0.2.0]: https://git.phosphor-works.org/phosphor-works/phosphor-libs/compare/v0.1.0...v0.2.0
+[Unreleased]: https://git.phosphor-works.org/phosphor-works-archive/phosphor-libs/compare/v0.3.0...HEAD
+[0.3.0]: https://git.phosphor-works.org/phosphor-works-archive/phosphor-libs/compare/v0.2.0...v0.3.0
+[0.2.0]: https://git.phosphor-works.org/phosphor-works-archive/phosphor-libs/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/phosphorworks/phosphor-libs/releases/tag/v0.1.0
