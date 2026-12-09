@@ -69,7 +69,7 @@ if(PHOSPHOR_LIBS_TOP_LEVEL)
         set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
     endif()
 
-    set(QT_MIN_VERSION "6.10.0")
+    set(QT_MIN_VERSION "6.11.0")
     set(KF_MIN_VERSION "6.26.0")
 
     find_package(ECM ${KF_MIN_VERSION} REQUIRED NO_MODULE)
@@ -122,7 +122,7 @@ endif()
 # ═══════════════════════════════════════════════════════════════════════════════
 
 if(NOT DEFINED QT_MIN_VERSION)
-    set(QT_MIN_VERSION "6.10.0")
+    set(QT_MIN_VERSION "6.11.0")
 endif()
 
 find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS

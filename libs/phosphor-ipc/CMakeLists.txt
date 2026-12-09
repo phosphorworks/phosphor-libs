@@ -21,7 +21,7 @@ set(PHOSPHORIPC_VERSION "0.5.0")
 if(DEFINED QT_MIN_VERSION)
     set(PHOSPHORIPC_QT_MIN ${QT_MIN_VERSION})
 else()
-    set(PHOSPHORIPC_QT_MIN "6.10.0")
+    set(PHOSPHORIPC_QT_MIN "6.11.0")
 endif()
 # Wire-protocol version. Build-time invariant only: there is no
 # on-wire handshake and no version-negotiation message in the

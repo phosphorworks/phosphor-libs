@@ -284,7 +284,7 @@ Item {
     /// device-px AA feather back at its intended width.
     ///
     /// QQuickWindow's `devicePixelRatio` property (NOTIFY devicePixelRatioChanged)
-    /// is Qt 6.11. On the 6.10 floor it reads undefined and this falls back to
+    /// arrived in Qt 6.11. On an older Qt it reads undefined and this falls back to
     /// the screen's value, which is the behaviour before this binding existed.
     readonly property real surfaceScale: (Window.window && Window.window.devicePixelRatio !== undefined) ? Window.window.devicePixelRatio : Screen.devicePixelRatio
 

@@ -59,7 +59,7 @@ QVariant peelQmlVariant(const QVariant& value)
 // keys on every call regardless of whether the params map references
 // them is wasted heap traffic. Pre-bake the keys into static
 // `QLatin1String` lookup tables (constexpr-constructible since Qt 6.4;
-// QT_MIN_VERSION is 6.10 — see top-level CMakeLists.txt) and index the
+// QT_MIN_VERSION is 6.11 — see top-level CMakeLists.txt) and index the
 // loop by slot. The keys are still rendered to the same QString lookup
 // path inside `QVariantMap::contains` / `value`, but we avoid the
 // per-call allocation when the map doesn't carry the key in the first

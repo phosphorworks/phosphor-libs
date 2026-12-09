@@ -26,7 +26,7 @@ set(PHOSPHORWAYLAND_VERSION "0.1.0")
 if(DEFINED QT_MIN_VERSION)
     set(PHOSPHORWAYLAND_QT_MIN ${QT_MIN_VERSION})
 else()
-    set(PHOSPHORWAYLAND_QT_MIN "6.10.0")
+    set(PHOSPHORWAYLAND_QT_MIN "6.11.0")
 endif()
 
 # When built as a subdirectory, inherit the parent project's settings.

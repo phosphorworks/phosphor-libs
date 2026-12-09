@@ -99,7 +99,7 @@ constexpr bool isConsumerBinding(int binding) noexcept
  *
  * Uses QRhi and QShaderBaker (runtime SPIR-V + GLSL 330 bake). The APIs it
  * needs (commandBuffer(), renderTarget()) arrived in Qt 6.6; the project
- * builds against QT_MIN_VERSION, which is 6.10.
+ * builds against QT_MIN_VERSION, which is 6.11.
  *
  * @par Threading contract
  * A GUI-THREAD caller of the setters on **this class** (ShaderNodeRhi — setTime,

@@ -32,7 +32,7 @@ set(PHOSPHORPOINTER_VERSION "0.1.0")
 if(DEFINED QT_MIN_VERSION)
     set(PHOSPHORPOINTER_QT_MIN ${QT_MIN_VERSION})
 else()
-    set(PHOSPHORPOINTER_QT_MIN "6.10.0")
+    set(PHOSPHORPOINTER_QT_MIN "6.11.0")
 endif()
 
 if(NOT PROJECT_VERSION)
@@ -48,7 +48,7 @@ include(GenerateExportHeader)
 # Dependencies
 # ===============================================================================
 
-# Pin to 6.10 to match phosphor-shaders, whose headers this library consumes.
+# Pin to 6.11 to match phosphor-shaders, whose headers this library consumes.
 find_package(Qt6 ${PHOSPHORPOINTER_QT_MIN} REQUIRED COMPONENTS Core Gui)
 
 if(NOT TARGET PhosphorFsLoader::PhosphorFsLoader)

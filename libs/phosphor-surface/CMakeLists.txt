@@ -50,7 +50,7 @@ set(PHOSPHORSURFACE_VERSION "0.2.0")
 if(DEFINED QT_MIN_VERSION)
     set(PHOSPHORSURFACE_QT_MIN ${QT_MIN_VERSION})
 else()
-    set(PHOSPHORSURFACE_QT_MIN "6.10.0")
+    set(PHOSPHORSURFACE_QT_MIN "6.11.0")
 endif()
 
 if(NOT PROJECT_VERSION)
@@ -66,8 +66,8 @@ include(GenerateExportHeader)
 # Dependencies
 # ===============================================================================
 
-# Pin to 6.10 to match phosphor-shaders, whose headers this library consumes
-# (a lower floor here would be fiction — the dependency already demands 6.10).
+# Pin to 6.11 to match phosphor-shaders, whose headers this library consumes
+# (a lower floor here would be fiction — the dependency already demands 6.11).
 find_package(Qt6 ${PHOSPHORSURFACE_QT_MIN} REQUIRED COMPONENTS Core Gui)
 
 # phosphor-fsloader -- filesystem-backed loader scaffolding (LiveReload /
