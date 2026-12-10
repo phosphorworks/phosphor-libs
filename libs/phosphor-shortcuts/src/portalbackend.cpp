@@ -80,7 +80,7 @@ PortalBackend::PortalBackend(QObject* parent)
     : IBackend(parent)
     , m_sessionToken(sessionTokenFromApplication())
 {
-    qCInfo(lcPhosphorShortcuts) << "PortalBackend: initialising (session token:" << m_sessionToken << ")";
+    qCInfo(lcPhosphorShortcuts) << "PortalBackend: initializing (session token:" << m_sessionToken << ")";
 
     // Subscribe ONCE to org.freedesktop.portal.Request::Response for any path
     // on the portal service. The slot filters on QDBusMessage::path() to
