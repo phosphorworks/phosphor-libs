@@ -297,9 +297,9 @@ private Q_SLOTS:
         row("patternProperties in dependentSchemas",
             "{'type': 'object', 'dependentSchemas': {'a': {'patternProperties': {'^x': true}}}}",
             QStringLiteral("/dependentSchemas/a/patternProperties: \"patternProperties\"") + patternReason());
-        row("colour in prefixItems", "{'type': 'object', 'prefixItems': [true, {'colour': 1}]}",
+        row("color in prefixItems", "{'type': 'object', 'prefixItems': [true, {'colour': 1}]}",
             QStringLiteral("/prefixItems/1/colour: \"colour\" is not supported in a tool schema"));
-        row("colour in then", "{'type': 'object', 'if': true, 'then': {'colour': 1}}",
+        row("color in then", "{'type': 'object', 'if': true, 'then': {'colour': 1}}",
             QStringLiteral("/then/colour: \"colour\" is not supported in a tool schema"));
         const QString rootType = QStringLiteral("/type: the root of a tool schema must have \"type\": \"object\"");
         row("root without type", "{'properties': {}}", rootType, false);

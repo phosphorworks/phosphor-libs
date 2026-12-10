@@ -166,7 +166,7 @@ bool LuauEngine::runPrelude(const QString& chunkName, const QByteArray& source, 
 {
     if (!m_L) {
         if (error) {
-            *error = QStringLiteral("engine not initialised");
+            *error = QStringLiteral("engine not initialized");
         }
         return false;
     }
@@ -225,7 +225,7 @@ int LuauEngine::loadModule(const QString& chunkName, const QByteArray& source, Q
 {
     if (!m_L) {
         if (error) {
-            *error = QStringLiteral("engine not initialised");
+            *error = QStringLiteral("engine not initialized");
         }
         return -1;
     }
