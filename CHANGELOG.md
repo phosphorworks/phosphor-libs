@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   each installed CMake package config asks for Qt 6.11.
 - `PhosphorRendering::ShaderEffect` has no member for the screen connection of Qt 6.10 now, so its layout changed.
   Rebuild code that uses it.
+- The log and error messages use American spelling, for example "engine not initialized" in phosphor-scripting and
+  "initializing" in phosphor-shortcuts. Code that compares these messages must use the new text.
 
 ## [0.3.0] - 2026-12-07
 
