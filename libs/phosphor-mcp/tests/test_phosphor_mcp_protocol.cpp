@@ -798,7 +798,7 @@ private Q_SLOTS:
             return held.isValid();
         }));
         QTest::ignoreMessage(QtDebugMsg,
-                             QRegularExpression(QStringLiteral("cancelled a call of tool \"hold\" with the reason "
+                             QRegularExpression(QStringLiteral("canceled a call of tool \"hold\" with the reason "
                                                                "\"too slow\\\\nFORGED\"")));
         QVERIFY(
             peer.send(notification(QStringLiteral("notifications/cancelled"),

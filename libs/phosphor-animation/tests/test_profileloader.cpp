@@ -195,7 +195,7 @@ private Q_SLOTS:
         auto unlabelled = m_profileRegistry.resolve(QStringLiteral("overlay.slide"));
         QVERIFY(unlabelled.has_value());
         QVERIFY2(!unlabelled->presetName.has_value(),
-                 "a profile with no presetName came back labelled — the registry path leaked into it");
+                 "a profile with no presetName came back labeled — the registry path leaked into it");
     }
 
     /// `profilesChanged` fires on a rescan that sees content change on

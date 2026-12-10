@@ -79,7 +79,7 @@
                 },
                 "use_zone_color": {
                     "type": "boolean",
-                    "description": "Take the value from the zone's own colour rather than the declared default, so the pack follows the user's zone palette. Read by the pack parser and re-exported to the settings UI."
+                    "description": "Take the value from the zone's own color rather than the declared default, so the pack follows the user's zone palette. Read by the pack parser and re-exported to the settings UI."
                 },
                 "wrap": {
                     "type": "string",

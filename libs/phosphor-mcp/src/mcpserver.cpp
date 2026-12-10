@@ -769,7 +769,7 @@ void McpServer::handleNotification(const QString& method, const QJsonObject& par
     // client's text, so it is cut, and quoted with its control characters
     // escaped.
     const QString reason = params.value(QLatin1StringView("reason")).toString();
-    qCDebug(lcMcp) << "McpServer: the client cancelled a call of tool"
+    qCDebug(lcMcp) << "McpServer: the client canceled a call of tool"
                    << d->tools.at(d->calls.constFind(token)->tool).tool.name() << "with the reason"
                    << (reason.size() > MaxLoggedReason ? reason.left(MaxLoggedReason) + QStringLiteral("...") : reason);
     cancelCall(token);

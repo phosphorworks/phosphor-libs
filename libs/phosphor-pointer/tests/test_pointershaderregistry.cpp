@@ -563,7 +563,7 @@ void TestPointerShaderRegistry::testInvalidParameterIdConsumesNoLane()
                  makeParameter(QStringLiteral("bad id"), QStringLiteral("float"), 99.0),
                  makeParameter(QStringLiteral("glow"), QStringLiteral("float"), 2.0),
                  makeParameter(QStringLiteral("colorA"), QStringLiteral("color"), QStringLiteral("#ff22d3ee")),
-                 makeParameter(QStringLiteral("no colour"), QStringLiteral("color"), QStringLiteral("#ffffffff")),
+                 makeParameter(QStringLiteral("no color"), QStringLiteral("color"), QStringLiteral("#ffffffff")),
                  makeParameter(QStringLiteral("colorB"), QStringLiteral("color"), QStringLiteral("#fff43f5e")),
              });
     const PointerShaderEffect e = PointerShaderEffect::fromJson(m);
