@@ -21,7 +21,7 @@ set_property(GLOBAL PROPERTY PHOSPHOR_SUITE_DIRECTORY_NAME "${PHOSPHOR_SUITE_DIR
 #
 # - As a developer install (the default): the shared libraries in the libdir,
 #   their headers, export headers and CMake packages, the Qt and QML plugins in
-#   Qt's directories, and the licence notices in share/licenses/phosphor-libs.
+#   Qt's directories, and the license notices in share/licenses/phosphor-libs.
 #   This is what a library repository's own build and its CI install.
 #
 # - Embedded in an app: the app sets PHOSPHOR_EMBED_APP to its own name before
@@ -33,7 +33,7 @@ set_property(GLOBAL PROPERTY PHOSPHOR_SUITE_DIRECTORY_NAME "${PHOSPHOR_SUITE_DIR
 #
 #     <libdir>/phosphor-works/<app>/                  the shared libraries
 #     <libdir>/phosphor-works/<app>/plugins/<type>/   the Qt plugins
-#     share/licenses/<app>/                           the licence notices
+#     share/licenses/<app>/                           the license notices
 #     share/phosphor-works/<app>/                     data for the app's users
 #
 #   Headers, CMake packages, the development symlinks, the programs for
@@ -242,7 +242,7 @@ endmacro()
 # phosphor_embedded_dirs([LIBDIR <var>] [LICENSEDIR <var>])
 #
 # For an app that set PHOSPHOR_EMBED_APP: the directory of the embedded
-# libraries (its plugins are in plugins/ below it) and of their licence
+# libraries (its plugins are in plugins/ below it) and of their license
 # notices, relative to the install prefix.
 function(phosphor_embedded_dirs)
     cmake_parse_arguments(arg "" "LIBDIR;LICENSEDIR" "" ${ARGN})
@@ -444,7 +444,7 @@ endfunction()
 
 # phosphor_install_notice(<file> [RENAME <name>])
 #
-# A licence notice of code compiled into a library. Developer install: in
+# A license notice of code compiled into a library. Developer install: in
 # share/licenses/phosphor-libs. Embedded: in share/licenses/<app>.
 function(phosphor_install_notice file)
     cmake_parse_arguments(arg "" "RENAME" "" ${ARGN})

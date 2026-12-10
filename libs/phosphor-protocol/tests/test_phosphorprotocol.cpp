@@ -216,7 +216,7 @@ private Q_SLOTS:
         QVERIFY(e.validationError().isEmpty());
         // Still a CLOSED set. "up"/"down" are the within-column direction
         // vocabulary, not screen edges, and the effect re-anchors an animation
-        // origin on any non-empty value — so an unrecognised string would
+        // origin on any non-empty value — so an unrecognized string would
         // silently move a window's apparent entry side rather than failing.
         e.scrollEdge = QStringLiteral("up");
         QVERIFY(e.validationError().contains(QStringLiteral("scrollEdge")));

@@ -23,7 +23,7 @@ RowLayout {
     id: root
 
     required property ApplicationController controller
-    /** Per-segment maximum width budget. Long localised crumbs
+    /** Per-segment maximum width budget. Long localized crumbs
      *  (Spanish / German with deep nesting) would otherwise overflow the
      *  breadcrumb bar — clamp each crumb to this budget and elide with a
      *  middle ellipsis so both ends (parent context + leaf name) stay

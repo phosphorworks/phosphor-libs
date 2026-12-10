@@ -196,7 +196,7 @@ namespace PhosphorAnimationShaders {
 ///
 ///   • `iAnchorSize` — the visible card's pixel size, logical pixels.
 ///   • `iAnchorPosInFbo` — the card's top-left within the FBO the
-///     shader rasterises, logical pixels. `anchorRemap` consumes it to
+///     shader rasterizes, logical pixels. `anchorRemap` consumes it to
 ///     fold surface-extent `vTexCoord` into card space; (0, 0) for
 ///     anchor-extent, where the vertex stage already delivers card-
 ///     space `vTexCoord`.
@@ -403,7 +403,7 @@ inline constexpr const char* kIAnchorPosInFbo = "iAnchorPosInFbo";
 /// a glow margin so the glow animates with the card. `surfaceColor()`
 /// folds this rect in so a card-space [0, 1] sample addresses the
 /// card's sub-region instead of stretching the whole texture across the
-/// card (the "card animates smaller than it lands" artefact); on the
+/// card (the "card animates smaller than it lands" artifact); on the
 /// daemon `animation.vert` also divides `texCoord` by it so anchor-
 /// extent shaders receive card-space `vTexCoord` in the first place. A
 /// bare card-sized anchor with no capture margin carries the
@@ -768,7 +768,7 @@ inline QString colorKey(int slot)
 /// at the metadata site and simply MISSING at the runtime-override site, so a
 /// typo in a shader profile was accepted, handed to `wrapStringToEnum`, and
 /// silently coerced to clamp with no diagnostic — while the same typo in
-/// metadata.json warned. Vocabulary matches the runtime normaliser.
+/// metadata.json warned. Vocabulary matches the runtime normalizer.
 inline bool isValidWrapToken(const QString& wrap)
 {
     // Thin forwarder onto the cross-library canonical predicate in

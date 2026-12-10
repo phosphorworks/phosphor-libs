@@ -148,7 +148,7 @@ QJsonObject SurfaceShaderEffect::toJson() const
             // without a sampler bound to it, and `parseEffect` (see
             // SurfaceShaderRegistry::parseEffect) can produce exactly
             // this shape via its path-traversal guard, which clears path
-            // while leaving wrap intact (defence in depth). Letting it
+            // while leaving wrap intact (defense in depth). Letting it
             // round-trip would silently smuggle a dead wrap value
             // through future scans.
             if (t.path.isEmpty())
@@ -264,7 +264,7 @@ SurfaceShaderEffect SurfaceShaderEffect::fromJson(const QJsonObject& obj)
     // would silently coerce to its default anyway, and keeping it in the
     // struct re-persists the typo through toJson on the next save. Warn and
     // reset to empty ("runtime default") instead. Vocabularies match the
-    // runtime normalisers (ShaderNodeRhi::normalizeWrapMode/FilterMode).
+    // runtime normalizers (ShaderNodeRhi::normalizeWrapMode/FilterMode).
     const auto validatedWrap = [](QString wrap, const char* field) -> QString {
         if (!wrap.isEmpty() && !SurfaceShaderContract::isValidWrapToken(wrap)) {
             qCWarning(lcSurfaceShader) << "SurfaceShaderEffect::fromJson: unknown" << field << "value" << wrap

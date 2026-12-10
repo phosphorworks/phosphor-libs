@@ -244,7 +244,7 @@ private Q_SLOTS:
     void testGarbageProfileFallsBackToDefault()
     {
         PhosphorMotionResolver a;
-        a.setProfile(QVariant::fromValue(42)); // int — unrecognised
+        a.setProfile(QVariant::fromValue(42)); // int — unrecognized
         QCOMPARE(a.duration(), qRound(Profile::DefaultDuration));
     }
 

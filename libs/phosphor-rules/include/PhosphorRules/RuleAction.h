@@ -178,7 +178,7 @@ struct PHOSPHORRULES_EXPORT EvaluatorScope
 struct PHOSPHORRULES_EXPORT ActionDescriptor
 {
     /// Function shape that resolves the slot for a concrete action's params.
-    /// Hoisted to a type alias so the registry initialiser body stays
+    /// Hoisted to a type alias so the registry initializer body stays
     /// readable (the std::function template is verbose enough that inlining
     /// it at every descriptor pushes the literal off-screen).
     using SlotResolver = std::function<QString(const QJsonObject& params)>;

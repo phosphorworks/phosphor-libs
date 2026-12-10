@@ -498,7 +498,7 @@ void Store::write(const QString& group, const QString& key, const QVariant& valu
             // Skip the write (and the changed() emission) when the on-disk
             // value already exactly matches what we'd write. The comparison is
             // against the RAW disk value, not validator-coerced: this lets a
-            // canonicalising flush loop overwrite a non-canonical disk value
+            // canonicalizing flush loop overwrite a non-canonical disk value
             // (e.g. " a , b " re-written as "a,b") instead of being
             // short-circuited by the validator on both sides agreeing on the
             // same canonical form.

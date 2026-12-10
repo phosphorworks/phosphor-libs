@@ -134,7 +134,7 @@ bool ShaderRegistry::validateParameterValue(const ParameterInfo& param, const QV
         // editor through the registry would revive them (and close the preset
         // image-path validation gap parseShaderMetadata now guards at parse
         // time). The point is that such a caller bypassing the schema gate
-        // should hit something here rather than have an unrecognised type
+        // should hit something here rather than have an unrecognized type
         // waved through.
         return false;
     }

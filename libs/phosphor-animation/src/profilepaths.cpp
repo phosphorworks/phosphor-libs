@@ -439,7 +439,7 @@ QString defaultShaderEffectIdForPath(const QString& path)
     // one pick away on the same page as the strip packs.
     //
     // The `shell.*` legs carry no default either, and theirs is not a
-    // judgement call: the shell subtree is isolated in the shader tree
+    // judgment call: the shell subtree is isolated in the shader tree
     // precisely so a surface plasmashell owns animates nothing until the user
     // says otherwise, and a built-in default here would reach around that
     // isolation and put a transition on every tray flyout of a fresh install.

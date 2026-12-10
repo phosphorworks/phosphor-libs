@@ -275,7 +275,7 @@ public:
     QStringList directories() const;
 
     /// Helper for consumers building search-path APIs on top of the set:
-    /// canonicalises (`QDir::cleanPath`) every entry in @p candidates,
+    /// canonicalizes (`QDir::cleanPath`) every entry in @p candidates,
     /// drops empties, and returns the subset that is NOT already in
     /// @p alreadyRegistered (and is not duplicated within @p candidates
     /// itself). Preserves caller order.
@@ -356,7 +356,7 @@ private:
     /// materializes — the immediate parent may still not exist, so
     /// removing `info.absolutePath()` from `m_watchedParents` would
     /// miss the actually-watched ancestor and leak the watch for the
-    /// set's lifetime. Canonicalised with `QDir::cleanPath` on both
+    /// set's lifetime. Canonicalized with `QDir::cleanPath` on both
     /// key and value so symlinked or trailing-slash duplicates collapse.
     QHash<QString, QString> m_parentWatchFor;
     /// Individual files currently in the watcher's file set. Re-armed

@@ -31,7 +31,7 @@ namespace PhosphorSurfaceShaders {
 ///      the decoration band / border, rounded corners, focus tint, and
 ///      similar window-chrome effects. Unlike an animation shader these
 ///      do not run on a 0..1 timeline — they re-render every frame for
-///      as long as the window is mapped and are parameterised by the
+///      as long as the window is mapped and are parameterized by the
 ///      window's frame geometry plus the pack's OWN declared parameters.
 ///      Border width, corner radius and the active / inactive colors are
 ///      pack parameters, not a host-defined decoration appearance: the

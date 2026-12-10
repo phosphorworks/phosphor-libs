@@ -66,7 +66,7 @@ enum class Corner : int {
 /// windows).
 [[nodiscard]] PHOSPHORSHELLPATTERNS_EXPORT const PhosphorLayer::Role& Floating();
 
-// ── Pattern factories (parameterised) ──────────────────────────────────
+// ── Pattern factories (parameterized) ──────────────────────────────────
 
 /// Panel anchored to a screen @p edge, reserving space via exclusive
 /// zone, keyboard-on-demand (clicking gives focus). The returned

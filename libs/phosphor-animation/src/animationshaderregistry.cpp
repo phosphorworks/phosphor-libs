@@ -40,7 +40,7 @@ Q_LOGGING_CATEGORY(lcRegistry, "phosphoranimationshaders.registry")
 ///
 /// Phosphor is Linux/Wayland only; lexical comparison is case-
 /// sensitive which matches Linux filesystem semantics. Splits on
-/// BOTH `/` and `\` as defence-in-depth against Windows-style
+/// BOTH `/` and `\` as defense-in-depth against Windows-style
 /// traversal strings (`..\evil`) that QDir::cleanPath leaves untouched
 /// on POSIX hosts, cheap belt-and-braces for a security boundary.
 ///
@@ -88,11 +88,11 @@ bool pathHasNoTraversalSegments(const QString& rawPath)
 /// missing frag/vert (live-reload during development; QImage-load
 /// gracefully reports failure at use-time). The runtime override
 /// path applies an additional `pathHasNoTraversalSegments` check at
-/// the in-memory-effect call site for defence-in-depth.
+/// the in-memory-effect call site for defense-in-depth.
 ///
 /// Shared between the scan-time texture-list resolver in `parseEffect`
 /// and the runtime override resolver in `translateAnimationParams` so
-/// both paths apply the same defence against `..`-traversal and
+/// both paths apply the same defense against `..`-traversal and
 /// symlink-escape. Callers handle the nullopt case to either skip the
 /// slot (overrides) or clear the slot in lockstep with its wrap field
 /// (parseEffect).
@@ -256,7 +256,7 @@ std::optional<AnimationShaderEffect> parseEffect(const QString& effectDir, const
         // pointing to `/etc/passwd` and the lexical-only check would
         // pass it (target lives under canonicalRoot lexically). The
         // QImage load downstream then follows the symlink and reads
-        // the linked file. Defence-in-depth even though packs are
+        // the linked file. Defense-in-depth even though packs are
         // nominally trusted: matches CLAUDE.md's "Sanitize file paths
         // to prevent directory traversal" rule and protects against a
         // future pack-distribution channel that accepts third-party
@@ -265,7 +265,7 @@ std::optional<AnimationShaderEffect> parseEffect(const QString& effectDir, const
         // Validation lives in `validateTexturePathWithinEffectDir` so
         // the runtime override path in `translateAnimationParams`
         // applies the IDENTICAL canonical / lexical traversal checks
-        // — symmetric defence whether the texture path arrived via
+        // — symmetric defense whether the texture path arrived via
         // metadata.json or via a friendlyParams override at use time.
         for (auto& tex : e.textures) {
             if (tex.path.isEmpty())

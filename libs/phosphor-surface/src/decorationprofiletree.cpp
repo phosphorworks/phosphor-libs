@@ -309,7 +309,7 @@ DecorationProfileTree DecorationProfileTree::fromJson(const QJsonObject& obj)
         const QString path = entry.value(QLatin1String(kJsonFieldPath)).toString();
         if (path.isEmpty())
             continue;
-        // Defence-in-depth at the persistence boundary: drop overrides for paths
+        // Defense-in-depth at the persistence boundary: drop overrides for paths
         // that name no decorable surface (junk / a path retired in a newer
         // version). The drop is DESTRUCTIVE at the next save: toJson writes
         // only the surviving entries, so once any decoration setting is

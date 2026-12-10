@@ -100,7 +100,7 @@ QString TileRequestEntry::validationError() const
     // Upper bounds, so the consumer's QRect arithmetic cannot overflow. The
     // effect builds a QRect from these, whose x/y/w/h constructor computes
     // x + w - 1 — signed overflow, and undefined, before its own `<= 0` guard
-    // ever runs, so that guard is not a defence. The precedent is viewDelta
+    // ever runs, so that guard is not a defense. The precedent is viewDelta
     // and visualX/visualY, which this boundary already clamps for the same
     // reason.
     //
@@ -141,7 +141,7 @@ QString TileRequestEntry::validationError() const
     }
     // scrollEdge is optional (empty = not a scrolling placement). Same
     // reasoning as stacking: the effect re-anchors a window's animation origin
-    // on any non-empty value, so an unrecognised string would silently move
+    // on any non-empty value, so an unrecognized string would silently move
     // the window's apparent entry side. Reject it at the unmarshal boundary.
     //
     // Four values since v5: a strip can run vertically, and a departure is

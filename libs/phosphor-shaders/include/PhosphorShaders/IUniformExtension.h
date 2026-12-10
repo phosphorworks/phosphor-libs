@@ -48,7 +48,7 @@ public:
     /// — zone-overlay fragment shaders sample `gl_FragCoord /
     /// iResolution` for SDF masks and expect both sides in physical
     /// pixels. Extensions whose shader contract uses `vTexCoord` (the
-    /// rasterised quad's 0..1 interpolated UV, DPR-independent) and
+    /// rasterized quad's 0..1 interpolated UV, DPR-independent) and
     /// reads other-extension fields that ride on logical-pixel
     /// semantics (animation shaders' `iAnchorSize` / `iAnchorPosInFbo`
     /// / `iSurfaceScreenPos` magic-constant tuning) override to

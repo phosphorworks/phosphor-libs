@@ -47,8 +47,8 @@ class IPhysicalScreenSource;
  * screen source, panel source or config store must outlive the manager.
  *
  * Top-level (not nested in ScreenManager) so its in-class member
- * initialisers are reachable at the @ref ScreenManager constructor's
- * default-argument parse site — nested types' initialisers are not.
+ * initializers are reachable at the @ref ScreenManager constructor's
+ * default-argument parse site — nested types' initializers are not.
  */
 struct ScreenManagerConfig
 {

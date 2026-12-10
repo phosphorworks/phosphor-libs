@@ -222,7 +222,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `connectionRefused()`. (phosphor-works-archive/workspace#36)
 - An app can embed the libraries: with `PHOSPHOR_EMBED_APP` set to its name before it adds the tree, and its programs
   and plugins named with `phosphor_install_embedded(FOR ...)`, the install holds only the shared libraries that those
-  link, with the Qt plugins, licence notices and user data of their directories, in `<libdir>/phosphor-works/<app>`,
+  link, with the Qt plugins, license notices and user data of their directories, in `<libdir>/phosphor-works/<app>`,
   `share/licenses/<app>` and `share/phosphor-works/<app>`, with `$ORIGIN` run paths. `phosphor_embedded_dirs()` gives the app both directories, and
   `PhosphorWayland::registerLayerShellPlugin()` finds the plugin beside the libraries. Without it the install is the
   developer install, as before. Every library installs through `phosphor_install_targets`, `phosphor_install_devel`,
@@ -230,10 +230,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   CMake package now installs.
 - `phosphor-scripting` installs Lua's MIT notice (`LICENSE.Lua`) beside Luau's: Luau derives from Lua and carries it.
 - `PHOSPHOR_LIBS_QT=OFF` configures the tree without Qt and builds only `phosphor-channel`, for a program with no Qt.
-- `phosphor-wayland` installs the licence notices of the Wayland protocols it compiles in, as
+- `phosphor-wayland` installs the license notices of the Wayland protocols it compiles in, as
   `share/licenses/phosphor-libs/LICENSE.wayland-protocols`: each protocol's notice under its name and SPDX identifier
   (MIT or HPND-sell-variant), read from the vendored XML at configure time. A protocol with no notice, or with another
-  licence, stops the configure. (phosphor-works-archive/PlasmaZones#1193)
+  license, stops the configure. (phosphor-works-archive/PlasmaZones#1193)
 
 ### Removed
 

@@ -19,7 +19,7 @@ namespace PhosphorProtocol {
 /// A consumer builds a QRect from these, and QRect's x/y/w/h constructor
 /// computes `x + w - 1` — signed overflow, and undefined, BEFORE any
 /// `isValid()` or `width <= 0` guard the consumer writes can run. Those guards
-/// are therefore not a defence, and the bound has to be applied here.
+/// are therefore not a defense, and the bound has to be applied here.
 ///
 /// Deliberately generous, and deliberately NOT a screen-bounds check: the
 /// scrolling engine parks off-screen columns entirely outside their screen

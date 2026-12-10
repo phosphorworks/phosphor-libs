@@ -95,7 +95,7 @@ void ApplicationController::applyAllAsync()
     }
     // Set pending counter from the outstanding set, not from the
     // input list — duplicate StagingDomain pointers in `dirty`
-    // (defence-in-depth against trackDomain's contains-check) would
+    // (defense-in-depth against trackDomain's contains-check) would
     // otherwise leave the counter > set size and the batch stuck
     // permanently mid-flight.
     m_applyPending = m_applyOutstanding.size();

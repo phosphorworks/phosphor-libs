@@ -43,7 +43,7 @@ public:
 Q_SIGNALS:
     /// Emitted when the set of layouts this registry produces changes
     /// in any way that invalidates cached previews — entries added,
-    /// removed, renamed, or re-parameterised. Corresponds 1:1 with
+    /// removed, renamed, or re-parameterized. Corresponds 1:1 with
     /// @c ILayoutSource::contentsChanged on the source side; concrete
     /// @c ILayoutSource implementations are expected to bridge the
     /// two directly in their constructor.

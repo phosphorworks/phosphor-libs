@@ -101,10 +101,10 @@ private Q_SLOTS:
 
     void jsonStore_rejectsSymlinkParentEscape()
     {
-        // Anti-regression for the path-traversal defence: the original
+        // Anti-regression for the path-traversal defense: the original
         // isSafeStorePath rejected internal "../" but a symlinked parent
         // directory can still route the "canonical" path outside the app
-        // data area. The documented defence (ccbf6990) is "reject paths
+        // data area. The documented defense (ccbf6990) is "reject paths
         // whose direct parent is a symlink" — so this test asserts
         // rejection, not tolerated acceptance.
         QTemporaryDir outside;

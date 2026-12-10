@@ -39,7 +39,7 @@ Q_LOGGING_CATEGORY(lcRegistry, "phosphorsurfaceshaders.registry")
 ///
 /// Phosphor is Linux/Wayland only; lexical comparison is case-
 /// sensitive which matches Linux filesystem semantics. Splits on
-/// BOTH `/` and `\` as defence-in-depth against Windows-style
+/// BOTH `/` and `\` as defense-in-depth against Windows-style
 /// traversal strings (`..\evil`) that QDir::cleanPath leaves untouched
 /// on POSIX hosts, cheap belt-and-braces for a security boundary.
 bool pathHasNoTraversalSegments(const QString& rawPath)
@@ -72,11 +72,11 @@ bool pathHasNoTraversalSegments(const QString& rawPath)
 /// missing frag/vert (live-reload during development; QImage-load
 /// gracefully reports failure at use-time). The runtime override
 /// path applies an additional `pathHasNoTraversalSegments` check at
-/// the in-memory-effect call site for defence-in-depth.
+/// the in-memory-effect call site for defense-in-depth.
 ///
 /// Shared between the scan-time texture-list resolver in `parseEffect`
 /// and the runtime override resolver in `translateSurfaceParams` so
-/// both paths apply the same defence against `..`-traversal and
+/// both paths apply the same defense against `..`-traversal and
 /// symlink-escape. Callers handle the nullopt case to either skip the
 /// slot (overrides) or clear the slot in lockstep with its wrap field
 /// (parseEffect).
@@ -206,7 +206,7 @@ std::optional<SurfaceShaderEffect> parseEffect(const QString& effectDir, const Q
     //
     // Validation lives in `validateTexturePathWithinEffectDir` so the
     // runtime override path in `translateSurfaceParams` applies the
-    // IDENTICAL canonical / lexical traversal checks — symmetric defence
+    // IDENTICAL canonical / lexical traversal checks — symmetric defense
     // whether the texture path arrived via metadata.json or via a
     // friendlyParams override at use time.
     for (auto& tex : e.textures) {

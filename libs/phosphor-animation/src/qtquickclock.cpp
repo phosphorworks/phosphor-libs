@@ -303,7 +303,7 @@ qreal QtQuickClock::refreshRate() const
         QCoreApplication::instance() == nullptr || QThread::currentThread() == QCoreApplication::instance()->thread();
     Q_ASSERT_X(onGuiThread, "QtQuickClock::refreshRate", "must be called on the GUI thread (touches QScreen)");
     // And the release-build half, because this is exported API a third-party host can call:
-    // an abort in debug and an unsynchronised walk of the platform screen list in release is
+    // an abort in debug and an unsynchronized walk of the platform screen list in release is
     // debug-only safety. 0.0 is the answer the header already documents for "unknown", so a
     // caller that ignores the contract gets the same degraded value it gets before the window
     // is shown. Latched, since a consumer that gets the thread wrong gets it wrong every

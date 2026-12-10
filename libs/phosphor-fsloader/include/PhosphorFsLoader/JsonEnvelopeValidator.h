@@ -164,7 +164,7 @@ inline std::optional<JsonEnvelope> validateJsonEnvelope(const QString& filePath,
     // Strip the bookkeeping field before handing the root on. It is this
     // layer's routing key, not schema data, and a sink's `fromJson` should
     // never have to know it was ever there — nor re-serialize it as an
-    // unrecognised field it decided to preserve.
+    // unrecognized field it decided to preserve.
     root.remove(QLatin1String("name"));
 
     return JsonEnvelope{name, std::move(root)};

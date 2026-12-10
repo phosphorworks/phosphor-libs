@@ -161,7 +161,7 @@ constexpr float MaxShaderTimeDeltaSeconds = 0.1f;
 ///
 /// So the envelope is a no-op for every curve the library produces, and a real bound
 /// only on a hand-edited profile or a third-party `CurveRegistry` curve — the case
-/// that has no other defence, since such a curve supplies its own `evaluate()`.
+/// that has no other defense, since such a curve supplies its own `evaluate()`.
 ///
 /// It must be enforced by the CONSUMERS rather than inside `Curve::evaluate`,
 /// because a third-party curve supplies its own `evaluate()` and would simply

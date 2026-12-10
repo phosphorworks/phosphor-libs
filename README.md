@@ -107,7 +107,7 @@ library come the plugins, notices and data of its directory. All of it goes in t
 | --- | --- |
 | The shared libraries, with an `$ORIGIN` run path to each other | `<libdir>/phosphor-works/<app>` |
 | The Qt plugins, such as the Wayland shell integration | `<libdir>/phosphor-works/<app>/plugins/<type>` |
-| The licence notices of the code compiled in (Luau, Lua, jsoncons, the Wayland protocols) | `share/licenses/<app>` |
+| The license notices of the code compiled in (Luau, Lua, jsoncons, the Wayland protocols) | `share/licenses/<app>` |
 | Data for the app's users, such as the type definitions for tiling scripts | `share/phosphor-works/<app>` |
 
 The install rules are made at the end of the app's top-level directory, when every target exists. An app that sets

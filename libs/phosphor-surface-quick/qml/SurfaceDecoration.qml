@@ -132,7 +132,7 @@ Item {
     ///                               same room in every direction it
     ///                               emanates. The daemon analogue of the
     ///                               compositor's padded capture canvas.
-    ///                               Centring is why the stage draws at
+    ///                               Centering is why the stage draws at
     ///                               negative coordinates relative to the
     ///                               anchor — see the placement set at the
     ///                               capture below. 0 for margin-less chains

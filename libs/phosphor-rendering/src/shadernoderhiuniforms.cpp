@@ -798,7 +798,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
         } else {
             // Same batch-in-hand rule, same missing half: the flag stays set and nothing
             // else schedules the retry. This one matters more than its size suggests —
-            // until it lands, the source-provider slot samples an uninitialised 1x1 rather
+            // until it lands, the source-provider slot samples an uninitialized 1x1 rather
             // than transparent black, which is the defect uploadDummyChannelTexture's
             // comment describes for its own texture.
             requestAnotherFrame();

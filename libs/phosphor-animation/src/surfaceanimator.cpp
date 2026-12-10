@@ -172,7 +172,7 @@ SurfaceAnimator::~SurfaceAnimator()
         d->destroyPendingReuseEntry(pending);
     }
 
-    // Drain the graveyard explicitly — defence-in-depth on top of
+    // Drain the graveyard explicitly — defense-in-depth on top of
     // member-declaration order. Keeps the invariant local to the dtor
     // so a future maintainer who reorders members can't UAF on
     // shutdown.

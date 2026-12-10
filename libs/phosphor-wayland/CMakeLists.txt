@@ -497,7 +497,7 @@ if(NOT DEFINED QT6_INSTALL_PLUGINS)
 endif()
 phosphor_install_qt_plugin(phosphorwayland-qpa wayland-shell-integration)
 
-# The licence notices of the vendored protocols. wayland-scanner's private-code
+# The license notices of the vendored protocols. wayland-scanner's private-code
 # compiles each protocol's interface tables into libPhosphorWayland and the QPA
 # plugin, and every protocol's <copyright> block asks for its notice to go with
 # copies of the software: MIT for most, HPND-sell-variant for the wlroots ones
@@ -505,7 +505,7 @@ phosphor_install_qt_plugin(phosphorwayland-qpa wayland-shell-integration)
 # under the protocol's name and SPDX identifier, and installs beside the Luau
 # and jsoncons notices (phosphor_install_notice). Read from the XML at configure
 # time, so the file follows the vendored protocols. A protocol whose notice is
-# missing, or whose licence is neither of the two, stops the configure rather
+# missing, or whose license is neither of the two, stops the configure rather
 # than shipping without its notice.
 file(GLOB _ps_proto_files LIST_DIRECTORIES false CONFIGURE_DEPENDS "${_ps_proto_dir}/*.xml")
 list(SORT _ps_proto_files)
@@ -519,7 +519,7 @@ foreach(_ps_proto_file IN LISTS _ps_proto_files)
     string(REGEX MATCH "<copyright>(.*)</copyright>" _ps_proto_match "${_ps_proto_xml}")
     if(NOT _ps_proto_match)
         message(FATAL_ERROR
-            "The protocol ${_ps_proto_name} has no <copyright> block, and its licence notice must ship in "
+            "The protocol ${_ps_proto_name} has no <copyright> block, and its license notice must ship in "
             "LICENSE.wayland-protocols. Add the notice of its upstream to the XML.")
     endif()
     set(_ps_proto_notice "${CMAKE_MATCH_1}")
@@ -534,7 +534,7 @@ foreach(_ps_proto_file IN LISTS _ps_proto_files)
         set(_ps_proto_spdx "HPND-sell-variant")
     else()
         message(FATAL_ERROR
-            "The licence of the protocol ${_ps_proto_name} is neither MIT nor HPND-sell-variant. Name it in "
+            "The license of the protocol ${_ps_proto_name} is neither MIT nor HPND-sell-variant. Name it in "
             "libs/phosphor-wayland/CMakeLists.txt and in the license lists of the packaging recipes.")
     endif()
     string(APPEND _ps_license_text "\n----\n\n${_ps_proto_name} (${_ps_proto_spdx}):\n\n${_ps_proto_notice}\n")

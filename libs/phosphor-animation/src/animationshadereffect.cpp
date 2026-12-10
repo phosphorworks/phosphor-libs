@@ -178,7 +178,7 @@ QJsonObject AnimationShaderEffect::toJson() const
             // without a sampler bound to it, and `parseEffect` (see
             // AnimationShaderRegistry::parseEffect) can produce
             // exactly this shape via its path-traversal guard, which
-            // clears path while leaving wrap intact (defence in
+            // clears path while leaving wrap intact (defense in
             // depth). Letting it round-trip would silently smuggle a
             // dead wrap value through future scans.
             if (t.path.isEmpty())

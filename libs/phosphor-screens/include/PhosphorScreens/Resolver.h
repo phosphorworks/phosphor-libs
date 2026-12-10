@@ -20,9 +20,9 @@ namespace PhosphorScreens {
  * interface (sourced from `PhosphorProtocol::Service::*`). A consumer that
  * runs against a different service overrides them per call.
  *
- * Top-level (not nested in ScreenResolver) so its default member initialisers
+ * Top-level (not nested in ScreenResolver) so its default member initializers
  * are usable as default-argument values on `ScreenResolver::effectiveScreenAt`
- * — nested types' member initialisers are unreachable at the enclosing
+ * — nested types' member initializers are unreachable at the enclosing
  * class's default-arg parse site.
  *
  * `interfaceName` (not `interface`) sidesteps the Microsoft `interface` SDK

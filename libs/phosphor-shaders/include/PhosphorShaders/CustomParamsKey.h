@@ -80,7 +80,7 @@ inline constexpr int kMaxBufferPasses = 8;
 /// `PhosphorAnimationShaders::AnimationShaderContract::isValidWrapToken` and
 /// `PhosphorPointerShaders::PointerShaderContract::isValidWrapToken`. The
 /// overlay family and the pack validator call this one directly. Vocabulary
-/// matches the runtime normaliser (`ShaderNodeRhi::normalizeWrapMode`).
+/// matches the runtime normalizer (`ShaderNodeRhi::normalizeWrapMode`).
 inline bool isValidWrapToken(const QString& wrap)
 {
     return wrap == QLatin1String("clamp") || wrap == QLatin1String("repeat") || wrap == QLatin1String("mirror");

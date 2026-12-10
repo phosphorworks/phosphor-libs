@@ -157,7 +157,7 @@ void syncShaderGeometryNow(QQuickItem* anchor, PhosphorRendering::ShaderEffect* 
     } else {
         // Anchor mode (default) — the shader item covers the captured
         // anchor 1:1, so a PopupFrame's glow margin (folded into the
-        // anchor) is rasterised too and the glow animates with the
+        // anchor) is rasterized too and the glow animates with the
         // card. iResolution reports the CARD size, not the anchor
         // size: animation.vert remaps vTexCoord into card space, so a
         // shader pairing [0,1] vTexCoord with iResolution for pixel /
@@ -516,7 +516,7 @@ void applyEffectStaticConfig(PhosphorRendering::ShaderEffect* shaderItem,
     // `effect.sourceDir`) and any per-leg overrides from
     // `friendlyParams`; ShaderEffect::setShaderParams handles the actual
     // file load + node push. Centralizing loading there means SVG
-    // rasterising, path-change detection, and slot-zero (surface)
+    // rasterizing, path-change detection, and slot-zero (surface)
     // protection all live in one place — same code path overlay zones
     // already use.
 }

@@ -37,11 +37,11 @@ enum class AbsolutePathPolicy {
 ///     unchanged and never normalize `..`, so neither is a containment check.
 ///   * A lexical comparison (`QDir::cleanPath`) does not resolve symlinks, so a
 ///     link inside the directory pointing out of it passes.
-///   * Canonicalisation returns empty for a path that does not exist YET. Simply
+///   * Canonicalization returns empty for a path that does not exist YET. Simply
 ///     falling back to lexical there fails open, because a symlinked
 ///     intermediate component is invisible to a lexical compare — and a
 ///     not-yet-existing leaf is the live-reload case, not an edge case. So the
-///     deepest existing ancestor is canonicalised and the missing tail
+///     deepest existing ancestor is canonicalized and the missing tail
 ///     re-appended. The two domains are never mixed.
 ///
 /// Subdirectories INSIDE @p directory stay legal, because containment is
@@ -80,7 +80,7 @@ enum class AbsolutePathPolicy {
     const QString lexicalRoot = QDir::cleanPath(dir.absolutePath());
     const QString canonicalRoot = QFileInfo(dir.absolutePath()).canonicalFilePath();
 
-    // Canonicalise as much of the target as EXISTS, then re-append the rest.
+    // Canonicalize as much of the target as EXISTS, then re-append the rest.
     //
     // A plain `QFileInfo(resolved).canonicalFilePath()` returns empty for a path
     // whose leaf does not exist yet, and falling back to a purely lexical
@@ -88,7 +88,7 @@ enum class AbsolutePathPolicy {
     // symlink out of the pack, is lexically inside and canonically outside, and
     // the leaf not existing is exactly the live-reload case (the watcher arms on
     // the path and the file materializes later). So walk up to the deepest
-    // existing ancestor, canonicalise THAT, and rebuild — which resolves every
+    // existing ancestor, canonicalize THAT, and rebuild — which resolves every
     // symlinked intermediate component even when the leaf is absent.
     //
     // The climb is PURE STRING WORK via `QFileInfo::absolutePath()`. It must not
@@ -169,7 +169,7 @@ enum class AbsolutePathPolicy {
     };
 
     // Never mix domains: compare canonical against canonical, and only fall back
-    // to lexical-vs-lexical when the ROOT itself cannot be canonicalised.
+    // to lexical-vs-lexical when the ROOT itself cannot be canonicalized.
     const bool useCanonical = !canonicalRoot.isEmpty();
     QString target;
     if (useCanonical) {

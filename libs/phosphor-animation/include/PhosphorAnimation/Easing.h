@@ -104,7 +104,7 @@ public:
     ///
     /// This is deliberately not the classic Penner `amplitude`, which is the wave's
     /// magnitude at t = 0 — a quantity the curve never actually displays, because it
-    /// is pinned to 0 there. Under that parameterisation the overshoot you SAW was
+    /// is pinned to 0 there. Under that parameterization the overshoot you SAW was
     /// the amplitude decayed by however long the crest took to arrive, so it moved
     /// with the period: one amplitude spanned a 5x range of real overshoot depending
     /// on where the period slider sat. The parameter now means the thing the user is

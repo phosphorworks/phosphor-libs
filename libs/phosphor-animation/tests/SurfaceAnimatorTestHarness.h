@@ -60,7 +60,7 @@ Profile makeProfile(int durationMs)
 // `std::common_comparison_category` SFINAE expression containing a
 // literal `0`, tripping `-Wzero-as-null-pointer-constant` at every
 // instantiation. Suppress locally — the comparison itself is correct,
-// the warning is a libstdc++ template-expansion artefact.
+// the warning is a libstdc++ template-expansion artifact.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wzero-as-null-pointer-constant"
 template<typename Predicate>

@@ -95,7 +95,7 @@ namespace PhosphorFsLoader {
  *   6. Sorted-by-id accessor (`packs()`) so QHash randomization never
  *      surfaces in downstream UI / snapshot tests.
  *   7. `isUser` classification per entry, derived from a caller-supplied
- *      user-path and per-iterated-dir canonicalisation.
+ *      user-path and per-iterated-dir canonicalization.
  *
  * Schema-specific concerns are delegated to caller-supplied policy
  * callables (held by value as `std::function` members; see "Lifetime"
@@ -340,7 +340,7 @@ public:
     /**
      * @brief Set the user-data search path used for `isUser` classification.
      *
-     * The strategy canonicalises this via `QFileInfo::canonicalFilePath`
+     * The strategy canonicalizes this via `QFileInfo::canonicalFilePath`
      * once per rescan and compares each iterated dir's canonical form
      * against it. Empty (the default) yields `false` for every entry's
      * `isUser`. The path does not need to exist at the time of the
@@ -370,7 +370,7 @@ public:
     /// `subdirsConsidered >= m_maxEntries` with both sides `int`, so a negative
     /// cap does not wrap — it trips on the very first subdir of every scan,
     /// which purges every previously registered pack. Asserted in debug builds
-    /// and, in release, ignored in favour of `kDefaultMaxEntries` so a bad cap
+    /// and, in release, ignored in favor of `kDefaultMaxEntries` so a bad cap
     /// costs the caller its setting rather than the registry its contents.
     ///
     /// Zero is a DIFFERENT case and is honored, matching
@@ -567,9 +567,9 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
     // Resolve the user path's canonical form once per rescan. Empty
     // (no user path configured, or the path doesn't exist yet) yields
     // `false` for every dir — the iterated-dir compare below short-
-    // circuits when this is empty. Canonicalised once here, then
+    // circuits when this is empty. Canonicalized once here, then
     // compared per-search-path inside the OUTER loop only — the inner
-    // subdir loop never canonicalises, so cost stays O(searchPaths).
+    // subdir loop never canonicalizes, so cost stays O(searchPaths).
     const QString canonicalUserPath = m_userPath.isEmpty() ? QString() : QFileInfo(m_userPath).canonicalFilePath();
 
     bool capTripped = false;

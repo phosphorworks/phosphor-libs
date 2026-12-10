@@ -183,7 +183,7 @@ set(phosphorcontrol_SRCS
 # PhosphorControlQml STATIC QML module + optional
 # PhosphorControlQmlShared install-only plugin) compile the same
 # source files three times. This mirrors phosphor-animation and is
-# intentional defence-in-depth — unifying them risks Qt's
+# intentional defense-in-depth — unifying them risks Qt's
 # qmltyperegistrar emitting clashing type registrations into multiple
 # targets that the linker would then resolve in a generator-dependent
 # order. WATCH FOR: a "Type already registered" warning at QML import

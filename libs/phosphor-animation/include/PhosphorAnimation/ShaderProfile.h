@@ -86,7 +86,7 @@ public:
     {
         return effectId.value_or(QString());
     }
-    /// The stored parameter map, without judgement.
+    /// The stored parameter map, without judgment.
     ///
     /// For a caller that legitimately wants the RAW values while a preset is still
     /// engaged. Today there is exactly one, the flatten itself, which needs them as

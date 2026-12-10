@@ -106,7 +106,7 @@ public:
     {
         return chain.value_or(QStringList());
     }
-    /// The stored per-pack parameter map, without judgement.
+    /// The stored per-pack parameter map, without judgment.
     ///
     /// For a caller that legitimately wants the RAW values while a preset is still
     /// engaged: the flatten itself, which needs them as the delta set, and the

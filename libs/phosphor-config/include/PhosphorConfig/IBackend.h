@@ -175,7 +175,7 @@ public:
     /// disk. A clean backend may be re-read from disk without losing state;
     /// a dirty one may not. The default @c true is deliberate: a backend
     /// that cannot answer must report dirty, so callers treating "clean" as
-    /// the licence to reload never discard state they cannot see.
+    /// the license to reload never discard state they cannot see.
     virtual bool isDirty() const
     {
         return true;

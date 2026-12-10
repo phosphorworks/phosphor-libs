@@ -42,7 +42,7 @@ Q_LOGGING_CATEGORY(lcWatcher, "phosphorfsloader.watcheddirset")
 /// Best-effort, platform-default only. Uses the OS family as a proxy for
 /// "the typical filesystem on this platform" — won't detect a
 /// case-sensitive HFSX volume on macOS or a case-insensitive exFAT mount
-/// on Linux. Symlink canonicalisation in `isForbiddenWatchRoot` covers
+/// on Linux. Symlink canonicalization in `isForbiddenWatchRoot` covers
 /// the common foot-gun (deliberate `$HOME` symlink); the remaining
 /// edge cases require a stat-and-compare-inode path that nothing in
 /// the in-tree consumer set actually exercises.
@@ -66,14 +66,14 @@ bool isForbiddenWatchRoot(const QString& path)
     }
     // Resolve symlinks. A target spelled `~/sym → $HOME` (or
     // `/tmp/foo → ~/.cache`) cleans to itself but its inode is the
-    // forbidden root — without canonicalisation, QFileSystemWatcher
+    // forbidden root — without canonicalization, QFileSystemWatcher
     // would follow the symlink at the OS layer and watch the forbidden
     // inode anyway. Empty when the path doesn't exist (canonical
     // resolution requires every chain segment to exist) — the input's
     // cleaned form remains the only check in that case.
     const QString canonical = QFileInfo(path).canonicalFilePath();
 
-    // Canonicalising a candidate root is a realpath() syscall, and this
+    // Canonicalizing a candidate root is a realpath() syscall, and this
     // predicate runs for EVERY registered directory on EVERY rescan (the
     // re-attach loops re-enter attachWatcherForDir each pass) against ~15
     // candidates. So cache the realpath() result keyed on the input SPELLING.
@@ -97,7 +97,7 @@ bool isForbiddenWatchRoot(const QString& path)
         }
         const QString canonical = QFileInfo(path).canonicalFilePath();
         // Only cache successful resolutions: a not-yet-existing root (fresh
-        // profile) canonicalises empty today and non-empty after first use.
+        // profile) canonicalizes empty today and non-empty after first use.
         if (!canonical.isEmpty()) {
             cache.insert(path, canonical);
         }
@@ -274,7 +274,7 @@ int WatchedDirectorySet::registerDirectories(const QStringList& directories, Liv
     // Register all directories first so the rescan sees the complete
     // scan order in one pass.
     //
-    // Canonicalise on insertion so two registrations of the same
+    // Canonicalize on insertion so two registrations of the same
     // directory under different spellings (`/foo/bar/` vs `/foo/bar`)
     // collapse to one entry.
     if (liveReload == LiveReload::On) {
@@ -318,8 +318,8 @@ int WatchedDirectorySet::setDirectories(const QStringList& directories, LiveRelo
     // regardless of which `RegistrationOrder` the caller declared.
     const QStringList normalised = normaliseToCanonical(directories, order);
 
-    // Canonicalise + dedup the new set, preserving the now-canonical
-    // priority order. Same path-spelling canonicalisation rule as
+    // Canonicalize + dedup the new set, preserving the now-canonical
+    // priority order. Same path-spelling canonicalization rule as
     // `registerDirectories` so a `setDirectories` call followed by a
     // `registerDirectories` call doesn't double-register the same path
     // under two spellings.
@@ -483,7 +483,7 @@ QString WatchedDirectorySet::watchedAncestorForTest(const QString& target) const
 {
     Q_ASSERT_X(thread() == QThread::currentThread(), "WatchedDirectorySet::watchedAncestorForTest",
                "GUI-thread only — see class docs");
-    // Canonicalise the lookup key to match the insertion key used by
+    // Canonicalize the lookup key to match the insertion key used by
     // `attachWatcherForDir`, otherwise trailing-slash differences
     // between the caller's test path and the internal form would cause
     // the accessor to spuriously return an empty string.
@@ -742,7 +742,7 @@ void WatchedDirectorySet::attachWatcherForDir(const QString& directory)
     if (!m_watcher) {
         return;
     }
-    // Canonicalise the target key: `m_parentWatchFor` is keyed by the
+    // Canonicalize the target key: `m_parentWatchFor` is keyed by the
     // target's canonical-path form so symlinked / trailing-slash
     // duplicates (e.g. the same dir registered as both
     // `/a/b/profiles/` and `/a/b/profiles`) hash to the same bucket.

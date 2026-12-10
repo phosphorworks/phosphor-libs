@@ -277,7 +277,7 @@ struct PHOSPHORSURFACE_EXPORT SurfaceShaderEffect
     ///
     /// True keeps RGBA16F, which a buffer legitimately needs when it stores
     /// HDR radiance, signed data, or a feedback accumulator whose decay would
-    /// quantise to a standstill at 8 bits. A pack whose buffers hold plain
+    /// quantize to a standstill at 8 bits. A pack whose buffers hold plain
     /// clamped color sets `"halfFloatBuffers": false` and halves the bandwidth
     /// its passes cost, which is the scarce resource on an integrated GPU.
     /// Mirrors the overlay category's key of the same name.

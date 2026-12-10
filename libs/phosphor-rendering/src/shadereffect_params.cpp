@@ -88,7 +88,7 @@ constexpr std::array<QLatin1String, kMaxUserTextureSlots> kUserTextureSvgSizeKey
 } // namespace
 
 // ============================================================================
-// SVG rasterisation safety caps
+// SVG rasterization safety caps
 // ============================================================================
 //
 // The per-axis ceiling (`kMaxSvgDimension`) and byte budget
@@ -257,13 +257,13 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
     //                         the loader stays caller-agnostic)
     //   • `uTextureN_wrap`  — "clamp" / "repeat" / "mirror" (empty defaults
     //                         to the runtime's clamp behavior)
-    //   • `uTextureN_svgSize` — SVG rasterise max-axis dimension in logical
+    //   • `uTextureN_svgSize` — SVG rasterize max-axis dimension in logical
     //                         pixels (clamped 64..2048; ignored for bitmap
     //                         formats)
     //
     // Path-change detection: we track the last-resolved path per slot and
     // skip the file load when the path is unchanged. SVG-size changes
-    // force a re-rasterise of the same path so a slider can drive
+    // force a re-rasterize of the same path so a slider can drive
     // resolution live without the consumer having to re-emit the path.
     //
     // Slot-key strings come from the pre-baked tables at the top of this
@@ -285,10 +285,10 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
     for (int i = 0; i < kMaxUserTextures; ++i) {
         const QString sizeKey(kUserTextureSvgSizeKeys[i]);
         bool svgSizeChanged = false;
-        // STAGED, not committed. The size drives the re-rasterise below and is
+        // STAGED, not committed. The size drives the re-rasterize below and is
         // written back only once that has produced an image, for the same
         // reason the path is: committing here and letting the failure arm fall
-        // through advanced the key past a rasterise that never happened, so
+        // through advanced the key past a rasterize that never happened, so
         // needsReload never fired for that size again and the slot was pinned
         // at the OLD resolution permanently.
         int pendingSvgSize = m_userTextureSvgSizes[i];
@@ -301,7 +301,7 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
             // value rather than retaining the prior, possibly user-tuned
             // size. Skip the assignment entirely on parse failure so the
             // prior value persists and a malformed setting can't downgrade
-            // the rasterise resolution.
+            // the rasterize resolution.
             bool ok = false;
             // One hash lookup per key, reusing the iterator for the value —
             // matches the `constFind` form the float / color extractors above

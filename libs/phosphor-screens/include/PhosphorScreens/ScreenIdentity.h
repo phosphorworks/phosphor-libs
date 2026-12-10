@@ -35,7 +35,7 @@ namespace PhosphorScreens {
  *   - "Manufacturer:Model:Serial/CONNECTOR"  (duplicate disambiguation)
  *   - connector name (e.g. "DP-2")  (final fallback when EDID is empty)
  *
- * Threading: process-local caches use unsynchronised statics; every
+ * Threading: process-local caches use unsynchronized statics; every
  * function MUST be called from the GUI thread.
  *
  * Process-global state: these helpers intentionally keep their

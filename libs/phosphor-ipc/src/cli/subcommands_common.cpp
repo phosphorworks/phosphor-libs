@@ -11,7 +11,7 @@
 namespace PhosphorIpcCli {
 
 namespace {
-// Common control-byte escape shared by both sanitisers. Returns
+// Common control-byte escape shared by both sanitizers. Returns
 // `\xNN` for any input that should be escaped; the caller decides
 // whether to escape a given QChar.
 QString escapeControl(ushort u)

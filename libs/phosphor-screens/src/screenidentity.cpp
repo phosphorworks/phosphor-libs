@@ -44,7 +44,7 @@ QHash<QString, QPointer<QScreen>>& reverseCache()
     return s_cache;
 }
 
-/// GUI-thread guard for the unsynchronised static caches. The header
+/// GUI-thread guard for the unsynchronized static caches. The header
 /// documents the threading contract but nothing enforced it at runtime,
 /// so a worker-thread misuse would silently corrupt the caches. In
 /// debug builds this fires immediately at the misuse site; release

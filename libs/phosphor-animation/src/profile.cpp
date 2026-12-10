@@ -30,7 +30,7 @@ Q_LOGGING_CATEGORY(lcProfile, "phosphoranimation.profile")
 // one and not the others. Every warning here is "this file is malformed in way
 // X", so one key space is the honest model.
 //
-// Why any of them: profiles are re-deserialised on every settings read with no
+// Why any of them: profiles are re-deserialized on every settings read with no
 // cache, and the daemon republishes the active profile on the settings slider's
 // drag path — so an unrated warning about one hand-edited value emits tens of
 // times a second for the length of a drag, in a long-lived process. We still
