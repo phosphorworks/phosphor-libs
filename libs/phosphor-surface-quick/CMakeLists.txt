@@ -47,9 +47,7 @@ if(NOT TARGET Qt6::GuiPrivate)
     find_package(Qt6GuiPrivate CONFIG REQUIRED)
 endif()
 
-if(COMMAND qt_policy)
-    qt_policy(SET QTP0001 NEW)
-endif()
+qt_policy(SET QTP0001 NEW)
 
 # PhosphorRendering — SurfaceShaderItem derives from ShaderEffect and drives a
 # stock ShaderNodeRhi.

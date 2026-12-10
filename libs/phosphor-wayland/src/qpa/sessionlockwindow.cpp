@@ -7,8 +7,6 @@
 
 #include <QLoggingCategory>
 #include <QScreen>
-// QPA: a shell surface sends its expose event through QWindowSystemInterface, which has no public counterpart.
-#include <qpa/qwindowsysteminterface.h>
 // Private Qt Wayland: Qt has no public API for a shell surface.
 #include <QtWaylandClient/private/qwaylanddisplay_p.h>
 #include <QtWaylandClient/private/qwaylandscreen_p.h>
@@ -122,9 +120,7 @@ void SessionLockWindow::updatePosition()
     QWindow* qwindow = m_waylandWindow->window();
     if (!qwindow || !qwindow->screen())
         return;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     m_waylandWindow->repositionFromApplyConfigure(qwindow->screen()->geometry().topLeft());
-#endif
 }
 
 void SessionLockWindow::handleConfigure(void* data, struct ext_session_lock_surface_v1* /*surface*/, uint32_t serial,
@@ -169,12 +165,7 @@ void SessionLockWindow::handleConfigure(void* data, struct ext_session_lock_surf
             surface->setConfigured(true);
     }
 
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     self->m_waylandWindow->updateExposure();
-#else
-    if (qwindow)
-        QWindowSystemInterface::handleExposeEvent(qwindow, QRegion(QRect(QPoint(0, 0), qwindow->size())));
-#endif
 
     qCDebug(lcSessionLockWindow) << "Configured:" << width << "x" << height;
 }

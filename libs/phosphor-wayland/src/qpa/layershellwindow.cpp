@@ -8,8 +8,6 @@
 #include <any>
 
 #include <QLoggingCategory>
-// QPA: a shell surface sends its expose event through QWindowSystemInterface, which has no public counterpart.
-#include <qpa/qwindowsysteminterface.h>
 // Private Qt Wayland: Qt has no public API for a shell surface.
 #include <QtWaylandClient/private/qwaylanddisplay_p.h>
 #include <QtWaylandClient/private/qwaylandscreen_p.h>
@@ -452,13 +450,7 @@ void LayerShellWindow::updatePosition()
         y = screenGeom.y() + (screenGeom.height() - winH) / 2;
     }
 
-    // repositionFromApplyConfigure() was introduced in Qt 6.5.0.
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     m_waylandWindow->repositionFromApplyConfigure(QPoint(x, y));
-#else
-    Q_UNUSED(x)
-    Q_UNUSED(y)
-#endif
 }
 
 void LayerShellWindow::handleConfigure(void* data, struct zwlr_layer_surface_v1* /*surface*/, uint32_t serial,
@@ -512,13 +504,7 @@ void LayerShellWindow::handleConfigure(void* data, struct zwlr_layer_surface_v1*
     // and sends the expose event that starts Qt's rendering pipeline.
     // Without this call, the layer surface exists at the Wayland level but Qt
     // never paints it — mExposed stays false and isExposed() returns false.
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     self->m_waylandWindow->updateExposure();
-#else
-    if (qwindow) {
-        QWindowSystemInterface::handleExposeEvent(qwindow, QRegion(QRect(QPoint(0, 0), qwindow->size())));
-    }
-#endif
 
     qCDebug(lcLayerShellWindow) << "Configured:" << width << "x" << height
                                 << (qwindow ? qwindow->objectName() : QStringLiteral("(unknown)"));
