@@ -167,10 +167,10 @@ private Q_SLOTS:
 
     void registerPassesBothDefaultAndCurrent_whenUserRebindBeforeFirstFlush()
     {
-        // Critical: if the consumer applies a user-customised value via
+        // Critical: if the consumer applies a user-customized value via
         // rebind() BEFORE the initial flush, register() must receive the
         // compiled-in default AND the user's current value as two separate
-        // args. Conflating them (older Registry behaviour) made KGlobalAccel
+        // args. Conflating them (older Registry behavior) made KGlobalAccel
         // persist the user's value as the "reset to default" target.
         FakeBackend backend;
         Registry registry(&backend);
@@ -434,7 +434,7 @@ private Q_SLOTS:
 
     void activation_unknownId_stillEmitsTriggered()
     {
-        // Consumers may use triggered() as a centralised dispatcher that logs
+        // Consumers may use triggered() as a centralized dispatcher that logs
         // or routes unknown ids — Registry shouldn't silently drop them.
         FakeBackend backend;
         Registry registry(&backend);
@@ -583,7 +583,7 @@ private Q_SLOTS:
         // Pins the fix for the silent-drop regression: once an id was
         // registered, a subsequent bind() with a NEW defaultSeq has to
         // refresh the backend's "reset to default" target. Prior Registry
-        // behaviour only ever called registerShortcut once per id and used
+        // behavior only ever called registerShortcut once per id and used
         // updateShortcut for everything after, so a default hot-reload
         // would reach the Registry but never reach KGlobalAccel /
         // preferred_trigger.

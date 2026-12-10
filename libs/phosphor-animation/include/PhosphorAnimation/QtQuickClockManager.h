@@ -200,7 +200,7 @@ private:
     /// threads — a background-prerender shell is the canonical case)
     /// cannot race on install-vs-read. Pointer loads are lock-free on
     /// every platform Qt supports; `relaxed` ordering is sufficient
-    /// because the manager's own initialisation is synchronised by the
+    /// because the manager's own initialization is synchronized by the
     /// composition root's construction.
     static std::atomic<QtQuickClockManager*> s_defaultManager;
 

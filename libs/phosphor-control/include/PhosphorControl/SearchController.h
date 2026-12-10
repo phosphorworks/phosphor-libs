@@ -123,7 +123,7 @@ private:
     /// silent once it is fixed.
     ///
     /// Bounded by the count of distinct offending entries. For the static
-    /// catalogue that is a fixed authoring set. A dynamic provider that keeps
+    /// catalog that is a fixed authoring set. A dynamic provider that keeps
     /// re-emitting entries with new titles against one persistently-bad pageId
     /// could grow it unboundedly over a very long session, which is a
     /// misbehaving-provider case, not a runtime path any in-tree provider hits.

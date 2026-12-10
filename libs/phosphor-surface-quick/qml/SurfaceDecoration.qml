@@ -95,10 +95,10 @@ Item {
     ///
     /// Applied once, on the last stage only, through
     /// SurfaceShaderItem.surfaceOpacity, which the generated surface entry
-    /// point multiplies into the final premultiplied colour. Deliberately a
+    /// point multiplies into the final premultiplied color. Deliberately a
     /// separate property rather than a copy of contentItem.opacity: only the
     /// host knows which of its opacities is a transition. A static material
-    /// alpha (a translucent ground or band) belongs in the anchor's COLOUR,
+    /// alpha (a translucent ground or band) belongs in the anchor's COLOR,
     /// where the capture sees it and the pack's border and halo stay at full
     /// strength; an opacity on the anchor itself never reaches the output.
     /// An ancestor's fade (the daemon's SurfaceAnimator fading a slot) needs
@@ -126,7 +126,7 @@ Item {
     ///   • decorationOuterPadding  — the chain's LARGEST declared paddingParam
     ///                               value (logical px, e.g. glow's glowSize).
     ///                               The capture + shader items grow by twice
-    ///                               this margin, CENTRED on the anchor: the
+    ///                               this margin, CENTERED on the anchor: the
     ///                               content is inset by the margin on all
     ///                               four sides, giving an OUTER effect the
     ///                               same room in every direction it
@@ -190,7 +190,7 @@ Item {
     /// False by default, which is what the daemon's overlay surfaces want:
     /// they are only shown while they should be moving. The settings previews
     /// set it while the application is unfocused, so a preview next to the
-    /// Plasma applet freezes instead of disappearing — the same behaviour the
+    /// Plasma applet freezes instead of disappearing — the same behavior the
     /// zone/overlay preview has always had.
     property bool animationsPaused: false
 
@@ -239,7 +239,7 @@ Item {
 
     /// Drives `uSurfaceFocused` on every stage. A pack that distinguishes an
     /// active from an inactive appearance keys on it — the border family mixes
-    /// its two colours on it, and focus-fade washes the whole surface out when
+    /// its two colors on it, and focus-fade washes the whole surface out when
     /// it is false.
     ///
     /// True by default, which is what the daemon's overlay surfaces want: an
@@ -254,7 +254,7 @@ Item {
     property bool surfaceFocused: true
     property real decorationOuterPadding: 0
 
-    /// Sanitised device-independent margin. The capture's sourceRect and every
+    /// Sanitized device-independent margin. The capture's sourceRect and every
     /// geometry binding below read THIS, so a garbage negative value can't
     /// mirror the capture.
     // isFinite as well as the floor: Math.max(0, NaN) is NaN, and this feeds
@@ -437,7 +437,7 @@ Item {
     /// (uSurfaceSize exceeds uSurfaceFrameSize by the 2 × outerPad extension,
     /// like the compositor's padded composite canvas).
     readonly property size _surfaceSizePx: shaderAnchorItem ? Qt.size((shaderAnchorItem.width + outerPad * 2) * surfaceScale, (shaderAnchorItem.height + outerPad * 2) * surfaceScale) : Qt.size(0, 0)
-    /// Inset by the SAME outerPad the capture applied: with a centred capture
+    /// Inset by the SAME outerPad the capture applied: with a centered capture
     /// the anchor content sits outerPad into the canvas, so the frame's
     /// anchor-local rect has to be shifted by it too or the pack rounds its
     /// corners to a rectangle outerPad up-left of the visible card. Third
@@ -566,7 +566,7 @@ Item {
         // band renders TRANSPARENT, which is exactly the room an outer effect
         // (glow, shadow, motes) lights up.
         //
-        // The rect is CENTRED on the anchor: origin (-outerPad, -outerPad),
+        // The rect is CENTERED on the anchor: origin (-outerPad, -outerPad),
         // size anchor + 2·outerPad. An outer effect emanates from the frame in
         // every direction, so it needs the same room on every side — a
         // trailing bottom/right band leaves a halo clipped along the top and
@@ -805,7 +805,7 @@ Item {
                 // sub-canvas card rect would leave that band OUTSIDE the
                 // animation shader's card space, where transition shaders
                 // resolve to a static 1:1 passthrough — the halo then sits at
-                // full final size while the card animates (the glow flavour of
+                // full final size while the card animates (the glow flavor of
                 // the detachment bug). Publishing the full canvas makes the
                 // transition sweep the halo together with the card. Margin-less
                 // chains keep mirroring the raw card's frame rect, the geometry
@@ -946,7 +946,7 @@ Item {
                 // is NOT a designed distinction between the two hosts: the zone
                 // renderer's line predates the commit that made the NDC flip a
                 // per-render-target decision and was not revisited by it, so it
-                // may well need the same treatment. Do not "harmonise" the two
+                // may well need the same treatment. Do not "harmonize" the two
                 // by copying NoMirroring here — check the zone side instead,
                 // under QSG_RHI_BACKEND=opengl, where the flip actually exists.
                 //

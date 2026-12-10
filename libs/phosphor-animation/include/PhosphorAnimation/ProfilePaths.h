@@ -41,7 +41,7 @@ PHOSPHORANIMATION_EXPORT extern const QString Global;
 // placement engines (the WINDOW animates when an engine places it,
 // releases it, or a layout switch repositions it).
 PHOSPHORANIMATION_EXPORT extern const QString Window;
-// window.appearance.* — a window surface materialising / dissolving (the
+// window.appearance.* — a window surface materializing / dissolving (the
 // appearance shader contract). WindowAppearance is the cascade parent.
 PHOSPHORANIMATION_EXPORT extern const QString WindowAppearance;
 PHOSPHORANIMATION_EXPORT extern const QString WindowOpen;
@@ -93,7 +93,7 @@ PHOSPHORANIMATION_EXPORT extern const QString DesktopPeek;
 //
 // snapIn and snapOut are the two DIRECTIONS of one animator
 // (ZoneFillAnimation.qml), picked by whether the zone is taking space or
-// giving it up: snapIn on the fill preview and on a neighbour absorbing a
+// giving it up: snapIn on the fill preview and on a neighbor absorbing a
 // deleted zone, snapOut on the original half when a zone is split. They are
 // not two animators, so a caller that changes geometry gets the right leg by
 // direction rather than by naming one.
@@ -273,7 +273,7 @@ PHOSPHORANIMATION_EXPORT extern const QString WidgetZoneOverlayFlash;
 //   6. The coverage-chip `case` in BOTH AnimationsMotionSetsPage.qml and
 //      DecorationSetsPage.qml, per the parenthetical above.
 //   7. A settings page plus its registration, topology, page scope and search
-//      catalogue entries.
+//      catalog entries.
 //   8. `animationPageScope` — without an entry the page falls through to the
 //      whole-tree branch and its Reset wipes every animation override there is.
 
@@ -282,7 +282,7 @@ PHOSPHORANIMATION_EXPORT extern const QString WidgetZoneOverlayFlash;
 PHOSPHORANIMATION_EXPORT extern const QString EventClassGeometry;
 
 /// Appearance transitions: open, close, minimize, focus, and every OSD /
-/// popup show/hide — a single surface materialising or dissolving.
+/// popup show/hide — a single surface materializing or dissolving.
 PHOSPHORANIMATION_EXPORT extern const QString EventClassAppearance;
 
 /// Desktop transitions: full-screen blends of two scene captures — the

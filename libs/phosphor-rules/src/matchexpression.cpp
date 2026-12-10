@@ -28,7 +28,7 @@ constexpr QLatin1StringView kKeyAll{"all"};
 constexpr QLatin1StringView kKeyAny{"any"};
 constexpr QLatin1StringView kKeyNone{"none"};
 
-/// String comparison honouring the operator family. Case-insensitive
+/// String comparison honoring the operator family. Case-insensitive
 /// throughout, matching the design's string-match contract.
 bool stringMatch(const QString& subject, Operator op, const QString& pattern)
 {
@@ -117,7 +117,7 @@ bool MatchExpression::isContextOnly() const
     // by the same vacuous semantics but we keep the narrow `isCatchAll()`
     // accessor for it (declared in the header); returning false here
     // for empty Any/None lets `validationIssues()` flag those shapes as
-    // sus rather than coercing them into context-only behaviour.
+    // sus rather than coercing them into context-only behavior.
     if (m_children.isEmpty()) {
         return m_kind == Kind::All;
     }
@@ -291,7 +291,7 @@ bool MatchExpression::isValid() const
             // Numeric leaves evaluate via subject.toInt() / value.toInt() (int),
             // so the value must be a finite, integer-valued number inside int
             // range. Reject non-finite or out-of-range values FIRST: casting
-            // such a double to an integer is undefined behaviour, and toInt()
+            // such a double to an integer is undefined behavior, and toInt()
             // would otherwise overflow at evaluation and match the wrong subject
             // (e.g. a value above INT_MAX collapsing to 0, which reads as "pid 0").
             if (!std::isfinite(d) || d < static_cast<double>(std::numeric_limits<int>::min())

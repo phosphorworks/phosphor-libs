@@ -27,7 +27,7 @@
 #
 # Mirrors libs/phosphor-animation's shader-pack subsystem; trimmed to the
 # parts a surface shader needs (no QML, no rendering, no surface lifecycle).
-# Multipass IS modelled here as pack metadata (SurfaceShaderEffect's
+# Multipass IS modeled here as pack metadata (SurfaceShaderEffect's
 # bufferShaderPaths / bufferScale / bufferWrap, used by the glow pack); the
 # buffer-chain composition itself lives in the consumers (kwin-effect /
 # daemon), not this library.

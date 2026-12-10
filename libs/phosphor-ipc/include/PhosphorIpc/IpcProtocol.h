@@ -159,7 +159,7 @@ struct PHOSPHORIPC_EXPORT Request
 [[nodiscard]] PHOSPHORIPC_EXPORT std::optional<qint64> integerId(const QJsonValue& value);
 
 // Encoders, build the QJsonObject body for each response variant.
-// The router serialises the object to bytes via writeLine() below.
+// The router serializes the object to bytes via writeLine() below.
 [[nodiscard]] PHOSPHORIPC_EXPORT QJsonObject buildReply(qint64 id, const QJsonValue& result);
 [[nodiscard]] PHOSPHORIPC_EXPORT QJsonObject buildEvent(qint64 subscriptionId, const QJsonValue& args);
 // An event addressed to one connection, not to a subscription: named by
@@ -169,7 +169,7 @@ struct PHOSPHORIPC_EXPORT Request
 [[nodiscard]] PHOSPHORIPC_EXPORT QJsonObject buildError(qint64 id, const QString& code, const QString& message,
                                                         const QJsonObject& detail = {});
 
-// Serialise a QJsonObject to a single NDJSON line, compact JSON
+// Serialize a QJsonObject to a single NDJSON line, compact JSON
 // followed by '\n'. Output is UTF-8 bytes ready to push into a
 // QLocalSocket.
 [[nodiscard]] PHOSPHORIPC_EXPORT QByteArray writeLine(const QJsonObject& obj);

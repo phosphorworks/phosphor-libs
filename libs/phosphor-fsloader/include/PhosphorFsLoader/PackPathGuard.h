@@ -34,7 +34,7 @@ enum class AbsolutePathPolicy {
 /// it is easy to write a weaker one. Three properties matter:
 ///
 ///   * `QDir::filePath` / `absoluteFilePath` return an ABSOLUTE argument
-///     unchanged and never normalise `..`, so neither is a containment check.
+///     unchanged and never normalize `..`, so neither is a containment check.
 ///   * A lexical comparison (`QDir::cleanPath`) does not resolve symlinks, so a
 ///     link inside the directory pointing out of it passes.
 ///   * Canonicalisation returns empty for a path that does not exist YET. Simply
@@ -87,7 +87,7 @@ enum class AbsolutePathPolicy {
     // compare there fails OPEN: `pack/link/future.frag`, where `link` is a
     // symlink out of the pack, is lexically inside and canonically outside, and
     // the leaf not existing is exactly the live-reload case (the watcher arms on
-    // the path and the file materialises later). So walk up to the deepest
+    // the path and the file materializes later). So walk up to the deepest
     // existing ancestor, canonicalise THAT, and rebuild — which resolves every
     // symlinked intermediate component even when the leaf is absent.
     //
@@ -152,9 +152,9 @@ enum class AbsolutePathPolicy {
             // domains this function promises never to mix. A pack shipping
             // `link -> /outside` while `/outside` does not exist yet would then be
             // accepted, and the stored path resolves out of the pack the moment the
-            // target materialises. Nothing re-validates at that point either:
+            // target materializes. Nothing re-validates at that point either:
             // QFileSystemWatcher cannot watch a non-existent path, so the
-            // materialisation fires no rescan.
+            // materialization fires no rescan.
             if (info.isSymLink()) {
                 return std::nullopt;
             }

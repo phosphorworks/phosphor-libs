@@ -102,7 +102,7 @@ else()
             if(TARGET ${_luau_tgt})
                 # INTERPROCEDURAL_OPTIMIZATION OFF: with the project's Release
                 # LTO (CMAKE_INTERPROCEDURAL_OPTIMIZATION at the top level),
-                # the vendored TUs are re-analysed at the PhosphorScripting
+                # the vendored TUs are re-analyzed at the PhosphorScripting
                 # link step, where GCC's IPA pass re-emits third-party
                 # -Wmaybe-uninitialized diagnostics that the compile-time -w
                 # below cannot reach. Plain objects for the vendored static

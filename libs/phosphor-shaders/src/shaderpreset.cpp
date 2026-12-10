@@ -151,12 +151,12 @@ ShaderPreset ShaderPreset::fromJson(const QJsonObject& obj, const QString& fallb
 
 bool ShaderPreset::operator==(const ShaderPreset& other) const
 {
-    // JSON-normalised parameter compare, for the same reason
+    // JSON-normalized parameter compare, for the same reason
     // OverlayShaderProfile does it: a map built in C++ may hold a different numeric
     // variant type from the same values read back from disk (Qt's JSON reader returns
     // qlonglong for every whole number and double only for a genuinely fractional
     // one), and QJsonValue compares Integer and Double numerically. Without the
-    // normalisation a
+    // normalization a
     // reload that changed nothing would look like a change and re-emit
     // presetsChanged — which invalidates every compiled surface pack.
     return id == other.id && name == other.name && packId == other.packId && readOnly == other.readOnly

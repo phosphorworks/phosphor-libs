@@ -392,7 +392,7 @@ void ApplicationController::applyAll()
     // domains 1..N-1 stay applied and N+1..M get their normal apply
     // call. StagingDomain::apply has a `void` return, so a domain that
     // wants to surface a partial-failure must do so via its own
-    // signalling, for example by keeping `isDirty()` true on failure, so
+    // signaling, for example by keeping `isDirty()` true on failure, so
     // the global dirty flag remains set and the user can retry.
     //
     // Snapshot m_domains before iterating: each domain->apply() fires
@@ -516,7 +516,7 @@ NavigableState collectNavigable(const PageRegistry* registry, const QString& cur
         if (e.qmlSource.isEmpty()) {
             continue;
         }
-        // Keyboard next/prev must honour the same simple/advanced filter
+        // Keyboard next/prev must honor the same simple/advanced filter
         // as the sidebar — otherwise it walks onto pages the rail hides.
         // The current page is kept even if filtered (a transient state
         // during a mode flip) so the cursor position stays meaningful.

@@ -597,7 +597,7 @@ write_basic_package_version_file(
     # releases only — bumping to 0.2 is treated as breaking because
     # we still expect API/ABI to churn freely under 1.0. Switch this
     # back to SameMajorVersion once we hit 1.0 (when the API is
-    # stabilised and we promise within-major back-compat).
+    # stabilized and we promise within-major back-compat).
     COMPATIBILITY SameMinorVersion
 )
 phosphor_install_devel(FILES

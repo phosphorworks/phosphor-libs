@@ -235,7 +235,7 @@ std::unique_ptr<ITransportHandle> PhosphorWaylandTransport::attach(QQuickWindow*
     // can only be set before the wl_surface commits as a layer_surface. If
     // the consumer already show()'d, PhosphorWayland::LayerSurface::get logs
     // a qCCritical but returns a surface whose setters silently no-op —
-    // that yields a handle that reports "configured" but never honoured
+    // that yields a handle that reports "configured" but never honored
     // its initial config. Refuse loudly so the caller fixes their ordering.
     if (win->isVisible()) {
         qCWarning(lcPhosphorLayerWayland)

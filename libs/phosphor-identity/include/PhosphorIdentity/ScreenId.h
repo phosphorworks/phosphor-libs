@@ -42,7 +42,7 @@ namespace PhosphorIdentity {
  *   Bytes 10-11 : product code
  *   Bytes 12-15 : serial number (little-endian uint32)
  *
- * Threading: the sysfs cache is accessed without synchronisation; every
+ * Threading: the sysfs cache is accessed without synchronization; every
  * function MUST be called from the GUI / main thread.
  */
 namespace ScreenId {
@@ -62,7 +62,7 @@ inline QHash<QString, int>& edidMissCounter()
 }
 
 /// Debug-build enforcement of the documented single-thread contract: the
-/// function-local-static caches are mutated without synchronisation, so every
+/// function-local-static caches are mutated without synchronization, so every
 /// public entry point must run on the application (GUI/main) thread. A null
 /// instance (headless unit test before any QCoreApplication) is permitted.
 inline void assertMainThread()
@@ -163,7 +163,7 @@ inline void invalidateEdidCache(const QString& connectorName = QString())
  *
  * KWin on Wayland exposes the EDID header serial as hex via
  * `QScreen::serialNumber()`. Both daemon and compositor must produce
- * byte-identical IDs, so we normalise to decimal.
+ * byte-identical IDs, so we normalize to decimal.
  */
 inline QString normalizeHexSerial(const QString& serial)
 {
@@ -206,7 +206,7 @@ inline QString buildBaseId(const QString& manufacturer, const QString& model, co
  * mis-paired, whereas `QScreen::serialNumber()` can: KWin's Wayland QPA hands
  * two IDENTICAL-model panels (same manuf+model, distinct serials) each other's
  * serial, stamping the wrong serial onto each logical output. That swap flips
- * left/right for every cross-output neighbour decision (a window "moved left"
+ * left/right for every cross-output neighbor decision (a window "moved left"
  * lands on the right monitor, the OSD arrow points the wrong way, the source
  * monitor's reflow targets the wrong screen). Anchoring identity on the
  * connector-keyed sysfs value aligns us with the kernel/KWin geometry pairing.

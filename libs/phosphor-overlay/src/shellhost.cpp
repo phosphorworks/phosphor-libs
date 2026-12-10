@@ -222,7 +222,7 @@ void ShellHost::destroyShell(const QString& screenId)
         // Withdraw the keyboard request before the teardown rather than
         // leaving it to the surface's destruction. deleteLater defers the
         // actual destroy to the next event-loop pass, and a compositor that
-        // honours a runtime drop to None releases the grab now. KWin does
+        // honors a runtime drop to None releases the grab now. KWin does
         // not: it never deactivates a window whose interactivity drops, so
         // under KWin focus moves on only when the surface is destroyed. Null
         // handle means the surface never attached, so there is nothing to

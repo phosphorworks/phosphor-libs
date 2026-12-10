@@ -16,12 +16,12 @@ namespace PhosphorLayer {
  * `xdg_toplevel` is the standard "application window" role — every
  * Wayland compositor supports it. This transport lets PhosphorLayer run
  * on non-Plasma compositors (GNOME/Mutter without layer-shell, nested
- * Wayland sessions, etc.) with degraded behaviour:
+ * Wayland sessions, etc.) with degraded behavior:
  *
  * - Layer (`Background`/`Bottom`/`Top`/`Overlay`): ignored. The window
  *   stacks like any other.
  * - Anchors: converted to position hints via the compositor's geometry
- *   request; edge anchoring is best-effort and honours no protocol
+ *   request; edge anchoring is best-effort and honors no protocol
  *   invariants (a "top-anchored panel" becomes a window the user can
  *   move).
  * - Exclusive zone: ignored. Other surfaces may overlap the window.

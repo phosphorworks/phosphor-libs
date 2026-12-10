@@ -123,7 +123,7 @@ public:
 
     /// Whether @p path is the physical path that one of the listed paths
     /// resolves to. Qt reports an event under one spelling of a watched inode
-    /// only, so an owner routing events by path uses this to recognise its
+    /// only, so an owner routing events by path uses this to recognize its
     /// own directory under its physical spelling.
     bool isResolvedPath(const QString& path) const;
 

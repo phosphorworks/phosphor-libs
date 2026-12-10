@@ -34,14 +34,14 @@ inline constexpr int ExitUsage = 2;
 [[nodiscard]] QString programName();
 void setProgramName(const QString& name);
 
-// Sanitise a server-supplied string for safe stdout printing.
+// Sanitize a server-supplied string for safe stdout printing.
 // Server-side targets may return / broadcast strings that originated
 // from untrusted sources (window titles, app-ids, user input
 // reflected back). Writing those raw to a terminal would allow
 // ANSI escape injection (cursor moves, OSC title rewrites, screen
 // clears). Replaces ASCII control characters (0x00-0x1F) except
 // '\t' and '\n' with their `\xNN` two-digit hex escape, preserving
-// the visible text payload while neutralising the terminal-attack
+// the visible text payload while neutralizing the terminal-attack
 // vector. Use this for multi-line text contexts (raw string
 // results, broadcast payloads) where newlines are semantically OK.
 [[nodiscard]] QString sanitiseForTerminal(const QString& s);

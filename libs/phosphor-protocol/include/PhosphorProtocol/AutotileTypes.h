@@ -66,7 +66,7 @@ struct PHOSPHORPROTOCOLTYPES_EXPORT TileRequestEntry
     /// committed somewhere, and where they are committed must NOT decide which
     /// way they appear to move. Parking a column just past the edge it left by
     /// encodes the direction in the position, which forces a choice between a
-    /// believable animation and keeping the rect off a neighbouring output —
+    /// believable animation and keeping the rect off a neighboring output —
     /// on a horizontally-adjacent monitor pair those two demands are in direct
     /// conflict and the position can only satisfy one. Carrying the edge as
     /// data lets the engine park wherever is safe while the effect still
@@ -102,10 +102,10 @@ struct PHOSPHORPROTOCOLTYPES_EXPORT TileRequestEntry
     /// differs from the rect committed above. Only a PARKED column sets it.
     ///
     /// A parked column is committed below the union of all outputs, because a
-    /// rect is the only clip every present path honours and an off-view column
-    /// must not land on a neighbouring monitor. But the park is not where the
+    /// rect is the only clip every present path honors and an off-view column
+    /// must not land on a neighboring monitor. But the park is not where the
     /// column IS on the strip, and while the view slides the column has to be
-    /// SEEN travelling past — otherwise the columns whizzing by during a fast
+    /// SEEN traveling past — otherwise the columns whizzing by during a fast
     /// scroll are exactly the ones that have parked, and the screen goes empty
     /// instead of showing the strip move.
     ///

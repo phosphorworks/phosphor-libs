@@ -99,11 +99,11 @@ void TestDirectionalNeighbor::binarySplit_rightFromTopLeft_picksTopRightNotBelow
 void TestDirectionalNeighbor::overlapPreference_beatsNearerDiagonal()
 {
     // A genuinely side-by-side (perpendicular-overlapping) candidate must win
-    // over a diagonal candidate that is nearer by centre distance. This is the
-    // behaviour a pure centre-distance heuristic gets wrong.
-    const QRectF focus(0, 0, 100, 100); // centre (50,50)
+    // over a diagonal candidate that is nearer by center distance. This is the
+    // behavior a pure center-distance heuristic gets wrong.
+    const QRectF focus(0, 0, 100, 100); // center (50,50)
     const QRectF overlappingFar(1000, 0, 100, 100); // side-by-side, far gap
-    const QRectF diagonalNear(110, 150, 100, 100); // closer centre, no y-overlap
+    const QRectF diagonalNear(110, 150, 100, 100); // closer center, no y-overlap
 
     const QList<QRectF> candidates{overlappingFar, diagonalNear};
     QCOMPARE(directionalNeighbor(focus, candidates, Direction::Right), 0); // overlappingFar
@@ -159,7 +159,7 @@ void TestDirectionalNeighbor::tie_isDeterministicByOrder()
     const QRectF upperRight(110, 0, 100, 100);
     const QRectF lowerRight(110, 900, 100, 100);
     // Both: gap 10, full membership in the in-direction half-plane, equal
-    // perpendicular centre distance (450) from focus centre y=500.
+    // perpendicular center distance (450) from focus center y=500.
     const QList<QRectF> a{upperRight, lowerRight};
     const QList<QRectF> b{lowerRight, upperRight};
     QCOMPARE(directionalNeighbor(focus, a, Direction::Right), 0);
@@ -170,20 +170,20 @@ void TestDirectionalNeighbor::requireOverlap_diagonalOnly_returnsMinusOne()
 {
     // Real-hardware tatami/pinwheel bug: pressing "right" from the bottom-right
     // tile swapped it UP with the top-right tile. The bottom-right tile is wider,
-    // so its centre sits LEFT of the top-right tile's centre — putting top-right
+    // so its center sits LEFT of the top-right tile's center — putting top-right
     // in the "right" half-plane even though the two share NO vertical overlap.
     // Geometry mirrors the logged layout (115107, 4-window tatami).
-    const QRectF bottomRight(1445, 894, 1747, 846); // focus, centre x≈2318
-    const QRectF topRight(1762, 40, 1430, 846); // diagonal up-right, centre x≈2477
+    const QRectF bottomRight(1445, 894, 1747, 846); // focus, center x≈2318
+    const QRectF topRight(1762, 40, 1430, 846); // diagonal up-right, center x≈2477
     const QRectF topLeft(8, 40, 1746, 846);
     const QRectF bottomLeft(8, 894, 1429, 846);
     const QList<QRectF> candidates{topLeft, topRight, bottomLeft};
 
-    // Default (fallback) behaviour still resolves the diagonal (index 1).
+    // Default (fallback) behavior still resolves the diagonal (index 1).
     QCOMPARE(directionalNeighbor(bottomRight, candidates, Direction::Right), 1);
     // Window navigation rejects the diagonal → boundary (cross to next output).
     QCOMPARE(directionalNeighbor(bottomRight, candidates, Direction::Right, /*requireOverlap=*/true), -1);
-    // ...but a genuine perpendicular-overlapping neighbour still resolves:
+    // ...but a genuine perpendicular-overlapping neighbor still resolves:
     // "left" from bottom-right finds bottom-left (shared y-band), overlap or not.
     QCOMPARE(directionalNeighbor(bottomRight, candidates, Direction::Left, /*requireOverlap=*/true), 2);
 }
@@ -191,16 +191,16 @@ void TestDirectionalNeighbor::requireOverlap_diagonalOnly_returnsMinusOne()
 void TestDirectionalNeighbor::requireOverlap_sideOutputForVerticalMove_returnsMinusOne()
 {
     // Discussion #795: cross-output resolution. A short ultrawide sits beside a
-    // taller monitor; the side monitor's centre lies below the ultrawide's
-    // centre but the two share NO horizontal overlap. "Move window down" at the
+    // taller monitor; the side monitor's center lies below the ultrawide's
+    // center but the two share NO horizontal overlap. "Move window down" at the
     // bottom-most zone must NOT resolve the side monitor as the "down" output.
-    const QRectF ultrawide(0, 0, 4096, 1152); // focus output, centre y=576
-    const QRectF sideTaller(4096, 0, 3072, 1728); // beside it, centre y=864
+    const QRectF ultrawide(0, 0, 4096, 1152); // focus output, center y=576
+    const QRectF sideTaller(4096, 0, 3072, 1728); // beside it, center y=864
     const QList<QRectF> sideOnly{sideTaller};
 
     // Default (fallback) mode reproduces the reported hop.
     QCOMPARE(directionalNeighbor(ultrawide, sideOnly, Direction::Down), 0);
-    // Output-picking passes requireOverlap=true → no "down" neighbour, and the
+    // Output-picking passes requireOverlap=true → no "down" neighbor, and the
     // same rejection holds for "up" from the taller monitor's perspective.
     QCOMPARE(directionalNeighbor(ultrawide, sideOnly, Direction::Down, /*requireOverlap=*/true), -1);
     QCOMPARE(directionalNeighbor(sideTaller, {ultrawide}, Direction::Up, /*requireOverlap=*/true), -1);

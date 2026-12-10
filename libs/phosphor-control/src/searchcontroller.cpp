@@ -64,7 +64,7 @@ SearchController::SearchController(ApplicationController* app, QObject* parent)
         // identical list and recompute()'s results comparison suppresses
         // the emit.
         connect(m_app->registry(), &PageRegistry::visibleSetChanged, this, &SearchController::invalidate);
-        // The index also derives its Page entries from the catalogue, which
+        // The index also derives its Page entries from the catalog, which
         // GROWS at runtime (post-startup registerPage is a supported path),
         // so a late-registered page must reach the cache too.
         connect(m_app->registry(), &PageRegistry::pageRegistered, this, &SearchController::invalidate);
@@ -302,7 +302,7 @@ QVector<SearchEntry> SearchController::buildIndex()
         // Unregistered pageId — drop it, loudly. allowedInMode deliberately
         // "expresses no opinion" on an unknown id (it is a tier
         // filter, not an existence check), so without this a typo'd pageId in
-        // the catalogue sails through every gate below and produces a result
+        // the catalog sails through every gate below and produces a result
         // that navigates nowhere: the app's mode gate rejects the id and
         // bounces the user to a fallback page. The static allowlist that used
         // to bound this set is gone, and nothing replaced that check.
@@ -316,7 +316,7 @@ QVector<SearchEntry> SearchController::buildIndex()
         // hasNavigablePage answers both halves in ONE index lookup with no
         // Entry copy: it is false for an unknown id and for a registered
         // category (empty qmlSource). A rebuild fires on every mode flip and
-        // every provider warm-up while a query is live, so at catalogue scale
+        // every provider warm-up while a query is live, so at catalog scale
         // the copy this avoids is real.
         if (!m_app->registry()->hasNavigablePage(e.pageId)) {
             // Reported once per offending ENTRY, not once per pageId: one bad
@@ -324,7 +324,7 @@ QVector<SearchEntry> SearchController::buildIndex()
             // keying on the id alone names only the first of them, so a
             // maintainer fixes that row and the rest stay silent for the life
             // of the process. This is a static authoring defect in the
-            // catalogue, not a runtime event, so re-warning on every rebuild
+            // catalog, not a runtime event, so re-warning on every rebuild
             // would bury genuinely new output behind one typo repeating on
             // each keystroke-adjacent invalidate. The DROP is still
             // re-evaluated every rebuild, so a page registered later rescues

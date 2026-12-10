@@ -123,7 +123,7 @@ QString TileRequestEntry::validationError() const
             .arg(height);
     }
     // Widened before the absolute value: qAbs(INT_MIN) is itself undefined
-    // behaviour in int.
+    // behavior in int.
     if (std::abs(static_cast<qint64>(x)) > kMaxWireOrigin || std::abs(static_cast<qint64>(y)) > kMaxWireOrigin) {
         return QStringLiteral("TileRequestEntry: implausible origin (windowId=%1 x=%2 y=%3)")
             .arg(windowId)
@@ -203,7 +203,7 @@ QString TileRequestEntry::validationError() const
     // state (maximize bit vs fullscreen state plus layer demotion), and the
     // scroll engine emits both from the same loop.
     // viewDelta, visualX, visualY, hasVisualPos and viewImmediate are
-    // deliberately NOT validated here, unlike their neighbours. All five are
+    // deliberately NOT validated here, unlike their neighbors. All five are
     // PAINT hints rather than placement inputs: the committed rect stands on
     // its own whatever they say, so an absurd value costs one wild slide or
     // one column drawn in the wrong place for a leg, and rejecting the entry

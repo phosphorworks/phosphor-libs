@@ -21,7 +21,7 @@ namespace PhosphorFsLoader {
 /**
  * @brief Generic JSON-directory loader with debounced live reload.
  *
- * A thin specialisation of `WatchedDirectorySet` that scans top-level
+ * A thin specialization of `WatchedDirectorySet` that scans top-level
  * `*.json` in every registered directory, applies user-wins layering on
  * key collision (caller passes dirs system-first / user-last per the
  * `loadFromDirectories` docstring), and dispatches per-file parsing +
@@ -106,7 +106,7 @@ public:
      * append. Passing `HighestPriorityFirst` lets callers feed
      * `locateAll`'s natural
      * output (with the user dir prepended) directly without their own
-     * pre-reverse — the base normalises before the strategy runs, so
+     * pre-reverse — the base normalizes before the strategy runs, so
      * higher-priority entries always override on key collision.
      *
      * Same one-way `liveReload` semantics as `loadFromDirectory`.
@@ -125,7 +125,7 @@ public:
     void requestRescan();
 
     /// Rescan every registered directory synchronously, on the calling
-    /// stack, cancelling any pending debounced rescan. Forwards to the
+    /// stack, canceling any pending debounced rescan. Forwards to the
     /// underlying `WatchedDirectorySet`. For a consumer that has just
     /// written or deleted a file in a watched directory and must read
     /// the loaded state back before it returns: the debounce would
@@ -168,7 +168,7 @@ public:
     /// adversarially safer choice. At 10k files a rescan has already burned
     /// the 50 ms debounce budget many times over.
     ///
-    /// What this does NOT bound is the `entryList` call that materialises
+    /// What this does NOT bound is the `entryList` call that materializes
     /// and sorts every `*.json` name in a directory before the loop starts.
     /// That enumeration is kept small by `WatchedDirectorySet`'s
     /// forbidden-root check (no `$HOME`, no `/`) plus caller path
@@ -193,7 +193,7 @@ public:
 
     /// Test-only: override the per-rescan entry cap (default
     /// `kMaxEntries`). Lets the cap regression test trip the guard with
-    /// 3-digit file counts rather than having to materialise 10k files.
+    /// 3-digit file counts rather than having to materialize 10k files.
     void setMaxEntriesForTest(int cap);
 
     /// Test-only: ancestor-watch introspection forwarded to the

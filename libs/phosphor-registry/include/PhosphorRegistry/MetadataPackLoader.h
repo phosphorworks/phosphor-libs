@@ -31,7 +31,7 @@ namespace PhosphorRegistry {
 // Registry from the bar-widget Qt plugins a PluginCatalog finds). Both feed the SAME generic
 // Registry<T>; this is the seam that lets a domain registry (shaders,
 // animation effects, …) compose Registry<T> for storage + notify while
-// keeping a filesystem-scanned, hot-reloading content catalogue.
+// keeping a filesystem-scanned, hot-reloading content catalog.
 //
 // ## What it does
 //
@@ -53,7 +53,7 @@ namespace PhosphorRegistry {
 // only when the cross-pack signature changed. A naive "drop all, re-add
 // all" on commit would unregister + re-register every pack on any single
 // pack's edit, so consumers connected to the Registry's per-entry
-// notifier would see the whole catalogue churn. Diffing the committed
+// notifier would see the whole catalog churn. Diffing the committed
 // set against a stored per-id fingerprint emits the minimal, accurate
 // set of factoryRegistered / factoryUnregistered signals.
 //
@@ -118,7 +118,7 @@ public:
 
     // Optional. Fired once after every committed rescan (after the
     // registry reconcile), whether or not any per-entry change occurred.
-    // The coarse "the catalogue was rescanned" hook a domain facade
+    // The coarse "the catalog was rescanned" hook a domain facade
     // bridges to its own contentsChanged / shadersChanged signal, so
     // consumers re-read content (re-bake a shader) even when the change
     // was a pack's source file or a shared include — neither of which

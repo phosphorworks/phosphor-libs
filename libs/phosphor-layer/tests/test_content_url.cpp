@@ -469,7 +469,7 @@ private Q_SLOTS:
 
     /// windowProperties belong to the window: a key the Window root declares
     /// takes the config's value, and an undeclared key lands as a dynamic
-    /// property. Plain behaviour coverage. Both routes give the same result
+    /// property. Plain behavior coverage. Both routes give the same result
     /// here, since setInitialProperties drops an undeclared key silently
     /// rather than warning.
     void windowPropertiesSplitBetweenDeclaredAndDynamic()

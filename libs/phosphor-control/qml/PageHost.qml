@@ -167,7 +167,7 @@ Item {
                     // storm that overlapped the daemon's initial D-Bus broadcasts
                     // (model resets / layout reloads re-entering mid-incubation), an
                     // observed source of incubation-time crashes. Building one page at
-                    // a time, on navigation, keeps the async no-hitch behaviour while
+                    // a time, on navigation, keeps the async no-hitch behavior while
                     // removing the storm.
                     property bool _everCurrent: false
 

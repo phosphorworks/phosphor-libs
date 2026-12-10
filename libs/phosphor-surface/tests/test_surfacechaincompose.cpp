@@ -122,7 +122,7 @@ QVariantMap storedValue(bool roundBottomCorners)
 /// Covers the four exported helpers the daemon overlay host, the kwin-effect
 /// compositor path, the settings decoration preview and the shell chrome share.
 /// The padding resolution had been copy-pasted into two of those and had already
-/// drifted in type; these pin the behaviour all four now depend on. The chain's
+/// drifted in type; these pin the behavior all four now depend on. The chain's
 /// bottom-corner resolution is pinned here for the same reason: three of those
 /// four hosts inject its answer, so a disagreement between them is a visual
 /// defect rather than a preference.
@@ -185,7 +185,7 @@ private Q_SLOTS:
     /// The case the two above do not cover between them: paddingParam names an
     /// UNDECLARED parameter AND an override carries that name. The declaration
     /// check has to run first, or a stored override for a parameter the pack
-    /// does not have is honoured as a canvas request.
+    /// does not have is honored as a canvas request.
     ///
     /// Reachable rather than theoretical. resolveParams copies per-surface
     /// deltas verbatim and clampToBounds skips ids with no declared bound, so
@@ -221,7 +221,7 @@ private Q_SLOTS:
     /// through; only the explicit isfinite() test stops them. This matters
     /// past the aesthetics: the compositor bounds the result and then narrows
     /// it to an int for the capture canvas, and narrowing a NaN or an
-    /// infinity to an integer is undefined behaviour. A qBound() around the
+    /// infinity to an integer is undefined behavior. A qBound() around the
     /// value does not save it either, since every comparison against NaN is
     /// false.
     void paddingRequest_rejects_a_non_finite_override()
@@ -618,7 +618,7 @@ private Q_SLOTS:
 
     /// A profile naming a pack the user uninstalled keeps its stored values.
     /// Letting that vote would hand the chain a silhouette from a pack that
-    /// draws nothing, which is the same class of bug as paddingRequest honouring
+    /// draws nothing, which is the same class of bug as paddingRequest honoring
     /// an override under an undeclared paddingParam.
     void chainRoundBottomCorners_ignores_a_pack_the_registry_does_not_know()
     {
@@ -796,12 +796,12 @@ private Q_SLOTS:
         QVERIFY2(!answer.isValid(), "a null default states nothing, so the chain has no answer to inject");
     }
 
-    /// The DOCUMENTED RESIDUAL: a wrong-typed stored value is honoured, not refused.
+    /// The DOCUMENTED RESIDUAL: a wrong-typed stored value is honored, not refused.
     /// QVariant::toBool() is true for any non-empty string that is not "0" or "false",
     /// so `"off"` rounds. usableBool's docblock spends a paragraph arguing this is
     /// deliberate — gating on the declared type would refuse a pack a vote while still
     /// writing the chain's answer into it — and names two ways to reach it, a
-    /// hand-edited profile and a rule's params. A deliberate behaviour with a paragraph
+    /// hand-edited profile and a rule's params. A deliberate behavior with a paragraph
     /// of rationale and no assertion is what a later tidy-up deletes, so this pins it.
     /// It endorses nothing: if the policy changes, this slot is the one to change with it.
     void chainRoundBottomCorners_honours_a_wrong_typed_stored_value()
@@ -809,7 +809,7 @@ private Q_SLOTS:
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
         // The two halves need OPPOSITE declared defaults, or neither discriminates. `"off"`
-        // converts to TRUE, so it goes on the pack declaring FALSE: honouring it answers
+        // converts to TRUE, so it goes on the pack declaring FALSE: honoring it answers
         // true, refusing it falls through to false. The empty string converts to FALSE, so
         // it needs the pack declaring TRUE for the same reason. Put both on one default and
         // one of the halves holds whatever the resolver does, which is what it did.

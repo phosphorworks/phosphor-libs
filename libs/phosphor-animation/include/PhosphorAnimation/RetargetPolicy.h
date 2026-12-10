@@ -11,7 +11,7 @@ enum class RetargetPolicy {
     PreserveVelocity,
     /// Zero velocity on retarget; motion restarts from rest toward the new target.
     ResetVelocity,
-    /// Position-continuous only; velocity treatment delegated to the curve's natural behaviour.
+    /// Position-continuous only; velocity treatment delegated to the curve's natural behavior.
     PreservePosition,
 };
 

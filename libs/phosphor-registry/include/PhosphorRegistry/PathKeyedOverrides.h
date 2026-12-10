@@ -28,13 +28,13 @@ namespace PhosphorRegistry {
  * shape (per-field optionals against a plain struct) and parse dependency, and
  * collapsing those would force optionals onto a payload that deliberately has
  * none or cost the others their per-field inheritance. So `resolve()`, the seed
- * overlay, key normalisation and equality stay with each tree, where the
+ * overlay, key normalization and equality stay with each tree, where the
  * differences live.
  *
  * What was duplicated and should not have been is everything below: four
  * hand-written copies of the same storage, the same `setOverride` /
  * `clearOverride` / `overriddenPaths`, the same insertion-order bookkeeping, the
- * same empty-key guard, the same serialisation loop. They had already drifted —
+ * same empty-key guard, the same serialization loop. They had already drifted —
  * one tree dropped its insertion-order list while the other three kept theirs, and
  * the empty-key guard was written out three times — which is the evidence that
  * lifting the CONSTANTS into a shared header while leaving the traversals
@@ -161,7 +161,7 @@ public:
 
     /// Invoke `fn(key, payload)` for every override, in insertion order.
     ///
-    /// The shared half of serialisation, and deliberately only this half. Three of
+    /// The shared half of serialization, and deliberately only this half. Three of
     /// the four trees write their overrides as a JSON ARRAY of `{path, profile}`
     /// entries — which is why insertion order is part of their identity, it is
     /// observable on the wire — while the fourth writes a key-addressed object. A
@@ -194,7 +194,7 @@ public:
     // trees in phosphor-animation, and the decoration one) compare it, because the
     // order is observable on their wire format; the overlay tree is order-free by
     // construction, because every ordered view it exposes is sorted and its overrides
-    // serialise as a key-addressed object. Handing each of them the piece it needs
+    // serialize as a key-addressed object. Handing each of them the piece it needs
     // keeps that a stated decision rather than something a shared operator quietly
     // picks for all four.
 

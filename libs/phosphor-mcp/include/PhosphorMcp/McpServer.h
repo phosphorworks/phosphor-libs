@@ -204,7 +204,7 @@ public:
 
 Q_SIGNALS:
     // The server ended and reads and writes nothing more. Comes once, from
-    // the event loop. Every call still running was cancelled first (its
+    // the event loop. Every call still running was canceled first (its
     // cancel callback ran). After the end of stdin or a failed read it
     // comes when the replies already queued were written, or when the
     // client read none of them for DrainTimeoutMs. A signal or a closed

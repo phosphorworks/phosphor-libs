@@ -233,7 +233,7 @@ struct PHOSPHORSURFACE_EXPORT SurfaceShaderEffect
     /// Render-target scale relative to the surface size, for every buffer
     /// pass that `bufferScales` does not name. Clamped to
     /// `[kMinBufferScale, kMaxBufferScale]` at `fromJson` time. Both hosts
-    /// honour it: the daemon through the stage map, the compositor when it
+    /// honor it: the daemon through the stage map, the compositor when it
     /// sizes the fold's per-pack buffer textures.
     qreal bufferScale = 1.0;
 
@@ -245,10 +245,10 @@ struct PHOSPHORSURFACE_EXPORT SurfaceShaderEffect
     /// each level at its own scale).
     ///
     /// DISCARDED ENTIRELY on the daemon when `useDepthBuffer` is set. Every pass
-    /// shares the one depth attachment, and a render target's colour and depth
+    /// shares the one depth attachment, and a render target's color and depth
     /// attachments must agree in size, so a depth pack pins every pass to
     /// `bufferScale`. The compositor implements no depth buffer for surface
-    /// packs at all and always honours these, so the two hosts diverge for such
+    /// packs at all and always honors these, so the two hosts diverge for such
     /// a pack by design. The validator lints the combination.
     QList<qreal> bufferScales;
 
@@ -269,7 +269,7 @@ struct PHOSPHORSURFACE_EXPORT SurfaceShaderEffect
     /// `bufferShaderPaths`. Daemon-only.
     QStringList bufferFilters;
 
-    /// Allocate a depth buffer alongside the colour FBO so the shader
+    /// Allocate a depth buffer alongside the color FBO so the shader
     /// can sample window depth. Daemon-only.
     bool useDepthBuffer = false;
 
@@ -278,7 +278,7 @@ struct PHOSPHORSURFACE_EXPORT SurfaceShaderEffect
     /// True keeps RGBA16F, which a buffer legitimately needs when it stores
     /// HDR radiance, signed data, or a feedback accumulator whose decay would
     /// quantise to a standstill at 8 bits. A pack whose buffers hold plain
-    /// clamped colour sets `"halfFloatBuffers": false` and halves the bandwidth
+    /// clamped color sets `"halfFloatBuffers": false` and halves the bandwidth
     /// its passes cost, which is the scarce resource on an integrated GPU.
     /// Mirrors the overlay category's key of the same name.
     bool halfFloatBuffers = true;

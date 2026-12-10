@@ -68,7 +68,7 @@ namespace PhosphorAnimationShaders {
  *
  * GUI-thread only for both reads and mutations. The pack map lives
  * inside the registry and is rebuilt on the GUI thread inside the
- * rescan; the public lookup methods read it without synchronisation.
+ * rescan; the public lookup methods read it without synchronization.
  *
  * `searchPaths()` is the one exception: it returns a by-value snapshot
  * of an implicitly-shared QStringList, so a GUI-thread caller can
@@ -146,8 +146,8 @@ public:
     ///     anything `QColor::QColor(QString)` accepts is accepted here
     ///     too (the common cases are `"#rgb"`, `"#rrggbb"`, and
     ///     `"#aarrggbb"` with alpha FIRST per Qt's convention; the
-    ///     parser also recognises higher-bit-depth `"#rrrgggbbb"` /
-    ///     `"#rrrrggggbbbb"`, SVG colour names like `"red"`, and the
+    ///     parser also recognizes higher-bit-depth `"#rrrgggbbb"` /
+    ///     `"#rrrrggggbbbb"`, SVG color names like `"red"`, and the
     ///     `"transparent"` keyword) — alongside `QColor` instances.
     ///     Everything else falls back to the declared default, then
     ///     `Qt::transparent`. CSS-style `"#rrggbbaa"` (alpha LAST, 9
@@ -240,7 +240,7 @@ public:
     /// Deduplicated.
     ///
     /// That order holds for a registry populated in the CANONICAL shape, which every
-    /// in-tree caller builds: addSearchPaths normalises whatever RegistrationOrder it
+    /// in-tree caller builds: addSearchPaths normalizes whatever RegistrationOrder it
     /// is handed, but N successive singular addSearchPath calls store call order
     /// verbatim, so a caller adding the user dir first would get the reversal exactly
     /// backwards. Only single-path test fixtures use the singular form.

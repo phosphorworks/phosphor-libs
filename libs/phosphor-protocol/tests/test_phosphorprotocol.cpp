@@ -48,7 +48,7 @@ private Q_SLOTS:
     // This comment used to claim test_compositor_common covered them; it does
     // not. The wire-type test of the app does not include
     // DragMarshalling.h and names neither type. The gap matters more for these
-    // two than for their neighbours, because DragPolicy's marshaller is the
+    // two than for their neighbors, because DragPolicy's marshaller is the
     // one that does a real transform (enum to legacy wire string) and its
     // declared shape lives only in a code comment. Covering them needs full
     // D-Bus message transport, for the nested types they carry.
@@ -99,7 +99,7 @@ private Q_SLOTS:
     }
 
     // The magnitude ceilings, which are the half that guards UNDEFINED
-    // BEHAVIOUR rather than policy: a consumer builds a QRect from these
+    // BEHAVIOR rather than policy: a consumer builds a QRect from these
     // fields, and QRect's x/y/w/h constructor computes x + w - 1 before any
     // isValid()/width>0 check the consumer writes can run. Both wire structs
     // share the constants for that reason, so both are pinned here.

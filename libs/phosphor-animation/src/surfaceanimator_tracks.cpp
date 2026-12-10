@@ -54,7 +54,7 @@ PhosphorAnimation::Profile resolveProfile(PhosphorAnimation::PhosphorProfileRegi
     return registry.resolveWithInheritance(path);
 }
 
-/// Build a MotionSpec<qreal> — centralises construction so beginShow
+/// Build a MotionSpec<qreal> — centralizes construction so beginShow
 /// / beginHide read identically.
 PhosphorAnimation::MotionSpec<qreal> buildSpec(const PhosphorAnimation::Profile& profile,
                                                PhosphorAnimation::IMotionClock* clock,
@@ -394,7 +394,7 @@ void SurfaceAnimator::Private::cancelTrackingFor(PhosphorLayer::Surface* surface
     // and this iterator). Moving the unique_ptr AVs does not touch the
     // AV objects themselves, so the cancel() calls below still reach
     // any advance() frame on the stack — m_isAnimating=false makes its
-    // post-callback work bail rather than mutate cancelled state.
+    // post-callback work bail rather than mutate canceled state.
     Track track = std::move(it->second);
     m_tracks.erase(it);
     if (track.opacity) {
@@ -818,7 +818,7 @@ void SurfaceAnimator::Private::runLeg(PhosphorLayer::Surface* surface, QQuickIte
                 // iLegSeed like a fresh attach does.
                 reusedShaderItem->setLegSeed(PhosphorAnimationShaders::AnimationShaderContract::drawLegSeed());
                 // Re-translate parameter overrides — shaderParameters
-                // can differ between legs (per-event customisation).
+                // can differ between legs (per-event customization).
                 const QVariantMap translated =
                     PhosphorAnimationShaders::AnimationShaderRegistry::translateAnimationParams(resolvedShaderEff,
                                                                                                 shaderParameters);
@@ -922,7 +922,7 @@ void SurfaceAnimator::Private::runLeg(PhosphorLayer::Surface* surface, QQuickIte
     // and `this` (SurfaceAnimator outlives every Surface — daemon
     // owns both, dtor ordering enforces it) are safe inside the
     // callbacks. Re-find on every access between start()s so a
-    // re-entrant cancel mid-flight is honoured.
+    // re-entrant cancel mid-flight is honored.
     if (hasShaderLeg) {
         // Shader-exclusive mode: opacity was snapped to toOpacity
         // above. The opacity "leg" completes immediately — the
@@ -987,7 +987,7 @@ void SurfaceAnimator::Private::runLeg(PhosphorLayer::Surface* surface, QQuickIte
         auto it = m_tracks.find(TrackKey{surface, target});
         if (it == m_tracks.end() || it->second.generation != legGeneration) {
             // The opacity leg's start() (or a synchronous callback)
-            // cancelled — or replaced — the entry; let it stand. The
+            // canceled — or replaced — the entry; let it stand. The
             // generation check stops this superseded leg from restarting
             // a replacement slot's scale AV with stale from/to values.
             return;

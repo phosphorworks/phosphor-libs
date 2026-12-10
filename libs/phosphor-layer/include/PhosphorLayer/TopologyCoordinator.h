@@ -43,8 +43,8 @@ struct TopologyConfig
  * @note **Status (v0.1):** not yet used by the reference consumer
  * (Phosphor OverlayService, which wires screen signals directly to
  * QGuiApplication because it also responds to a custom
- * virtualScreensChanged signal not yet modelled here). The coordinator's
- * public API and debounce contract are tested, but real-world behaviour
+ * virtualScreensChanged signal not yet modeled here). The coordinator's
+ * public API and debounce contract are tested, but real-world behavior
  * under hot-plug bursts has only been exercised through MockScreenProvider.
  */
 class PHOSPHORLAYER_EXPORT TopologyCoordinator : public QObject
@@ -82,7 +82,7 @@ Q_SIGNALS:
     /// All sync callbacks have run; the screen set is stable again.
     void screensChanged();
 
-    /// Transport signalled compositor loss (wlr-layer-shell global removed).
+    /// Transport signaled compositor loss (wlr-layer-shell global removed).
     /// Consumers must assume every surface has been torn down and will be
     /// respawned once the transport is re-bound.
     void compositorRestarted();

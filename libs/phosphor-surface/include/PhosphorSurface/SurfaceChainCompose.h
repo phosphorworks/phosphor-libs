@@ -52,7 +52,7 @@ PHOSPHORSURFACE_EXPORT double paddingRequest(const SurfaceShaderEffect& effect, 
  *
  * @p resolvedParams is the pack's FRIENDLY parameter map after the host has
  * applied its own resolutions — `resolveThemeParamColors` for theme-derived
- * colours, `resolveWindowStateParams` for a host that knows its window's
+ * colors, `resolveWindowStateParams` for a host that knows its window's
  * maximized state (host-optional, and no host wires it yet), plus any
  * host-specific injection such as the card corner radius.
  * Those stay at the call site because they are host state, not pack data.
@@ -93,7 +93,7 @@ PHOSPHORSURFACE_EXPORT double paddingRequest(const SurfaceShaderEffect& effect, 
  * bounded into [kMinBufferScale, kMaxBufferScale] exactly as the compositor's
  * clampedBufferScale() does. This is the daemon-side counterpart of that
  * chokepoint, and the reason it belongs here rather than in each host is that the
- * setting is a GLOBAL blur-quality tier. For a while the compositor honoured it
+ * setting is a GLOBAL blur-quality tier. For a while the compositor honored it
  * while nothing on this path read it at all, so the same pack rendered at two
  * densities depending on whether it decorated a window or an OSD.
  *

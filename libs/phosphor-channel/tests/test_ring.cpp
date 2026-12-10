@@ -322,7 +322,7 @@ void TestRing::spaceSignal_waitsForTheSpaceAsked()
         QCOMPARE(ring.reader->read(frame), ReadResult::Frame);
         ++read;
     }
-    // Signalled once the space was free, before the ring was empty.
+    // Signaled once the space was free, before the ring was empty.
     QVERIFY(read < small);
     ring.writer->clearSpaceSignal();
     QCOMPARE(ring.writer->tryWrite(large), WriteResult::Written);

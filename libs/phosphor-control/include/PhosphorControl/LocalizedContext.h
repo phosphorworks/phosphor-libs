@@ -24,7 +24,7 @@ namespace PhosphorControl {
  * a configurable translation context — by default the application name.
  *
  * Apps that already use KLocalizedContext (KF6CoreAddons) should prefer
- * that — it provides richer plural forms and shares its catalogue with
+ * that — it provides richer plural forms and shares its catalog with
  * the broader KDE translation infrastructure. This class exists for
  * Qt-only consumers that don't want a KF6 dependency.
  */

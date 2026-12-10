@@ -276,7 +276,7 @@ private:
 // string, which ends there), one with an unpaired surrogate (UTF-8 has no
 // encoding for it, so names would collapse into one), and a number outside
 // int64, below -2^63 or from 2^63 on (jsoncons' integer check converts a
-// double to int64, which is undefined behaviour there). Each refusal is an
+// double to int64, which is undefined behavior there). Each refusal is an
 // error at the node's path, wherever the node is: jsoncons may run its
 // integer check at any node a subschema reaches.
 //

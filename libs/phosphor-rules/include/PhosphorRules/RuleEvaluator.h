@@ -65,7 +65,7 @@ public:
     ///
     /// Returned sorted so tests can compare against a stable list; without
     /// the sort, `QHash::keys()` order is unspecified and varies across
-    /// runs (Qt hash seeds are randomised per-process). Callers are not
+    /// runs (Qt hash seeds are randomized per-process). Callers are not
     /// expected to be on a hot path.
     QStringList filledSlots() const
     {
@@ -261,13 +261,13 @@ public:
     }
 
     /**
-     * @brief Restrict which terminal action TYPES this evaluator honours.
+     * @brief Restrict which terminal action TYPES this evaluator honors.
      *
      * With no scope set (the default), any terminal action in a matching rule
      * marks the result excluded and stops the walk — correct for the sliced
      * exclusion evaluators, whose bound sets contain only rules of their own
      * exclusion family. An evaluator bound to the FULL rule store must narrow
-     * this: exclusions are scoped by consumer concern, and honouring an
+     * this: exclusions are scoped by consumer concern, and honoring an
      * out-of-scope terminal action would let, say, a decoration-only opt-out
      * cancel placement resolution for every lower-priority rule.
      *
@@ -314,7 +314,7 @@ private:
     const RuleSet& m_ruleSet;
 
     /// When engaged, only terminal action types in this set stop the walk —
-    /// see @ref setTerminalActionScope. Disengaged = honour every terminal
+    /// see @ref setTerminalActionScope. Disengaged = honor every terminal
     /// action (the sliced-evaluator default).
     std::optional<QSet<QString>> m_terminalScope;
 

@@ -124,7 +124,7 @@ private:
     /// PhosphorRegistry — and "the fourth tree still writes it out itself" is
     /// exactly the state that let the SHAPE rules drift between the others.
     ///
-    /// `resolve()`, the path walk-up and the array serialisation stay here: those
+    /// `resolve()`, the path walk-up and the array serialization stay here: those
     /// are where this tree genuinely differs. The container does not.
     PhosphorRegistry::PathKeyedOverrides<Profile> m_store;
 };

@@ -132,7 +132,7 @@ PHOSPHORSHADERS_EXPORT QString spliceAfterVersion(const QString& source, const Q
 /// validator's compositor arms compile through those dialects and report it.
 ///
 /// Unsupported shapes, all rejected rather than guessed at:
-///   • `# version` (whitespace after the `#`) is not recognised, and KWin
+///   • `# version` (whitespace after the `#`) is not recognized, and KWin
 ///     would not drop it either.
 ///   • A file whose lines end in a bare CR is one line here.
 ///   • A `#version` line that opens a block comment it does not close returns
@@ -153,7 +153,7 @@ PHOSPHORSHADERS_EXPORT int versionDirectiveEnd(const QString& source);
 /// fragment outputs need GL_ARB_explicit_attrib_location (NVIDIA error C7548).
 /// GL_ARB_separate_shader_objects stays enabled there as well. The qualifiers
 /// on varyings are gone by then (see `stripVaryingLocations`), so it only
-/// backs up a varying declaration the strip does not recognise, which 6.7
+/// backs up a varying declaration the strip does not recognize, which 6.7
 /// accepted before the strip existed. On a GLES 3 context, which is every
 /// context on KWin 6.8, KWin compiles GLSL ES 300, where the remaining
 /// qualifiers are built in and KWin's precision declarations come before this
@@ -201,7 +201,7 @@ enum class ShaderStage {
 /// it on include-expanded source. Each qualifier is removed within its own
 /// line, so line numbers are unchanged.
 ///
-/// Recognised: `layout(location = <digits>)`, whitespace anywhere inside the
+/// Recognized: `layout(location = <digits>)`, whitespace anywhere inside the
 /// parentheses but on one line, followed by any mix of `flat`, `smooth`,
 /// `noperspective`, `centroid`, `sample`, `invariant` and `precise` (possibly
 /// across newlines) and then the stage's `in` or `out`. Left in place: a
@@ -270,7 +270,7 @@ PHOSPHORSHADERS_EXPORT QString kwinCompositorSource(const QString& source, Shade
 /// define it identically, which GLSL allows.
 ///
 /// Used by `spliceAfterVersion`, by `assembleEntryPoint` after a family
-/// prologue, and by the include resolver, which also honours a re-anchor of
+/// prologue, and by the include resolver, which also honors a re-anchor of
 /// this shape that its input already carries.
 PHOSPHORSHADERS_EXPORT QString lineDirective(int line, int sourceString, const QString& eol = QStringLiteral("\n"));
 

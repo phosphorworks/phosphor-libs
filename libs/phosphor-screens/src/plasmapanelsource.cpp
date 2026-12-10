@@ -290,7 +290,7 @@ void PlasmaPanelSource::issueQuery(bool emitRequeryCompleted)
     // teardown-order refactors.
     connect(
         watcher, &QDBusPendingCallWatcher::finished, this, [this, emitRequeryCompleted](QDBusPendingCallWatcher* w) {
-            // stop() cancelled us — don't mutate state or emit signals.
+            // stop() canceled us — don't mutate state or emit signals.
             // The watcher has already been queued for deletion via stop(),
             // so we just return without touching anything. plasmaShell
             // dies with the watcher via the parent relationship above.

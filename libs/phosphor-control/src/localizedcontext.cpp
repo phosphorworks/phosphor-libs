@@ -186,7 +186,7 @@ QString LocalizedContext::i18np(const QString& singular, const QString& plural, 
     //
     // On a catalog hit, translate() returns the chosen variant with
     // %n already substituted. On a miss it ALSO substitutes %n in the
-    // source (Qt behaviour for `n != -1`), so a naive comparison
+    // source (Qt behavior for `n != -1`), so a naive comparison
     // against the raw `singular` would mistake the miss for a hit.
     // Compare against the source with %n pre-substituted, then fall
     // back to picking singular/plural by English rules.

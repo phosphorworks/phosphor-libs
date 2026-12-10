@@ -40,7 +40,7 @@ public:
     // service, missing hardware, etc.).
     //
     // OWNERSHIP, and note this is the OPPOSITE of IBarWidgetFactory. The
-    // control-center surface destroys the tiles it materialised when it
+    // control-center surface destroys the tiles it materialized when it
     // rebuilds, from QML. A QObject-parented item defaults to
     // CppOwnership, and calling destroy() on one of those throws
     // "indestructible object" and leaks the old tile behind the new one.

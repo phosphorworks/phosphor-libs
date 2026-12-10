@@ -175,7 +175,7 @@ private Q_SLOTS:
     /// `toJson()` → `fromJson()` round-trip. The PR that promoted the
     /// animation UBO to the full BaseUniforms layout added every field
     /// listed below; without coverage here, a regression that dropped
-    /// (say) `bufferWraps` from the JSON serialisation would silently
+    /// (say) `bufferWraps` from the JSON serialization would silently
     /// degrade multipass animation packs to single-pass on the daemon
     /// path with no test signal.
     void testJsonPreservesMultipassFields()
@@ -455,7 +455,7 @@ private Q_SLOTS:
 
     /// appliesTo compares as a SET. Every consumer asks "does it contain X",
     /// so two packs declaring the same classes in a different order are
-    /// behaviourally identical — an order-sensitive comparison made a
+    /// behaviorally identical — an order-sensitive comparison made a
     /// metadata reorder look like a content change to every equality-gated
     /// path.
     void testAppliesToComparesAsASet()

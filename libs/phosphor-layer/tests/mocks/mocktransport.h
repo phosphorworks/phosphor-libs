@@ -18,7 +18,7 @@ namespace PhosphorLayer::Testing {
 
 /// Helper: build a SurfaceFactory::Deps without triggering
 /// -Wmissing-field-initializers. GCC warns on brace/designated inits
-/// that skip fields with default member initializers — centralising the
+/// that skip fields with default member initializers — centralizing the
 /// construction here keeps each call site ergonomic and warning-free.
 inline PhosphorLayer::SurfaceFactory::Deps makeDeps(PhosphorLayer::ILayerShellTransport* transport,
                                                     PhosphorLayer::IScreenProvider* screens,

@@ -67,7 +67,7 @@ public:
     /// move-assign a fresh bundle to start a new registration cycle.
     void addFactory(std::unique_ptr<ILayoutSourceFactory> factory);
 
-    /// Materialise sources from every registered factory and wire the
+    /// Materialize sources from every registered factory and wire the
     /// composite. Single-shot: calling @c build() after a successful
     /// build triggers a Q_ASSERT in debug builds and is a no-op in
     /// release. Each factory's @c create() is invoked exactly once.
@@ -148,7 +148,7 @@ public:
     ILayoutSource* source(const QString& name) const;
 
 private:
-    /// The id-keyed factory catalogue (id == name()). The shared registry
+    /// The id-keyed factory catalog (id == name()). The shared registry
     /// primitive replaces the former hand-rolled vector + the duplicate-name
     /// guard — registerFactory rejects a duplicate id (first-registration
     /// wins) and warns, the same fail-safe the bundle used to implement in

@@ -28,7 +28,7 @@ namespace PhosphorLayout {
 /// by the abstract interface type. Provider builders pull what they
 /// need by interface and ignore everything else; the type-erased
 /// @c get<T>() look-up is keyed on @c std::type_index so interfaces
-/// that the builder doesn't recognise are simply absent.
+/// that the builder doesn't recognize are simply absent.
 ///
 /// The context stores **borrowed pointers** — the composition root
 /// owns the lifetime. Pointers must outlive every produced
@@ -87,7 +87,7 @@ public:
     ///
     /// @return @c true on successful registration, @c false when a prior
     ///         registration for @c T was already present. Callers that
-    ///         want hard-failure behaviour in release can wrap the call
+    ///         want hard-failure behavior in release can wrap the call
     ///         in their own assert; the default (discard-duplicate) is
     ///         safe for composition roots that don't care.
     template<typename T>

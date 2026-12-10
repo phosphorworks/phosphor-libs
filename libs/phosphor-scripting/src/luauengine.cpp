@@ -23,7 +23,7 @@ constexpr int ChunkTimeoutMs = 1000;
 // The Luau VM assumes a C numeric locale end to end, and both halves of that
 // assumption route through locale-sensitive C library calls:
 //   • Compile: luau_compile() lexes number literals through Luau's parser, which
-//     converts them with strtod(). strtod() honours LC_NUMERIC, so under a
+//     converts them with strtod(). strtod() honors LC_NUMERIC, so under a
 //     locale whose decimal separator is not '.' (e.g. de_DE, fr_FR, most
 //     non-English European locales use ','), strtod("0.1") parses only "0" and
 //     stops at the '.'. Luau then rejects the literal as a "Malformed number"
@@ -134,7 +134,7 @@ LuauEngine::~LuauEngine()
 bool LuauEngine::init(QString* error)
 {
     if (m_L) {
-        return true; // already initialised
+        return true; // already initialized
     }
     // Custom allocator so we can cap heap use; mirrors luaL_newstate (which is
     // just lua_newstate over a plain malloc wrapper) but routes through our

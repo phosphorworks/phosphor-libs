@@ -18,7 +18,7 @@ namespace PhosphorLayer {
  * Handle for a plain xdg_toplevel-backed surface. Every wlr-layer-shell
  * knob (layer, anchor, exclusive zone, margins, keyboard-interactivity)
  * is silently ignored here — xdg_toplevel does not model any of them and
- * Wayland compositors do not honour client-requested window positions.
+ * Wayland compositors do not honor client-requested window positions.
  * The ignores are documented per call-site and emitted once at attach()
  * so consumers can audit what was dropped.
  */
@@ -151,7 +151,7 @@ XdgToplevelTransport::XdgToplevelTransport()
     // xdg_toplevel protocol lacks a dedicated global-removal signal, but the
     // Wayland connection is torn down on application shutdown the same way
     // wlr-layer-shell is. Firing on aboutToQuit covers the "clean exit" case
-    // and matches PhosphorWaylandTransport's behaviour so consumers can treat
+    // and matches PhosphorWaylandTransport's behavior so consumers can treat
     // the two transports symmetrically.
     m_impl->m_aboutToQuitConnection = m_impl->m_broadcaster.hookAboutToQuit();
 }
@@ -188,7 +188,7 @@ std::unique_ptr<ITransportHandle> XdgToplevelTransport::attach(QQuickWindow* win
     // separate configure and races against the caller's subsequent show().
     // Drop the hint rather than flail: the existing wl_output binding wins,
     // and the warning tells the consumer to reorder their setup so attach
-    // runs before QWindow::handle() materialises.
+    // runs before QWindow::handle() materializes.
     if (args.screen) {
         if (win->handle()) {
             qCWarning(lcPhosphorLayer)

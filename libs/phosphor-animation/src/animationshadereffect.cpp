@@ -248,7 +248,7 @@ AnimationShaderEffect AnimationShaderEffect::fromJson(const QJsonObject& obj)
             }
         }
     }
-    // Shared shape guard for the array-valued fields, modelled on the
+    // Shared shape guard for the array-valued fields, modeled on the
     // appliesTo check above: a present-but-non-array value (a bare string is
     // the plausible author typo) silently reduces to empty via toArray(), and
     // the parameters/textures/bufferShaders fields deserve the same journal
@@ -294,7 +294,7 @@ AnimationShaderEffect AnimationShaderEffect::fromJson(const QJsonObject& obj)
     // Buffer wrap / filter tokens are validated exactly like the texture `wrap`
     // below, and for the same reason: an unknown token is silently coerced by the
     // runtime, survives operator== and toJson, and is re-persisted to disk on the
-    // next save. These four fields had NO validation at all, so centralising the
+    // next save. These four fields had NO validation at all, so centralizing the
     // vocabulary for textures left the buffer side still accepting typos.
     const auto validatedWrap = [](QString wrap, const char* field) -> QString {
         if (!wrap.isEmpty() && !AnimationShaderContract::isValidWrapToken(wrap)) {
@@ -351,7 +351,7 @@ AnimationShaderEffect AnimationShaderEffect::fromJson(const QJsonObject& obj)
     //   "surface"       Surface extent — FBO fills QQuickWindow content
     //                     root (= the wl_surface scene root on daemon)
     // Missing field falls through to the struct's default (Anchor).
-    // A recognised-but-malformed value emits a journal warning and
+    // A recognized-but-malformed value emits a journal warning and
     // also falls through to the default — typos surface to the
     // operator instead of being silent.
     const QString fboExtentRaw = obj.value(QLatin1String("fboExtent")).toString();
@@ -498,7 +498,7 @@ AnimationShaderEffect AnimationShaderEffect::fromJson(const QJsonObject& obj)
 bool AnimationShaderEffect::operator==(const AnimationShaderEffect& other) const
 {
     // Equality is "is this the same effect from the same on-disk
-    // origin?", not "do these two structs serialise identically."
+    // origin?", not "do these two structs serialize identically."
     // `sourceDir` and `isUserEffect` are stamped by the registry loader
     // (`AnimationShaderRegistry::parseEffect`) at scan time and are not
     // round-tripped through `toJson`. A struct freshly built from
@@ -513,7 +513,7 @@ bool AnimationShaderEffect::operator==(const AnimationShaderEffect& other) const
         return false;
     // appliesTo compares as a SET, not a sequence. It is a set everywhere it
     // is consumed — every reader asks "does it contain X" — so two packs
-    // declaring the same classes in different order are behaviourally
+    // declaring the same classes in different order are behaviorally
     // identical, and reporting them unequal made a metadata reorder look like
     // a content change to every equality-gated path (registry reload
     // diffing, the settings dirty check). fromJson already dedupes, so a
@@ -628,7 +628,7 @@ bool shaderEffectAppliesToEventPath(const AnimationShaderEffect& effect, const Q
     // shaderPathResolvesInIsolation), while the desktop and strip leaves DO
     // inherit — so a screen-level-only pack assigned at `global` would in
     // fact be picked up and run there, and offering it on a row that spans
-    // mostly single-surface events advertises a behaviour it does not have.
+    // mostly single-surface events advertises a behavior it does not have.
     // So for desktop-only and strip-only this is picker POLICY (assign it on
     // the leaf that runs it) rather than a deadness proof, while for
     // move-only and tab-only it is a genuine proof.

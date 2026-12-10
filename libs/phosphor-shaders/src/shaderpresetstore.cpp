@@ -34,7 +34,7 @@ constexpr std::array<ShaderFamily, ShaderFamilyCount> kAllFamilies{
     ShaderFamily::Pointer,
     ShaderFamily::Overlay,
 };
-// A braced list shorter than the array default-initialises the tail, which would
+// A braced list shorter than the array default-initializes the tail, which would
 // make a missing family read as Animation rather than fail to compile. Checking
 // the last slot catches that: adding an enumerator anywhere moves the highest
 // value and leaves this slot holding a default.
@@ -56,7 +56,7 @@ QString userPresetDirectory(const QString& root, ShaderFamily family)
 }
 
 /// Turns one preset file into a `ShaderPreset` and commits each rescan batch to
-/// the registry. The registry does its own diffing and per-pack signalling, so
+/// the registry. The registry does its own diffing and per-pack signaling, so
 /// this sink keeps no snapshot of its own — unlike `CurveLoader::Sink`, which
 /// has to diff because its registry is replace-semantic and unconditionally
 /// noisy.
@@ -237,7 +237,7 @@ void ShaderPresetStore::load(const QString& root, const QList<ShaderFamily>& fam
     m_root = root;
 
     // An empty list means every family, so an existing caller keeps the old
-    // behaviour and a new one opts in to less.
+    // behavior and a new one opts in to less.
     const QList<ShaderFamily> wanted =
         families.isEmpty() ? QList<ShaderFamily>(kAllFamilies.cbegin(), kAllFamilies.cend()) : families;
 

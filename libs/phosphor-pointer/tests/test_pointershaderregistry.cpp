@@ -481,7 +481,7 @@ void TestPointerShaderRegistry::testMissingBufferShaderOnDiskDisablesMultipass()
     const PointerShaderEffect broken = PointerShaderEffect::fromJson(m, packDir, false);
     QVERIFY(broken.isValid());
     QVERIFY(!broken.isMultipass);
-    // Everything that only means something under multipass is normalised
+    // Everything that only means something under multipass is normalized
     // away with it, so no consumer allocates a buffer for a chain that will
     // never run one.
     QVERIFY(broken.bufferShaderPaths.isEmpty());
@@ -505,7 +505,7 @@ void TestPointerShaderRegistry::testParamTranslationAllocatesSlotsInDeclarationO
 {
     // The generated preamble maps p_<id> onto a slot by position, so the
     // allocator's order is what makes a pack's names line up with its values.
-    // Scalars and colours use independent budgets.
+    // Scalars and colors use independent budgets.
     QJsonObject m = makeMetadata(QStringLiteral("mixed"));
     m.insert(QLatin1String("parameters"),
              QJsonArray{
@@ -644,7 +644,7 @@ void TestPointerShaderRegistry::testIncludePathsResolveTheSharedDirectory()
 void TestPointerShaderRegistry::testIncludePathsAddNoInstalledDirectoryWithoutASubdir()
 {
     // The library names no app's pack directory: with no subdir, only the
-    // pack's own neighbourhood is searched.
+    // pack's own neighborhood is searched.
     const QStringList paths = PointerShaderRegistry::includePathsFor(QStringLiteral("/data/pointer/halo"), QString());
     QCOMPARE(paths, (QStringList{QStringLiteral("/data/pointer/shared"), QStringLiteral("/data/pointer")}));
 }
@@ -652,7 +652,7 @@ void TestPointerShaderRegistry::testIncludePathsAddNoInstalledDirectoryWithoutAS
 void TestPointerShaderRegistry::testTrailWindowFollowsTheParameterThatBoundsTheRead()
 {
     // Undeclared, the window is the liveness figure: an older pack that says
-    // nothing keeps the behaviour it had.
+    // nothing keeps the behavior it had.
     QJsonObject plain = makeMetadata(QStringLiteral("plain"));
     plain.insert(QLatin1String("trailSeconds"), 2.0);
     QCOMPARE(PointerShaderEffect::fromJson(plain).resolvedTrailWindow({}), 2.0);

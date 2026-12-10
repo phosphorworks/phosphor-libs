@@ -111,9 +111,9 @@ public:
         }
         // Copy to a local list so callbacks can detach themselves during the loop.
         // Callbacks attached during this fireSync() DO NOT run for this cycle —
-        // consumers relying on that behaviour should be aware. Callbacks MUST
+        // consumers relying on that behavior should be aware. Callbacks MUST
         // NOT throw: the library is compiled with -fno-exceptions so any
-        // thrown exception is undefined behaviour at the ABI boundary. This
+        // thrown exception is undefined behavior at the ABI boundary. This
         // invariant is documented on TopologyCoordinator::attachSyncCallback.
         const auto cbs = m_callbacks;
         for (auto it = cbs.cbegin(); it != cbs.cend(); ++it) {
@@ -134,7 +134,7 @@ public:
     bool m_debouncing = false;
 
     CallbackId m_nextId = 1;
-    // QMap (ordered by key) so iteration honours registration order —
+    // QMap (ordered by key) so iteration honors registration order —
     // CallbackId is monotonically increasing so insertion order ≡ key order.
     // QHash would work for lookup/removal but its iteration order is hash-
     // dependent, which broke the documented "callbacks fire in registration

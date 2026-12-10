@@ -402,7 +402,7 @@ private Q_SLOTS:
         // never reaches build()'s descendant count at all (that count's zero
         // case is not reached for a non-empty child list — see
         // firstTwoNavigableUnder's doc). The assertion pins the user-visible
-        // behaviour either way.
+        // behavior either way.
         PageRegistry r;
         SidebarRows rows;
         rows.setRegistry(&r);
@@ -448,7 +448,7 @@ private Q_SLOTS:
         // then removes both. Mechanically the rejection happens at the
         // kids.isEmpty() guard — the registry's visibility rule hides the
         // intermediate `cat.sub` once both its leaves filter out — not at the
-        // descendant count; the assertion pins the behaviour either way.
+        // descendant count; the assertion pins the behavior either way.
         PageRegistry r;
         SidebarRows rows;
         rows.setRegistry(&r);

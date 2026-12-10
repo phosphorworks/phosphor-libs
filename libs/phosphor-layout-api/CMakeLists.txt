@@ -48,7 +48,7 @@ include(GenerateExportHeader)
 find_package(Qt6 ${PHOSPHORLAYOUTAPI_QT_MIN} REQUIRED COMPONENTS Core)
 
 # PhosphorRegistry — ILayoutSourceFactory derives IFactoryBase and
-# LayoutSourceBundle keeps its factory catalogue in a Registry<ILayoutSourceFactory>,
+# LayoutSourceBundle keeps its factory catalog in a Registry<ILayoutSourceFactory>,
 # both exposed in public headers, so this is a PUBLIC dependency.
 if(NOT TARGET PhosphorRegistry::PhosphorRegistry)
     find_package(PhosphorRegistry 0.1.0 REQUIRED)

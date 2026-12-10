@@ -32,7 +32,7 @@ class RuleStore;
  *   - re-arming the per-file watch after every rescan (an atomic rename swaps
  *     the inode, which @c QFileSystemWatcher silently drops),
  *   - parent-directory watching while the file does not exist yet, promoting to
- *     a direct watch when it materialises.
+ *     a direct watch when it materializes.
  *
  * Self-writes need no special handling: @ref RuleStore::load() is
  * idempotent — it re-reads the file but only emits @c rulesChanged when the
@@ -40,7 +40,7 @@ class RuleStore;
  * @c save() reloads to identical content and emits nothing.
  *
  * Opt-in by construction — a consumer creates this only when it wants the
- * behaviour, so the base @ref RuleStore carries no watcher overhead and a
+ * behavior, so the base @ref RuleStore carries no watcher overhead and a
  * test fixture that only needs the store never installs a file watch.
  *
  * GUI-thread only — inherits @c WatchedDirectorySet's thread affinity: construct

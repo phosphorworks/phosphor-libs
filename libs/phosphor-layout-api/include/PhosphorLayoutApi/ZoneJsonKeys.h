@@ -9,7 +9,7 @@
 namespace PhosphorLayout {
 
 /**
- * @brief JSON wire-format keys for zone & layout serialisation.
+ * @brief JSON wire-format keys for zone & layout serialization.
  *
  * The zone/layout file format is part of the layout contract — any library
  * that reads or writes a layout file must spell these keys the same way.

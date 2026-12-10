@@ -89,7 +89,7 @@ void CompositeLayoutSource::setSources(QVector<ILayoutSource*> sources)
 {
     // Filter the candidate set to its de-duplicated, non-null shape so we can
     // diff against the current m_sources. Skipping the contentsChanged emit
-    // on a true no-op honours the project-wide "only emit when value changes"
+    // on a true no-op honors the project-wide "only emit when value changes"
     // rule (CLAUDE.md) and keeps consumers from spuriously rebuilding their
     // mirrors when a caller re-passes the same vector.
     QVector<ILayoutSource*> filtered;
@@ -182,7 +182,7 @@ LayoutPreview CompositeLayoutSource::previewAt(const QString& id, int windowCoun
         if (!source) {
             continue;
         }
-        // Each child returns an empty preview when it doesn't recognise the
+        // Each child returns an empty preview when it doesn't recognize the
         // id (per ILayoutSource contract); we walk in order and accept the
         // first non-empty match.
         LayoutPreview preview = source->previewAt(id, windowCount, canvas);

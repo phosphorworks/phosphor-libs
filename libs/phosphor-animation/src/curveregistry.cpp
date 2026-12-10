@@ -30,7 +30,7 @@ Q_LOGGING_CATEGORY(lcCurveRegistry, "phosphoranimation.curveregistry")
 /// create/tryCreate), an optional JSON-parameter factory (the loader's
 /// parseFile path), wrapped as a PhosphorRegistry factory so the registry's
 /// generic storage + thread-safety + owner-tagged unregister + replace-on-
-/// reregister back the curve catalogue instead of a hand-rolled mutex+QHash.
+/// reregister back the curve catalog instead of a hand-rolled mutex+QHash.
 /// displayName() is the typeId (curves carry no separate human label);
 /// capabilities() defaults to {}.
 class CurveFactoryEntry final : public PhosphorRegistry::IFactoryBase
@@ -119,7 +119,7 @@ bool validateCubicBezierParams(const QJsonObject& params, qreal& x1, qreal& y1, 
     // range — that's how overshoot curves work — so y1/y2 are bounded
     // to the same [-1, 2] range as the parse-path clamp in
     // Easing::fromString. NaN/inf are rejected for both axes — the
-    // downstream evaluator has no defined behaviour on non-finite
+    // downstream evaluator has no defined behavior on non-finite
     // control points and would either UB or render visible glitches.
     if (!std::isfinite(x1) || x1 < 0.0 || x1 > 1.0) {
         qCWarning(lcCurveRegistry) << "cubic-bezier x1 must be finite and in [0, 1], got" << x1;
@@ -433,7 +433,7 @@ std::shared_ptr<const Curve> CurveRegistry::create(const QString& spec) const
         // and a null curve means linear progression in
         // WindowMotion::updateProgress — which is a visible regression
         // from the pre-registry default OutCubic bezier. Match the
-        // unknown-typeId branch's behaviour so callers don't need
+        // unknown-typeId branch's behavior so callers don't need
         // parallel null-guards.
         return std::make_shared<Easing>();
     }

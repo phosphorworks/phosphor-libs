@@ -17,7 +17,7 @@ namespace PhosphorLayer {
 /**
  * @brief File-backed ISurfaceStore — one JSON document on disk.
  *
- * The entire store is serialised as a single JSON object keyed by
+ * The entire store is serialized as a single JSON object keyed by
  * key-name. Loads happen lazily on first access; saves use QSaveFile
  * for atomicity (write-to-temp + rename). Suitable for modest amounts
  * of state (hundreds of keys); for heavier workloads wrap KConfig or
@@ -34,7 +34,7 @@ namespace PhosphorLayer {
  * @note **Thread safety.** This store is NOT thread-safe — `save()` and
  * `load()` share a single in-memory `QJsonObject` without locks. All
  * calls must originate from the same thread (typically the GUI thread).
- * Consumers that need cross-thread access must serialise calls
+ * Consumers that need cross-thread access must serialize calls
  * externally, or wrap the store in their own mutex. Every `save()` also
  * rewrites the full file; batching on the caller side is recommended if
  * many keys are mutated together.

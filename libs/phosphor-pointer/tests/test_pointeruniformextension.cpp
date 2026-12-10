@@ -323,7 +323,7 @@ void TestPointerUniformExtension::testApplyingAnIdenticalFrameLeavesTheTailClean
     }));
     // scale reaches TWO lanes by separate paths: uPointerState[2] directly,
     // and uPointerFlags[1] as the reach scaled by it. Nothing moved it on its
-    // own, so a setFlagsLocked that stopped honouring the frame's scale left
+    // own, so a setFlagsLocked that stopped honoring the frame's scale left
     // every existing assertion green.
     QVERIFY(expectDirtyAfter([](PointerFrameState& s) {
         s.scale = 3.0;

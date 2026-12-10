@@ -550,7 +550,7 @@ private:
     // NOTE on the `mutable` accessor caches below (this one, the
     // effective-ID cache, and the virtual-geometry cache): they're
     // populated lazily by nominally-const accessors and not protected by
-    // any synchronisation. The class contract is GUI-thread-only (see
+    // any synchronization. The class contract is GUI-thread-only (see
     // class-level doc and ScreenIdentity.h for the same constraint) —
     // callers on worker threads will race these caches. Don't add locks
     // here without also re-auditing every const accessor to make sure

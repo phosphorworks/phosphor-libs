@@ -13,7 +13,7 @@ namespace PhosphorLayout {
  * and tiling-algorithm output (PhosphorTiles::TilingAlgorithm) consume this
  * shape, so it lives in the shared API library that both depend on.
  *
- * When per-side edge gaps are disabled, callers materialise a uniform set
+ * When per-side edge gaps are disabled, callers materialize a uniform set
  * via `EdgeGaps::uniform(gap)`.  Default member values (8 px) represent the
  * application default.
  *

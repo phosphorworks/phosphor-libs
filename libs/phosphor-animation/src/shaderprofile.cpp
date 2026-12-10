@@ -94,7 +94,7 @@ bool ShaderProfile::operator==(const ShaderProfile& other) const
     if (effectId != other.effectId || presetId != other.presetId) {
         return false;
     }
-    // ENGAGEMENT first, then a JSON-normalised compare of the contents. nullopt
+    // ENGAGEMENT first, then a JSON-normalized compare of the contents. nullopt
     // and engaged-empty are different statements on this type, so they must not
     // compare equal, and `QJsonObject::fromVariantMap` on an absent map would
     // flatten both to `{}`.
@@ -104,18 +104,18 @@ bool ShaderProfile::operator==(const ShaderProfile& other) const
     if (!parameters.has_value()) {
         return true;
     }
-    // Raw compare FIRST, and normalise only when it misses. Two maps that are
+    // Raw compare FIRST, and normalize only when it misses. Two maps that are
     // already identical are the overwhelmingly common case — a repeat write, a
-    // whole-tree compare where one path moved — and the normalisation below builds
+    // whole-tree compare where one path moved — and the normalization below builds
     // a QJsonObject per side. PathKeyedOverrides::sameOverrides runs this once per
     // override, and the tree's sanitizer bounds are 1024 overrides of 64 params, so
     // without this an unchanged tree built ~2048 QJsonObjects on every write, at
     // slider-drag rate. QVariantMap::operator== cannot report a false EQUAL here,
-    // only a false unequal, so skipping the normalisation on a hit is safe.
+    // only a false unequal, so skipping the normalization on a hit is safe.
     if (*parameters == *other.parameters) {
         return true;
     }
-    // Normalised through JSON rather than compared as raw QVariants, the same way
+    // Normalized through JSON rather than compared as raw QVariants, the same way
     // the overlay profile and ShaderPreset do, so that equality means the same
     // thing on all three: a value whose type changed CATEGORY (a bool arriving as
     // 1, a number as "1") compares equal here even though QVariant says otherwise.

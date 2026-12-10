@@ -37,7 +37,7 @@ namespace {
 /// `SurfaceFactory::Deps::animator` null. Shared across every Surface that
 /// opts in to the no-op default; stateless and thread-safe (every method
 /// is `const`-equivalent — calls onComplete synchronously, no per-instance
-/// data). A function-static keeps initialisation out of the dynamic-init
+/// data). A function-static keeps initialization out of the dynamic-init
 /// phase so the dtor ordering at process shutdown can't accidentally call
 /// into it after Qt has been torn down.
 ISurfaceAnimator& noOpAnimator()
@@ -354,9 +354,9 @@ private:
                         // No-op completion callback. We've already
                         // transitioned synchronously below; the animator's
                         // onComplete is reserved for future
-                        // ScreenSurfaceRegistry teardown signalling.
+                        // ScreenSurfaceRegistry teardown signaling.
                         // Lifetime: the animator's per-Surface state is
-                        // cancelled in ~Impl, so the lambda only fires
+                        // canceled in ~Impl, so the lambda only fires
                         // while this Surface is alive — no capture needed.
                         m_window->setFlag(Qt::WindowTransparentForInput, true);
                         if (m_config.animateRoot) {
@@ -393,7 +393,7 @@ private:
                                 << "animator was wired only for show.";
                         }
                         // No capture needed — the animator's per-Surface
-                        // state is cancelled in ~Impl, so the lambda only
+                        // state is canceled in ~Impl, so the lambda only
                         // fires while this Surface is alive.
                         if (m_config.animateRoot) {
                             animator().beginHide(m_q, animatorTarget(), []() { });
@@ -593,7 +593,7 @@ private:
             // animateRoot=false, where the consumer owns every opacity
             // inside the window and the root stays at its own value.
             // No capture needed — the animator's per-Surface state is
-            // cancelled in ~Impl, so the lambda only fires while this
+            // canceled in ~Impl, so the lambda only fires while this
             // Surface is alive.
             if (m_config.animateRoot) {
                 animator().beginShow(m_q, animatorTarget(), []() { });
@@ -682,7 +682,7 @@ private:
      *     starts on the intended output; the layer-shell anchor logic
      *     (set_anchor + the compositor) places the actual surface.
      *  2. m_config.screen->geometry() — full-screen fallback. Preserves the
-     *     pre-initialSize behaviour for callers that haven't opted in.
+     *     pre-initialSize behavior for callers that haven't opted in.
      */
     [[nodiscard]] QRect computeWarmupGeometry() const
     {
@@ -964,7 +964,7 @@ private:
             // AutomaticVisibility, so componentComplete still auto-shows.
             win->setVisibility(QWindow::Hidden);
 
-            // Sized first — see #2 above. computeWarmupGeometry honours
+            // Sized first — see #2 above. computeWarmupGeometry honors
             // SurfaceConfig::initialSize so callers can opt into a small
             // first commit (and thus a small Vulkan swapchain) instead of
             // paying for the screen's full geometry.

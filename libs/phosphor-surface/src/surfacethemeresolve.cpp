@@ -14,7 +14,7 @@ namespace PhosphorSurfaceShaders {
 
 namespace {
 
-/// Linear interpolation between two colours in [0,1] RGB, opaque result. Mirrors
+/// Linear interpolation between two colors in [0,1] RGB, opaque result. Mirrors
 /// Kirigami.ColorUtils.linearInterpolation (PopupFrame's built-in border used it).
 QColor lerpColor(const QColor& a, const QColor& b, qreal t)
 {
@@ -45,10 +45,10 @@ void resolveThemeParamColors(const SurfaceShaderEffect& effect, QVariantMap& fri
         }
         return friendlyParams.value(QString(id), param->defaultValue).toDouble();
     };
-    // Replace only a declared colour's RGB. Its alpha remains the pack/user's
+    // Replace only a declared color's RGB. Its alpha remains the pack/user's
     // intensity, including zero, and an omitted override uses the pack default.
-    // @p fallbackAlpha is for a value that does not parse as a colour at all:
-    // a border colour is drawn opaque by every other source, a halo colour's
+    // @p fallbackAlpha is for a value that does not parse as a color at all:
+    // a border color is drawn opaque by every other source, a halo color's
     // alpha is its intensity knob, so each family falls back to its own norm.
     const auto tintDeclaredColor = [&](QLatin1String id, const QColor& tint, qreal fallbackAlpha) {
         const SurfaceShaderEffect::ParameterInfo* param = effect.findParameter(id);
@@ -68,16 +68,16 @@ void resolveThemeParamColors(const SurfaceShaderEffect& effect, QVariantMap& fri
     const bool useWindowAccent =
         theme.windowAccent.isValid() && effectiveFlag(QLatin1String("useWindowAccent")).value_or(false);
 
-    // Border colours. Window identity takes precedence when requested and
+    // Border colors. Window identity takes precedence when requested and
     // available; otherwise a neutral frame-contrast line wins over the system
     // accent.
     //
     // Identity gives activeColor and inactiveColor the SAME identity RGB and
-    // keeps each declared colour's alpha, so under identity the focus contrast
+    // keeps each declared color's alpha, so under identity the focus contrast
     // is carried entirely by the alpha pair the pack (or user) declares: a pack
-    // that offers useWindowAccent has to declare a translucent inactive colour
+    // that offers useWindowAccent has to declare a translucent inactive color
     // for an unfocused window to read differently. The neutral and system
-    // modes write fresh opaque colours instead and are distinguished by hue.
+    // modes write fresh opaque colors instead and are distinguished by hue.
     //
     // The neutral and system modes insert both keys without asking whether the
     // pack declares them (the identity mode reads the declared alpha, so it has
@@ -100,14 +100,14 @@ void resolveThemeParamColors(const SurfaceShaderEffect& effect, QVariantMap& fri
         friendlyParams.insert(QStringLiteral("inactiveColor"), inactive);
     }
 
-    // Halo (glow / shadow) colours, keeping the pack's own colour alpha (its
+    // Halo (glow / shadow) colors, keeping the pack's own color alpha (its
     // intensity knob) in every mode.
     //
-    // useThemeTint colours both halos with the theme background so they track
-    // light / dark instead of a fixed colour. The background is low-chroma, so
-    // this reads as a soft theme-matched shadow rather than an additive colour
+    // useThemeTint colors both halos with the theme background so they track
+    // light / dark instead of a fixed color. The background is low-chroma, so
+    // this reads as a soft theme-matched shadow rather than an additive color
     // smear. When the window identity is in effect the GLOW takes the identity
-    // colour instead, with or without useThemeTint; the SHADOW never takes it.
+    // color instead, with or without useThemeTint; the SHADOW never takes it.
     const bool useThemeTint = effectiveFlag(QLatin1String("useThemeTint")).value_or(false);
     if (useThemeTint) {
         tintDeclaredColor(QLatin1String("shadowColor"), theme.background, 0.5);

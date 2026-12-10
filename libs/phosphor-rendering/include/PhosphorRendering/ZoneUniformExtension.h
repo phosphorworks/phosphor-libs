@@ -32,7 +32,7 @@ namespace PhosphorRendering {
  * during the sync phase (updatePaintNode), which is ALSO the render thread,
  * with the GUI thread blocked — not the GUI thread, despite the name. Sync is
  * meant to block, but some Qt render loops can advance through prepare()
- * before the next sync fires, so m_mutex serialises reads and writes of
+ * before the next sync fires, so m_mutex serializes reads and writes of
  * m_data to prevent torn copies.
  */
 class ZoneUniformExtension : public PhosphorShaders::IUniformExtension
@@ -40,7 +40,7 @@ class ZoneUniformExtension : public PhosphorShaders::IUniformExtension
 public:
     ZoneUniformExtension()
     {
-        // Value-initialise rather than memset: the default member initialisers
+        // Value-initialize rather than memset: the default member initialisers
         // on ZoneExtensionData make it non-trivially-default-constructible, so a
         // memset trips -Wclass-memaccess in every including TU. `= {}` zeroes
         // the arrays AND applies the zoneScale = 1.0f default, which is the

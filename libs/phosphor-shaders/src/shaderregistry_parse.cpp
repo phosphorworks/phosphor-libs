@@ -38,7 +38,7 @@ Q_DECLARE_LOGGING_CATEGORY(lcShaderRegistry)
 
 // Namespace UUID for generating deterministic shader IDs (UUID v5).
 // Function-local static rather than a namespace-scope QUuid: fromString is
-// not constexpr, and a dynamic-initialised global would be subject to
+// not constexpr, and a dynamic-initialized global would be subject to
 // cross-TU static-init ordering.
 static const QUuid& shaderNamespaceUuid()
 {
@@ -48,7 +48,7 @@ static const QUuid& shaderNamespaceUuid()
 
 namespace ShaderRegistryParse {
 
-/// `QDir::filePath` returns an ABSOLUTE argument unchanged and never normalises
+/// `QDir::filePath` returns an ABSOLUTE argument unchanged and never normalizes
 /// `..`, so `"fragmentShader": "/etc/shadow"` or `"../../../x.frag"` in a
 /// third-party pack would otherwise resolve outside the pack entirely — and
 /// these paths name files that get compiled and run on the GPU, or pulled into
@@ -197,7 +197,7 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
     info.useDepthBuffer = root.value(QLatin1String("depthBuffer")).toBool(false);
     // Default TRUE: a buffer may store HDR radiance, signed data, or a
     // feedback accumulator, none of which survive RGBA8. A pack whose buffers
-    // hold plain clamped [0,1] colour declares "halfFloatBuffers": false to
+    // hold plain clamped [0,1] color declares "halfFloatBuffers": false to
     // halve its buffer bandwidth.
     info.halfFloatBuffers = root.value(QLatin1String("halfFloatBuffers")).toBool(true);
 

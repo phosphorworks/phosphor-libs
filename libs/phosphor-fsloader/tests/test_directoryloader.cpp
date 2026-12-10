@@ -394,7 +394,7 @@ private Q_SLOTS:
     {
         // Target directory doesn't exist yet — the loader should still
         // accept the watch request via the parent, then pick up the
-        // child when it materialises.
+        // child when it materializes.
         const QString target = m_tmp->filePath(QStringLiteral("profiles"));
         QVERIFY(!QDir(target).exists());
 
@@ -492,13 +492,13 @@ private Q_SLOTS:
         QVERIFY(loader.hasParentWatchForTest(watchedAncestor));
         // Verify the ancestor is an actual ancestor of the target
         // (target path starts with ancestor + "/"). cleanPath
-        // normalisation on the target side.
+        // normalization on the target side.
         const QString cleanedTarget = QDir::cleanPath(target);
         QVERIFY2(
             cleanedTarget.startsWith(watchedAncestor + QLatin1Char('/')),
             qPrintable(QStringLiteral("ancestor %1 is not a prefix of target %2").arg(watchedAncestor, cleanedTarget)));
 
-        // Materialise the full tree, then promote. After promotion the
+        // Materialize the full tree, then promote. After promotion the
         // actually-watched ancestor must be removed from the parent
         // watch set AND the back-reference map must no longer hold an
         // entry for this target.
@@ -843,7 +843,7 @@ private Q_SLOTS:
         // priority dir — production should iterate user-first (or use
         // some equivalent ordering) so the cap drops system overflow
         // rather than user overrides. The Phase-1g fix in the PR
-        // description claims this is the new behaviour; if this test
+        // description claims this is the new behavior; if this test
         // fails, the fix did not land OR a regression undid it.
         QVERIFY2(sink.registry.contains(QStringLiteral("user-only-a")),
                  "user file 'user-only-a' was dropped — cap evicted user overrides");
@@ -939,7 +939,7 @@ private Q_SLOTS:
     ///
     /// Setup: both targets are under DIFFERENT immediate parents that
     /// don't exist, so both climb to <tmp> as the only existing
-    /// ancestor. Materialising one's tree promotes JUST that one;
+    /// ancestor. Materializing one's tree promotes JUST that one;
     /// the other target's parent still doesn't exist so it still
     /// climbs to <tmp> — the shared ancestor MUST survive the
     /// promotion.
@@ -947,7 +947,7 @@ private Q_SLOTS:
     {
         const QString root = m_tmp->path();
         // Distinct immediate-parent dirs so promoting one doesn't
-        // accidentally materialise the other's parent chain.
+        // accidentally materialize the other's parent chain.
         const QString targetA = root + QStringLiteral("/sibling-a/profiles");
         const QString targetB = root + QStringLiteral("/sibling-b/themes");
         QVERIFY(!QDir(targetA).exists());
@@ -969,7 +969,7 @@ private Q_SLOTS:
         QCOMPARE(ancestorA, ancestorB);
         QVERIFY(loader.hasParentWatchForTest(ancestorA));
 
-        // Materialise ONLY targetA's tree (sibling-a + sibling-a/profiles).
+        // Materialize ONLY targetA's tree (sibling-a + sibling-a/profiles).
         // sibling-b/ stays absent so targetB still depends on the
         // common <tmp> ancestor.
         QVERIFY(QDir(root).mkpath(QStringLiteral("sibling-a/profiles")));
@@ -1051,7 +1051,7 @@ private Q_SLOTS:
     /// inotify directory watch does not subscribe to IN_MODIFY for contained
     /// files, so `entriesChanged` here can only have come from the file watch.
     ///
-    /// This is also the behaviour the changelog claims: editing a profile file
+    /// This is also the behavior the changelog claims: editing a profile file
     /// by hand is picked up.
     void testInPlaceRewriteDetectedByTheFileWatch()
     {

@@ -197,7 +197,7 @@ std::optional<SurfaceShaderEffect> parseEffect(const QString& effectDir, const Q
     }
 
     // Resolve user-texture paths to absolute form once at scan time —
-    // mirrors fragmentShaderPath handling. Sanitise against `..`-segment
+    // mirrors fragmentShaderPath handling. Sanitize against `..`-segment
     // traversal: any TextureSlot whose canonical resolved path falls
     // outside the effect's sourceDir is rejected with a warning. Pack
     // metadata is shipped trusted but `untrusted-input` discipline is
@@ -547,11 +547,11 @@ QVariantMap SurfaceShaderRegistry::translateSurfaceParams(const SurfaceShaderEff
             const QString uniformKey = SurfaceShaderContract::colorKey(colorSlot);
             // Coerce the source variant to a QColor at the registry
             // boundary so the consumer never has to defend against a
-            // string-shaped colour leaking through. Accepted shapes:
+            // string-shaped color leaking through. Accepted shapes:
             // already-a-QColor (QML/settings-UI path); QString in any
             // form QColor's constructor parses (`"#rgb"`, `"#rrggbb"`,
             // `"#aarrggbb"` with alpha FIRST per Qt's convention, SVG
-            // colour names, the `"transparent"` keyword); anything else
+            // color names, the `"transparent"` keyword); anything else
             // falls back to the declared default, then transparent.
             // CSS-style `"#rrggbbaa"` (alpha LAST, 9 chars) is NOT
             // accepted: any 9-char hex string is ambiguous between Qt
@@ -643,9 +643,9 @@ QVariantMap SurfaceShaderRegistry::translateSurfaceParams(const SurfaceShaderEff
     // surface-layer resolution) can swap a packaged texture without
     // touching the pack on disk.
     //
-    // These override keys are honoured on the DAEMON path only. The
+    // These override keys are honored on the DAEMON path only. The
     // kwin-effect compositor calls translateSurfaceParams for the scalar and
-    // colour slots and ignores the texture keys, uploading `effect.textures`
+    // color slots and ignores the texture keys, uploading `effect.textures`
     // once per pack and caching for the pack's lifetime; see the
     // `SurfaceShaderEffect::textures` doc. Anything added here that a surface
     // decoration must show on a real window needs a compositor arm too.
@@ -817,7 +817,7 @@ QString SurfaceShaderRegistry::surfaceEntryPrologue()
     // contract plus the shared geometry / composite / focus helpers a pSurface
     // body relies on; then the vertex texcoord in and the fragColor out an
     // entry-only pack no longer declares by hand. A pack needing the noise or
-    // colour modules still `#include`s those in its own body (appended after
+    // color modules still `#include`s those in its own body (appended after
     // this prologue, before include expansion).
     return QStringLiteral(
         "#version 450\n"
@@ -829,7 +829,7 @@ QString SurfaceShaderRegistry::surfaceEntryPrologue()
 QList<PhosphorShaders::EntryCandidate> SurfaceShaderRegistry::surfaceEntryCandidates()
 {
     // pSurface: the whole-fragment entry. The body returns the final
-    // premultiplied colour for the fragment at `uv` (the vertex texcoord). On
+    // premultiplied color for the fragment at `uv` (the vertex texcoord). On
     // the Qt RHI hosts the generated main() scales it by qt_Opacity, the host's
     // fade times the scene graph's inherited opacity (see
     // ShaderNodeRhi::setSurfaceOpacity); the compositor build defines

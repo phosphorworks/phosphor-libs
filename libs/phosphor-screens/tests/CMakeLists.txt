@@ -110,7 +110,7 @@ target_link_libraries(ps_test_dbusscreenadaptor PRIVATE PhosphorScreens::Phospho
 # gap is in whether refreshVirtualConfigs re-emits for a screen set that
 # came from a configfile. Those assertions have never run, so this is a
 # pre-existing gap rather than a regression; left skipping until someone
-# settles the manager's behaviour rather than shipping a red suite.
+# settles the manager's behavior rather than shipping a red suite.
 # No if(TEST ...) guard: see the note in phosphor-layer/tests/CMakeLists.txt.
 # ps_test_dbusscreenadaptor is registered unconditionally above.
 phosphor_append_test_environment(ps_test_dbusscreenadaptor

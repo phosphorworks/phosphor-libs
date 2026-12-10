@@ -438,7 +438,7 @@ SurfaceShaderEffect SurfaceShaderEffect::fromJson(const QJsonObject& obj)
 bool SurfaceShaderEffect::operator==(const SurfaceShaderEffect& other) const
 {
     // Equality is "is this the same effect from the same on-disk
-    // origin?", not "do these two structs serialise identically."
+    // origin?", not "do these two structs serialize identically."
     // `sourceDir` and `isUserEffect` are stamped by the registry loader
     // (`SurfaceShaderRegistry::parseEffect`) at scan time and are not
     // round-tripped through `toJson`. A struct freshly built from

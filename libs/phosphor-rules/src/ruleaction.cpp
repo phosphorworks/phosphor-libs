@@ -178,7 +178,7 @@ bool ActionRegistry::hasTag(const QString& type, QLatin1StringView tag) const
         return false;
     }
     // Compare against QLatin1StringView directly (QString::operator== has a
-    // non-allocating overload) rather than materialising a throwaway QString.
+    // non-allocating overload) rather than materializing a throwaway QString.
     return std::any_of(it->tags.cbegin(), it->tags.cend(), [tag](const QString& t) {
         return t == tag;
     });

@@ -114,7 +114,7 @@ constexpr bool isConsumerBinding(int binding) noexcept
  * must NOT be reached from render(), nor from prepare() once its passes are recorded, on ANY
  * thread. That predicate is grep-checkable; a name list here rots. Only invalidateItem() is
  * safe to call from the GUI thread outside the sync phase: it is the only entry
- * point built for it, with its flag atomic AND m_itemMutex serialising the
+ * point built for it, with its flag atomic AND m_itemMutex serializing the
  * dereference against the render thread. (Not "the only flag exposed as
  * std::atomic", which this said before and which is simply untrue — the cached
  * geometry below is atomic too. Those are private and reached only through
@@ -142,7 +142,7 @@ constexpr bool isConsumerBinding(int binding) noexcept
  * removeExtraBinding() is called. If the consumer drops the texture/sampler
  * (e.g. by calling unique_ptr::reset() or letting it fall out of scope) without
  * first calling removeExtraBinding(), the next prepare() will dereference a
- * dangling pointer — undefined behaviour, typically a crash inside the RHI
+ * dangling pointer — undefined behavior, typically a crash inside the RHI
  * backend. ALWAYS call removeExtraBinding(binding) before destroying the
  * underlying QRhiTexture/QRhiSampler. No automatic lifetime tracking
  * exists — callers are solely responsible for the remove-before-destroy
@@ -173,7 +173,7 @@ public:
      *
      * Called from the owning QQuickItem destructor on the GUI thread.
      * After this call, the render node will no longer dereference m_item.
-     * Thread-safe: an atomic flag plus m_itemMutex, which serialises every dereference.
+     * Thread-safe: an atomic flag plus m_itemMutex, which serializes every dereference.
      */
     void invalidateItem();
 
@@ -412,12 +412,12 @@ public:
     /// Must be pushed AFTER setBufferScale — see its note.
     void setBufferScales(const QList<qreal>& scales);
     /// Overload for the QVariantList the item already holds, so a per-frame sync
-    /// does not materialise a QList<qreal> just to read it once. Same clamping
+    /// does not materialize a QList<qreal> just to read it once. Same clamping
     /// and the same ordering contract as the overload above.
     void setBufferScales(const QVariantList& scales);
     /// Buffer-pass texel format: RGBA16F when true (the default — safe for HDR,
     /// signed-data, and feedback buffers), RGBA8 when a pack's metadata declares
-    /// its buffers hold plain clamped colour (`"halfFloatBuffers": false`).
+    /// its buffers hold plain clamped color (`"halfFloatBuffers": false`).
     void setHalfFloatBuffers(bool enable);
     void setBufferWrap(const QString& wrap);
     void setBufferWraps(const QStringList& wraps);
@@ -598,7 +598,7 @@ private:
     /// How the pass an SRB belongs to touches the depth texture.
     ///
     /// Every buffer render target carries the depth texture as its second
-    /// colour attachment (ensureBufferTarget), so a buffer pass WRITES it.
+    /// color attachment (ensureBufferTarget), so a buffer pass WRITES it.
     /// Binding it as a sampled texture in that same pass's SRB is a read and a
     /// write of one texture inside a single render pass, which QRhi rejects
     /// ("Texture ... used with different accesses within the same pass, this is
@@ -635,7 +635,7 @@ private:
     QQuickItem* m_item = nullptr;
     std::atomic<bool> m_itemValid{true};
 
-    /// Serialises every m_item dereference (prepare/render/safeRhi/requestAnotherFrame) against
+    /// Serializes every m_item dereference (prepare/render/safeRhi/requestAnotherFrame) against
     /// invalidateItem(). The atomic flag alone is insufficient: a render-thread
     /// prepare() that passed the m_itemValid check can race with a GUI-thread
     /// QQuickItem destructor mid-function — the flag flips, but the in-flight
@@ -732,7 +732,7 @@ private:
     }();
     // Buffer-pass texel format. Half-float by default so packs that store HDR
     // radiance, signed data, or feedback accumulators keep full precision; a
-    // pack whose buffers hold plain clamped [0,1] colour opts down to RGBA8
+    // pack whose buffers hold plain clamped [0,1] color opts down to RGBA8
     // via metadata to halve buffer bandwidth (which is what integrated GPUs
     // are starved of).
     bool m_halfFloatBuffers = true;
@@ -923,7 +923,7 @@ private:
     std::array<std::unique_ptr<QRhiSampler>, kMaxUserTextures> m_userTextureSamplers;
     // Seeded with the explicit "clamp" token rather than default-constructed,
     // matching m_bufferWraps above, so the two arrays answer the same string to
-    // anything that compares tokens rather than normalising them.
+    // anything that compares tokens rather than normalizing them.
     //
     // Filled from kMaxUserTextures rather than written out as four literals: the
     // count comes from the binding table, so a literal list silently stops
@@ -1041,7 +1041,7 @@ private:
     /// same one-shot treatment. Cleared on the next successful create.
     bool m_bufferSamplerCreateWarned = false;
 
-    /// Bounded retry for the DEPTH texture and sampler creates, modelled on
+    /// Bounded retry for the DEPTH texture and sampler creates, modeled on
     /// m_bufferShaderRetries / m_multiBufferShaderRetries.
     ///
     /// Both depth failure arms drop the pipeline and SRB through resetBufferTargets, so
@@ -1120,7 +1120,7 @@ private:
     /// releaseRhiResources only, so the message is once per node per device lifetime.
     bool m_mipmapFallbackWarned = false;
 
-    /// Bounded retry budget for the 1x1 dummy channel create, modelled on
+    /// Bounded retry budget for the 1x1 dummy channel create, modeled on
     /// m_depthCreateRetries. Its failure is the one ensureDummyChannelResources calls the
     /// hardest in the file: every unbound channel, user-texture, wallpaper and depth slot
     /// substitutes that texture, so a false there makes prepare() bail and the node paint
@@ -1134,7 +1134,7 @@ private:
     /// it. Non-virtual, so adding it changes no member offset.
     void requestDummyCreateRetry();
 
-    /// Per-slot latch for the user-texture TextureSizeMax clamp warning. Its neighbour, the
+    /// Per-slot latch for the user-texture TextureSizeMax clamp warning. Its neighbor, the
     /// create-failure line, was latched because the dirty flag deliberately stays set so a
     /// transient RHI condition self-heals — which means the whole arm re-runs every frame while
     /// a create keeps failing. This line sat above that latch and so survived it, logging once

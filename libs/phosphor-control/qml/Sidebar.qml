@@ -62,7 +62,7 @@ ColumnLayout {
     required property ApplicationController controller
     /** When true the sidebar collapses to an icon-only rail: search
      *  field hidden, row labels / chevrons / trailing widgets hidden
-     *  (icons centred), and tooltips show on hover so the labels are
+     *  (icons centered), and tooltips show on hover so the labels are
      *  still discoverable. Driven by SettingsAppWindow's
      *  `sidebarCompact` property by default. Standalone consumers can
      *  set this directly. */
@@ -72,7 +72,7 @@ ColumnLayout {
     /** Per-id expand state for inline-collapsible categories. Default
      *  expanded (true). Flip an entry to false to start it collapsed.
      *
-     *  Initialised via `Object.create(null)` (not `{}`) so page ids that
+     *  Initialized via `Object.create(null)` (not `{}`) so page ids that
      *  collide with JS built-in property names (`toString`, `constructor`,
      *  `hasOwnProperty`, etc.) read as `undefined` instead of inheriting
      *  the prototype's truthy method. Without this defensive form,
@@ -116,7 +116,7 @@ ColumnLayout {
      *  category headers dissolve to depth 0; a no-QML drill parent with
      *  two or more navigable descendants stays as an expandable header
      *  row with its subtree indented one step under it (see SidebarRows'
-     *  flat walk). Section dividers still honour `hasDividerAfter`, but only on
+     *  flat walk). Section dividers still honor `hasDividerAfter`, but only on
      *  TOP-LEVEL entries — a top-level flag fires after the last row its
      *  subtree emitted; leaf-level flags are ignored, since they are tuned
      *  for the tree rail's within-category rhythm. Intended for a
@@ -135,7 +135,7 @@ ColumnLayout {
      *  the latter when a page gains or loses its QML, the only part of a bind
      *  the rail shows). Bindings that read the
      *  registry through a Q_INVOKABLE (which registers no dependency of its
-     *  own) touch this so they re-evaluate when the catalogue or the visible
+     *  own) touch this so they re-evaluate when the catalog or the visible
      *  set changes. `_refreshModel` covers the ListModel; this covers
      *  everything outside it. */
     property int _registryTick: 0
@@ -729,11 +729,11 @@ ColumnLayout {
         // True iff the loaded item declares a `compact` property —
         // signals that the consumer Component is compact-aware. Unaware
         // consumers (no `compact` property) get the default suppression
-        // behaviour (`visible: false` in compact mode); aware consumers
+        // behavior (`visible: false` in compact mode); aware consumers
         // stay visible and receive the live `compact` value through
         // the injectIfAssignable below. Read with `hasOwnProperty` so
         // a runtime `undefined` value (consumer declared but didn't
-        // initialise) still counts as compact-aware.
+        // initialize) still counts as compact-aware.
         readonly property bool _consumerIsCompactAware: item ? item.hasOwnProperty("compact") : false
 
         Layout.fillWidth: true

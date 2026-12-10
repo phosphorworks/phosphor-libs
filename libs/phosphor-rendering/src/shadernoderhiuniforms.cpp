@@ -316,7 +316,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
         //
         // NDC Y-orientation correction for the fixed-NDC fullscreen quad on the
         // DIRECT-TO-WINDOW path (daemon animation shaders, whose shaderItem is
-        // not layer-enabled). Qt-RHI does NOT normalise the NDC Y direction of
+        // not layer-enabled). Qt-RHI does NOT normalize the NDC Y direction of
         // geometry the shader emits: OpenGL is Y-up-in-NDC, Vulkan is Y-down.
         // The quad + Y-down vTexCoord contract are authored against Vulkan, so
         // on a Y-up-in-NDC backend the quad presents upside down. Bake the
@@ -348,7 +348,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
                 // Map the node's granular dirty flags onto the profile's
                 // dirty-region dispatch (which reproduces the exact legacy
                 // K_TIME_BLOCK / K_TIME_HI / K_SCENE_HEADER / K_APP_FIELDS
-                // broader-subsumes-narrower behaviour).
+                // broader-subsumes-narrower behavior).
                 // The profile gets a say in the SCENE-HEADER flag, because it owns
                 // one field the node has no event for: iDate advances on a clock
                 // of its own, once a second, and nothing node-side marks that.
@@ -607,7 +607,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
             resetAllBindingsAndPipelines();
         }
         // Sampler is the only hard prerequisite, and the texture deliberately
-        // is not. Initialisation pre-allocates all four slots with a 1x1 dummy
+        // is not. Initialization pre-allocates all four slots with a 1x1 dummy
         // (shadernoderhicore.cpp), so m_userTextures[i] is normally non-null
         // well before a real image arrives; the size-mismatch branch below is
         // what REPLACES that dummy with a correctly-sized texture. The slot is
@@ -827,7 +827,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
                 // itself — the wallpaper has no per-frame producer behind it, so the
                 // frame that retries comes from the next setWallpaperTexture or from
                 // unrelated damage, and until then the node samples the texture it was
-                // initialised with. Asking for that frame unbounded would repaint at
+                // initialized with. Asking for that frame unbounded would repaint at
                 // frame rate against a driver that keeps refusing, and bounding it means
                 // the m_depthCreateRetries apparatus keyed on a size, which is a larger
                 // mechanism than a wallpaper that changes on a user event warrants.

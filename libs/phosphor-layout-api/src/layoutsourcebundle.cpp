@@ -115,7 +115,7 @@ void LayoutSourceBundle::build()
     // Single-shot: every factory's create() runs exactly once. A second
     // build() would either re-instantiate sources (if we let it through)
     // or silently skip work the caller might be expecting (the previous
-    // behaviour). Assert in debug; no-op in release with a warn so a
+    // behavior). Assert in debug; no-op in release with a warn so a
     // misbehaving caller is observable. Matches the lifecycle discipline
     // on addFactory and buildFromRegistered.
     Q_ASSERT_X(!m_composite, "LayoutSourceBundle::build",
@@ -125,7 +125,7 @@ void LayoutSourceBundle::build()
         return;
     }
 
-    // Iterate the factory catalogue in registration order — Registry::ids()
+    // Iterate the factory catalog in registration order — Registry::ids()
     // returns insertion order, so the composite iterates sources in the order
     // factories were added (which buildFromRegistered feeds in priority order).
     // This preserves the id-namespace precedence the composite documents. The
@@ -184,7 +184,7 @@ void LayoutSourceBundle::buildFromRegistered(const FactoryContext& ctx)
     //
     // The priority sort still decides which provider WINS a duplicate-name
     // collision (registered first → kept by the registry's first-wins
-    // policy); build() then iterates the de-duplicated catalogue in id order.
+    // policy); build() then iterates the de-duplicated catalog in id order.
     //
     // Snapshot the pending list into a local copy before sorting so
     // concurrent bundles on different threads don't race on the process-

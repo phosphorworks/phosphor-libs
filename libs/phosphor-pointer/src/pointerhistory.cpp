@@ -458,7 +458,7 @@ QRectF PointerHistory::damageRect(double reachDevicePx, qint64 nowMs, double tra
     // slack to absorb it.
     //
     // The bound: the curve leaves the box of its span's endpoints by at most
-    // tension/3 of the longer neighbour chord, |c2 - c0| or |c3 - c1|. Those
+    // tension/3 of the longer neighbor chord, |c2 - c0| or |c3 - c1|. Those
     // are SMOOTHED points, and a smoothed point is a convex blend of three
     // consecutive raw samples, so both chords lie inside the diameter of the
     // five raw samples one span can reach -- indices no more than four apart.

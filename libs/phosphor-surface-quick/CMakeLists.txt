@@ -374,9 +374,9 @@ if(PHOSPHOR_SURFACE_QUICK_QML_INSTALL)
         LIBRARY DESTINATION ${_phosphor_surface_quick_qml_install_dir}
         ARCHIVE DESTINATION ${_phosphor_surface_quick_qml_install_dir}
     )
-    # Qt realises the plugin target lazily in its finalizer; gate on its
+    # Qt realizes the plugin target lazily in its finalizer; gate on its
     # existence so the module install succeeds even when it has not
-    # materialised yet (the rpath helper above warns in the same condition).
+    # materialized yet (the rpath helper above warns in the same condition).
     if(TARGET ${_phosphor_surface_quick_qml_shared_plugin_target})
         phosphor_install_devel(TARGETS ${_phosphor_surface_quick_qml_shared_plugin_target}
             RUNTIME DESTINATION ${_phosphor_surface_quick_qml_install_dir}

@@ -48,7 +48,7 @@ public:
      *
      * The provider may return:
      * - a per-surface engine (construct a fresh one each call — mirrors the
-     *   default behaviour but lets the consumer customise engine setup);
+     *   default behavior but lets the consumer customize engine setup);
      * - a shared engine (return the same pointer every time);
      * - a pool-selected engine (e.g. one per Role, one per content URL, …).
      *

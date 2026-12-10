@@ -13,7 +13,7 @@ namespace PhosphorScreens {
  *
  * Use in unit tests, in hosts that synthesise topology programmatically,
  * and as a placeholder during ScreenManager bring-up before the host's
- * persistent store is wired. No serialisation, no schema migration —
+ * persistent store is wired. No serialization, no schema migration —
  * configs disappear with the process.
  *
  * Header-only and inline.
@@ -57,9 +57,9 @@ public:
         if (config.isEmpty()) {
             return remove(physicalScreenId);
         }
-        // Honour the IConfigStore contract: reject what
+        // Honor the IConfigStore contract: reject what
         // VirtualScreenConfig::isValid rejects. Mirrors SettingsConfigStore's
-        // behaviour so tests exercise the same acceptance surface real
+        // behavior so tests exercise the same acceptance surface real
         // consumers see. A 0 cap means "no cap" — the default — but callers
         // can pass a production-matching cap via the constructor to catch
         // over-limit regressions the lightweight default would otherwise hide.
@@ -73,7 +73,7 @@ public:
         // and using a non-transitive predicate as a dedup key can collapse
         // a sequence of sub-tolerance drifts into a single equivalence class
         // the caller didn't intend. Settings-backed stores keep approxEqual
-        // because they DO serialise through JSON; this store doesn't need it.
+        // because they DO serialize through JSON; this store doesn't need it.
         if (it != m_configs.constEnd() && it.value() == config) {
             return true; // No-op write — don't fire changed().
         }

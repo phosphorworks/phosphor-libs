@@ -208,7 +208,7 @@ void TestOverlaySmoke::hideSlotFiresCompletionWhenSlotItemIsNullQPointer()
 
     auto& state = host.getOrCreateStateFor(QStringLiteral("DP-1"));
     // Inject a SlotEntry whose QPointer is default-null. Mirrors the
-    // "QML item never materialised" / "item already destroyed" cases.
+    // "QML item never materialized" / "item already destroyed" cases.
     state.slots.insert(QStringLiteral("osd"),
                        PhosphorOverlay::SlotEntry{QPointer<QQuickItem>{}, PhosphorLayer::Role{}});
 
@@ -217,7 +217,7 @@ void TestOverlaySmoke::hideSlotFiresCompletionWhenSlotItemIsNullQPointer()
         ++fired;
     });
     // No shellSurface set on the state, so the "no shell" early-return
-    // path fires the completion. This is also the correct behaviour:
+    // path fires the completion. This is also the correct behavior:
     // consumer cleanup must run regardless.
     QCOMPARE(fired, 1);
 }

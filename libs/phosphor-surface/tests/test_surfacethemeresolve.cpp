@@ -68,7 +68,7 @@ private Q_SLOTS:
         QCOMPARE(colorOf(values, QStringLiteral("glowColor")), QColor(QStringLiteral("#e812ab56")));
     }
 
-    /// Only the identity colour's RGB is used. A translucent identity must not
+    /// Only the identity color's RGB is used. A translucent identity must not
     /// leak its own alpha into the pack's intensity, multiplied or otherwise.
     void windowIdentityAlphaNeverReplacesThePacksAlpha()
     {
@@ -82,7 +82,7 @@ private Q_SLOTS:
     }
 
     /// Under identity, focus contrast is the declared alpha pair and nothing
-    /// else: both colours take the same RGB, so an opaque pair draws focused
+    /// else: both colors take the same RGB, so an opaque pair draws focused
     /// and unfocused alike. Pinned so the documented contract and the code
     /// cannot drift apart.
     void windowIdentityFocusContrastIsTheAlphaPairOnly()
@@ -93,8 +93,8 @@ private Q_SLOTS:
         QCOMPARE(colorOf(values, QStringLiteral("activeColor")), colorOf(values, QStringLiteral("inactiveColor")));
     }
 
-    /// A border colour that does not parse falls back opaque, like every other
-    /// border source; a halo colour falls back to half intensity.
+    /// A border color that does not parse falls back opaque, like every other
+    /// border source; a halo color falls back to half intensity.
     void unparseableColoursFallBackToTheirFamilysAlpha()
     {
         QVariantMap values{{QStringLiteral("activeColor"), QStringLiteral("not a color")},
@@ -154,7 +154,7 @@ private Q_SLOTS:
         resolveThemeParamColors(effect, values, theme());
         QCOMPARE(colorOf(values, QStringLiteral("activeColor")), QColor(QStringLiteral("#b312ab56")));
         QCOMPARE(colorOf(values, QStringLiteral("glowColor")), QColor(QStringLiteral("#8012ab56")));
-        // The shadow is never identity-coloured: under useThemeTint it takes
+        // The shadow is never identity-colored: under useThemeTint it takes
         // the theme background, alpha kept.
         QCOMPARE(colorOf(values, QStringLiteral("shadowColor")), QColor(QStringLiteral("#40111111")));
 

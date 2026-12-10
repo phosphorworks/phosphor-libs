@@ -27,7 +27,7 @@ namespace PhosphorWayland {
 /// - Callbacks fire on the Wayland event-dispatch thread (Qt's GUI thread for
 ///   the standard QGuiApplication setup); marshal to your own thread if the
 ///   work isn't safe there.
-/// - Registration is valid before the QPA plugin is initialised. The
+/// - Registration is valid before the QPA plugin is initialized. The
 ///   broadcaster is independent of the integration singleton; the QPA
 ///   plugin's `wl_registry::global_remove` handler forwards into it, so
 ///   callbacks registered pre-load are still reached when the compositor

@@ -25,7 +25,7 @@ const QString EventClassStrip = QStringLiteral("strip");
 const QString EventClassTab = QStringLiteral("tab");
 
 // window.* — split into two contract sub-trees so each has a real cascade
-// parent for its "All": appearance (a surface materialising / dissolving) and
+// parent for its "All": appearance (a surface materializing / dissolving) and
 // movement (an old-rect → new-rect geometry morph). Setting window.appearance
 // cascades to only the appearance leaves, window.movement to only the movement
 // leaves; the `window` root still spans both.
@@ -344,7 +344,7 @@ QString eventClassForPath(const QString& path)
         return EventClassAppearance;
     }
     // The shell family is appearance too, and deliberately NOT a class of its
-    // own: a shell surface is a single surface materialising or dissolving,
+    // own: a shell surface is a single surface materializing or dissolving,
     // exactly what an appearance pack draws, and it binds the same single
     // sampler. What sets these paths apart is WHOSE surface it is, which the
     // shader tree answers by isolating the subtree rather than by narrowing
@@ -432,7 +432,7 @@ QString defaultShaderEffectIdForPath(const QString& path)
     //
     // `scrolling.tabSwitch` joins them, and its case is the closest call of
     // the three. Without a pack the swap is a hard cut, which IS worse than
-    // the plain behaviour the other two fall back to — but the pass costs a
+    // the plain behavior the other two fall back to — but the pass costs a
     // window-sized capture and a skipped frame per switch, and a transition
     // that installs itself on a fresh config is the kind of thing a user
     // should choose rather than discover. Every tab pack (Tab Fade first) is

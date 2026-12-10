@@ -236,8 +236,8 @@ void ZoneShaderNodeRhi::uploadLabelsTexture(QRhi* rhi, QRhiCommandBuffer* cb)
 
     // ── Tile entries ───────────────────────────────────────────────────────
     // Each glyph tile uploads directly to its position; no full-screen image is
-    // ever materialised. Overlapping tiles (only from overlapping-zone layouts)
-    // replace rather than alpha-blend, but zone numbers are centred + small so
+    // ever materialized. Overlapping tiles (only from overlapping-zone layouts)
+    // replace rather than alpha-blend, but zone numbers are centered + small so
     // they don't overlap in practice.
     QList<QRhiTextureUploadEntry> tileEntries;
     QList<QRect> newTileRects;

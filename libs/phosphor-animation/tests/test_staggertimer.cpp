@@ -127,7 +127,7 @@ private Q_SLOTS:
         QCOMPARE(calls.size(), 1);
         QCOMPARE(calls.at(0), 0);
         // Documented contract: onComplete is NOT called when the cascade
-        // is cancelled by parent destruction. Callers depending on
+        // is canceled by parent destruction. Callers depending on
         // cleanup must handle parent destruction themselves.
         QCOMPARE(completions, 0);
     }

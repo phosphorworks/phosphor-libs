@@ -35,7 +35,7 @@ public:
     void start() override
     {
         // Synthetic per-screen fan-out mirrors PlasmaPanelSource's first-ready
-        // behaviour so consumers wired only to panelOffsetsChanged (rather
+        // behavior so consumers wired only to panelOffsetsChanged (rather
         // than ScreenManager::panelGeometryReady) still get a recompute kick
         // on non-KDE hosts. Zero offsets are reported via currentOffsets().
         if (qGuiApp) {
@@ -59,10 +59,10 @@ public:
     }
     void requestRequery(int delayMs = 0) override
     {
-        // Honour the caller's delay so "wait for panel editor to settle"
+        // Honor the caller's delay so "wait for panel editor to settle"
         // timing is consistent across IPanelSource implementations —
         // PlasmaPanelSource's timer-path delays its completion signal, and
-        // callers that pass a positive delayMs expect that behaviour
+        // callers that pass a positive delayMs expect that behavior
         // regardless of host desktop. 0/negative stays synchronous
         // (matches the IPanelSource::requestRequery contract).
         if (delayMs <= 0) {

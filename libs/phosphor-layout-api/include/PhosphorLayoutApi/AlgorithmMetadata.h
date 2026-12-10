@@ -13,7 +13,7 @@ namespace PhosphorLayout {
 ///
 /// Internal typed enumeration used throughout the C++ codebase. String
 /// encodings are still used at the wire/parse boundaries (Luau script
-/// metadata, D-Bus @c AlgorithmInfoEntry, JSON serialisation, QML
+/// metadata, D-Bus @c AlgorithmInfoEntry, JSON serialization, QML
 /// property strings) — convert via @c zoneNumberDisplayToString and
 /// @c zoneNumberDisplayFromString at those boundaries.
 enum class ZoneNumberDisplay {
@@ -76,11 +76,11 @@ inline ZoneNumberDisplay zoneNumberDisplayFromString(QStringView text)
 /// count) live in per-algorithm settings, not here.
 struct AlgorithmMetadata
 {
-    /// True when the algorithm honours an explicit master-window count.
+    /// True when the algorithm honors an explicit master-window count.
     /// Picker shows a count editor only when this is set.
     bool supportsMasterCount = false;
 
-    /// True when the algorithm honours an explicit master/secondary split
+    /// True when the algorithm honors an explicit master/secondary split
     /// ratio. Picker shows a ratio slider only when this is set.
     bool supportsSplitRatio = false;
 
@@ -103,7 +103,7 @@ struct AlgorithmMetadata
     /// interactive window resize (GitHub #652): either a tree algorithm whose
     /// split ratios the engine adjusts (supportsMemory), or a scripted algorithm
     /// that implements the onWindowResized hook (supportsResizeHook). Picker
-    /// surfaces a "drag-to-resize neighbours" filter/indicator.
+    /// surfaces a "drag-to-resize neighbors" filter/indicator.
     bool reflowsOnResize = false;
 
     /// True when the algorithm persists an opaque per-screen script-state bag

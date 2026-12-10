@@ -57,7 +57,7 @@ inline constexpr ScrollAxis scrollAxisFromInt(int value)
 /// threshold is a setting nobody can reason about, where "taller than wide" is
 /// a rule you can state in one sentence. A square work area resolves
 /// HORIZONTAL, and so does a degenerate one, which is both the historical
-/// behaviour and the only safe answer when the geometry says nothing.
+/// behavior and the only safe answer when the geometry says nothing.
 ///
 /// Lives here, on ints rather than a QRect, because more than one process has
 /// to answer the SAME question: the daemon's engine resolves it per layout

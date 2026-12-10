@@ -57,7 +57,7 @@ public:
     // QML plugin authors call this whenever a wire-visible state
     // transition happens, explicit per-transition, in contrast
     // to an auto-introspected Qt-signal hook. The args list is
-    // serialised to JSON via the router's variant-to-JSON helper
+    // serialized to JSON via the router's variant-to-JSON helper
     // (the same one used for sync call return values), so any
     // QVariantList-shaped payload works.
     Q_INVOKABLE void emitEvent(const QString& signalName, const QVariantList& args = {});

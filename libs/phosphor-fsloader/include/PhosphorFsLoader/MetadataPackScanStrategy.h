@@ -92,7 +92,7 @@ namespace PhosphorFsLoader {
  *      QML rebind. A subdir-walk that's bounded only by the
  *      filesystem (see `kDefaultMaxEntries`) makes pinning this
  *      stricter not worth the loop bookkeeping.
- *   6. Sorted-by-id accessor (`packs()`) so QHash randomisation never
+ *   6. Sorted-by-id accessor (`packs()`) so QHash randomization never
  *      surfaces in downstream UI / snapshot tests.
  *   7. `isUser` classification per entry, derived from a caller-supplied
  *      user-path and per-iterated-dir canonicalisation.
@@ -226,7 +226,7 @@ public:
     /// along the way.
     ///
     /// What it still does not bound is the `entryList` call that
-    /// materialises and sorts the subdir names before the loop begins.
+    /// materializes and sorts the subdir names before the loop begins.
     /// `WatchedDirectorySet`'s forbidden-root check (which keeps `$HOME`
     /// and friends from being registered) plus caller-side path discipline
     /// are what keep that input small. A future caller registering an
@@ -344,7 +344,7 @@ public:
      * once per rescan and compares each iterated dir's canonical form
      * against it. Empty (the default) yields `false` for every entry's
      * `isUser`. The path does not need to exist at the time of the
-     * call — `canonicalFilePath` resolves once it materialises and
+     * call — `canonicalFilePath` resolves once it materializes and
      * subsequent rescans pick up the classification.
      *
      * Setting this directly on the strategy does **not** trigger a
@@ -373,7 +373,7 @@ public:
     /// and, in release, ignored in favour of `kDefaultMaxEntries` so a bad cap
     /// costs the caller its setting rather than the registry its contents.
     ///
-    /// Zero is a DIFFERENT case and is honoured, matching
+    /// Zero is a DIFFERENT case and is honored, matching
     /// `DirectoryLoader::JsonScanStrategy::setMaxEntries`: "admit nothing" is a
     /// coherent thing for a caller to ask for, where "admit fewer than nothing"
     /// is a bug. The two sibling scanners must not diverge on this.
@@ -386,7 +386,7 @@ public:
         // trips on the first subdir, `m_packs` rebuilds empty, and `OnCommit`
         // fires as though every pack had been uninstalled. Falling back to the
         // default degrades to "the caller's cap was ignored", which is
-        // recoverable and obvious. An explicit zero is honoured — see above.
+        // recoverable and obvious. An explicit zero is honored — see above.
         m_maxEntries = cap >= 0 ? cap : kDefaultMaxEntries;
     }
 
@@ -443,7 +443,7 @@ public:
     }
 
     /// Live entries sorted by id for deterministic ordering. QHash
-    /// iteration order is randomised in Qt6; consumers exposing pack
+    /// iteration order is randomized in Qt6; consumers exposing pack
     /// lists to UI / tests should use this rather than `packsById()`.
     QList<Payload> packs() const
     {
@@ -584,7 +584,7 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
     int subdirsConsidered = 0;
 
     // Reverse-iterate: highest-priority dirs first, first-wins on id
-    // collision. The base normalises caller input into the canonical
+    // collision. The base normalizes caller input into the canonical
     // `[lowest, ..., highest]` shape at registration time, so this
     // reversal is the SSOT for the user-wins semantic the two
     // consumer registries promise.
@@ -805,7 +805,7 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
     //
     // Pass 1 — per-entry attribution. (id, isUser, metadata.json size+mtime,
     // payload-specific bytes via SignatureContrib). Stable iteration order
-    // is the sorted entries vec; QHash randomisation never leaks into the
+    // is the sorted entries vec; QHash randomization never leaks into the
     // signature.
     //
     // Pass 2 — watch-set auto-fingerprint. Every distinct file the

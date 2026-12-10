@@ -81,7 +81,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `PointerUniformExtension` writes them to `uPointerFlags.z` and `.w`, which were reserved. A pack that adds the seed
   to its hash shows a new pattern for each click, also at the same pixel. `PointerHistory::setSeedGenerator()` gives
   a host that renders references the same seeds on each run.
-- phosphor-rules: `EvaluatorScope` describes one evaluator of a consumer as data: the terminal types that it honours
+- phosphor-rules: `EvaluatorScope` describes one evaluator of a consumer as data: the terminal types that it honors
   and the actions that it resolves, by domain and by tag. `ActionRegistry::registerEvaluatorScope()`,
   `evaluatorScope()`, `evaluatorScopes()` and `scopeResolves()` hold and read the scopes, and
   `RuleEvaluator::useEvaluatorScope()` takes a scope.

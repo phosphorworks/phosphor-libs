@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //
 // ScreenManager's virtual-screen config surface: setVirtualScreenConfig's
-// change/removal signalling and virtualScreenIdsFor's resolution. These need
+// change/removal signaling and virtualScreenIdsFor's resolution. These need
 // no QScreen — setVirtualScreenConfig validates the config and writes
 // m_virtualConfigs, and virtualScreenIdsFor reads it back. Virtual GEOMETRY
 // does need backing screen geometry, and is covered by

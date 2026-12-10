@@ -151,7 +151,7 @@ void ScreenManager::stop()
     // `panelGeometryReady` signal — they subscribe once at startup, wait
     // for the first emission, then treat the answer as "panels have been
     // observed at least once in this session". The daemon is a single-shot
-    // process so the latch is effectively permanent there; the behaviour
+    // process so the latch is effectively permanent there; the behavior
     // also keeps test determinism predictable (testPanelGeometryReadyFires
     // OnceEvenAcrossRestart in test_manager_lifecycle.cpp pins it). Long-
     // lived embeddings that truly need re-ready semantics should create a
@@ -247,7 +247,7 @@ void ScreenManager::createGeometrySensor(const PhysicalScreen& screen)
     // Layer-shell sensor windows need a real output to attach to. A
     // synthetic screen (FakePhysicalScreenSource, no QScreen) gets none —
     // calculateAvailableGeometry falls back to the panel-source / Qt path
-    // for it, which is exactly the behaviour a headless test wants.
+    // for it, which is exactly the behavior a headless test wants.
     if (!screen.qscreen) {
         return;
     }

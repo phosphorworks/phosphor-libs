@@ -10,7 +10,7 @@
 /// primitives in PhosphorLayer::Role.
 ///
 /// A Pattern is a UI concept ("a panel reserves screen space", "a toast
-/// appears in a corner") realised as a PhosphorLayer::Role bundle. Each
+/// appears in a corner") realized as a PhosphorLayer::Role bundle. Each
 /// Pattern is orthogonal to:
 ///   - axis 1 (compositor primitive: Layer, Anchors, ...). Those live on
 ///     @ref PhosphorLayer::Role.
@@ -57,7 +57,7 @@ enum class Corner : int {
 /// indicators, zone highlights, focus rings.
 [[nodiscard]] PHOSPHORSHELLPATTERNS_EXPORT const PhosphorLayer::Role& Hud();
 
-/// Modal dialog. Top layer, no anchors (centred by the compositor),
+/// Modal dialog. Top layer, no anchors (centered by the compositor),
 /// exclusive keyboard grab. Typical for confirmation prompts, pickers.
 [[nodiscard]] PHOSPHORSHELLPATTERNS_EXPORT const PhosphorLayer::Role& Modal();
 

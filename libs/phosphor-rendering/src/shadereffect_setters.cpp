@@ -153,7 +153,7 @@ void ShaderEffect::onPlayingTick()
     // EVERY frame of the host window, so without these gates every
     // playing ShaderEffect on the window pays setITime / setITimeDelta /
     // setIFrame / 3×update cost regardless. The visual side-effect of
-    // skipping is that animation appears frozen — desired behaviour.
+    // skipping is that animation appears frozen — desired behavior.
     //
     // Crucially, update m_playingLastFrameSeconds even on the skip path
     // so the next visible tick computes a SMALL delta (the time between
@@ -328,7 +328,7 @@ void ShaderEffect::setSourceItem(QQuickItem* item)
     // updatePaintNode() pushes the new provider via
     // setSourceTextureProvider() which calls resetAllBindingsAndPipelines()
     // when the pointer changes. Forcing a full shader recompile every
-    // sourceItem swap (the previous behaviour) was wasted work — the
+    // sourceItem swap (the previous behavior) was wasted work — the
     // baked QShader doesn't depend on which texture is bound.
     Q_EMIT sourceItemChanged();
     update();

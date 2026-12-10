@@ -167,7 +167,7 @@ public:
     /// unconditionally: `none{AppId == firefox}` on a windowless context query
     /// matches every context. A resolver that does not stamp a field must
     /// therefore exclude rules that NEGATE it; positive references stay
-    /// admitted, because inert-false is exactly the documented behaviour for
+    /// admitted, because inert-false is exactly the documented behavior for
     /// them and an `any{}` rule's other branches may legitimately fire.
     bool negatesAnyField(const QSet<Field>& fields) const;
 

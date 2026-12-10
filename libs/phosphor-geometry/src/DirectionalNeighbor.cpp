@@ -90,7 +90,7 @@ int directionalNeighbor(const QRectF& focus, const QList<QRectF>& candidates, Di
         }
 
         // Window navigation: a purely diagonal candidate (no perpendicular
-        // overlap) is not a real neighbour in this direction — reject it so the
+        // overlap) is not a real neighbor in this direction — reject it so the
         // caller treats this as a layout boundary and crosses to the next
         // output, rather than swapping with a window that sits up/down (or
         // left/right) of the focus.
@@ -101,7 +101,7 @@ int directionalNeighbor(const QRectF& focus, const QList<QRectF>& candidates, Di
         // Rects overlapping on the primary axis too yield a negative gap; clamp
         // so they rank by the tie-breaks below rather than by sign. Candidates
         // in a stack of primary-axis-overlapping zones therefore all tie at
-        // gap 0, which is why the travel-axis centre distance participates in
+        // gap 0, which is why the travel-axis center distance participates in
         // the ranking: without it the tie falls through to list order, and
         // list order is direction-asymmetric (zones are typically stored
         // left-to-right, so "left" would skip to the farthest zone).
@@ -119,8 +119,8 @@ int directionalNeighbor(const QRectF& focus, const QList<QRectF>& candidates, Di
                 better = true;
             } else if (perp <= bestPerp + eps && axis < bestAxis - eps) {
                 // Equal gap and equal perpendicular offset: prefer the
-                // candidate whose centre is nearest along the travel axis, so
-                // stacked overlapping zones step one neighbour at a time in
+                // candidate whose center is nearest along the travel axis, so
+                // stacked overlapping zones step one neighbor at a time in
                 // BOTH directions instead of resolving by index order.
                 better = true;
             }
@@ -202,12 +202,12 @@ int neighborDesktopInDirection(int currentDesktop, int desktopCount, int rows, D
     }
 
     // Off the grid (edge, or a horizontal move that would wrap onto another
-    // row) → no neighbour.
+    // row) → no neighbor.
     if (row < 0 || row >= r || col < 0 || col >= columns) {
         return 0;
     }
     const int target = row * columns + col;
-    // A missing cell on a partial last row is also "no neighbour".
+    // A missing cell on a partial last row is also "no neighbor".
     if (target >= desktopCount) {
         return 0;
     }

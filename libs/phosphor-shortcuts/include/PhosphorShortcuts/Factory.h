@@ -18,7 +18,7 @@ class IBackend;
  *
  * Most consumers should pass Auto (the default) and let the library detect
  * the running environment. Explicit hints exist for tests and for consumers
- * that want deterministic behaviour in CI.
+ * that want deterministic behavior in CI.
  */
 enum class BackendHint {
     Auto, ///< Detect via session bus service introspection.

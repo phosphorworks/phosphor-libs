@@ -432,7 +432,7 @@ QStringList PointerShaderRegistry::includePathsFor(const QString& packDir, const
     if (packDir.isEmpty()) {
         return {};
     }
-    // The pack's own neighbourhood first, and that part stays purely lexical,
+    // The pack's own neighborhood first, and that part stays purely lexical,
     // deliberately: these two directories are a property of where the pack
     // SITS, so the answer must not depend on what is on disk at the moment of
     // the call. A pack removed between the scan and a recompile has to fail as

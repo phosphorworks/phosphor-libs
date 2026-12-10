@@ -25,7 +25,7 @@ struct Entry
 // QGuiApplication starts.
 //
 // Thread safety: the QPA plugin fires from the Wayland event-dispatch
-// context; consumers register from arbitrary threads. The mutex serialises
+// context; consumers register from arbitrary threads. The mutex serializes
 // register/remove/fire and the callback list snapshot is invoked outside the
 // lock so re-entrant calls from inside a callback (e.g. a callback that
 // removes itself) don't deadlock.

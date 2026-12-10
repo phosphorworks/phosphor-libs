@@ -88,7 +88,7 @@ SurfaceAnimator::Config defaultsForTesting()
 /// Resolve the QQuickItem the animator drives: when SurfaceConfig::contentItem
 /// is provided, the Surface parents it under window->contentItem() and the
 /// animator drives the inner item (`m_rootItem`). Reading the wrong item is
-/// a common test foot-gun — centralise the lookup so every show/hide test
+/// a common test foot-gun — centralize the lookup so every show/hide test
 /// reads the same child the animator writes.
 QQuickItem* animatedItem(Surface* surface)
 {

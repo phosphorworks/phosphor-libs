@@ -21,8 +21,8 @@
 namespace PhosphorPointerShaders {
 
 /// IUniformExtension that appends `PointerUniformsTail` after
-/// `PhosphorShaders::BaseUniforms` in the preview runtime's UBO. Modelled on
-/// `PhosphorAnimation::AnimationUniformExtension`: a mutex serialises the
+/// `PhosphorShaders::BaseUniforms` in the preview runtime's UBO. Modeled on
+/// `PhosphorAnimation::AnimationUniformExtension`: a mutex serializes the
 /// GUI-thread setters against the render thread's `write`, and an atomic
 /// dirty flag tells the node when to re-upload the tail.
 ///

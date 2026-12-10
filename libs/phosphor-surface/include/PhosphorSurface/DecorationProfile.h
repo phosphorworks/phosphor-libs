@@ -46,7 +46,7 @@ inline constexpr int kMaxDecorationOuterPaddingPx = 128;
  * single transition *effect* per event, `DecorationProfile` configures the
  * persistent *decoration* of a surface: an ordered chain of surface shader
  * packs (border, glow, …) plus the per-pack parameters that style them.
- * Border width, radius and colour are NOT decoration fields of their own —
+ * Border width, radius and color are NOT decoration fields of their own —
  * they are the `border` pack's parameters, carried in `parameters`. Both are
  * resolved through a separate tree (`DecorationProfileTree`) over a dot-path
  * surface namespace (window.tiled, popup.snapAssist, …) so the two concerns
@@ -154,7 +154,7 @@ public:
                 }
                 // Guarded: this getter is const on a value type whose class doc says it is not
                 // internally synchronized, and contains()+insert() on a shared QSet is not
-                // atomic (only the static's INITIALISATION is). The set is bounded by the
+                // atomic (only the static's INITIALIZATION is). The set is bounded by the
                 // user's own config, so growth is not the concern; a torn read is.
                 //
                 // The latch is process-wide, which is why no test asserts "warns exactly

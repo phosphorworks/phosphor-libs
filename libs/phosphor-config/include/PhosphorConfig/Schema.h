@@ -137,7 +137,7 @@ struct PHOSPHORCONFIG_EXPORT KeyDef
     std::function<QVariant(const QVariant& value)> validator = {};
 
     /// The legal values, for a key that takes one of a closed set. Empty for an
-    /// open-valued key (a width, a colour, free text).
+    /// open-valued key (a width, a color, free text).
     ///
     /// Declaring these does NOT enforce them — @c validator remains the single
     /// coercion path, so a key with choices should still clamp or normalize

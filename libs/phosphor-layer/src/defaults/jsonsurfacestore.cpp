@@ -38,7 +38,7 @@ bool isSafeStorePath(const QString& path)
     }
     // Split on '/' and reject any literal `..` segment. cleanPath collapses
     // `foo/bar/../..` to `.` so a naive `contains("..")` check on the
-    // normalised output misses it; looking at raw segments catches every
+    // normalized output misses it; looking at raw segments catches every
     // escape regardless of collapsing.
     const auto segments = path.split(QLatin1Char('/'));
     for (const auto& seg : segments) {

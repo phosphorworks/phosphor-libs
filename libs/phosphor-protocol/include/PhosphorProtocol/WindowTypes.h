@@ -64,14 +64,14 @@ struct WindowGeometryEntry
     /// guards can run. Size is NOT checked for positivity here — callers
     /// legitimately differ on whether a zero extent means "size-only" or
     /// "invalid" — only magnitude, which is the half that is undefined
-    /// behaviour rather than a policy question.
+    /// behavior rather than a policy question.
     QString validationError() const
     {
         if (windowId.isEmpty()) {
             return QStringLiteral("WindowGeometryEntry: empty windowId");
         }
         // Widened before the absolute value: qAbs(INT_MIN) is itself undefined
-        // behaviour in int, and INT_MIN is exactly the sort of value a corrupt
+        // behavior in int, and INT_MIN is exactly the sort of value a corrupt
         // wire payload carries.
         if (std::abs(static_cast<qint64>(width)) > MaxWireExtent
             || std::abs(static_cast<qint64>(height)) > MaxWireExtent) {

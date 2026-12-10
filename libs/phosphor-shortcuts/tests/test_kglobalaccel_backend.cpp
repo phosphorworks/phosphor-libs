@@ -18,7 +18,7 @@
 // Meta+Shift with F28 or a higher function key, which collide with nothing
 // real.
 //
-// What this pins that FakeBackend cannot: the behaviour of the REAL backend
+// What this pins that FakeBackend cannot: the behavior of the REAL backend
 // against kglobalacceld. The read-back contract (currentTriggers engages
 // after a live setShortcut, follows an updateShortcut, and disengages after
 // unregisterShortcut), a park and revive that leaves the client's action

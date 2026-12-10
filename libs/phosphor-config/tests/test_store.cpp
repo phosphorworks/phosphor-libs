@@ -186,7 +186,7 @@ private Q_SLOTS:
     }
 
     /// A frozen default — a stored value equal to the CURRENT default,
-    /// stamped by an older materialise-everything save — is pruned by the
+    /// stamped by an older materialize-everything save — is pruned by the
     /// flush-loop write pattern (write of the value just read), silently:
     /// the observable value does not move, so no changed() fires, but the
     /// key leaves the file so a future default retune reaches this store.
@@ -705,7 +705,7 @@ private Q_SLOTS:
         // a non-canonical " a , b ", and the caller writes the canonical form
         // "a,b". Both validate to the same value, so the OLD short-circuit
         // (which compared validator(disk) vs validator(input)) silently kept
-        // the non-canonical disk value. The new behaviour compares against
+        // the non-canonical disk value. The new behavior compares against
         // the raw disk value, so the rewrite happens and the file ends up
         // canonical.
         Schema s;

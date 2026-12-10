@@ -48,7 +48,7 @@ struct alignas(16) ZoneShaderUniforms
     // pad is needed; the three trailing floats round the block out to the
     // 16-byte boundary std140 requires.
     // Defaulted to identity for the same reason ZoneUniformExtension's
-    // constructor seeds it: a value-initialised `ZoneShaderUniforms u = {}`
+    // constructor seeds it: a value-initialized `ZoneShaderUniforms u = {}`
     // would otherwise carry a zero scale, and a zero scale multiplies every
     // corner radius and border width to nothing, so zones render square and
     // border-less rather than failing visibly. The two structs are asserted

@@ -525,7 +525,7 @@ private Q_SLOTS:
         QVERIFY(!PhosphorAnimationShaders::shaderPathResolvesInIsolation(PP::DesktopSwitch));
         // The strip leaf too. It is the class most easily confused with
         // `move` (both are continuous motion), and move IS the isolated one,
-        // so a fix that generalised the predicate from the move leaf to "the
+        // so a fix that generalized the predicate from the move leaf to "the
         // continuous classes" would take the strip leaf's inheritance with
         // it.
         QVERIFY(!PhosphorAnimationShaders::shaderPathResolvesInIsolation(PP::ScrollingView));

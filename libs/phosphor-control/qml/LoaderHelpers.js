@@ -5,7 +5,7 @@
 
 // Shared Loader.onLoaded utilities for the chrome's Loaders that mount
 // content from elsewhere: consumer-supplied Components, pages and module
-// sections. Centralised so the subtle "imperative Qt.binding assignment
+// sections. Centralized so the subtle "imperative Qt.binding assignment
 // overrides any consumer Layout.fillWidth on the loaded item" pitfall has
 // one place to document it.
 //
@@ -39,7 +39,7 @@ function bindItemWidthToLoader(loader) {
 
 /**
  * Inject `value` into `item[propName]` only when the item declares
- * that property. Centralises the `hasOwnProperty + try-catch` idiom the
+ * that property. Centralizes the `hasOwnProperty + try-catch` idiom the
  * chrome uses to forward a controller, settingsApp or compact flag into
  * loaded content.
  *

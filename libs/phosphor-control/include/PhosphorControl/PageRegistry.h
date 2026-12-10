@@ -21,9 +21,9 @@ namespace PhosphorControl {
 class PageController;
 
 /**
- * Holds the catalogue of pages an application has registered.
+ * Holds the catalog of pages an application has registered.
  *
- * Pages are organised as a tree: each entry has an optional parentId.
+ * Pages are organized as a tree: each entry has an optional parentId.
  * Top-level pages (parentId empty) are the entries the sidebar root
  * displays; child pages are listed under their parent for drill-down.
  *
@@ -31,7 +31,7 @@ class PageController;
  * lives with whoever constructed the controller (typically the
  * ApplicationController owning a parent QObject chain), and lookups via
  * controller(id) return nullptr if the controller has been destroyed
- * out-of-order. The catalogue only ever GROWS: entries are never removed
+ * out-of-order. The catalog only ever GROWS: entries are never removed
  * at runtime, but dynamic page registration (post-startup `registerPage`
  * calls) is supported and fires `pageRegistered`. An entry also changes in
  * place, keeping its place in the tree: setPageVisibility restamps its
@@ -54,7 +54,7 @@ class PHOSPHORCONTROL_EXPORT PageRegistry : public QObject
     /// category left with no visible descendant vanishes with them; when
     /// true, SimpleOnly entries are hidden instead. Defaults to true so an
     /// app that never marks a page keeps the classic "show everything"
-    /// behaviour. The value is app UI state — the app drives it (persisted
+    /// behavior. The value is app UI state — the app drives it (persisted
     /// however the app likes); the registry only consumes it for filtering.
     Q_PROPERTY(bool showAdvanced READ showAdvanced WRITE setShowAdvanced NOTIFY showAdvancedChanged)
 
@@ -76,7 +76,7 @@ public:
 
     /// The most ancestors a page may have. registerPage refuses a page any
     /// deeper, and refuses a parent that is not registered yet, so the
-    /// catalogue is a forest no deeper than this, and every upward walk
+    /// catalog is a forest no deeper than this, and every upward walk
     /// (allowedInMode, ApplicationController::parentChainFor, Breadcrumbs)
     /// reaches a root within this many parent links. Declared here rather
     /// than per walk: they have to agree with the registration bound, and a
@@ -314,7 +314,7 @@ public:
      *  navigable view wants this one. */
     QList<Entry> visibleChildPages(const QString& parentId) const;
     QList<Entry> allPages() const;
-    /** The catalogue by reference, for whole-list walks that only READ,
+    /** The catalog by reference, for whole-list walks that only READ,
      *  such as ApplicationController::dirtyPageIds. allPages() deep-copies
      *  every Entry, which such a walk would pay on every call for a list it
      *  only iterates. The list is in REGISTRATION order, not the order the
@@ -404,7 +404,7 @@ private:
 
     QList<Entry> m_pages;
     /// Simple/advanced master mode. Defaults true so an app that never
-    /// classifies a page sees no behavioural change.
+    /// classifies a page sees no behavioral change.
     bool m_showAdvanced = true;
     // qsizetype matches QList::size()'s return type; avoids -Wnarrowing
     // when stricter build flags land. Settings registries are never
@@ -417,14 +417,14 @@ private:
     // size of that list. visibleChildPages(p) still costs the subtree below
     // p, since isEntryVisible descends a virtual child until it finds a
     // visible descendant: that is the empty-category rule, not a rescan.
-    // Built in registerPage and never invalidated: the catalogue only grows,
+    // Built in registerPage and never invalidated: the catalog only grows,
     // and no in-place change moves an entry.
     QHash<QString, QList<qsizetype>> m_childrenByParent;
     // Controller-pointer dedup set — registerPage previously did an
     // O(N) linear scan of m_pages per registration to reject a
     // duplicate controller, which compounded to O(K²) for K page
     // registrations. The set lookup keeps registration O(1) for
-    // catalogues that grow to dozens of pages.
+    // catalogs that grow to dozens of pages.
     QSet<PageController*> m_controllerSet;
     /// How many ancestors each entry has, by its index in m_pages, so
     /// registerPage checks a new page against MaxParentChainHops from its

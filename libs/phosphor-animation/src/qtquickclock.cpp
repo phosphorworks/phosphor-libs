@@ -97,7 +97,7 @@ private:
     // to touch owner state. Exits decrement; the destructor spins on
     // this after setting `m_detached` so a preempted slot finishes
     // before owner state is torn down. Int because the slot is
-    // reentrancy-free (one signal per window, serialised by Qt) and
+    // reentrancy-free (one signal per window, serialized by Qt) and
     // the count never exceeds 1 in practice — but the counter idiom
     // is portable and matches the refcount pattern used elsewhere in
     // PhosphorAnimation.

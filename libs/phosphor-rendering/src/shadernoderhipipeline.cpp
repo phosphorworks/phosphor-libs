@@ -56,7 +56,7 @@ void ShaderNodeRhi::requestDepthCreateRetry()
     // Bounded, because the arm that calls this has just failed a GPU create and the
     // enclosing branch is re-entered from prepare() on every frame while it keeps failing:
     // an unbounded request would repaint at frame rate for as long as the driver refuses.
-    // Modelled on m_multiBufferShaderRetries, including the give-up line, so a permanent
+    // Modeled on m_multiBufferShaderRetries, including the give-up line, so a permanent
     // failure costs three attempts, two REQUESTED frames and one message rather than a
     // self-sustained spin. What the bound does NOT stop is the create attempt: an item driven from
     // outside (an animated pack, a resize) re-enters the depth block on every frame it
@@ -125,9 +125,9 @@ bool ShaderNodeRhi::ensureBufferTarget()
     const int bufferH = qMax(1, qRound(m_height * m_bufferScale));
     const QSize bufferSize(bufferW, bufferH);
     // The size pass i renders at. Every pass shares the depth attachment when
-    // one is in play, and a render target's colour and depth attachments must
+    // one is in play, and a render target's color and depth attachments must
     // agree in size, so a depth-buffer pack keeps every pass on the
-    // single-value scale; per-pass scales are a colour-only feature.
+    // single-value scale; per-pass scales are a color-only feature.
     const auto passSize = [this, bufferSize](int i) -> QSize {
         if (m_useDepthBuffer) {
             return bufferSize;
@@ -196,10 +196,10 @@ bool ShaderNodeRhi::ensureBufferTarget()
             // so without this the next frame draws against freed GPU objects.
             //
             // resetBufferTargets, not resetAllBindingsAndPipelines: the buffer
-            // RENDER TARGETS hold the depth texture as a raw second colour
+            // RENDER TARGETS hold the depth texture as a raw second color
             // attachment (see createTextureAndRT), and the bindings-only reset
             // leaves them installed. They would then survive to a later frame
-            // that recreates the depth texture successfully, finds every colour
+            // that recreates the depth texture successfully, finds every color
             // texture already at passSize(i), rebuilds nothing, and renders into
             // a target whose depth attachment was freed here.
             //
@@ -277,7 +277,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
             << "buffer passes: only the last pass's depth output will be available in the image pass";
     }
     // A depth pack pins EVERY pass to the single scale (see passSize above): the depth texture is
-    // sized from bufferScale and a render target's colour and depth attachments must agree, which
+    // sized from bufferScale and a render target's color and depth attachments must agree, which
     // holds at ONE pass too, hence no multiBufferMode gate unlike the warning above. Silently
     // discarding declared per-pass scales costs an author an afternoon, so say it once. The
     // offline validator lints the same combination. Bounded by the DECLARED PASS COUNT, not the
@@ -294,7 +294,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
         }
     }
     // Buffer texel format: RGBA16F unless the pack's metadata declares its
-    // buffers hold plain clamped [0,1] colour ("halfFloatBuffers": false).
+    // buffers hold plain clamped [0,1] color ("halfFloatBuffers": false).
     // At full resolution a half-float buffer pass writes+reads twice the
     // bytes RGBA8 does, and buffer bandwidth is the scarce resource on
     // integrated GPUs — but the format is a per-pack contract, because a
@@ -345,7 +345,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
         // RenderTarget alone. UsedWithLoadStore declares that the texture will
         // be used with image load/store, which is a compute-shader facility
         // this library has no compute pipelines to use. Declaring it anyway is
-        // not free: a backend honours the declaration by requesting storage
+        // not free: a backend honors the declaration by requesting storage
         // usage on the native image, and storage support is a separate format
         // capability, so the flag can turn a perfectly renderable RGBA16F
         // target into a create() failure on a driver that does not advertise
@@ -514,7 +514,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
 
     // A pack with exactly ONE buffer pass lands here rather than in the
     // multi-buffer branch, and it is still entitled to its per-pass scale: the
-    // compositor honours bufferScales[0] for a single-pass pack
+    // compositor honors bufferScales[0] for a single-pass pack
     // (passBufferScaleFor in surface_capture.cpp), so sizing from m_bufferScale
     // alone here made the same pack render at two different resolutions
     // depending on which host drew it. The feedback twin shares the size

@@ -167,7 +167,7 @@ struct PHOSPHORPOINTER_EXPORT PointerShaderEffect
     /// Bind the cursor sprite as `uCursorSprite`. Default false.
     bool needsCursor = false;
 
-    /// Opt-in multipass. Normalised to false when no buffer shader survives
+    /// Opt-in multipass. Normalized to false when no buffer shader survives
     /// resolution.
     bool isMultipass = false;
 

@@ -224,7 +224,7 @@ void IpcRouter::broadcastEvent(const QString& targetName, const QString& signalN
     // re-enters handleClientDisconnected which removes the matching
     // entry from m_subscriptionsBySocket. Iterating the hash while
     // that mutation runs would invalidate our iterator and either
-    // crash or skip live subscribers. Materialising the dispatch
+    // crash or skip live subscribers. Materializing the dispatch
     // list first lets the send loop tolerate concurrent prunes.
     //
     // Iteration is O(N subscriptions); for the expected per-process

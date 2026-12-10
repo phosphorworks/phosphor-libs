@@ -23,7 +23,7 @@ namespace {
 /// triggers @c dlopen of a provider library, and (2) two composition
 /// roots (e.g. daemon + KCM in the same process) running their bundle
 /// builds concurrently. Function-local static so first use pins the
-/// initialisation order to whichever caller arrives first.
+/// initialization order to whichever caller arrives first.
 QMutex& providersMutex()
 {
     static QMutex m;

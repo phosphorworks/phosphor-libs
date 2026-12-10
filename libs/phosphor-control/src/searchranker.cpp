@@ -132,7 +132,7 @@ int fieldScore(const QString& f, const QString& needle)
 namespace {
 // Scores against an ALREADY-folded needle. rank() folds the query once and
 // reuses it across every entry. The entry's FIELDS are folded once at index
-// build time (SearchRanker::prefold) — that is the dominant cost at catalogue
+// build time (SearchRanker::prefold) — that is the dominant cost at catalog
 // scale, since every entry contributes a title, a subtitle and N keywords
 // against the query's one. Entries that were not prefolded fall back to
 // folding here, so correctness never depends on the caller having done it.

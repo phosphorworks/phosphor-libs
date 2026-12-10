@@ -40,7 +40,7 @@ ColumnLayout {
     /// hook a consumer could read.
     readonly property bool actionsBusy: root.controller.applying || root.controller.discarding
 
-    // Pin the colour set to Window so the persistent accent line +
+    // Pin the color set to Window so the persistent accent line +
     // notification surfaces sample the chrome's background palette
     // rather than inheriting whatever role-set the parent page used
     // (View, Selection, Complementary, etc.). `inherit: false` stops
@@ -159,7 +159,7 @@ ColumnLayout {
                     // color binding only applies to monochrome / mask
                     // sources — otherwise the tint here is silently
                     // ignored and the glyph keeps its theme's
-                    // built-in colour, mismatching the "Unsaved
+                    // built-in color, mismatching the "Unsaved
                     // changes" label beside it.
                     source: "dialog-information-symbolic"
                     isMask: true

@@ -258,7 +258,7 @@ public:
     /// uploaded. `iDate` is the one such field: it advances once a second on a
     /// clock of its own, not on any node-side event.
     ///
-    /// Defaults to false, which is exactly the behaviour every implementation had
+    /// Defaults to false, which is exactly the behavior every implementation had
     /// before this existed, so a profile with no self-scheduled field ignores it.
     /// Appended at the end of the interface deliberately: this is an installed
     /// header, and new virtuals go last.

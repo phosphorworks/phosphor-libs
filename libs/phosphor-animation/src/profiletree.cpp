@@ -208,7 +208,7 @@ ProfileTree ProfileTree::fromJson(const QJsonObject& obj, const CurveRegistry& r
 bool ProfileTree::operator==(const ProfileTree& other) const
 {
     // Order-SENSITIVE, like the animation and decoration shader trees and unlike
-    // the overlay one: this tree serialises its overrides as a JSON ARRAY, so the
+    // the overlay one: this tree serializes its overrides as a JSON ARRAY, so the
     // insertion order is user-visible and round-trips, and two trees that differ
     // only in it are genuinely different documents.
     return m_store.sameBaseline(other.m_store) && m_store.sameKeyOrder(other.m_store)

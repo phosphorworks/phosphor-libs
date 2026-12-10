@@ -62,7 +62,7 @@ class PHOSPHORSURFACEQUICK_EXPORT SurfaceShaderItem : public PhosphorRendering::
 
     /** Host fade factor for the decoration's output, 0..1. Multiplied with the
      * scene graph's inherited opacity into the shader's qt_Opacity, which the
-     * generated surface entry point applies to the final premultiplied colour.
+     * generated surface entry point applies to the final premultiplied color.
      * Use this rather than QQuickItem::opacity for a fade the host drives: a
      * stage that a hide-source ShaderEffectSource captures (every decoration
      * stage but the last, and the last one too while SurfaceAnimator runs a

@@ -11,7 +11,7 @@
 # their schema-specific enumeration / parsing / commit logic via
 # `IScanStrategy`.
 #
-# Two specialisations ship with the library out of the box:
+# Two specializations ship with the library out of the box:
 #   • `DirectoryLoader` — top-level `*.json` scan with user-wins layering,
 #                         dispatch to `IDirectoryLoaderSink`. Used by
 #                         CurveLoader, ProfileLoader, etc.

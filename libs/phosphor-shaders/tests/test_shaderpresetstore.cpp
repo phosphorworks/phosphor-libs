@@ -169,7 +169,7 @@ void TestShaderPresetStore::editingAPresetFileReachesTheRegistry()
     // retuned on disk has to reach the registry every consumer resolves
     // through. Driven with an explicit rescan rather than the watcher, so the
     // test asserts the commit path without depending on filesystem-event
-    // timing; the watcher itself is DirectoryLoader's own tested behaviour.
+    // timing; the watcher itself is DirectoryLoader's own tested behavior.
     QTemporaryDir root;
     QVERIFY(root.isValid());
     const QString dir = userPresetDirectory(root.path(), ShaderFamily::Animation);
@@ -456,7 +456,7 @@ void TestShaderPresetStore::packPresetsAreRetractedForAVanishedPack()
     registry.setPackPresetsForFamily(ShaderFamily::Animation, byPack);
 
     QVERIFY(registry.presetsFor(ShaderFamily::Animation, QStringLiteral("aurora")).isEmpty());
-    // And the pack that did not change must not be re-signalled.
+    // And the pack that did not change must not be re-signaled.
     QCOMPARE(spy.size(), 1);
     QCOMPARE(spy.at(0).at(1).toString(), QStringLiteral("aurora"));
     QCOMPARE(registry.presetsFor(ShaderFamily::Animation, QStringLiteral("dissolve")).size(), 1);

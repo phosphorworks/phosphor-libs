@@ -40,7 +40,7 @@ public:
     /// of the library, under the same soname, end up in one process. Were the
     /// plugin to call `new LayerShellIntegration`, the size of this class as
     /// the plugin's headers had it would be built into the plugin, and this
-    /// library's constructor, which initialises the class as it is now, would
+    /// library's constructor, which initializes the class as it is now, would
     /// write past the end of a smaller allocation. Allocating here keeps the
     /// size and the constructor in the same library, so the plugin knows
     /// nothing of the layout.

@@ -72,7 +72,7 @@ private Q_SLOTS:
     void keysAreInInsertionOrderNotSortedOrder()
     {
         // Non-alphabetical, so an implementation that sorted would fail rather than
-        // coincide. Three of the four trees serialise their overrides as a JSON ARRAY,
+        // coincide. Three of the four trees serialize their overrides as a JSON ARRAY,
         // where this order is user-visible and round-trips.
         Store store;
         store.setOverride(QStringLiteral("zeta"), Value{1});
@@ -100,7 +100,7 @@ private Q_SLOTS:
 
     void clearThenResetAppendsAtTheEnd()
     {
-        // Clearing forgets the position. That is the behaviour, not an accident of
+        // Clearing forgets the position. That is the behavior, not an accident of
         // it: a key the user removed and re-added is a new entry in the list they
         // see, and the two array-form trees persist that order.
         Store store;
@@ -154,7 +154,7 @@ private Q_SLOTS:
 
     void forEachInOrderVisitsEveryOverrideInInsertionOrder()
     {
-        // The shared half of serialisation. An implementation that walked the
+        // The shared half of serialization. An implementation that walked the
         // underlying hash would pass every other assertion in this file and still
         // make the three array-form trees order-unstable on disk.
         Store store;
@@ -178,7 +178,7 @@ private Q_SLOTS:
     {
         // The reason the container hands out three predicates instead of one
         // operator==: the overlay tree compares order-INSENSITIVELY, because it
-        // serialises its overrides as a JSON object whose keys are sorted either
+        // serializes its overrides as a JSON object whose keys are sorted either
         // way, while the other three compare order too. An operator== here would
         // have had to pick one policy for all four.
         Store a;

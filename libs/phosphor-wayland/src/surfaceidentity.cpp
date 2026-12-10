@@ -17,7 +17,7 @@ quint32 surfaceObjectId(QWindow* window)
         return 0;
     }
     // dynamic_cast rather than a platform-name test, matching IdleInhibitor:
-    // it answers "is there a realised Wayland window here" in one step, and a
+    // it answers "is there a realized Wayland window here" in one step, and a
     // null handle (window never shown) falls out of the same branch.
     auto* waylandWindow = dynamic_cast<QtWaylandClient::QWaylandWindow*>(window->handle());
     if (!waylandWindow) {

@@ -18,7 +18,7 @@ using PhosphorControl::DBusEndpoint;
 // handler may be invoked from any thread Qt happens to log from
 // (including worker threads in other tests run in the same process if
 // they ever land in the same TU), so the append + the test-side read
-// must be serialised.
+// must be serialized.
 static QMutex g_warningsMutex;
 
 class TestDBusBridge : public QObject
@@ -140,7 +140,7 @@ private Q_SLOTS:
         // function pointer, no captures. Stash the list in a static
         // pointer for the handler's lifetime, restore the previous
         // handler at scope end. All access to `g_warnings` and the
-        // QStringList it points at is serialised through
+        // QStringList it points at is serialized through
         // g_warningsMutex so the handler is safe to invoke from any
         // thread Qt happens to log from (DBus watchers, etc.).
         static QStringList* g_warnings = nullptr;
@@ -213,7 +213,7 @@ private Q_SLOTS:
             worker.quit();
         });
         worker.start();
-        // `worker.wait()` synchronises with the worker's exit. If it
+        // `worker.wait()` synchronizes with the worker's exit. If it
         // returns false (timeout), the worker is still running and the
         // reply read below would race the lambda's write — guard with
         // QVERIFY2 + return so the test fails fast instead of racing.
@@ -225,7 +225,7 @@ private Q_SLOTS:
         // worker.wait() returned true → the worker thread has exited
         // and its lambda's write to `reply` is happens-before-visible
         // to this thread. The mutex is belt-and-braces for static
-        // analysers that don't model QThread::wait()'s synchronisation.
+        // analysers that don't model QThread::wait()'s synchronization.
         QMutexLocker locker(&replyMutex);
         QCOMPARE(reply.type(), QDBusMessage::ErrorMessage);
     }

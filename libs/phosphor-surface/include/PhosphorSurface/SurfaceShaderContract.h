@@ -33,9 +33,9 @@ namespace PhosphorSurfaceShaders {
 ///      do not run on a 0..1 timeline — they re-render every frame for
 ///      as long as the window is mapped and are parameterised by the
 ///      window's frame geometry plus the pack's OWN declared parameters.
-///      Border width, corner radius and the active / inactive colours are
+///      Border width, corner radius and the active / inactive colors are
 ///      pack parameters, not a host-defined decoration appearance: the
-///      pack mixes its two colours on the contract's uSurfaceFocused
+///      pack mixes its two colors on the contract's uSurfaceFocused
 ///      itself. See the appearance section below.
 ///
 ///   4. **Pointer shaders** — `PhosphorPointerShaders::PointerShaderRegistry`,
@@ -101,7 +101,7 @@ namespace PhosphorSurfaceShaders {
 /// differently-scaled output), and `uSurfaceFocused` (focus toggles
 /// independently of any redraw).
 ///
-/// Decoration APPEARANCE — border width, corner radius, colours, glow,
+/// Decoration APPEARANCE — border width, corner radius, colors, glow,
 /// etc. — is NOT host state. It is each pack's own declared PARAMETERS
 /// (`customParams` / `customColors`), so the host pushes only the surface
 /// geometry, the logical-to-device scale, and the focus flag; the pack's

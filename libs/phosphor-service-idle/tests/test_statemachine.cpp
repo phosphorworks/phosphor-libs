@@ -236,7 +236,7 @@ void IdleStateMachineTest::reconfigureWhileIdleResets()
 // reconfigureWhileIdleResets above only covers replacing one ladder with another. This pins
 // the library's contract for clearing it: an empty ladder means "nothing is being watched",
 // and a machine that stayed latched at idle would report an idleness it can no longer
-// observe. So the state machine resumes on the way down, and an optimisation that skipped
+// observe. So the state machine resumes on the way down, and an optimization that skipped
 // rebuild() for an empty ladder would break that silently with no other test noticing.
 //
 // Deliberately NOT justified by "this is what an app's daemon does when the user

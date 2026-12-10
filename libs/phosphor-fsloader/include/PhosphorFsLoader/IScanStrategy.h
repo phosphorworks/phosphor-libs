@@ -34,7 +34,7 @@ namespace PhosphorFsLoader {
  * The base **enforces** a canonical iteration shape so strategies don't
  * have to negotiate it from comments:
  *
- *   • The base normalises every caller's input into
+ *   • The base normalizes every caller's input into
  *     `[lowest-priority, ..., highest-priority]` order at the
  *     registration boundary (`registerDirectories` /
  *     `setDirectories` accept a `RegistrationOrder` enum so the
@@ -87,7 +87,7 @@ public:
      * @param directoriesInScanOrder  Registered directories in the
      *                                base's canonical
      *                                `[lowest-priority, ..., highest-priority]`
-     *                                shape (the base normalises here
+     *                                shape (the base normalizes here
      *                                via the `RegistrationOrder`
      *                                parameter on `registerDirectories`).
      *                                Strategies reverse-iterate with
@@ -99,7 +99,7 @@ public:
      *         should install per-path watches on after this rescan.
      *         Re-armed every rescan to compensate for
      *         `QFileSystemWatcher`'s automatic-drop-on-atomic-rename
-     *         behaviour. May be empty — the consumer might rely
+     *         behavior. May be empty — the consumer might rely
      *         entirely on directory-level watches and not need
      *         per-file resolution.
      *

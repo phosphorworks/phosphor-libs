@@ -77,7 +77,7 @@ namespace PhosphorRegistry {
 // Header-only by design (no .cpp). The template body must be instantiable
 // from any consuming translation unit.
 
-// Behaviour when registerFactory hits an id that is already registered.
+// Behavior when registerFactory hits an id that is already registered.
 enum class DuplicatePolicy {
     Reject, ///< Keep the existing entry, log + return false (default).
     Replace, ///< Overwrite; fire factoryUnregistered(old) + factoryRegistered(new).
@@ -124,7 +124,7 @@ public:
                 }
                 // Replace keeps the existing order position — a hot-reload that
                 // re-registers an id must not shuffle it to the end of the
-                // catalogue (the layout-source composite + algorithm UI lists
+                // catalog (the layout-source composite + algorithm UI lists
                 // rely on stable order across replacements).
                 replaced = true;
             } else {
@@ -191,7 +191,7 @@ public:
     // Drop every entry at once WITHOUT firing per-entry signals. For bulk
     // teardown — a composition root shutting down, where consumers are tearing
     // down too and per-entry unregister notifications are noise. A caller that
-    // needs to finalise object lifetimes (e.g. flush owned QObjects' deferred
+    // needs to finalize object lifetimes (e.g. flush owned QObjects' deferred
     // deletes) should snapshot the entries via forEach() BEFORE calling clear().
     void clear()
     {

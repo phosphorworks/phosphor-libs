@@ -497,7 +497,7 @@ private Q_SLOTS:
         outer.exec();
         // Wait for the deferred-delete chain to settle rather than pumping
         // a fixed number of passes — the exact depth depends on Qt internals
-        // and is not a behaviour this test needs to pin. Polling via
+        // and is not a behavior this test needs to pin. Polling via
         // QTRY_VERIFY keeps it robust as Qt / the Surface teardown graph
         // evolve.
         QTRY_VERIFY_WITH_TIMEOUT(winWatch.isNull(), 2000);
@@ -560,7 +560,7 @@ private Q_SLOTS:
     void initialSizeEmptyFallsBackToScreenGeometry()
     {
         // The default `QSize{}` is the "unset" sentinel — pre-PR-#381
-        // behaviour (warm up at the target screen's full geometry) MUST
+        // behavior (warm up at the target screen's full geometry) MUST
         // remain the default for callers that do not opt in.
         MockTransport t;
         MockScreenProvider s;

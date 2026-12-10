@@ -83,8 +83,8 @@ public:
     Result swapInDirection(const QString& currentVirtualScreenId, const QString& direction);
 
     /// Rotate all VS regions on @p physicalScreenId. The ring order is the
-    /// spatial clockwise sort of VS centres around the physical monitor's
-    /// centroid; for 1D strips (all centres collinear) the helper falls
+    /// spatial clockwise sort of VS centers around the physical monitor's
+    /// centroid; for 1D strips (all centers collinear) the helper falls
     /// back to a sort along the varying axis so the visual result matches
     /// user expectation. @p clockwise follows
     /// @ref VirtualScreenConfig::rotateRegions.

@@ -35,7 +35,7 @@ Q_LOGGING_CATEGORY(lcCurveLoader, "phosphoranimation.curveloader")
 /// unclaimed registry entries — even when a new loader reuses the
 /// same heap slot. Prefixed `"curveloader-"` for debug clarity (matches
 /// the `"profileloader-"` separator used by `ProfileLoader`; a colon
-/// is fragile in serialised contexts like log filters and dbus paths).
+/// is fragile in serialized contexts like log filters and dbus paths).
 QString makeCurveLoaderOwnerTag()
 {
     return QStringLiteral("curveloader-") + QUuid::createUuid().toString();
@@ -355,7 +355,7 @@ QList<CurveLoader::Entry> CurveLoader::entries() const
 {
     // Match DirectoryLoader::entries() — sort by key for deterministic
     // ordering across platforms and Qt versions. QHash iteration order
-    // is intentionally randomised in Qt6, so without the sort snapshot
+    // is intentionally randomized in Qt6, so without the sort snapshot
     // tests and diagnostic logs would differ between runs.
     QList<CurveLoader::Entry> sorted = m_sink->entries.values();
     std::sort(sorted.begin(), sorted.end(), [](const Entry& a, const Entry& b) {

@@ -120,7 +120,7 @@ function(_phosphor_isolate_test_environment _test_name _xdg_key)
     # A hung test wedging the whole ctest run is this module's founding
     # premise, so give every isolated test a default timeout. Any TIMEOUT
     # already set before this call wins — INCLUDING an explicit 0, which
-    # means "no timeout" and must be honoured, not overwritten. Test against
+    # means "no timeout" and must be honored, not overwritten. Test against
     # NOTFOUND rather than a plain falsiness check, because CMake's `if(NOT
     # "0")` is true and would clobber that deliberate opt-out. A test that
     # instead wants to override the default sets its own TIMEOUT AFTER this

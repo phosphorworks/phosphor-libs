@@ -66,9 +66,9 @@ private Q_SLOTS:
         // QGuiApplication screen set must each own a distinct notifier
         // so a signal emitted on one does not surface on the other.
         // (The previous iteration of this test claimed to regression-
-        // guard UniqueConnection behaviour, but that isn't what the body
+        // guard UniqueConnection behavior, but that isn't what the body
         // actually verified — it only proved notifier isolation. The
-        // test name now matches the behaviour under test; the
+        // test name now matches the behavior under test; the
         // UniqueConnection / hotplug-double-connect case is covered
         // instead by the `hookedScreens` de-dup logic which isn't
         // observable from user-space.)

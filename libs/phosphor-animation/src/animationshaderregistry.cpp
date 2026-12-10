@@ -142,7 +142,7 @@ std::optional<QString> validateTexturePathWithinEffectDir(const QString& rawPath
 /// validates path existence at use-time and gracefully falls back; the
 /// registry is the catalog, not the gate. Watch-set auto-fingerprinting
 /// in the strategy still mixes a "missing" sentinel for absent files,
-/// so a frag materialising on disk shifts the signature and fires
+/// so a frag materializing on disk shifts the signature and fires
 /// `effectsChanged`.
 ///
 /// Caveat: the watch-set auto-fingerprint only covers paths that
@@ -202,7 +202,7 @@ std::optional<AnimationShaderEffect> parseEffect(const QString& effectDir, const
     // Resolve directory-relative paths, REFUSING anything that lands outside
     // the effect's own directory. These name files that are compiled and run
     // on the GPU, so `QDir::filePath` alone is not enough: it returns an
-    // absolute argument unchanged and never normalises `..`, so a pack
+    // absolute argument unchanged and never normalizes `..`, so a pack
     // declaring `"fragmentShader": "/etc/shadow"` or `"../../../x.frag"` would
     // resolve straight out of the pack. Same guard the texture list below has
     // always had, and the same one PhosphorShaders::ShaderRegistry applies to
@@ -232,7 +232,7 @@ std::optional<AnimationShaderEffect> parseEffect(const QString& effectDir, const
     // author is mid-edit and the file will appear); a refused one is an attack
     // signal, and the pack can never become valid without a metadata edit — so
     // registering it would put a permanently-unrenderable entry in the settings
-    // catalogue with no way for the user to act on it.
+    // catalog with no way for the user to act on it.
     if (fragDeclared && e.fragmentShaderPath.isEmpty()) {
         qCWarning(lcRegistry).noquote() << "Animation effect" << e.id
                                         << "declared a fragmentShader outside its own directory — refusing the pack";
@@ -243,7 +243,7 @@ std::optional<AnimationShaderEffect> parseEffect(const QString& effectDir, const
     // mirrors fragmentShaderPath handling. This avoids per-leg
     // QFileInfo + QDir::filePath calls in `translateAnimationParams`
     // (which fires on every transition install + can be hot during
-    // back-to-back lifecycle events). Sanitise against `..`-segment
+    // back-to-back lifecycle events). Sanitize against `..`-segment
     // traversal: any TextureSlot whose canonical resolved path falls
     // outside the effect's sourceDir is rejected with a warning. Pack
     // metadata is shipped trusted but `untrusted-input` discipline is
@@ -599,12 +599,12 @@ QVariantMap AnimationShaderRegistry::translateAnimationParams(const AnimationSha
             // Coerce the source variant to a QColor at the registry
             // boundary so the consumer (kwin-effect's setUniform site,
             // ShaderEffect::setShaderParams) never has to defend against
-            // a string-shaped colour leaking through. Accepted shapes:
+            // a string-shaped color leaking through. Accepted shapes:
             // already-a-QColor (QML/settings-UI path); QString in any
             // form QColor's constructor parses (`"#rgb"`, `"#rrggbb"`,
             // `"#aarrggbb"` with alpha FIRST per Qt's convention,
             // higher-bit-depth `"#rrrgggbbb"` / `"#rrrrggggbbbb"`, SVG
-            // colour names like `"red"`, the `"transparent"` keyword);
+            // color names like `"red"`, the `"transparent"` keyword);
             // anything else falls back to the declared default, then
             // transparent. CSS-style `"#rrggbbaa"` (alpha LAST, 9
             // chars) is NOT accepted: any 9-char hex string is

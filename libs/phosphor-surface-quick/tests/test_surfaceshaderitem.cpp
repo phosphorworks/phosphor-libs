@@ -133,7 +133,7 @@ private Q_SLOTS:
                  QStringLiteral("/packs/glass/effect.frag"));
         // qrc maps to the ':'-prefixed resource path, which QFileInfo reports as ABSOLUTE.
         // That is the only reason the relative refusal below does not eat it, so the Qt
-        // behaviour the resolver rests on is asserted directly rather than assumed.
+        // behavior the resolver rests on is asserted directly rather than assumed.
         QCOMPARE(ShaderPathProbe::localShaderPath(QUrl(QStringLiteral("qrc:/shaders/x.frag"))),
                  QStringLiteral(":/shaders/x.frag"));
         QVERIFY(!QFileInfo(QStringLiteral(":/shaders/x.frag")).isRelative());
@@ -292,7 +292,7 @@ private Q_SLOTS:
         QCOMPARE(spy.count(), 1);
 
         // A fade factor outside 0..1, or not finite, cannot be a fade: it would
-        // brighten a premultiplied colour past its alpha or poison it.
+        // brighten a premultiplied color past its alpha or poison it.
         item.setSurfaceOpacity(2.0);
         QVERIFY(qFuzzyCompare(item.surfaceOpacity(), 1.0));
         item.setSurfaceOpacity(-1.0);
@@ -364,7 +364,7 @@ private Q_SLOTS:
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // Inherited base behaviour (shaderParams / status)
+    // Inherited base behavior (shaderParams / status)
     // ═══════════════════════════════════════════════════════════════════════
 
     void testSurfaceShaderItem_setShaderParamsAppliesSlots()
@@ -472,7 +472,7 @@ Item {
     /// setWallpaperTextureVariant's clear test answers; a QML `null` arrives as a
     /// nullptr_t and needs the `QMetaType::Nullptr` half. Nothing reached that
     /// half, so it could be deleted from both variant setters with a green suite,
-    /// and for setAudioSpectrumVariant that is a real behaviour change (a nullptr
+    /// and for setAudioSpectrumVariant that is a real behavior change (a nullptr
     /// is not convertible to QVariantList, so a QML `null` would go from "clear
     /// the spectrum" to "warn and keep the previous one").
     void testSurfaceShaderItem_aNullValueClearsTheWallpaperImage()
