@@ -135,7 +135,7 @@ QImage ShaderEffect::loadUserTextureFile(const QString& path, int svgMaxDim)
         const double scale = std::sqrt(static_cast<double>(kMaxSvgPixelBytes) / pixelBytes);
         const QSize scaledSize(qMax(1, static_cast<int>(size.width() * scale)),
                                qMax(1, static_cast<int>(size.height() * scale)));
-        qCWarning(lcShaderNode) << "ShaderEffect::loadUserTextureFile: SVG rasterise size" << size
+        qCWarning(lcShaderNode) << "ShaderEffect::loadUserTextureFile: SVG rasterize size" << size
                                 << "exceeds byte budget" << kMaxSvgPixelBytes << "B, downscaling to" << scaledSize
                                 << "for path" << path;
         size = scaledSize;

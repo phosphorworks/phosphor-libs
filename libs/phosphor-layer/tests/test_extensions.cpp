@@ -126,7 +126,7 @@ private Q_SLOTS:
         const QString storePath = linkPath + QStringLiteral("/probe.json");
         JsonSurfaceStore s(storePath);
         QVERIFY2(!s.save(QStringLiteral("k"), QJsonObject{{QStringLiteral("v"), 99}}),
-                 "save() accepted a path whose direct parent is a symlink — traversal defence regression");
+                 "save() accepted a path whose direct parent is a symlink — traversal defense regression");
         QVERIFY(!s.has(QStringLiteral("k")));
         QVERIFY2(!QFile::exists(outside.filePath(QStringLiteral("probe.json"))),
                  "save() did not write but the target file exists — implementation wrote in error");

@@ -510,7 +510,7 @@ phosphor_install_qt_plugin(phosphorwayland-qpa wayland-shell-integration)
 file(GLOB _ps_proto_files LIST_DIRECTORIES false CONFIGURE_DEPENDS "${_ps_proto_dir}/*.xml")
 list(SORT _ps_proto_files)
 string(CONCAT _ps_license_text
-    "The licence notices of the Wayland protocols that phosphor-wayland compiles into libPhosphorWayland\n"
+    "The license notices of the Wayland protocols that phosphor-wayland compiles into libPhosphorWayland\n"
     "and the phosphorwayland-qpa plugin, from the <copyright> block of each protocol XML in\n"
     "libs/phosphor-wayland/protocols.\n")
 foreach(_ps_proto_file IN LISTS _ps_proto_files)
@@ -535,7 +535,7 @@ foreach(_ps_proto_file IN LISTS _ps_proto_files)
     else()
         message(FATAL_ERROR
             "The licence of the protocol ${_ps_proto_name} is neither MIT nor HPND-sell-variant. Name it in "
-            "libs/phosphor-wayland/CMakeLists.txt and in the licence lists of the packaging recipes.")
+            "libs/phosphor-wayland/CMakeLists.txt and in the license lists of the packaging recipes.")
     endif()
     string(APPEND _ps_license_text "\n----\n\n${_ps_proto_name} (${_ps_proto_spdx}):\n\n${_ps_proto_notice}\n")
 endforeach()
