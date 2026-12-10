@@ -55,11 +55,11 @@ let
     ]
     ++ lib.optionals withTests [
       {
-        name = "phosphor-shader-packs-af9638df9dfcd0baf01a780b66fa25a85e90a5f4.tar.gz";
+        name = "phosphor-shader-packs-8ce88532654a861aec5a7d34e90a7151cad6fffa.tar.gz";
         path = fetchurl {
-          url = "https://github.com/phosphorworks/phosphor-shader-packs/archive/af9638df9dfcd0baf01a780b66fa25a85e90a5f4.tar.gz";
-          # sha256 6ad7adfc7aa8e93a4339c50f8259590cd9a3aac5d0ec91d146a269116f005cdc
-          hash = "sha256-atet/Hqo6TpDOcUPgllZDNmjqsXQ7JHRRqJpEW8AXNw=";
+          url = "https://github.com/phosphorworks/phosphor-shader-packs/archive/8ce88532654a861aec5a7d34e90a7151cad6fffa.tar.gz";
+          # sha256 5038409bd91e5edef5d0c148e29d6d9764c4a636d69b039267bd27dd9939e48f
+          hash = "sha256-UDhAm9keXt710MFI4p1tl2TEpjbWmwOSZ70n3Zk55I8=";
         };
       }
     ]
