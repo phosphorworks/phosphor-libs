@@ -357,7 +357,7 @@ private Q_SLOTS:
         // run log. Deleting the qCWarning used to leave this test green with
         // three stray lines beside it.
         if (warns) {
-            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("unrecognised fboExtent")));
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("unrecognized fboExtent")));
         }
         const AnimationShaderEffect e = AnimationShaderEffect::fromJson(obj);
         QCOMPARE(e.fboExtentKind, expectedKind);
