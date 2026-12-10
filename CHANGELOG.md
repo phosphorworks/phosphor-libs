@@ -10,6 +10,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-10
+
+### Changed
+
+- The log and error messages use American spelling, for example "engine not initialized" in phosphor-scripting and
+  "initializing" in phosphor-shortcuts. Code that compares these messages must use the new text.
+- More log and error messages use American spelling, for example "unrecognized fboExtent" in phosphor-animation and
+  "SVG rasterize size" in phosphor-rendering.
+- Each pin of a phosphor-works repository names its archive under `PHOSPHOR_FORGE`, which is
+  `https://github.com/phosphorworks` by default. `-DPHOSPHOR_FORGE=<url>` fetches the archives from another address
+  that serves the same archives, and the fetch script passes it on to the pinned trees.
+- The test suite reads the packs of phosphor-shader-packs 0.2.0.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added
@@ -259,7 +272,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 The first release. It has 32 libraries: `phosphor-animation`, `phosphor-audio`, `phosphor-channel`, `phosphor-compositor`, `phosphor-config`, `phosphor-control`, `phosphor-dbus`, `phosphor-fsloader`, `phosphor-geometry`, `phosphor-identity`, `phosphor-ipc`, `phosphor-layer`, `phosphor-layout-api`, `phosphor-mcp-ipc`, `phosphor-mcp`, `phosphor-overlay`, `phosphor-paths`, `phosphor-pointer`, `phosphor-protocol`, `phosphor-registry`, `phosphor-rendering`, `phosphor-rules`, `phosphor-screens`, `phosphor-scripting`, `phosphor-service-idle`, `phosphor-shaders`, `phosphor-shell-patterns`, `phosphor-shortcuts`, `phosphor-surface-quick`, `phosphor-surface`, `phosphor-surfaces`, `phosphor-wayland`. The tag `v0.1.0` is commit `5f7ce79f`, which PlasmaZones, Lambent and Afterglow pin.
 
-[Unreleased]: https://git.phosphor-works.org/phosphor-works/phosphor-libs/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.0...v0.3.1
 [0.3.0]: https://git.phosphor-works.org/phosphor-works/phosphor-libs/compare/v0.2.0...v0.3.0
 [0.2.0]: https://git.phosphor-works.org/phosphor-works/phosphor-libs/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/phosphorworks/phosphor-libs/releases/tag/v0.1.0
