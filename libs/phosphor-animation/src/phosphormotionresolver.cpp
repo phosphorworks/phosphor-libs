@@ -175,7 +175,7 @@ void PhosphorMotionResolver::resolveFromVariant(const QVariant& p)
 
     // Any other value is a QML mistake (a misspelled property, a number). Warn, and use
     // the library default.
-    qCWarning(lcMotion) << "setProfile: unrecognised QVariant shape" << p << "— falling back to default profile";
+    qCWarning(lcMotion) << "setProfile: unrecognized QVariant shape" << p << "— falling back to default profile";
     applyResolvedProfile(Profile{});
 }
 

@@ -41,7 +41,7 @@ void parseFboExtent(const QString& raw, AnimationShaderEffect::FboExtentKind& ou
         outExtent = AnimationShaderEffect::FboExtentKind::Surface;
         return;
     }
-    qCWarning(lcAnimationShader) << "AnimationShaderEffect::fromJson: unrecognised fboExtent" << raw
+    qCWarning(lcAnimationShader) << "AnimationShaderEffect::fromJson: unrecognized fboExtent" << raw
                                  << "Accepted forms are \"anchor\" and \"surface\". Falling back to defaults.";
 }
 
