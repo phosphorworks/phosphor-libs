@@ -159,7 +159,7 @@ QJsonObject ProfileTree::toJson() const
     // (shaderprofiletree.cpp, decorationprofiletree.cpp), and the same argument applies
     // to them. The reason it was fixed here first is that this tree's setter is the one
     // with no schema validator behind it, so nothing downstream tidied the key — the
-    // others are canonicalised by Settings on the way to disk. Worth doing for all four;
+    // others are canonicalized by Settings on the way to disk. Worth doing for all four;
     // doing it blind would need each tree's own round-trip pinned first.
     const QJsonObject baseline = m_store.baseline().toJson();
     if (!baseline.isEmpty()) {

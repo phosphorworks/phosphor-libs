@@ -47,7 +47,7 @@ class ShaderNodeRhi;
 /// `static_assert` in shadereffect.cpp still guards the two against divergence.
 inline constexpr int kMaxUserTextureSlots = PhosphorShaders::Bindings::kUserTextureCount;
 
-/// Default per-axis rasterisation size for an SVG user texture, used until a
+/// Default per-axis rasterization size for an SVG user texture, used until a
 /// slot's shader param overrides it.
 inline constexpr int kDefaultUserTextureSvgSize = 1024;
 
@@ -189,7 +189,7 @@ public:
     };
     Q_ENUM(Status)
 
-    /// Hard ceiling on the per-axis SVG rasterisation dimension applied by
+    /// Hard ceiling on the per-axis SVG rasterization dimension applied by
     /// `setShaderParams` to the `uTexture<N>_svgSize` parameter. Exposed so
     /// consumers (UI sliders, validators, tests) can mirror the clamp range
     /// without hardcoding the value. The setter performs
@@ -202,10 +202,10 @@ public:
     /// shadereffect_params.cpp stop repeating a bare literal.
     static constexpr int kMinSvgDimension = 64;
 
-    /// Hard cap on the byte budget for a single rasterised SVG (16 MiB —
+    /// Hard cap on the byte budget for a single rasterized SVG (16 MiB —
     /// matches RGBA8 at `kMaxSvgDimension` × `kMaxSvgDimension`). When a
     /// near-square doc would exceed this even after the per-axis clamp,
-    /// the rasterisation is downscaled proportionally and a warning is
+    /// the rasterization is downscaled proportionally and a warning is
     /// logged. Exposed for the same mirror-the-cap reason as
     /// `kMaxSvgDimension`.
     static constexpr qint64 kMaxSvgPixelBytes = 16LL * 1024 * 1024;
@@ -311,11 +311,11 @@ public:
     ///     sampler at SRB binding 11..14 / GLSL `uTexture<N>`
     ///   • `uTexture<N>_wrap` — wrap mode string ("clamp" / "repeat" /
     ///     "mirror"); ignored if no companion `uTexture<N>` resolves
-    ///   • `uTexture<N>_svgSize` — SVG rasterise max-axis dimension
+    ///   • `uTexture<N>_svgSize` — SVG rasterize max-axis dimension
     ///     (clamped 64..2048; ignored for bitmap formats). The cap is
     ///     exposed as `ShaderEffect::kMaxSvgDimension` for callers that
     ///     want to mirror the clamp without hardcoding the value, and
-    ///     the per-rasterisation byte budget is exposed as
+    ///     the per-rasterization byte budget is exposed as
     ///     `ShaderEffect::kMaxSvgPixelBytes` (a near-square doc whose
     ///     RGBA8 size would exceed the budget is downscaled
     ///     proportionally with a warning).
@@ -331,11 +331,11 @@ public:
     /// forwards untrusted strings into `params["uTexture<N>"]` MUST
     /// pre-resolve and traversal-check before calling.
     ///
-    /// **SVG rasterisation cost.** When the params map contains a
+    /// **SVG rasterization cost.** When the params map contains a
     /// `uTexture<N>` whose path resolves to an `.svg` / `.svgz` file
     /// (and the path or `uTexture<N>_svgSize` differs from the cached
     /// state for that slot), this method calls `QSvgRenderer` and
-    /// `QPainter` synchronously on the calling thread to rasterise the
+    /// `QPainter` synchronously on the calling thread to rasterize the
     /// document up to the clamped dimension. The cost scales with
     /// `kMaxSvgPixelBytes` in the worst case. Hot-path callers (e.g.
     /// per-frame parameter pushes) should pre-warm via
@@ -358,7 +358,7 @@ public:
 
     /// Static helper that loads a user-texture file (PNG/JPG/etc. via
     /// QImageReader, downscaled during decode when the file exceeds the
-    /// `kMaxSvgPixelBytes` budget; SVG/SVGZ via QSvgRenderer rasterised
+    /// `kMaxSvgPixelBytes` budget; SVG/SVGZ via QSvgRenderer rasterized
     /// at @p svgMaxDim max-axis with the same byte-budget guard as
     /// `setShaderParams`).
     /// Thread-safe: each invocation constructs its own QSvgRenderer /
@@ -1041,19 +1041,19 @@ private:
     std::array<QString, kMaxUserTextureSlots> m_userTextureWraps;
     /// Last-resolved file path per user-texture slot. Tracked here so
     /// `setShaderParams` can detect path changes (load on transition,
-    /// not re-load on every params write) and so the SVG rasterise size
+    /// not re-load on every params write) and so the SVG rasterize size
     /// can re-render the same SVG path when only the size changes.
     /// Empty when the slot has never been assigned a path.
     std::array<QString, kMaxUserTextureSlots> m_userTexturePaths;
-    /// Per-slot SVG rasterise dimension (logical pixels, max-axis). Only
+    /// Per-slot SVG rasterize dimension (logical pixels, max-axis). Only
     /// consulted on `.svg` / `.svgz` paths; bitmap formats ignore this.
     /// Default 1024 carries forward the pre-unification ZoneShaderItem
     /// behavior — sized to be sharp at the typical zone-icon scale
     /// without the 16× cost a 4096 default would impose on the common
-    /// case (a 200×200 px logo doesn't need a 16 MP rasterisation).
+    /// case (a 200×200 px logo doesn't need a 16 MP rasterization).
     // Filled with kDefaultUserTextureSvgSize by the constructor rather than a
     // brace list, so bumping kMaxUserTextureSlots cannot silently zero-fill the
-    // new slots (qBound would then rasterise them at the 64 px floor).
+    // new slots (qBound would then rasterize them at the 64 px floor).
     std::array<int, kMaxUserTextureSlots> m_userTextureSvgSizes{};
     /// Set by `setUserTexture` to flag that a directly-pushed QImage now
     /// occupies one of the user-texture slots (path cache cleared). Honored

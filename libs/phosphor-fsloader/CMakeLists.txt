@@ -300,14 +300,14 @@ if(NOT DEFINED KDE_INSTALL_DATADIR)
 endif()
 
 # jsoncons is BSL-1.0 (Daniel Parker) and, in the default pinned build, its
-# headers are compiled into this library, so its licence goes with the
-# distribution: in this tree's own licence directory, next to the vendored
+# headers are compiled into this library, so its license goes with the
+# distribution: in this tree's own license directory, next to the vendored
 # Luau notice phosphor-scripting installs. Two of the headers compiled in
 # carry an MIT notice of their own, which must ship too: grisu3, which writes
 # doubles, and a5hash, which every jsoncons header includes. LICENSE.jsoncons
 # holds the BSL text and then both notices, taken from the headers so that
 # they follow the pinned version. The system-jsoncons build uses separately
-# installed headers that carry their own licence, so it is skipped there.
+# installed headers that carry their own license, so it is skipped there.
 # Guarded on the file existing for the same reason as the Luau rule: a scope
 # that skips the extraction must not leave an install rule pointing at a path
 # that was never created.

@@ -140,7 +140,7 @@ QImage ShaderEffect::loadUserTextureFile(const QString& path, int svgMaxDim)
                                 << "for path" << path;
         size = scaledSize;
     }
-    // Rasterise into ARGB32_Premultiplied — QPainter's source-over
+    // Rasterize into ARGB32_Premultiplied — QPainter's source-over
     // compositing is defined for premultiplied targets; rendering an SVG
     // with semi-transparent strokes/fills onto a non-premul RGBA8888
     // produces subtly wrong alpha at partial-cover paths. Convert to
@@ -589,7 +589,7 @@ void ShaderEffect::syncBasePropertiesToNode(ShaderNodeRhi* node)
     //
     //   * physical (default, overlay path): DPR-scaled so the value
     //     matches `gl_FragCoord` — which is the viewport coordinate of
-    //     the rasterised fragment. QtQuick's QRhi viewport is set in
+    //     the rasterized fragment. QtQuick's QRhi viewport is set in
     //     physical pixels (item.size * DPR), so `gl_FragCoord` ranges
     //     0..viewport.size in physical pixels too. Zone-overlay
     //     fragment shaders that compute SDF masks via
@@ -602,7 +602,7 @@ void ShaderEffect::syncBasePropertiesToNode(ShaderNodeRhi* node)
     //   * logical (animation path): the AnimationUniformExtension
     //     reports `requiresPhysicalResolution() == false`. Animation
     //     shaders use the vertex-stage `vTexCoord` (auto-interpolated
-    //     0..1 over the rasterised quad regardless of DPR) and pair
+    //     0..1 over the rasterized quad regardless of DPR) and pair
     //     `iResolution` with logical-pixel companions (`iAnchorSize`,
     //     `iAnchorPosInFbo`, `iSurfaceScreenPos`) for UV / clip-space
     //     ratios. Scaling iResolution by DPR there would mismatch

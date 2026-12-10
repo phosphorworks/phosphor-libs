@@ -485,7 +485,7 @@ private Q_SLOTS:
         // The climbed ancestor is recorded in the back-reference map.
         // It must be a genuine ancestor of the target — we don't
         // assume it equals `root` exactly, because filesystem-specific
-        // canonicalisation may land on /tmp or its resolved path.
+        // canonicalization may land on /tmp or its resolved path.
         const QString watchedAncestor = loader.watchedAncestorForTest(target);
         QVERIFY2(!watchedAncestor.isEmpty(),
                  qPrintable(QStringLiteral("expected a recorded ancestor for target %1").arg(target)));
@@ -517,7 +517,7 @@ private Q_SLOTS:
     /// Regression guard for the bounded-climb path. A pathological
     /// symlink loop must not cause `attachWatcherForDir` to spin —
     /// the climb is capped at 32 iterations AND canonicalPath()
-    /// collapses the loop first. Either defence is enough; this test
+    /// collapses the loop first. Either defense is enough; this test
     /// verifies the composite terminates quickly.
     void testAttachWatcher_symlinkLoopTerminates()
     {
@@ -541,7 +541,7 @@ private Q_SLOTS:
         // A 2-second wall-clock cap is generous — canonicalPath()
         // resolution on a symlink loop terminates in microseconds on
         // any real filesystem. If this hangs it's the 32-level bounded
-        // climb catching a defence-in-depth failure (logged warning).
+        // climb catching a defense-in-depth failure (logged warning).
         QElapsedTimer timer;
         timer.start();
         loader.loadFromDirectory(target, LiveReload::On);

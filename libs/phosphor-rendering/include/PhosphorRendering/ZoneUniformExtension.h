@@ -40,7 +40,7 @@ class ZoneUniformExtension : public PhosphorShaders::IUniformExtension
 public:
     ZoneUniformExtension()
     {
-        // Value-initialize rather than memset: the default member initialisers
+        // Value-initialize rather than memset: the default member initializers
         // on ZoneExtensionData make it non-trivially-default-constructible, so a
         // memset trips -Wclass-memaccess in every including TU. `= {}` zeroes
         // the arrays AND applies the zoneScale = 1.0f default, which is the

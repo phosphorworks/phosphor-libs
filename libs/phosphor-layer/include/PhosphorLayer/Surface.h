@@ -98,7 +98,7 @@ struct SurfaceDeps
  * policy the window is unmapped immediately; under
  * SurfaceConfig::keepMappedOnHide it stays mapped and is made transparent to
  * input instead. We do not expose a transient "Hiding" state because the
- * compositor's acknowledgement is invisible to application code and the
+ * compositor's acknowledgment is invisible to application code and the
  * surface is unusable until it's either Shown again or recreated.
  */
 class PHOSPHORLAYER_EXPORT Surface : public QObject

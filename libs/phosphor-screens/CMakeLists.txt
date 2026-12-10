@@ -6,7 +6,7 @@
 # Three targets, layered so pure-compute consumers don't drag in the Wayland
 # or QtDBus surface they never use:
 #
-#   PhosphorScreens::Core     — pure POD/serialiser surface: ScreenInfo,
+#   PhosphorScreens::Core     — pure POD/serializer surface: ScreenInfo,
 #                               ScreenIdentity, Swapper, QtPhysicalScreenSource,
 #                               VirtualScreen, and the IConfigStore /
 #                               IPanelSource interfaces. Qt6::Core/Gui only —
@@ -143,7 +143,7 @@ function(_phosphorscreens_target_defaults _target)
 endfunction()
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# PhosphorScreens::Core — pure-POD/serialiser surface (no Wayland, no QtDBus)
+# PhosphorScreens::Core — pure-POD/serializer surface (no Wayland, no QtDBus)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 set(phosphorscreenscore_public_HDRS

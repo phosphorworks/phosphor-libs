@@ -7,7 +7,7 @@
 //
 // It had none when it landed, and the case that slipped through was the one a
 // table like this catches on the first run: a symlink out of the directory whose
-// LEAF does not exist yet. Canonicalisation returns empty for a missing leaf, so
+// LEAF does not exist yet. Canonicalization returns empty for a missing leaf, so
 // the original implementation fell back to a lexical compare, which cannot see a
 // symlinked intermediate component — and a not-yet-existing leaf is the
 // live-reload case (the watcher arms on the path, the file appears later), not
@@ -185,7 +185,7 @@ private Q_SLOTS:
     ///
     /// `canonicalFilePath()` returns empty for this exactly as it does for a
     /// component that is simply absent, so a climb that only asks "did this
-    /// canonicalise?" treats the link as not-yet-there, keeps walking, and
+    /// canonicalize?" treats the link as not-yet-there, keeps walking, and
     /// re-appends the link name LEXICALLY onto the canonical root — mixing the two
     /// domains the guard promises never to mix. That accepted a pack shipping
     /// `link -> /outside` while `/outside` did not exist yet, and the stored path
@@ -206,7 +206,7 @@ private Q_SLOTS:
     /// A symlink CYCLE is refused, on every Qt.
     ///
     /// This used to pin the opposite, on the grounds that a self-referential
-    /// link canonicalises to ITSELF and so stays contained. That was a Qt
+    /// link canonicalizes to ITSELF and so stays contained. That was a Qt
     /// behavior, not a property of the guard: up to 6.11
     /// `canonicalFilePath()` answers a cycle with its own spelling, and from
     /// 6.12 it answers empty, which lands in the guard's unresolvable-symlink
@@ -220,7 +220,7 @@ private Q_SLOTS:
     /// through it, the leaf is a plain missing file and the link is its
     /// parent, so a leaf-only probe of the canonical result accepted it on
     /// 6.11 (verified before this test landed). On 6.12 both spellings fail
-    /// to canonicalise and are refused by the ancestor climb instead.
+    /// to canonicalize and are refused by the ancestor climb instead.
     void refusesASymlinkCycleOnEveryQt()
     {
         const QString link = m_pack->filePath(QStringLiteral("loop"));
@@ -311,7 +311,7 @@ private Q_SLOTS:
                      .has_value());
     }
 
-    /// A root that cannot be canonicalised (it does not exist) falls back to a
+    /// A root that cannot be canonicalized (it does not exist) falls back to a
     /// lexical comparison on BOTH sides rather than mixing domains — which would
     /// accept everything.
     void aNonExistentDirectoryStillRefusesTraversal()

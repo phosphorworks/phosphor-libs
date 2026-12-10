@@ -804,7 +804,7 @@ void SurfaceAnimator::Private::runLeg(PhosphorLayer::Surface* surface, QQuickIte
                 // Reset iTime to the new leg's start so the first
                 // painted frame after the shaderTime AV starts
                 // matches the AnimatedValue's intended `from` —
-                // same defence as attachShaderToAnchor's setITime
+                // same defense as attachShaderToAnchor's setITime
                 // block. Without this the parked iTime (terminal
                 // value of the previous leg) leaks into the first
                 // frame of the new leg.

@@ -535,7 +535,7 @@ private Q_SLOTS:
 
     void testParseEffectRejectsTextureSymlinkEscape()
     {
-        // Symlink defence-in-depth: the lexical-`..` test above also passes
+        // Symlink defense-in-depth: the lexical-`..` test above also passes
         // under the cleanPath-only fallback, so it doesn't actually exercise
         // the canonicalFilePath path that catches symlink escapes. Pin THAT
         // path: a symlink at `<effDir>/innocent.png` pointing to a file
@@ -557,7 +557,7 @@ private Q_SLOTS:
         // Skip rather than hard-fail on filesystems without symlink support
         // (FAT, restricted CI sandboxes, certain Docker storage drivers).
         // QFile::link returns false on the unsupported case; the
-        // canonicalFilePath defence the test pins is filesystem-agnostic
+        // canonicalFilePath defense the test pins is filesystem-agnostic
         // logic, so an unverified run on tmpfs/ext4/btrfs/overlayfs
         // elsewhere is the right fallback.
         if (!QFile::link(outsidePath, symlinkPath)) {
@@ -580,7 +580,7 @@ private Q_SLOTS:
         QCOMPARE(effects.size(), 1);
         QCOMPARE(effects[0].textures.size(), 1);
         // Slot preserved with BOTH fields cleared (same shape as the
-        // lexical-traversal case — defence in depth applies symmetrically
+        // lexical-traversal case — defense in depth applies symmetrically
         // whether the escape was lexical or via symlink resolution).
         QVERIFY(effects[0].textures[0].path.isEmpty());
         QVERIFY(effects[0].textures[0].wrap.isEmpty());
@@ -618,7 +618,7 @@ private Q_SLOTS:
         // traverses a symlink (macOS `/tmp` → `/private/tmp`, container
         // overlay mounts) doesn't false-fail the test — parseEffect now
         // stores the canonical-resolved form when both root and target
-        // canonicalise, and the lexical-only `QDir(effDir).filePath(...)`
+        // canonicalize, and the lexical-only `QDir(effDir).filePath(...)`
         // form would diverge from it on those systems.
         QCOMPARE(QFileInfo(effects[0].textures[0].path).canonicalFilePath(),
                  QFileInfo(QDir(effDir).filePath(QStringLiteral("atlas.png"))).canonicalFilePath());

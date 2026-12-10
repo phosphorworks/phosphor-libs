@@ -225,11 +225,11 @@ if(NOT DEFINED KDE_INSTALL_DATADIR)
 endif()
 
 # Luau is MIT-licensed (Roblox Corporation) and, in the default vendored
-# build, is statically linked into this library — so its licence notice must
-# accompany the distribution. Ship it in this tree's own licence directory,
+# build, is statically linked into this library — so its license notice must
+# accompany the distribution. Ship it in this tree's own license directory,
 # where phosphor-fsloader also installs jsoncons' notice when it compiles the
 # pinned jsoncons in. The system-Luau build links a separately-installed Luau
-# that carries its own licence, so skip it there.
+# that carries its own license, so skip it there.
 if(NOT PHOSPHOR_SYSTEM_LUAU)
     # _p_luau_src is the unpacked archive (set in the acquisition
     # block). Guarded on the file actually existing: a superbuild/parent

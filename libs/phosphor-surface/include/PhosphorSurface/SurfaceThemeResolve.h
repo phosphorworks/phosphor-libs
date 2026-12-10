@@ -30,7 +30,7 @@ struct SurfaceThemeColors
     QColor foreground; ///< Theme window foreground (useThemeNeutral lerp target).
     /// Optional per-window identity color (useWindowAccent); invalid when the
     /// host has no identity for the surface. Only its RGB is used. The default
-    /// member initializer keeps the hosts' four-color aggregate initialisers
+    /// member initializer keeps the hosts' four-color aggregate initializers
     /// free of -Wmissing-field-initializers.
     QColor windowAccent = {};
 };

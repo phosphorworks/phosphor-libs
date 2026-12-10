@@ -336,7 +336,7 @@ public:
     /// the same deleteLater path a superseding non-shader leg uses, active
     /// tracks are untouched (their pieces live on the track, not in the
     /// reuse stash), and the next animated leg simply builds a fresh tower —
-    /// the cost parking amortises is per-toggle, not per-rest.
+    /// the cost parking amortizes is per-toggle, not per-rest.
     void releaseParkedShaders();
 
     /// Any parked towers currently held? The consumer's idle scheduler

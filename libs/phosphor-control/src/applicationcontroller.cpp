@@ -764,7 +764,7 @@ void ApplicationController::trackDomain(StagingDomain* domain)
     m_domains.append(tracked);
     // Qt::UniqueConnection guards against the (already-checked-above) duplicate
     // registration path picking up a stale entry whose QPointer outlived its
-    // pointee — defence-in-depth so double-tracking can never double-fire.
+    // pointee — defense-in-depth so double-tracking can never double-fire.
     connect(domain, &StagingDomain::dirtyChanged, this, &ApplicationController::onDomainDirtyChanged,
             Qt::UniqueConnection);
     // A domain destroyed while dirty emits no dirtyChanged on its way out, so

@@ -225,7 +225,7 @@ private Q_SLOTS:
         // worker.wait() returned true → the worker thread has exited
         // and its lambda's write to `reply` is happens-before-visible
         // to this thread. The mutex is belt-and-braces for static
-        // analysers that don't model QThread::wait()'s synchronization.
+        // analyzers that don't model QThread::wait()'s synchronization.
         QMutexLocker locker(&replyMutex);
         QCOMPARE(reply.type(), QDBusMessage::ErrorMessage);
     }

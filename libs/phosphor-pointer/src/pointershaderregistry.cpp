@@ -27,7 +27,7 @@ namespace {
 Q_LOGGING_CATEGORY(lcRegistry, "phosphorpointershaders.registry")
 
 /// True when @p rawPath carries no `..` segment after lexical cleaning.
-/// Splits on both `/` and `\` as defence in depth (same as the surface
+/// Splits on both `/` and `\` as defense in depth (same as the surface
 /// registry's guard for in-memory effects).
 bool pathHasNoTraversalSegments(const QString& rawPath)
 {

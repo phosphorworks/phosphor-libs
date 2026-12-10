@@ -632,7 +632,7 @@ private Q_SLOTS:
 
     void dedupesViaUniqueConnectionOnDoubleRegisterDomain()
     {
-        // Defence-in-depth complement to the registry-level dedup:
+        // Defense-in-depth complement to the registry-level dedup:
         // trackDomain() also passes Qt::UniqueConnection on the
         // dirtyChanged → onDomainDirtyChanged hookup, so even if a
         // future refactor accidentally skipped the m_domains contains
@@ -897,7 +897,7 @@ private Q_SLOTS:
     {
         // Registering a new dirty domain DURING an applyAllAsync (from a
         // slot connected to applyingChanged on the way to true) must
-        // not destabilise the in-flight batch. The new domain isn't
+        // not destabilize the in-flight batch. The new domain isn't
         // captured in the batch's snapshot — it's a fresh entrant that
         // contributes its dirty bit to the global flag and gets
         // committed on the NEXT applyAllAsync. This test pins that

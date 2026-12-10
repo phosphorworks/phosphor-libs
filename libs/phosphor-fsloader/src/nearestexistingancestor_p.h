@@ -25,7 +25,7 @@ namespace PhosphorFsLoader::detail {
 /// which is where an editor's rename lands. A kernel watch on the lexical
 /// directory follows any symlinked component on its own.
 ///
-/// Bounded by @c kMaxClimb as defence in depth: every step strips one component
+/// Bounded by @c kMaxClimb as defense in depth: every step strips one component
 /// and `absolutePath()` of the root is the root, so the loop terminates anyway,
 /// but 32 missing levels is no sane layout and is better refused than walked.
 inline QString nearestExistingAncestor(const QString& path)

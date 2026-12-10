@@ -308,11 +308,11 @@ private Q_SLOTS:
         QVERIFY(qAbs(e.settleTime() - 1.0) < 1e-9);
     }
 
-    // ─── amplitude = the peak (reparametrised) ───
+    // ─── amplitude = the peak (reparametrized) ───
 
     // THE contract. Elastic's amplitude is the peak the curve reaches, so asking for
     // 1.5 must produce a curve whose maximum is 1.5 — at EVERY period. Under the old
-    // Penner parameterisation the same amplitude spanned a ~5x range of real overshoot
+    // Penner parameterization the same amplitude spanned a ~5x range of real overshoot
     // depending on where the period sat, which is the wart this replaced.
     void testElasticAmplitudeIsTheActualPeak()
     {
@@ -452,7 +452,7 @@ private Q_SLOTS:
                  qPrintable(QStringLiteral("stored %1 but rendered %2").arg(bare.amplitude).arg(observed)));
     }
 
-    // The gain solver memoises its last (peak, period). A memo is only legitimate if
+    // The gain solver memoizes its last (peak, period). A memo is only legitimate if
     // it is invisible, so interleave two different elastic curves — the access pattern
     // that would serve a stale gain — and require each to match what it produces when
     // evaluated alone.

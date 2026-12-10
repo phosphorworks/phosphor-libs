@@ -75,7 +75,7 @@ qreal Easing::minElasticPeak(qreal period)
     // short period the crest arrives before the envelope has decayed much, so that
     // floor is HIGH (about 1.71 at period 0.1, versus 1.05 at period 1.0).
     //
-    // This is not a limitation the reparametrisation introduced; it is a property
+    // This is not a limitation the reparametrization introduced; it is a property
     // of the curve that the old amplitude parameter merely hid. Callers surface it
     // as the low end of the overshoot range rather than silently clamping into it.
     return elasticPeakForGain(1.0, elasticCrest(qBound(MinElasticPeriod, period, MaxElasticPeriod)));

@@ -37,12 +37,12 @@ The implementations and the injection point follow the interface, matching how
 
 **Action for downstream consumers:** this is a source-compatibility break with
 no deprecated alias. Update the type name, the header include, and any
-designated initialiser that sets the config field. Every use is a compile
+designated initializer that sets the config field. Every use is a compile
 error until it is updated, so nothing fails silently at runtime.
 
 ## Phase: Core split into Core (POD) + Runtime (ScreenManager)
 
-`PhosphorScreens::Core` previously bundled the pure POD/serialiser surface
+`PhosphorScreens::Core` previously bundled the pure POD/serializer surface
 (`ScreenInfo`, `ScreenIdentity`, `Swapper`, `QtScreenProvider`, `VirtualScreen`,
 the config/panel interfaces) together with the live `ScreenManager`, whose
 LayerSurface-backed geometry sensors pull in `PhosphorWayland`. Every consumer

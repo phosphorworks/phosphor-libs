@@ -638,7 +638,7 @@ private Q_SLOTS:
 
     /// A stored value for a pack that never declared the control is stale config
     /// (the user switched packs, or hand-edited the profile). resolveParams
-    /// copies unrecognised ids through verbatim, so this reaches the resolver and
+    /// copies unrecognized ids through verbatim, so this reaches the resolver and
     /// must not be read as that pack's answer.
     void chainRoundBottomCorners_ignores_a_stored_value_on_a_pack_that_does_not_declare_it()
     {

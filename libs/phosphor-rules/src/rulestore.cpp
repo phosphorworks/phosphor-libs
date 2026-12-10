@@ -120,7 +120,7 @@ bool RuleStore::setAllRules(const QList<Rule>& rules)
 {
     // Build a throw-away candidate first so the no-op fast path can compare
     // against the POST-validation shape (setRules drops invalid + duplicate
-    // ids; an unsanitised list could differ from the live store on paper
+    // ids; an unsanitized list could differ from the live store on paper
     // yet collapse to the same set after validation).
     RuleSet candidate;
     candidate.setRules(rules);

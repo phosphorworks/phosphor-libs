@@ -33,7 +33,7 @@ namespace PhosphorRules {
  */
 struct PHOSPHORRULES_EXPORT ValidationIssue
 {
-    /// Wire-stable code so callers can localise the message themselves without
+    /// Wire-stable code so callers can localize the message themselves without
     /// string-matching the diagnostic. New codes append; never renumber.
     enum class Code : int {
         /// A context-domain action paired with a match that references

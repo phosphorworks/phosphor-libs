@@ -118,7 +118,7 @@ inline constexpr qint64 MaxBytesToWrite = 16 * 1024 * 1024;
 }
 
 // Find a Q_INVOKABLE method by name AND arity. Overload resolution
-// favours an exact arity match; when no overload's parameter count
+// favors an exact arity match; when no overload's parameter count
 // lines up, returns the first name-matching method so the caller
 // can surface a precise ArgCountMismatch citing the metamethod's
 // expected arity. Filters to Public access. Protected Q_INVOKABLE

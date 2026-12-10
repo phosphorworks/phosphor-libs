@@ -240,7 +240,7 @@ public:
     /// independent, same-typed, and a transposition would compile silently
     /// while producing exactly the failure this doc block warns about (a
     /// pointer-modal slot taking the keyboard from the focused window).
-    /// Designated initialisers at the call site name each one.
+    /// Designated initializers at the call site name each one.
     void syncSurfaceState(const QString& screenId, const SurfaceStateWants& wants);
 
     /// Move the ShellState entry from @p oldKey to @p newKey, preserving

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
-// ScreenInfo — POD descriptor + QML-friendly serialiser.
+// ScreenInfo — POD descriptor + QML-friendly serializer.
 //
 // QML payload shape:
 //   QML consumers binding individual keys via QVariantMap should be aware
@@ -23,7 +23,7 @@
 //     origin and negatives are normal, so they are emitted unconditionally.
 //   - `virtualIndex` uses `-1` as "not a virtual screen". `isVirtualScreen`
 //     must be true and `virtualIndex >= 0` for a meaningful virtual id;
-//     the serialiser warns when this invariant is violated.
+//     the serializer warns when this invariant is violated.
 //   Flipping these to negative-sentinel form would be API-breaking for
 //   downstream producers, so the existing convention is locked in.
 

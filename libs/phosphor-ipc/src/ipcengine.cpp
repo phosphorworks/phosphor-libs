@@ -74,7 +74,7 @@ void install(QQmlEngine* engine, IpcRouter* router)
     // install / uninstall / routerFor run on the engine's owning
     // thread (QQmlEngine is itself thread-affine, so this is the
     // natural contract). We assert (catches misuse loudly in debug)
-    // AND return (refuses to corrupt unsynchronised state in
+    // AND return (refuses to corrupt unsynchronized state in
     // release) so a misuse can't silently race the global QHash /
     // QSet.
     Q_ASSERT(engine->thread() == QThread::currentThread());

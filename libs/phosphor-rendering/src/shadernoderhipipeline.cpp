@@ -299,7 +299,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
     // bytes RGBA8 does, and buffer bandwidth is the scarce resource on
     // integrated GPUs — but the format is a per-pack contract, because a
     // buffer can legitimately store HDR radiance, signed data, or a feedback
-    // accumulator whose decay quantises to a standstill at 8 bits.
+    // accumulator whose decay quantizes to a standstill at 8 bits.
     //
     // RGBA8 is documented as always supported; RGBA16F is not, and asking for
     // an unsupported format does not fail gracefully — create() returns false

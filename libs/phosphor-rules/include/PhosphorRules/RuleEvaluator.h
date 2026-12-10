@@ -277,7 +277,7 @@ public:
      * the rule's other actions and all lower-priority rules still apply.
      *
      * Set the scope immediately after construction, before the first resolve —
-     * the per-window match cache memoises verdicts computed under the scope in
+     * the per-window match cache memoizes verdicts computed under the scope in
      * force at resolve time, so this call defensively drops the cache.
      */
     void setTerminalActionScope(QSet<QString> honoredTypes)
