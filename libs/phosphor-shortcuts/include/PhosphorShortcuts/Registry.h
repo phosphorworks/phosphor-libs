@@ -115,7 +115,7 @@ public:
      * platform still keeps for it (IBackend::forgetShortcut), which is how a
      * consumer clears a transient grab an earlier, crashed run left behind.
      * Applied immediately. Only for transient ids: on a persistent id this
-     * destroys the user's customisation.
+     * destroys the user's customization.
      */
     void purge(const QString& id);
 
@@ -212,7 +212,7 @@ public:
 Q_SIGNALS:
     /**
      * Emitted on every activation, regardless of whether the binding has a
-     * callback. Use this for centralised dispatch (one slot, switch on id).
+     * callback. Use this for centralized dispatch (one slot, switch on id).
      *
      * Signature matches IBackend::activated (QString by value) so the two
      * signals can be cross-connected without adapter slots.

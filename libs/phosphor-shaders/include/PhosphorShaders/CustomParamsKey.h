@@ -97,7 +97,7 @@ inline bool isValidFilterToken(const QString& filter)
 }
 
 /// Canonical key format for the `customParams[N].<x|y|z|w>` sub-slots in
-/// `BaseUniforms`. Used as the cross-runtime serialisation of per-effect
+/// `BaseUniforms`. Used as the cross-runtime serialization of per-effect
 /// declared parameter values when those values travel through a
 /// `QVariantMap` between encoder (a registry's `translate*` method) and
 /// decoder (a render path that writes them into the UBO).
@@ -156,7 +156,7 @@ inline QString slotKey(int vec, char comp)
 /// around — wrap-around would silently collide with a valid in-range key
 /// (e.g. `slot = -1` would otherwise produce the same string as `slot = 3`
 /// in two's-complement modulo arithmetic, corrupting the decoder's UBO
-/// upload). The empty-string behaviour is graceful-degradation: no
+/// upload). The empty-string behavior is graceful-degradation: no
 /// decoder ever matches the empty key, so the value drops cleanly rather
 /// than overflowing into an adjacent slot.
 inline QString slotKey(int slot)
@@ -170,7 +170,7 @@ inline QString slotKey(int slot)
 
 /// GLSL author-facing accessor for a flat scalar sub-slot — the form a shader
 /// author reads in fragment source, as opposed to `slotKey()`'s `QVariantMap`
-/// serialisation form. Slot 0 → `"customParams[0].x"`, slot 5 →
+/// serialization form. Slot 0 → `"customParams[0].x"`, slot 5 →
 /// `"customParams[1].y"`. The vec index is rendered **0-based** here to match
 /// GLSL array indexing (`slotKey()` is 1-based for the uniform-key wire
 /// format). Out-of-range values return an empty `QString` — same
@@ -231,7 +231,7 @@ inline QString colorKey(int slot)
 
 /// GLSL author-facing accessor for a color slot — the form a shader author
 /// reads in fragment source, as opposed to `colorKey()`'s `QVariantMap`
-/// serialisation form. Slot 0 → `"customColors[0]"`. **0-based** to match GLSL
+/// serialization form. Slot 0 → `"customColors[0]"`. **0-based** to match GLSL
 /// array indexing (`colorKey()` is 1-based for the uniform-key wire format).
 /// Out-of-range values return an empty `QString`.
 inline QString glslAccessor(int slot)

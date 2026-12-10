@@ -44,7 +44,7 @@ private Q_SLOTS:
 
     /// Regression: a synchronous cancel(surface) re-entered from inside
     /// the pre-state-set QML chain (target->setOpacity firing
-    /// opacityChanged → consumer slot → cancel) must be honoured.
+    /// opacityChanged → consumer slot → cancel) must be honored.
     /// Pre-fix the slot was installed AFTER the synchronous setOpacity,
     /// so cancelTracking saw an empty m_tracks, did nothing, and runLeg
     /// then installed a fresh slot the consumer wanted gone — silently
@@ -80,7 +80,7 @@ private Q_SLOTS:
 
         // Connect a one-shot opacityChanged handler that calls cancel
         // synchronously from inside the QML signal chain — exactly the
-        // re-entry pattern this fix is designed to honour.
+        // re-entry pattern this fix is designed to honor.
         bool cancelled = false;
         int onCompleteFires = 0;
         QMetaObject::Connection conn = QObject::connect(target, &QQuickItem::opacityChanged, target, [&]() {
@@ -100,7 +100,7 @@ private Q_SLOTS:
         // The synchronous setOpacity inside runLeg fired opacityChanged,
         // our slot called cancel, and runLeg should have detected the
         // erasure on its post-state-set re-find and bailed. So:
-        //   - cancelled is true (the slot ran)
+        //   - canceled is true (the slot ran)
         //   - opacity has NOT been driven further (no animation started)
         //   - onComplete never fires
         QVERIFY(cancelled);

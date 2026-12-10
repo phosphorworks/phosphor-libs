@@ -255,7 +255,7 @@ public:
     /// its descendants. Ungrouped keys are not addressable through @c group()
     /// and no caller can tell them apart from a real group by name, so a
     /// consumer that sweeps @c groupList() and calls @c deleteGroup on every
-    /// name it does not recognise would wipe them. Enforcing it here rather
+    /// name it does not recognize would wipe them. Enforcing it here rather
     /// than asking every consumer to know each backend's container name is what
     /// makes such a sweep safe.
     ///

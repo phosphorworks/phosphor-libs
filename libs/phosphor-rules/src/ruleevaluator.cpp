@@ -114,7 +114,7 @@ ResolvedActions RuleEvaluator::resolveFiltered(const WindowQuery& query,
                 // fills a slot (its slot id exists for registry completeness
                 // only) nor stops the walk, so the rule's remaining actions
                 // and every lower-priority rule still apply. The evaluator
-                // bound to that action's own exclusion slice still honours it.
+                // bound to that action's own exclusion slice still honors it.
                 if (m_terminalScope && !m_terminalScope->contains(action.type)) {
                     continue;
                 }

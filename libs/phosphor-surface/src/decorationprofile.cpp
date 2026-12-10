@@ -222,7 +222,7 @@ void DecorationProfile::overlay(DecorationProfile& dst, const DecorationProfile&
 bool DecorationProfile::operator==(const DecorationProfile& other) const
 {
     // presetIds rides the raw compare with chain and disabledPacks rather than the
-    // normalisation `parameters` gets below, and that asymmetry is deliberate: both
+    // normalization `parameters` gets below, and that asymmetry is deliberate: both
     // writers of this field put a QString in it (fromJson keeps only `isString` values,
     // setChainPreset inserts a QString, and withPresetsResolved in this file inserts a
     // default-constructed QString), so there is no numeric category for a round trip to
@@ -232,17 +232,17 @@ bool DecorationProfile::operator==(const DecorationProfile& other) const
     }
     // ENGAGEMENT first, then the contents, the same policy ShaderProfile,
     // OverlayShaderProfile and ShaderPreset all apply. This type used to compare
-    // `parameters` as raw QVariants while its three siblings JSON-normalised, which
+    // `parameters` as raw QVariants while its three siblings JSON-normalized, which
     // is a drift rather than a decision: the settings setter on this tree compares a
     // map BUILT in C++ against one read back from disk, so a value whose type changed
     // on the way through failed the no-op gate and re-emitted. The change QJsonValue
     // actually makes is WIDTH, not category: it is strictly typed and performs no
     // implicit conversion, so an int and a double both arrive back as Double while a
     // bool stays Bool and a string stays String. (Earlier text here gave "a bool
-    // stored as 1" and "a number stored as \"1\"" as the examples; the normalisation
+    // stored as 1" and "a number stored as \"1\"" as the examples; the normalization
     // produces neither, and quoting them made it look like a coercion pass.)
     //
-    // Raw compare first and normalise only on a miss, because the normalisation is
+    // Raw compare first and normalize only on a miss, because the normalization is
     // what costs. The animation twin words the safety as "QVariantMap equality cannot
     // report a false EQUAL"; Qt documents one exception, since QVariant::operator==
     // converts a QString to a matching numeric type before comparing. That direction

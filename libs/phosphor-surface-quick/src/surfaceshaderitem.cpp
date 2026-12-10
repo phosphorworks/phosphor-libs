@@ -249,7 +249,7 @@ void SurfaceShaderItem::setBackdropSurfaceRect(const QRectF& rect)
 void SurfaceShaderItem::syncBackdropRect(PhosphorRendering::ShaderNodeRhi* node) const
 {
     // The whole texture, which is both the correct answer for a host with no
-    // placement to offer and the behaviour every host had before this existed.
+    // placement to offer and the behavior every host had before this existed.
     constexpr float kWholeTexture[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 
     const QImage wallpaper = wallpaperTexture();
@@ -259,7 +259,7 @@ void SurfaceShaderItem::syncBackdropRect(PhosphorRendering::ShaderNodeRhi* node)
     }
 
     // The UNCLAMPED slice. The wallpaper is placed over the screen
-    // aspect-correct and centred with the overflow cropped, exactly as
+    // aspect-correct and centered with the overflow cropped, exactly as
     // wallpaper.glsl::wallpaperUv does, and the surface's rect is mapped into
     // that placement. Doing the fit here rather than in the shader is what
     // keeps a 16:9 wallpaper from being stretched into a 4:3 surface.

@@ -28,7 +28,7 @@ namespace PhosphorRules {
  *    resolution paths to ask "what does this context use?".
  *    They carry only `ScreenId` / `VirtualDesktop` / `Activity`; every
  *    window-property predicate evaluates false against them.
- *  - **Window queries** — issued per window to ask "what per-window behaviour
+ *  - **Window queries** — issued per window to ask "what per-window behavior
  *    applies?". They carry both window properties and the window's context.
  *
  * An action's domain selects which query shape can fill its slot. Authoring a
@@ -103,7 +103,7 @@ struct PHOSPHORRULES_EXPORT RuleAction
  *     maximumLength and the validator rejects longer values at load.
  *   - `color` is a `#AARRGGBB` hex string (alpha-first, matching
  *     QColor::HexArgb); seeded by the settings layer's `defaultPayloadFor`
- *     "color" branch (defaultDisplay is a double, so it cannot carry a colour
+ *     "color" branch (defaultDisplay is a double, so it cannot carry a color
  *     seed). Shorter `#RGB`/`#RRGGBB` shapes still load for hand-edited values.
  *   - a picker kind of the registrant normally carries no schema state,
  *     though it MAY carry advisory bounds that the editor reads (an ordinal

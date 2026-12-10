@@ -101,7 +101,7 @@ int RuleSet::setRules(const QList<Rule>& rules)
         seenIds.insert(rule.id);
         validated.append(rule);
     }
-    // Always assign + bump. A no-op-skip optimisation here is unsafe: the
+    // Always assign + bump. A no-op-skip optimization here is unsafe: the
     // round-trip addRule(X) → setRules(originalList) can produce a
     // post-validation candidate that equals the prior in-memory list, yet
     // downstream consumers keyed on `revision()` (RuleEvaluator's match cache,

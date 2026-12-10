@@ -343,7 +343,7 @@ int ProfileLoader::registeredCount() const
 QList<ProfileLoader::Entry> ProfileLoader::entries() const
 {
     // Sort by path for deterministic ordering — same rationale as
-    // DirectoryLoader::entries(). QHash iteration order is randomised
+    // DirectoryLoader::entries(). QHash iteration order is randomized
     // in Qt6.
     QList<ProfileLoader::Entry> sorted = m_sink->entries.values();
     std::sort(sorted.begin(), sorted.end(), [](const Entry& a, const Entry& b) {

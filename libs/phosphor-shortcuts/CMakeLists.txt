@@ -185,7 +185,7 @@ write_basic_package_version_file(
     VERSION ${PHOSPHORSHORTCUTS_VERSION}
     # SameMajorVersion across the catalog — every sibling phosphor-* lib
     # uses this and bumping per-lib SOVERSION on a real break is the
-    # correct signalling channel, not the cmake version-file policy.
+    # correct signaling channel, not the cmake version-file policy.
     COMPATIBILITY SameMajorVersion
 )
 phosphor_install_devel(FILES

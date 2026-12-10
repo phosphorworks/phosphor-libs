@@ -12,7 +12,7 @@ class QWindow;
 namespace PhosphorWayland {
 
 /// The Wayland protocol object id of @p window's @c wl_surface, or 0 when the
-/// window has no realised Wayland surface (not yet shown, or a non-Wayland
+/// window has no realized Wayland surface (not yet shown, or a non-Wayland
 /// platform).
 ///
 /// The id is the one thing about a surface that BOTH sides of the protocol can

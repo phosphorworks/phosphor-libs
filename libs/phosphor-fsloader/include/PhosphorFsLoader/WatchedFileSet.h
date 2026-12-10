@@ -63,7 +63,7 @@ class IdentityWatches;
  * them can hold the entry that moves, and the identity chain turns unrelated
  * churn there into a few `lstat()` calls per debounce rather than a signal.
  *
- * Paths are normalised to clean absolute form (`QFileInfo::absoluteFilePath`
+ * Paths are normalized to clean absolute form (`QFileInfo::absoluteFilePath`
  * then `QDir::cleanPath`), and that is the spelling `paths()` returns and
  * `filesChanged` reports. Symlinks are followed for the fingerprint, so
  * retargeting a link counts as a change of the path. The watches themselves
@@ -98,7 +98,7 @@ public:
      * Reconciles rather than accumulates: watches for paths no longer listed
      * are removed, new ones are added, and the underlying watcher ends up
      * holding exactly what the new set needs. Empty entries and duplicates
-     * (after normalisation) are dropped.
+     * (after normalization) are dropped.
      *
      * A newly listed path takes its current fingerprint as the baseline and
      * is not reported by this call. A path that stays listed keeps its
@@ -107,7 +107,7 @@ public:
      */
     void setPaths(const QStringList& paths);
 
-    /// The watched paths in normalised form, in the order given to `setPaths`.
+    /// The watched paths in normalized form, in the order given to `setPaths`.
     QStringList paths() const;
 
     /// Change the debounce window, for reports and for identity checks
@@ -156,7 +156,7 @@ private:
     /// The identity chains of `m_paths` and the watches they need, on
     /// `m_watcher`.
     std::unique_ptr<detail::IdentityWatches> m_watches;
-    QStringList m_paths; ///< normalised, in caller order
+    QStringList m_paths; ///< normalized, in caller order
     QHash<QString, Fingerprint> m_fingerprints;
     /// Restarted by every event that can change a watched file in place: on
     /// the file itself, or in the directory that holds it.

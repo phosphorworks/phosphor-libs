@@ -95,7 +95,7 @@ namespace PhosphorIpc {
 //     requests can be in flight, and the answers can come in any order (a
 //     deferred call answers after later ones). The id of subscribe() is
 //     the id of the subscription. The other ids are for logs: no call
-//     takes one, and a request cannot be cancelled.
+//     takes one, and a request cannot be canceled.
 //   - A request that is made while the client connects waits, and goes
 //     out when the connection is made. It fails with CONNECTION_CLOSED
 //     when the connection is not made. A request without a connection

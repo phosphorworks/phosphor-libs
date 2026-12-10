@@ -91,7 +91,7 @@ QImage ShaderEffect::loadUserTextureFile(const QString& path, int svgMaxDim)
         QImageReader reader(path);
         const QSize rasterSize = reader.size();
         // Same byte budget the SVG branch enforces below, applied during
-        // DECODE: setScaledSize means an oversized file never materialises at
+        // DECODE: setScaledSize means an oversized file never materializes at
         // full resolution, unlike a post-hoc QImage::scaled() which would need
         // the full allocation first. A reader that cannot report size() up
         // front returns an invalid QSize; decode unscaled in that case rather
@@ -159,7 +159,7 @@ ShaderEffect::ShaderEffect(QQuickItem* parent)
 {
     // No lock needed: the token is not shared with any render job until
     // releaseIdleGraphicsResources hands it to scheduleRenderJob, which
-    // synchronises the publication.
+    // synchronizes the publication.
     m_selfToken->effect = this;
     setFlag(ItemHasContents, true);
 
@@ -417,7 +417,7 @@ void ShaderEffect::releaseIdleGraphicsResources()
             }
             // Field-verifiable: whether the render loop dispatches a NoStage
             // job for an idle (mapped-but-undamaged, or unexposed) window is
-            // a Qt-version-dependent behaviour the release depends on. This
+            // a Qt-version-dependent behavior the release depends on. This
             // line is the check — if it never appears after the idle grace
             // fires, the reclaim is a no-op in that configuration.
             qCDebug(lcShaderNode) << "ReleaseIdleResourcesJob: releasing idle shader GPU resources";
@@ -488,7 +488,7 @@ ShaderNodeRhi* ShaderEffect::createShaderNode()
 /// ShaderEffect still accepts a relative shaderSource where a subclass coming through this
 /// helper does not. The two DISAGREE, and that asymmetry is the choice: this route is new
 /// API and carries the strictness from the start, while tightening the base would move an
-/// out-of-tree host's behaviour under it.
+/// out-of-tree host's behavior under it.
 QString ShaderEffect::localShaderPath(const QUrl& url)
 {
     if (!isLocalShaderUrl(url)) {
@@ -616,7 +616,7 @@ void ShaderEffect::syncBasePropertiesToNode(ShaderNodeRhi* node)
     node->setResolution(static_cast<float>(m_iResolution.width() * dpr),
                         static_cast<float>(m_iResolution.height() * dpr));
     // Scale the mouse by the SAME dpr as the resolution so iMouse.xy (pixels)
-    // and iMouse.zw (normalised by the node's width/height) stay in the
+    // and iMouse.zw (normalized by the node's width/height) stay in the
     // device-pixel space of iResolution / fragCoord. Without this, on a scaled
     // display a mouse-position shader lands at 1/dpr of the cursor (up-left).
     // The Q_PROPERTY itself stays logical — QML callers bind logical units,

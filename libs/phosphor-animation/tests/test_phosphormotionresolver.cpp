@@ -341,7 +341,7 @@ private Q_SLOTS:
         PhosphorMotionResolver a;
         a.setProfile(QStringLiteral("test.spring"));
 
-        // The installed QEasingCurve's cubic-spline serialisation
+        // The installed QEasingCurve's cubic-spline serialization
         // encodes each segment as three QPointFs (c1, c2, end), so
         // `size() / 3` is the segment count. Must stay strictly under
         // Qt's 11-segment heap-corruption boundary.

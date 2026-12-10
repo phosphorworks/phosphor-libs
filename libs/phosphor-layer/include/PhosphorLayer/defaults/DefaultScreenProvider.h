@@ -19,7 +19,7 @@ namespace PhosphorLayer {
  * use this directly. Phosphor injects a virtual-screen-aware provider
  * in its place.
  *
- * @par focused() behaviour
+ * @par focused() behavior
  * Returns @ref primary() by default. Qt does not expose a portable
  * "focused screen" concept — that belongs to the compositor. Subclass
  * and override if your compositor exposes the info via a side channel

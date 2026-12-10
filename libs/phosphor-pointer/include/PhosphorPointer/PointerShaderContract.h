@@ -13,7 +13,7 @@ namespace PhosphorPointerShaders {
 ///
 /// Pointer packs (`data/pointer/<id>/`) decorate the mouse pointer: trails,
 /// halos, click ripples, sparks. They are the fourth shader family beside the
-/// overlay, animation and surface categories and are modelled on the surface
+/// overlay, animation and surface categories and are modeled on the surface
 /// contract: one `effect.frag` runs on both runtimes.
 ///
 ///   • **Compositor execution** — the kwin-effect paints the chain as a
@@ -40,7 +40,7 @@ namespace PhosphorPointerShaders {
 ///
 /// @par Per-effect declared parameters
 /// Identical mechanism to the surface contract: float / int / bool parameters
-/// fill `customParams[0].x` … `customParams[7].w` (32 slots), colour
+/// fill `customParams[0].x` … `customParams[7].w` (32 slots), color
 /// parameters fill `customColors[0]` … `customColors[15]` (16 slots), both in
 /// metadata declaration order with independent allocators.
 /// `PointerShaderRegistry::translatePointerParams` converts a friendly map
@@ -112,7 +112,7 @@ inline constexpr const char* kUPointerState = "uPointerState";
 inline constexpr const char* kUCursorRect = "uCursorRect";
 
 /// `vec4 uPointerFlags` — `.x` = 1.0 when `uCursorSprite` is bound
-/// (`needsCursor` honoured), else 0. `.y` = the pack's resolved reach in
+/// (`needsCursor` honored), else 0. `.y` = the pack's resolved reach in
 /// DEVICE px (metadata `reach` / `reachParam` after resolution and scaling),
 /// the radius the host inflates the damage rect by; packs read it through
 /// `pointerReach()` so their extents and the host's rect cannot drift apart.

@@ -146,7 +146,7 @@ void DBusScreenAdaptor::wireQGuiApplicationSignals()
         if (hadVirtual) {
             Q_EMIT virtualScreensChanged(physId);
         } else {
-            // ScreenManager may not be fully initialised yet — defer a re-check
+            // ScreenManager may not be fully initialized yet — defer a re-check
             // so virtual screen signals are emitted once the event loop settles.
             // When the re-check finds VSs that weren't visible on the first
             // pass, we already emitted `screenAdded(physId)` above; retract it

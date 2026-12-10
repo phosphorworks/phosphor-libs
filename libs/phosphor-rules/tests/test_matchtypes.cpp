@@ -104,7 +104,7 @@ private Q_SLOTS:
     void testFieldIsContext()
     {
         // Exactly the eight built-in context fields are context (screen /
-        // desktop / activity, the screen orientation, the system colour
+        // desktop / activity, the screen orientation, the system color
         // scheme, and the screen width, height and aspect ratio) — every
         // other built-in field is a window property. Action/match compatibility hinges on this split, so pin it
         // down explicitly rather than re-deriving it from

@@ -312,7 +312,7 @@ struct PendingCall
     std::optional<double> lastProgress;
     std::function<void()> onCancelled;
     // Kept after a cancellation until the McpCall goes, so that it can
-    // still say that it was cancelled.
+    // still say that it was canceled.
     bool cancelled = false;
 };
 
@@ -353,7 +353,7 @@ struct McpServer::Private
     // One entry for each McpCall that holds a call, answered or not: the
     // application bounds this table, as it holds the calls.
     QHash<quint64, PendingCall> calls;
-    // The calls that run (not cancelled), by request id, for the check of a
+    // The calls that run (not canceled), by request id, for the check of a
     // reused id and for a cancel.
     QHash<QString, quint64> running;
     quint64 nextToken = 1;
@@ -995,9 +995,9 @@ void McpServer::end(FinishReason reason, bool drain)
         d->terminationSignals->release();
     }
 
-    // Every running call is cancelled, as if the client had cancelled it, so
+    // Every running call is canceled, as if the client had canceled it, so
     // that the application stops its work. All are marked before any
-    // callback runs, so that a callback finds every other call cancelled
+    // callback runs, so that a callback finds every other call canceled
     // already. A callback may destroy calls: the callback of a destroyed
     // call never runs.
     const QList<quint64> tokens = d->calls.keys();

@@ -185,7 +185,7 @@ public:
     /// vec2 anchorSizeUv    = iAnchorSize    / iResolution;
     /// vec2 anchorUv        = (vTexCoord - anchorTopLeftUv) / anchorSizeUv;
     /// ```
-    /// This generalises the previous `customParams[7].x`-based ring-
+    /// This generalizes the previous `customParams[7].x`-based ring-
     /// padding remap (morph, broken-glass) AND the surface-extent vertex
     /// remap (fly-in) onto a single math contract that works for any
     /// FBO size the runtime decides to allocate.
@@ -221,7 +221,7 @@ public:
     /// iFromRect / iToRect) so the same pack sources compile and run under
     /// the Qt-RHI UBO branch. The daemon's SurfaceAnimator never sets them
     /// (its legs are appearance-contract only); the settings preview host
-    /// is the consumer that does. Zero-initialised, which every helper in
+    /// is the consumer that does. Zero-initialized, which every helper in
     /// the shared includes treats as "not driven".
     void setISwitchDelta(const QVector4D& v)
     {

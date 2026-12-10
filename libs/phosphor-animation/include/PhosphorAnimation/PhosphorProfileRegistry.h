@@ -115,7 +115,7 @@ public:
     /// tags discarded. Seeds are a separate store and are not included;
     /// this is structural rather than a filter, so it agrees exactly
     /// with `snapshotExcludingLowPrecedence`. Prefer that name at a
-    /// call site that serialises for an out-of-process consumer, since
+    /// call site that serializes for an out-of-process consumer, since
     /// it says why the exclusion matters.
     ///
     /// Note this does NOT agree with `profileCount()` or `hasProfile()`,

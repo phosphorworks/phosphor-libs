@@ -293,7 +293,7 @@ inline constexpr const char* kIDate = "iDate";
 /// express the open-vs-close difference.
 ///
 /// Authoring rule: branch with `iIsReversed == 1` (NOT `iIsReversed != 0`
-/// or implicit-truthy). This pins the behaviour against any future
+/// or implicit-truthy). This pins the behavior against any future
 /// runtime that elects to extend the encoding (e.g. negative for
 /// "unknown direction"). Bundled packs read direction through the
 /// `p_reversed` / `legProgress()` helpers in the canonical header, which
@@ -475,7 +475,7 @@ inline constexpr const char* kUOldWindow = "uOldWindow";
 
 /// `sampler2D uSurfaceLayer` — COMPOSITOR PATH ONLY. The window's surface
 /// after the surface-layer stack (border / rounded corners, and any future
-/// layers such as a colour tint) has been composited into an FBO. When
+/// layers such as a color tint) has been composited into an FBO. When
 /// `iHasSurfaceLayer != 0`, `surfaceColor()` samples THIS in place of the bare
 /// live `uTexture0`, so an animation composites OVER the layered surface
 /// instead of the raw window — the border (and any other surface layer) stays
@@ -544,7 +544,7 @@ inline constexpr const char* kIMoveVelocity2 = "iMoveVelocity2";
 /// the grip point (iMouse).
 inline constexpr const char* kIMoveTrail = "iMoveTrail";
 /// `vec2 iMoveMesh[16]` — COMPOSITOR PATH ONLY. The solved displacements of
-/// a 4x4 neighbour-coupled soft-body control lattice for HELD move
+/// a 4x4 neighbor-coupled soft-body control lattice for HELD move
 /// transitions: slot i+4*j is node (i,j)'s deflection from its ideal grid
 /// position on the current frame, logical px, row 0 at the top. The host
 /// runs the spring simulation (grip-constrained, wave-propagating); a pack
@@ -621,9 +621,9 @@ inline constexpr const char* kUAudioSpectrum = "uAudioSpectrum";
 /// (window frame origin on the kwin path; overlay surface origin on
 /// the daemon path); `(-1, -1)` when the cursor is outside the shader's
 /// surface. `.zw` on the kwin path carry the same cursor position
-/// normalised to the frame size ([0, 1] inside the window, negative
+/// normalized to the frame size ([0, 1] inside the window, negative
 /// when the off-surface sentinel applies) — phosphor-vortex reads them. The
-/// DAEMON writes the same thing: normalised cursor coordinates, not click
+/// DAEMON writes the same thing: normalized cursor coordinates, not click
 /// state.
 ///
 /// ONE EXCEPTION, the held-move leg (`move` class, kwin path): no
@@ -632,7 +632,7 @@ inline constexpr const char* kUAudioSpectrum = "uAudioSpectrum";
 /// hover — the cursor is the grab anchor for the whole leg. The pointer
 /// leaves the frame routinely mid-drag (KWin clamps the window at the
 /// screen edge while the pointer travels on), and a move pack that
-/// centres on `.zw` would jump to its fallback and stay there. So a
+/// centers on `.zw` would jump to its fallback and stay there. So a
 /// `move` pack may read `.xy` / `.zw` unconditionally: they stay inside
 /// `[0, size)` / `[0, 1)` for the whole hold.
 inline constexpr const char* kIMouse = "iMouse";
@@ -655,7 +655,7 @@ inline constexpr const char* kCustomParamsArray = "customParams";
 /// parameters before `translateAnimationParams` starts dropping overflow.
 /// The `kMaxCustomColors` constant below IS the per-color-param budget
 /// (16) — this naming asymmetry exists because customColors slots are
-/// whole-vec4 (one colour per slot) while customParams slots are
+/// whole-vec4 (one color per slot) while customParams slots are
 /// sub-vec4 (one float per `.xyzw` component).
 inline constexpr int kMaxCustomParams = PhosphorShaders::CustomParams::kVecCount;
 
@@ -763,7 +763,7 @@ inline QString colorKey(int slot)
 /// is NOT a member — callers treat empty as "use the runtime default" and handle
 /// it explicitly before consulting this predicate.
 ///
-/// Centralised here for the same reason as its surface twin
+/// Centralized here for the same reason as its surface twin
 /// (`SurfaceShaderContract::isValidWrapToken`): the vocabulary was hand-inlined
 /// at the metadata site and simply MISSING at the runtime-override site, so a
 /// typo in a shader profile was accepted, handed to `wrapStringToEnum`, and

@@ -328,7 +328,7 @@ Kirigami.ApplicationWindow {
         // navigation buttons, and receives them only when no content
         // item claimed the press first — left-button interaction
         // everywhere is untouched. Modal popups block outside mouse
-        // input on their own, but the shortcut gate is honoured anyway
+        // input on their own, but the shortcut gate is honored anyway
         // for consistency with the keyboard path.
         //
         // Navigation happens on PRESS, not click: Kirigami's ColumnView
@@ -337,7 +337,7 @@ Kirigami.ApplicationWindow {
         // and the BackButton release too once its column index moves —
         // so a clicked handler never fires for forward. The press is
         // the only edge guaranteed to arrive; it also matches browser
-        // behaviour, where side-button navigation triggers on press.
+        // behavior, where side-button navigation triggers on press.
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.BackButton | Qt.ForwardButton

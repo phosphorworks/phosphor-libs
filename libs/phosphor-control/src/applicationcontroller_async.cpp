@@ -108,7 +108,7 @@ void ApplicationController::applyAllAsync()
     // that triggers domain dirtyChanged in response (cascade) takes
     // the m_inTransaction-guarded path inside onDomainDirtyChanged
     // instead of running a full O(N) recomputeDirty walk (the A15
-    // batching optimisation).
+    // batching optimization).
     m_inTransaction = true;
     Q_EMIT applyingChanged();
 

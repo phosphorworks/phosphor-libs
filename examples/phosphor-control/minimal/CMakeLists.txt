@@ -57,7 +57,7 @@ target_link_libraries(phosphor-control-minimal
         Qt6::Gui
         # QApplication (used in main.cpp instead of QGuiApplication) so the
         # demo matches the realistic Kirigami + org.kde.desktop pattern that
-        # consumers building dialogs / file pickers / native colour choosers
+        # consumers building dialogs / file pickers / native color choosers
         # need. Adds a Widgets dependency but keeps the demo on the same
         # baseline as a production settings app.
         Qt6::Widgets

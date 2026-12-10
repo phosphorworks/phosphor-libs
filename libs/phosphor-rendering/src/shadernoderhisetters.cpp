@@ -178,7 +178,7 @@ void ShaderNodeRhi::setCustomColor(int index, const QColor& color)
 //
 // Each of these lands in the surface UBO's scene region (a SurfaceUniformProfile
 // reads them from UboFrameState; a BaseUniformProfile ignores them), so they
-// mark m_sceneDataDirty just like the custom params/colours above.
+// mark m_sceneDataDirty just like the custom params/colors above.
 
 void ShaderNodeRhi::setSurfaceOpacity(float opacity)
 {
@@ -534,7 +534,7 @@ void ShaderNodeRhi::setUseDepthBuffer(bool use)
     // times and then had depth toggled off and on would start already out of budget.
     clearDepthCreateFailure();
     // The buffer render targets were created WITH the depth texture as their
-    // second colour attachment (createTextureAndRT), and the buffer pipelines'
+    // second color attachment (createTextureAndRT), and the buffer pipelines'
     // target-blend count is keyed on m_useDepthBuffer. A bare
     // resetAllBindingsAndPipelines() left the RTs alive holding a raw pointer
     // to the just-destroyed depth texture AND let the rebuilt pipeline's
@@ -582,7 +582,7 @@ void ShaderNodeRhi::setBufferShaderPaths(const QStringList& paths)
     // Drop only TRAILING empties (the common pad-to-kMaxBufferPasses case). An
     // INTERIOR empty must keep its slot: m_bufferWraps / m_bufferFilters are
     // indexed positionally against this list, so compacting an interior gap
-    // (the old behaviour) shifted every later buffer onto the wrong wrap and
+    // (the old behavior) shifted every later buffer onto the wrong wrap and
     // filter — the exact misalignment the metadata parsers keep every entry in
     // place to prevent. An interior empty is a malformed pack, and the bake
     // then fails CLOSED FOR THE WHOLE CHAIN rather than per slot:
@@ -646,7 +646,7 @@ void ShaderNodeRhi::setBufferShaderPaths(const QStringList& paths)
     // only when B is single-pass, since this setter clears m_bufferShaderReady.
     //
     // Neither value is the right one, and the same publish already happened on any switch that
-    // also changed a param or a colour, since syncBasePropertiesToNode pushes those first. The
+    // also changed a param or a color, since syncBasePropertiesToNode pushes those first. The
     // underlying ordering — channel sizes published before the pass that resolves them — is
     // older than this call and is where a fix would belong.
     resetBufferTargets();
@@ -1051,7 +1051,7 @@ void ShaderNodeRhi::invalidateUniforms()
     // not own the app-field slots must never see them dirty, or its
     // dirtyRegions() could emit a K_APP_FIELDS region past the end of a leaner
     // UBO. No in-tree profile does today (SurfaceUniformProfile ignores the
-    // flag outright), so this changes no behaviour; it keeps the flag's one
+    // flag outright), so this changes no behavior; it keeps the flag's one
     // stated invariant true at every writer instead of at most of them, which
     // is what a future profile would rely on.
     if (m_uboProfile->hasAppFields()) {

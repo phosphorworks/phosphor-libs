@@ -344,7 +344,7 @@ Store::Store(IBackend* backend, Schema schema, QObject* parent)
 
     // Version stamp: same polymorphic-hook pattern as the resolver. The
     // no-op default on IBackend means a QSettings-backed Store silently
-    // skips stamping, which matches pre-polymorphic behaviour. JsonBackend
+    // skips stamping, which matches pre-polymorphic behavior. JsonBackend
     // overrides to persist the stamp through its next sync().
     if (!d->schema.versionKey.isEmpty()) {
         const auto [existingKey, existingVersion] = d->backend->versionStamp();

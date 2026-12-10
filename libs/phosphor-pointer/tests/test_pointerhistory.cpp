@@ -885,7 +885,7 @@ void TestPointerHistory::testRestingPointerEventuallyEvictsEveryMotionSample()
     // The rest slots are appended one per interval, so a long enough rest
     // rotates every motion sample out of a fixed-size ring and the filtered
     // speed has nothing left to report. This pins that boundary rather than
-    // stopping one slot short of it, which is where the neighbouring test
+    // stopping one slot short of it, which is where the neighboring test
     // deliberately sits.
     PointerHistory history;
     history.setTrailSeconds(0.5);
@@ -1034,7 +1034,7 @@ void TestPointerHistory::testDamageRectAllowsForTheCurveOvershoot()
 void TestPointerHistory::testDamageRectSurvivesANegativeReach()
 {
     // A negative reach would invert the rect through adjusted(), and QRectF
-    // does not normalise, so isEmpty() would report true and the pass would
+    // does not normalize, so isEmpty() would report true and the pass would
     // silently stop repainting.
     // The run has area of its own, so this measures the clamp rather than
     // whatever else happens to inflate the rect: two collinear samples give a

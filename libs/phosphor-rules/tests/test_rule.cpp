@@ -378,7 +378,7 @@ private Q_SLOTS:
     void testValidationIssues_scopedExcludeWithSlotActionNotFlagged()
     {
         // The scoped exclusions cancel only the siblings resolved by the ONE
-        // evaluator that honours them. These pairings cross that boundary, so
+        // evaluator that honors them. These pairings cross that boundary, so
         // they are authorable and must stay unflagged: the decoration slice
         // resolves no other slot, and ExcludePlacement is out of scope for the
         // effect evaluator that resolves opacity (a Tag::Effect action).
@@ -393,8 +393,8 @@ private Q_SLOTS:
 
     void testValidationIssues_scopedExcludeCancellingItsOwnSliceFlagged()
     {
-        // The other side of the same boundary: pairings the honouring
-        // evaluator itself resolves ARE cancelled and must be flagged.
+        // The other side of the same boundary: pairings the honoring
+        // evaluator itself resolves ARE canceled and must be flagged.
         // ExcludeAnimations terminates the effect evaluator before it can
         // resolve a border override (Tag::Effect)...
         const Rule animations = makeRule(QStringLiteral("unanimate + border"), 500, MatchExpression{},
@@ -466,7 +466,7 @@ private Q_SLOTS:
 
     void testValidationIssues_blanketExcludeBesideScopedExcludeFlagged()
     {
-        // The blanket Exclude is honoured by every full-store evaluator, so it
+        // The blanket Exclude is honored by every full-store evaluator, so it
         // does cancel its siblings — including a scoped exclusion, which is a
         // co-located action like any other.
         const Rule r = makeRule(QStringLiteral("exclude + undecorate"), 500, MatchExpression{},

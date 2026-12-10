@@ -78,7 +78,7 @@ public:
     /// amplitude parameter went wrong in the first place.
     static qreal minElasticPeak(qreal period);
 
-    /// Clamp @p amp to the range the given curve type actually honours. The two
+    /// Clamp @p amp to the range the given curve type actually honors. The two
     /// families share the `amplitude` field but not its meaning, so they do not
     /// share its bounds:
     ///

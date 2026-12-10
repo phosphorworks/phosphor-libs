@@ -83,7 +83,7 @@ struct SearchEntry
     ///
     /// These exist because folding is the ranker's dominant cost: matching one
     /// entry folds its title, its subtitle and every keyword, so a keystroke
-    /// over a ~350-entry catalogue averaging ~4 keywords ran ~2000 Unicode NFD
+    /// over a ~350-entry catalog averaging ~4 keywords ran ~2000 Unicode NFD
     /// walks. The index is already cached behind a dirty flag, so that work
     /// was being repeated on immutable data.
     QString foldedTitle;

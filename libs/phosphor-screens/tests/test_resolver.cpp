@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //
-// ScreenResolver behavioural tests. The daemon path requires a live
+// ScreenResolver behavioral tests. The daemon path requires a live
 // D-Bus service, which isn't available in the offscreen QPA test
 // environment — we exercise the fallback branch and the "daemon not on
 // bus" short-circuit (both are the load-bearing safety nets).
@@ -48,7 +48,7 @@ private Q_SLOTS:
         // When the service isn't on the bus, the resolver must skip the
         // D-Bus call entirely instead of burning the full timeout waiting
         // on auto-activation. Regression guard for the pre-resolver
-        // behaviour where blocking auto-start froze the UI for seconds.
+        // behavior where blocking auto-start froze the UI for seconds.
         ResolverEndpoint bogus;
         bogus.service = QStringLiteral("org.nonexistent.Phosphor.Tests.Timeout");
 

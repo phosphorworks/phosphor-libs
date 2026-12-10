@@ -65,7 +65,7 @@ QList<ShaderPreset> ShaderPresetRegistry::mergedFor(ShaderFamily family, const Q
     std::sort(packPresets.begin(), packPresets.end(), byName);
 
     // User presets first: the ones the user made are the ones they are looking
-    // for, and the pack's own tunings read as the catalogue below them.
+    // for, and the pack's own tunings read as the catalog below them.
     userPresets.append(packPresets);
     return userPresets;
 }
@@ -140,7 +140,7 @@ void ShaderPresetRegistry::clampToBounds(const QString& key, QVariantMap& values
         if (range == boundsIt->constEnd()) {
             continue;
         }
-        // Numbers only, and a STRING that is a number counts. A colour or a path has no
+        // Numbers only, and a STRING that is a number counts. A color or a path has no
         // declared range so it never reaches here, and a bool is handled by its own
         // branch; what is left is a value whose variant type is incidental. The schemas
         // allow a string preset value, and the uniform upload reads every custom param
@@ -203,7 +203,7 @@ void ShaderPresetRegistry::clampToBounds(const QString& key, QVariantMap& values
         // JSON cannot carry one — Qt's parser refuses both spellings — but a D-Bus or
         // QVariantMap write can, and this is the only place a declared range is enforced.
         // Treated as "no usable value": the parameter falls back to its declared default
-        // by having its entry dropped, which is what an unparseable colour already does.
+        // by having its entry dropped, which is what an unparseable color already does.
         if (!std::isfinite(value)) {
             qCWarning(lcPresetRegistry) << "ShaderPresetRegistry: pack" << key << "received a non-finite value for"
                                         << it.key() << "; dropping it so the declared default applies";

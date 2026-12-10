@@ -117,7 +117,7 @@ private Q_SLOTS:
 
     // The shell family classifies as APPEARANCE, deliberately sharing the
     // class with the window legs rather than taking one of its own: a shell
-    // surface materialises and dissolves like any other single surface and
+    // surface materializes and dissolves like any other single surface and
     // binds the same sampler, so every appearance pack can drive it. What
     // separates these paths is whose surface it is, and that is answered by
     // the shader tree isolating the subtree, not by narrowing the vocabulary.

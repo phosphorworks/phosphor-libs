@@ -103,7 +103,7 @@ private:
 ///
 /// The "root group" (see @c rootGroupName) holds ungrouped keys written via
 /// @c writeRootString. Defaults to "General" for compatibility with
-/// QSettings INI behaviour.
+/// QSettings INI behavior.
 ///
 /// An optional in-memory overlay (see @c setOverlay) supplies values that win
 /// over the file's for every read but are never written to it.
@@ -215,7 +215,7 @@ public:
     /// will insert @p key = @p version when the key is absent from the
     /// root. Used by consumers who pair a @c JsonBackend with a @c Schema
     /// so fresh stores carry the current version from day one. Default
-    /// disables the behaviour (empty key).
+    /// disables the behavior (empty key).
     void setVersionStamp(const QString& key, int version) override;
 
     /// Currently-installed version stamp as @c {key, version}. Returns an
@@ -282,7 +282,7 @@ public:
     enum class SyncPolicy {
         /// @c sync() flushes the dirty root to disk synchronously and
         /// returns the commit result. Default — matches the pre-policy
-        /// behaviour so switching an existing consumer requires no change.
+        /// behavior so switching an existing consumer requires no change.
         Synchronous,
         /// @c sync() restarts a single-shot debounce timer and returns
         /// @c true without touching disk. The actual flush happens on the
@@ -311,7 +311,7 @@ public:
     void setSyncPolicy(SyncPolicy policy, int debounceMs = 500);
     SyncPolicy syncPolicy() const;
 
-    /// Flush to disk now, cancelling any pending deferred-sync timer first.
+    /// Flush to disk now, canceling any pending deferred-sync timer first.
     /// No-op only when the backend is not dirty — under @c Synchronous policy
     /// there is no timer to cancel, but a dirty root is still written, so this
     /// is a commit under every policy rather than a Deferred-only escape

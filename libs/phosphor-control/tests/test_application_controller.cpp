@@ -474,7 +474,7 @@ private Q_SLOTS:
 
     void gotoNextSkipsModeHiddenPages()
     {
-        // Keyboard next/prev honours the same simple/advanced filter as the
+        // Keyboard next/prev honors the same simple/advanced filter as the
         // sidebar. Without it the walk steps onto a page the rail hides, which
         // the user cannot get back to by the same route they arrived.
         ApplicationController app;

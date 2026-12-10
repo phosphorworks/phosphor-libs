@@ -87,7 +87,7 @@ void IdleInhibitor::createInhibitor()
         qCDebug(lcIdleInhibitor) << "Window has no Wayland handle yet — inhibitor deferred";
         // Re-arm the deferred hook for THIS window, replacing any stale
         // connection (createInhibitor may run repeatedly before the
-        // surface is realised).
+        // surface is realized).
         QObject::disconnect(d->visibleConn);
         d->visibleConn = connect(d->window, &QWindow::visibleChanged, this, [this](bool visible) {
             if (visible && !d->inhibitor)

@@ -28,7 +28,7 @@ QtQuickClockManager::~QtQuickClockManager()
     //   2. `QtQuickClock::~QtQuickClock` unsubscribes from its window's
     //      `beforeRendering`. That disconnect is safe against a
     //      destroyed window (Qt auto-disconnects), but running it under
-    //      the lock serialises with any in-flight `clockFor` racing
+    //      the lock serializes with any in-flight `clockFor` racing
     //      from another static destructor. The `unique_ptr` reset
     //      inside `m_entries.clear()` handles the delete order.
     //
@@ -142,7 +142,7 @@ IMotionClock* QtQuickClockManager::clockFor(QQuickWindow* window)
         // two concurrent callers that both saw the initial find()
         // miss would each construct a QtQuickClock, and the loser's
         // clock + beforeRendering connection would leak. The thread-
-        // ownership assert above should serialise GUI-thread callers,
+        // ownership assert above should serialize GUI-thread callers,
         // but Qt's internal `destroyed`-signal dispatch (which evicts
         // entries) can also race this section, so defensive handling
         // is cheaper than the UAF surface.

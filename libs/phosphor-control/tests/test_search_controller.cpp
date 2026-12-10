@@ -515,7 +515,7 @@ private Q_SLOTS:
         // SearchEntry::advancedOnly is the ONLY thing classifying an
         // advanced-gated row AdvancedOnly when its owning page is visible in
         // BOTH modes (the page-tier walk cannot see a per-row gate). Roughly
-        // 25 catalogue rows depend on it: without the tag a simple-mode
+        // 25 catalog rows depend on it: without the tag a simple-mode
         // activation would skip the mode switch and reveal a collapsed row.
         // The entry stays LISTED in simple mode — the UI badges it and flips
         // to advanced on activation.

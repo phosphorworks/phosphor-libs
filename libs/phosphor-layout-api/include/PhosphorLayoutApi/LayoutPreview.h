@@ -112,7 +112,7 @@ struct LayoutPreview
 
     /// True when new windows should auto-fill the first empty zone (manual
     /// layouts only — the autotile equivalent is implicit). Drives
-    /// auto-snap behaviour at the daemon side; renderer ignores.
+    /// auto-snap behavior at the daemon side; renderer ignores.
     bool autoAssign = false;
 
     /// True when the layout is "system-owned" and should render with a

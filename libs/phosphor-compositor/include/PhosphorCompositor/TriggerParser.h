@@ -171,7 +171,7 @@ inline bool exactModifierMatch(int modifierSetting, Qt::KeyboardModifiers mods)
  * matcher are validated by canonicalWheelTriggerList, which drops it.
  *
  * A trigger with neither modifier nor button is skipped here as it is in
- * anyTriggerHeld: an all-zero entry is malformed config, and honouring it
+ * anyTriggerHeld: an all-zero entry is malformed config, and honoring it
  * would hand the consumer every unmodified event in the session.
  */
 inline bool anyTriggerHeldExact(const QVector<ParsedTrigger>& triggers, Qt::KeyboardModifiers mods,

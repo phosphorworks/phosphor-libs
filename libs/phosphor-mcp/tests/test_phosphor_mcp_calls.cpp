@@ -535,7 +535,7 @@ private Q_SLOTS:
 
     void cancelReachesTheRunningCallOfAReusedId()
     {
-        // The cancelled call is still held, and a new call takes its id. A
+        // The canceled call is still held, and a new call takes its id. A
         // cancel of that id is for the new call.
         Fixture f;
         QVERIFY(f.start());
@@ -618,7 +618,7 @@ private Q_SLOTS:
 
     void callbackThatRunsAtOnceMayDestroyTheCall()
     {
-        // On a cancelled call the callback runs inside onCancelled(), which
+        // On a canceled call the callback runs inside onCancelled(), which
         // must not touch the call after it.
         Fixture f;
         QVERIFY(f.start());
@@ -697,7 +697,7 @@ private Q_SLOTS:
     void endMarksEveryCallCancelledBeforeAnyCallbackRuns()
     {
         // The first callback to run destroys every call, its own included.
-        // It finds the others cancelled already, and theirs never run.
+        // It finds the others canceled already, and theirs never run.
         Fixture f;
         QSignalSpy finished(f.server.get(), &McpServer::finished);
         QVERIFY(f.start());
@@ -732,7 +732,7 @@ private Q_SLOTS:
     {
         // One callback per call, at the end too. The first callback to run
         // gives the other call a new one, which runs at once, since that
-        // call is cancelled already. The other call's first callback, which
+        // call is canceled already. The other call's first callback, which
         // the end has not reached yet, is replaced and never runs. Each call
         // gets exactly one callback, whichever the end reaches first.
         Fixture f;
@@ -1019,7 +1019,7 @@ private Q_SLOTS:
         McpCall& call = f.jobs.at(QStringLiteral("a"));
         QVERIFY(!call.finish(McpResult::text(QStringLiteral("late"))));
         QVERIFY(f.peer.readFor(100).isEmpty());
-        // It stays cancelled, after the finish and after the server.
+        // It stays canceled, after the finish and after the server.
         QVERIFY(call.isCancelled());
         f.server.reset();
         QVERIFY(call.isCancelled());
@@ -1187,7 +1187,7 @@ private Q_SLOTS:
         f.server.reset();
         McpCall& call = f.jobs.at(QStringLiteral("a"));
         QVERIFY(!call.isValid());
-        // The server went while the call ran: it reads cancelled, though no
+        // The server went while the call ran: it reads canceled, though no
         // callback ran. An answered call does not.
         QVERIFY(call.isCancelled());
         QVERIFY(!f.jobs.at(QStringLiteral("answered")).isCancelled());

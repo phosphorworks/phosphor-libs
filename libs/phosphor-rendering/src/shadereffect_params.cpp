@@ -107,7 +107,7 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
     // `setUserTexture` may have intervened since the last params push,
     // clearing the per-slot path cache and storing a QImage directly.
     // In that case the unchanged `uTextureN` entry in `params` must be
-    // honoured (re-loaded from disk) so the path-driven contract wins
+    // honored (re-loaded from disk) so the path-driven contract wins
     // back over the direct push. We bypass the early-return exactly
     // once per intervening direct push; the flag is cleared at the end
     // of the parse branch below.
@@ -136,7 +136,7 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
     // Per-call mutation tracker. The stored-map update above keeps the
     // equality check honest, but `update()` should only fire when this
     // call actually changed a
-    // uniform / texture / colour slot the GPU consumes — payloads that
+    // uniform / texture / color slot the GPU consumes — payloads that
     // differ only in irrelevant keys carry no rendering-visible change
     // and should not invalidate the scene graph. Each branch below that
     // mutates a member sets `anyMutation = true`; the trailing `update()`
@@ -221,7 +221,7 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
             if (val.canConvert<QColor>()) {
                 // Same invalid-result guard for the generic path: a converter
                 // that fails still yields a default-constructed (invalid)
-                // QColor rather than signalling the failure.
+                // QColor rather than signaling the failure.
                 const QColor color = val.value<QColor>();
                 if (color.isValid()) {
                     return color;
@@ -256,7 +256,7 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
     //                         here; the caller hands us absolute paths so
     //                         the loader stays caller-agnostic)
     //   • `uTextureN_wrap`  — "clamp" / "repeat" / "mirror" (empty defaults
-    //                         to the runtime's clamp behaviour)
+    //                         to the runtime's clamp behavior)
     //   • `uTextureN_svgSize` — SVG rasterise max-axis dimension in logical
     //                         pixels (clamped 64..2048; ignored for bitmap
     //                         formats)
@@ -275,7 +275,7 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
     // QLatin1String, so we bind it to a local `QString` once per slot per key,
     // and we probe with a single `constFind` whose iterator carries the value
     // — one hash lookup per key instead of the contains+value pair, matching
-    // the float / colour extractors above. The tables are declared with
+    // the float / color extractors above. The tables are declared with
     // `PhosphorRendering::kMaxUserTextureSlots` (itself
     // `Bindings::kUserTextureCount`, so the binding table is the one source),
     // and the loop bound is `kMaxUserTextures`; the static_assert in
@@ -294,7 +294,7 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
         int pendingSvgSize = m_userTextureSvgSizes[i];
         const auto sizeIt = params.constFind(sizeKey);
         if (sizeIt != params.constEnd()) {
-            // Use the `bool ok` parse pattern (matches the float / colour
+            // Use the `bool ok` parse pattern (matches the float / color
             // extractors above). Without it, a non-numeric or missing-but-
             // present QVariant returns 0 from toInt, then qBound(64, 0, max)
             // = 64 — silently substituting the floor for any malformed
@@ -304,7 +304,7 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
             // the rasterise resolution.
             bool ok = false;
             // One hash lookup per key, reusing the iterator for the value —
-            // matches the `constFind` form the float / colour extractors above
+            // matches the `constFind` form the float / color extractors above
             // already use instead of a contains+value pair.
             const int v = sizeIt->toInt(&ok);
             if (ok) {
@@ -395,7 +395,7 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
     }
 
     // Re-parse complete: any pending direct-push override has now been
-    // honoured (or the loop above had nothing to reload). Clear the
+    // honored (or the loop above had nothing to reload). Clear the
     // dirty flag so the equality short-circuit can resume on the next
     // call. Doing this here, after the full per-slot scan, guarantees
     // the cleared-path / unchanged-params race window described on
@@ -802,8 +802,8 @@ void ShaderEffect::setUserTextureWrap(int slot, const QString& wrap)
     // the value stored here is the one the node holds; otherwise
     // syncBasePropertiesToNode re-pushes every paint and ShaderNodeRhi's
     // value-changed guard fails on the lexical mismatch. NOT a case fold:
-    // normalizeWrapMode compares exactly, so a capitalised "Repeat" is not
-    // recognised and lands on the "clamp" default like any other unknown
+    // normalizeWrapMode compares exactly, so a capitalized "Repeat" is not
+    // recognized and lands on the "clamp" default like any other unknown
     // token. Both sides agreeing on that is the point.
     const QString normalized = ShaderNodeRhi::normalizeWrapMode(wrap);
     if (m_userTextureWraps[slot] == normalized) {

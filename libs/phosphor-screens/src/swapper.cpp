@@ -30,12 +30,12 @@ constexpr qreal kCollinearEpsilon = VirtualScreenDef::Tolerance;
 /// Build a clockwise ring order for the given virtual screen defs.
 ///
 /// Default path: sort by angle from the config centroid measured CW from
-/// "up" (atan2(dx, -dy)) and normalised to [0, 2π). This matches user
+/// "up" (atan2(dx, -dy)) and normalized to [0, 2π). This matches user
 /// expectation for 2D grids.
 ///
-/// Degenerate path: when every centre shares a y-coordinate (horizontal
-/// strip) or every centre shares an x-coordinate (vertical strip), the
-/// atan2 ring collapses on signed-zero behaviour and produces an order
+/// Degenerate path: when every center shares a y-coordinate (horizontal
+/// strip) or every center shares an x-coordinate (vertical strip), the
+/// atan2 ring collapses on signed-zero behavior and produces an order
 /// that is not visually clockwise. Fall back to a sort along the varying
 /// axis — left→right for horizontal strips, top→bottom for vertical
 /// strips — which on a 1D layout is the closest analogue to "clockwise"
@@ -158,8 +158,8 @@ VirtualScreenSwapper::Result VirtualScreenSwapper::swapInDirection(const QString
     // The shared geometric selector (half-plane filter → perpendicular-overlap
     // preference → nearest edge gap → deterministic tie-break) is the same
     // primitive zone and autotile-window navigation use, so virtual-screen swap
-    // ranks neighbours identically. directionalNeighbor skips the rect sharing
-    // the focus centre, so passing the full region list (including the current
+    // ranks neighbors identically. directionalNeighbor skips the rect sharing
+    // the focus center, so passing the full region list (including the current
     // one) is safe.
     const int targetIndex = PhosphorGeometry::directionalNeighbor(regions[currentIndex], regions, *dir);
     if (targetIndex < 0) {

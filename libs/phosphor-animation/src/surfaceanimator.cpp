@@ -230,7 +230,7 @@ void SurfaceAnimator::beginShow(PhosphorLayer::Surface* surface, QQuickItem* roo
     // Global animations toggle off — snap directly to the visible end
     // state and fire completion synchronously. Same contract as the
     // kwin-effect's `m_windowAnimator->isEnabled()` gate; both runtimes
-    // honour `Settings::animationsEnabled` identically. Cancel any
+    // honor `Settings::animationsEnabled` identically. Cancel any
     // in-flight track first so a rapid toggle mid-animation can't leave
     // the surface stuck at intermediate opacity.
     if (!d->m_enabled) {

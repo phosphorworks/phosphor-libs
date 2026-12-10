@@ -99,7 +99,7 @@ namespace PhosphorAnimation {
  * then spin-wait until every in-progress slot body has exited. The
  * join makes destruction strictly synchronous with respect to the
  * render-thread slot — consumers do not need to externally
- * synchronise destruction and are not exposed to the narrow
+ * synchronize destruction and are not exposed to the narrow
  * atomic-ordering UAF the flag-only pattern permitted.
  *
  * The join imposes one constraint: the destructor MUST NOT run on
@@ -143,7 +143,7 @@ private:
     // `now()` returns the vsync-aligned reading for the frame being
     // rendered. Written from the render thread by the SignalAdapter;
     // may be read from the GUI thread (QML animation drivers that
-    // don't honour the render-thread-only contract). Stored as an atomic
+    // don't honor the render-thread-only contract). Stored as an atomic
     // `nanoseconds::rep`, the duration's own representation, so nothing
     // converts on the way in or out; the writer uses release and the
     // reader uses acquire so a cross-thread reader sees a well-published

@@ -65,7 +65,7 @@ public:
      * @brief Fire-and-forget async call with error logging.
      *
      * Allocates a `QDBusPendingCallWatcher` parented to @p parent so the call
-     * is cancelled if the parent is destroyed first. The reply is discarded;
+     * is canceled if the parent is destroyed first. The reply is discarded;
      * only errors are logged.
      *
      * @param parent      QObject parent for the watcher (must be non-null).

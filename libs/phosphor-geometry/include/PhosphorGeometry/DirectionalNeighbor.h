@@ -26,9 +26,9 @@ enum class Direction {
 /// unknown input rather than silently defaulting to a cardinal direction.
 PHOSPHORGEOMETRY_EXPORT std::optional<Direction> directionFromString(QStringView token);
 
-/// The reverse of @p direction. A crossing travelling @p direction enters the
+/// The reverse of @p direction. A crossing traveling @p direction enters the
 /// target surface at its opposite edge (moving "right" lands on the
-/// neighbour's LEFT edge), so cross-output entry pickers pair this with
+/// neighbor's LEFT edge), so cross-output entry pickers pair this with
 /// edgeMostRect().
 constexpr Direction opposite(Direction direction)
 {
@@ -68,11 +68,11 @@ constexpr Direction opposite(Direction direction)
 PHOSPHORGEOMETRY_EXPORT int edgeMostRect(const QList<QRectF>& candidates, Direction edge);
 
 /**
- * @brief Pick the spatial neighbour of @p focus among @p candidates in @p direction.
+ * @brief Pick the spatial neighbor of @p focus among @p candidates in @p direction.
  *
  * Selection, in priority order:
  *   1. **In-direction filter** — a candidate qualifies only if it lies on the
- *      @p direction side of @p focus (its centre is past @p focus's centre on
+ *      @p direction side of @p focus (its center is past @p focus's center on
  *      the travel axis).
  *   2. **Perpendicular-overlap preference** — qualifying candidates whose span
  *      on the axis orthogonal to travel overlaps @p focus's span (genuinely
@@ -81,10 +81,10 @@ PHOSPHORGEOMETRY_EXPORT int edgeMostRect(const QList<QRectF>& candidates, Direct
  *      bottom-right one, regardless of insertion order.
  *   3. **Nearest along the travel axis** — within the preferred tier, the
  *      smallest edge gap toward @p direction wins.
- *   4. **Perpendicular-centre tie-break** — equal gaps break by the smaller
- *      orthogonal centre distance.
- *   5. **Travel-axis-centre tie-break** — equal gaps AND equal perpendicular
- *      distances break by the smaller centre distance along the travel axis.
+ *   4. **Perpendicular-center tie-break** — equal gaps break by the smaller
+ *      orthogonal center distance.
+ *   5. **Travel-axis-center tie-break** — equal gaps AND equal perpendicular
+ *      distances break by the smaller center distance along the travel axis.
  *      A stack of mutually overlapping zones all clamps to edge gap zero, so
  *      this tier is what makes such stacks step to the nearest zone one at a
  *      time in BOTH directions instead of resolving by candidate order. The
@@ -98,18 +98,18 @@ PHOSPHORGEOMETRY_EXPORT int edgeMostRect(const QList<QRectF>& candidates, Direct
  *        the perpendicular axis (i.e. purely diagonal ones) are rejected
  *        outright rather than used as a last-resort fallback. Window
  *        navigation wants this: a diagonal tile is not a real left/right/up/down
- *        neighbour, so the move should hit the layout boundary (and cross to the
+ *        neighbor, so the move should hit the layout boundary (and cross to the
  *        next output) instead of swapping with a window that's offset away.
  *        Cross-output move-picking wants it too: a side-by-side monitor
- *        whose centre sits below the source must not resolve as the "down"
+ *        whose center sits below the source must not resolve as the "down"
  *        output. All other callers leave it false (default) so an
- *        offset-but-present neighbour still resolves: zone adjacency and
+ *        offset-but-present neighbor still resolves: zone adjacency and
  *        virtual-screen swap target whatever occupies that direction,
  *        diagonal or not, and the cross-output entry-window pick wants a
  *        best-effort landing target rather than an arbitrary fallback.
  *
  * @return index into @p candidates, or -1 when no candidate lies in
- *         @p direction. Candidates sharing @p focus's centre are skipped.
+ *         @p direction. Candidates sharing @p focus's center are skipped.
  */
 PHOSPHORGEOMETRY_EXPORT int directionalNeighbor(const QRectF& focus, const QList<QRectF>& candidates,
                                                 Direction direction, bool requireOverlap = false);
@@ -121,15 +121,15 @@ PHOSPHORGEOMETRY_EXPORT int directionalNeighbor(const QRectF& focus, const QList
  * Desktops are 1-based and laid out row-major across `ceil(desktopCount/rows)`
  * columns, matching KWin's DEFAULT (horizontal-fill) desktop-grid layout. KWin
  * can also be configured to fill the grid column-first; that orientation is not
- * expressible through @p rows alone and is not modelled here — under it the
+ * expressible through @p rows alone and is not modeled here — under it the
  * Up/Down vs Left/Right mapping would differ. A step that leaves the grid —
  * past an edge, into a missing cell on a partial last row, or a horizontal move
- * that would wrap onto another row — returns 0 (no neighbour) rather than
+ * that would wrap onto another row — returns 0 (no neighbor) rather than
  * wrapping, so callers can treat 0 as "no desktop that way; try another axis".
  *
  * @param rows grid height; values < 1 are clamped to 1 (a single-row grid).
  *
- * @return the 1-based target desktop, or 0 when there is no neighbour in
+ * @return the 1-based target desktop, or 0 when there is no neighbor in
  *         @p direction (including for out-of-range inputs).
  */
 PHOSPHORGEOMETRY_EXPORT int neighborDesktopInDirection(int currentDesktop, int desktopCount, int rows,

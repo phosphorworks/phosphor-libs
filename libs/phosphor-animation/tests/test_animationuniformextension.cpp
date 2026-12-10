@@ -179,7 +179,7 @@ private Q_SLOTS:
         QCOMPARE(floatAt(buf, 420), 8.0f);
     }
 
-    // write() honours its `offset` argument — the daemon hands it
+    // write() honors its `offset` argument — the daemon hands it
     // sizeof(BaseUniforms) so the extension lands after the base block.
     void testWriteHonoursOffset()
     {

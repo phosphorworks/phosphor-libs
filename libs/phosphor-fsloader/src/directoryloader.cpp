@@ -59,7 +59,7 @@ public:
         // >= m_maxEntries` is int-to-int here, so a negative cap trips on the
         // first file and mass-unregisters every tracked key. Falling back to the
         // default costs the caller its setting instead of costing the registry
-        // its contents. Zero is a different case and IS honoured: "admit
+        // its contents. Zero is a different case and IS honored: "admit
         // nothing" is a coherent thing to ask for, where "admit fewer than
         // nothing" is a caller bug.
         Q_ASSERT_X(cap >= 0, "DirectoryLoader::JsonScanStrategy::setMaxEntries", "cap must be non-negative");
@@ -298,9 +298,9 @@ QStringList DirectoryLoader::JsonScanStrategy::performScan(const QStringList& di
             << ") — later files skipped to protect the GUI thread. Raise kMaxEntries or prune the watched directories.";
     }
 
-    // Materialise the final parsed-entry list from the hash. Sorting
+    // Materialize the final parsed-entry list from the hash. Sorting
     // by key gives the sink a stable iteration order across platforms
-    // and Qt versions (QHash iteration order is randomised in Qt6).
+    // and Qt versions (QHash iteration order is randomized in Qt6).
     QList<ParsedEntry> freshParsed;
     freshParsed.reserve(freshParsedByKey.size());
     for (auto it = freshParsedByKey.cbegin(); it != freshParsedByKey.cend(); ++it) {

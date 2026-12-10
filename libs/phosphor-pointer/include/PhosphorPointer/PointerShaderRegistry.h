@@ -90,8 +90,8 @@ public:
 
     /// Translate a friendly parameter map into the slot keys both runtimes
     /// consume. Float / int / bool parameters fill `customParams<N>_<xyzw>`
-    /// and colour parameters fill `customColor<N>`, both in declaration
-    /// order with independent allocators. Colour values are coerced to
+    /// and color parameters fill `customColor<N>`, both in declaration
+    /// order with independent allocators. Color values are coerced to
     /// QColor (QColor instances and any string QColor parses); bools become
     /// 0.0 / 1.0; missing scalars fall back to the declared default, then
     /// 0.0. User textures emit `uTexture<N>` (and `uTexture<N>_wrap`) from
@@ -132,7 +132,7 @@ public:
     /// compositor branch does not declare.
     [[nodiscard]] static QString compositorVertexSource();
 
-    /// Include search paths for a pack at @p packDir: its own neighbourhood
+    /// Include search paths for a pack at @p packDir: its own neighborhood
     /// `{<packRoot>/shared, <packRoot>}` where packRoot is the parent of the
     /// pack dir, followed by `<packDataSubdir>/shared` under each XDG data
     /// dir. @p packDataSubdir is where the app installs its pointer packs,

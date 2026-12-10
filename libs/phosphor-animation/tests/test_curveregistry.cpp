@@ -113,7 +113,7 @@ private Q_SLOTS:
 
     void testPrefixCaseInsensitive()
     {
-        // Hand-written configs and older docs often use capitalised
+        // Hand-written configs and older docs often use capitalized
         // prefixes ("Bezier:…", "SPRING:…"). Factory typeIds are
         // registered lower-case by convention, so parseSpec folds the
         // prefix case before lookup — otherwise these specs silently

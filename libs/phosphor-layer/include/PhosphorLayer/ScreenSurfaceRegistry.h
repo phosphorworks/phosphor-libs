@@ -46,7 +46,7 @@ class Surface;
  * QHash keyed by virtual-screen id). The registry is a public primitive
  * for consumers whose per-screen state maps cleanly to physical QScreen*.
  * Its API is covered by unit tests but has no production integration yet;
- * treat behavioural details (QHash iteration order, pointer identity
+ * treat behavioral details (QHash iteration order, pointer identity
  * across createForAllScreens calls) as subject to change until the first
  * real consumer lands.
  */
@@ -174,7 +174,7 @@ void ScreenSurfaceRegistry<SurfaceT>::syncToScreens(Builder builder)
     // Single pass: remove entries for (a) removed screens and (b) screens
     // whose QPointer auto-nulled because the surface was destroyed
     // externally. Without the null-sweep the map accumulates dangling
-    // entries under pathological consumer behaviour and surfaceForScreen()
+    // entries under pathological consumer behavior and surfaceForScreen()
     // keeps reporting null for a key that looks present.
     //
     // Safety for deleteLater: QPointer auto-nulls on external destruction

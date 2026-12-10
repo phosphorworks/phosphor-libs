@@ -148,8 +148,8 @@ private:
     // on different threads — a background-prerender shell is the
     // canonical case) cannot race on install-vs-read. Pointer loads
     // are lock-free on every platform Qt supports; `relaxed` ordering
-    // is sufficient because the registry object's own initialisation
-    // is synchronised by the composition root's construction (the
+    // is sufficient because the registry object's own initialization
+    // is synchronized by the composition root's construction (the
     // pointed-to `CurveRegistry` is already fully constructed before
     // the publishing thread calls setDefaultRegistry).
     static std::atomic<CurveRegistry*> s_registry;

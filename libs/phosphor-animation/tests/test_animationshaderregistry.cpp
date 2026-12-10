@@ -418,7 +418,7 @@ private Q_SLOTS:
     }
 
     /// `availableEffects()` and `effectIds()` return entries sorted by
-    /// id. QHash iteration order is intentionally randomised in Qt6, so
+    /// id. QHash iteration order is intentionally randomized in Qt6, so
     /// without an explicit sort downstream consumers (settings UI, QML
     /// pickers, snapshot tests) would see different ordering on every
     /// process launch. The sister `PhosphorShaders::ShaderRegistry`

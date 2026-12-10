@@ -55,7 +55,7 @@ PHOSPHORSHADERS_EXPORT QString userPresetDirectory(const QString& root, ShaderFa
  * animation, surface and pointer presets; the daemon resolves animation, surface
  * and overlay; the shell resolves surface only, for its own chrome; the settings
  * app shows all four. An unlisted family simply has no
- * user presets, which is the registry's documented miss behaviour.
+ * user presets, which is the registry's documented miss behavior.
  *
  * Pack-declared presets are NOT loaded here — they arrive from each family's
  * pack registry, whose reload edge the consumer feeds through

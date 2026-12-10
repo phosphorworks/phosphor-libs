@@ -187,7 +187,7 @@ private Q_SLOTS:
         QCOMPARE(readFloatAt(profile, offsetof(SurfaceUniforms, uHasBackdrop)), 1.0f);
 
         // And the whole block still matches the reference with it raised, so
-        // the gate cannot be landing on top of a neighbouring member.
+        // the gate cannot be landing on top of a neighboring member.
         const SurfaceUniforms reference = makeReference(state);
         QCOMPARE(std::memcmp(profile.data(), &reference, sizeof(SurfaceUniforms)), 0);
     }
@@ -290,7 +290,7 @@ private Q_SLOTS:
         QCOMPARE(readFloatAt(profile, base + 12), 0.75f);
 
         // And the whole block still matches the reference with it set, so the
-        // appended member cannot be landing on a neighbour's bytes.
+        // appended member cannot be landing on a neighbor's bytes.
         const SurfaceUniforms reference = makeReference(state);
         QCOMPARE(std::memcmp(profile.data(), &reference, sizeof(SurfaceUniforms)), 0);
     }

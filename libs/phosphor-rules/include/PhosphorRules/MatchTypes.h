@@ -65,8 +65,8 @@ enum class Field : int {
     IsMaximizable = 31, ///< window can be maximized
     // ── Context screen-orientation field [32] ────────────────────────────
     ScreenOrientation = 32, ///< context: "portrait" / "landscape" of the resolving screen
-    // ── Context colour-scheme field [33] ─────────────────────────────────
-    ColorScheme = 33, ///< context: "light" / "dark" system colour scheme, session-wide
+    // ── Context color-scheme field [33] ─────────────────────────────────
+    ColorScheme = 33, ///< context: "light" / "dark" system color scheme, session-wide
     // ── Context screen-size fields [34, 36] ──────────────────────────────
     ScreenWidth = 34, ///< context: the resolving screen's width in device pixels
     ScreenHeight = 35, ///< context: the resolving screen's height in device pixels
@@ -162,7 +162,7 @@ enum class FieldType : int {
 enum class FieldSource : int {
     Window, ///< absent during windowless context queries
     Context, ///< resolvable during a windowless context query (screen / desktop /
-             ///< activity / screen orientation / colour scheme / aspect ratio are
+             ///< activity / screen orientation / color scheme / aspect ratio are
              ///< always set; the screen width and height are optional and absent
              ///< when unknown)
 };
@@ -235,7 +235,7 @@ inline constexpr FieldDescriptor kFieldTable[] = {
     // inversion does not reach them; any other evaluator of an unstamped query
     // (the settings and editor processes wire no provider) still sees it.
     {Field::ScreenOrientation, QLatin1StringView("screenOrientation"), FieldType::String, FieldSource::Context},
-    // [33] — The system colour scheme, "light" / "dark". String-valued (Equals
+    // [33] — The system color scheme, "light" / "dark". String-valued (Equals
     // against the token) and Context-sourced so a scheme rule can drive the
     // per-context override slots — a darker overlay at night, thicker gaps in
     // a light setup — and the layout/algorithm assignment, which stamps it.
@@ -388,7 +388,7 @@ PHOSPHORRULES_EXPORT bool fieldIsNumeric(Field field);
 PHOSPHORRULES_EXPORT bool fieldIsBool(Field field);
 
 /// True if @p field describes the **context** a window appears in (screen /
-/// virtual desktop / activity / screen orientation / colour scheme / screen
+/// virtual desktop / activity / screen orientation / color scheme / screen
 /// width, height and aspect ratio, and every registered context field) rather
 /// than a property of the window itself.
 PHOSPHORRULES_EXPORT bool fieldIsContext(Field field);

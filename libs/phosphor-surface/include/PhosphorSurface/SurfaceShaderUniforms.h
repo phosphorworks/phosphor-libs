@@ -61,7 +61,7 @@ struct alignas(16) SurfaceUniforms
     // surface_uniforms.glsl's UBO block.
     float uSurfacePad0; // float: 4 bytes at offset 108
 
-    // Pack-declared parameters (float/int/bool → customParams, colours →
+    // Pack-declared parameters (float/int/bool → customParams, colors →
     // customColors), addressed by the registry-generated `p_<id>` preambles.
     float customParams[8][4]; // vec4[8]: 128 bytes at offset 112
     float customColors[16][4]; // vec4[16]: 256 bytes at offset 240

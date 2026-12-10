@@ -175,7 +175,7 @@ QImage ShaderRegistry::loadWallpaperImage()
 namespace {
 
 /// The wallpaper's "cover" placement over a screen, in wallpaper pixels:
-/// aspect-correct fill, centred, overflow cropped.
+/// aspect-correct fill, centered, overflow cropped.
 ///
 /// Factored out because two callers need the identical placement and only
 /// differ in what they do with it — one cuts an image out of it, the other maps

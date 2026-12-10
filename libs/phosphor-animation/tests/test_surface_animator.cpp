@@ -16,7 +16,7 @@
  * Coverage gaps (intentional, NOT bugs):
  *   - the `setIsReversed(!isShowLeg)` runtime pushes (runLeg's reuse path
  *     in surfaceanimator_tracks.cpp and the fresh-attach path in
- *     surfaceanimator_shaderattach.cpp) are not behaviourally tested
+ *     surfaceanimator_shaderattach.cpp) are not behaviorally tested
  *     here. The `setLegSeed` push beside them IS tested:
  *     each_shader_leg_draws_a_fresh_leg_seed reads `legSeed` off the
  *     dynamically-constructed ShaderEffect through collectShaderEffects, on
@@ -28,7 +28,7 @@
  *     get the default-block equivalent via
  *     `test_animation_shader_kwin_bake`'s KWin-branch compile, when a
  *     desktop-GL 4.5 context is available). The runtime push is mechanical (`shaderItem->
- *     setIsReversed(!isShowLeg)`) — when extending behavioural coverage
+ *     setIsReversed(!isShowLeg)`) — when extending behavioral coverage
  *     here, read `isReversed` off the built ShaderEffect the way
  *     each_shader_leg_draws_a_fresh_leg_seed reads `legSeed`.
  */
@@ -391,7 +391,7 @@ private Q_SLOTS:
 
         // Cancel the in-flight long animation so we get a clean slate.
         anim.cancel(surface);
-        // Clear the cancelled mid-fade state so the second show starts from
+        // Clear the canceled mid-fade state so the second show starts from
         // clean values (beginShow hardcodes fromOpacity=0 regardless).
         target->setOpacity(1.0);
         target->setScale(1.0);
@@ -869,7 +869,7 @@ private Q_SLOTS:
     /// accesses `*this` after the callback
     /// returns (e.g. the m_isComplete branch).
     ///
-    /// The fix parks cancelled AnimatedValues in m_pendingDestroy
+    /// The fix parks canceled AnimatedValues in m_pendingDestroy
     /// (mirroring legCompleted's deferred-destroy contract), so
     /// destruction happens only after every advance() frame on the
     /// stack has unwound.
@@ -883,7 +883,7 @@ private Q_SLOTS:
         // ticks before completion (16 ms tick × ~12 ticks @ 200 ms).
         // The default 20 ms test profile completes in ~2 ticks, leaving
         // a narrow window where the cancel + the per-tick callback
-        // synchronisation race against test-runner scheduling.
+        // synchronization race against test-runner scheduling.
         const QString path = QStringLiteral("test.cancel-during-tick");
         m_registry.registerProfile(path, makeProfile(/*durationMs=*/200));
         struct Cleanup
@@ -967,7 +967,7 @@ private Q_SLOTS:
     }
 
     /// Regression: the two-leg path (opacity + scale) has a separate
-    /// onValueChanged callback per leg. Cancelling from inside the
+    /// onValueChanged callback per leg. Canceling from inside the
     /// SCALE leg's callback while the OPACITY leg is still in flight
     /// hits a slightly different code path than the single-leg test
     /// above (different AnimatedValue is being torn down; the opacity
@@ -1049,7 +1049,7 @@ private Q_SLOTS:
                  "animator's tick driver is not running or the scale leg never started");
 
         // Pre-fix UAF window — give the timer two more ticks to fire
-        // tickAll after cancel. m_pendingDestroy must drain the cancelled
+        // tickAll after cancel. m_pendingDestroy must drain the canceled
         // AnimatedValues before any advance() touches them.
         QTest::qWait(150);
 

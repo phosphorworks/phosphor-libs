@@ -200,7 +200,7 @@ void TestShaderPresets::keepsAnAuthorDeclaredEmptyPreset()
     const PackPresets presets = parsePackPresets(QDir(), {}, root, lcTest());
     QVERIFY(presets.contains(QStringLiteral("Default")));
     QVERIFY(presets.value(QStringLiteral("Default")).isEmpty());
-    // The neighbour is unaffected, so this is not "everything survives".
+    // The neighbor is unaffected, so this is not "everything survives".
     QCOMPARE(presets.value(QStringLiteral("Tuned")).value(QStringLiteral("speed")).toDouble(), 2.0);
 }
 
@@ -324,7 +324,7 @@ void TestShaderPresets::refusesAMalformedPresetsBlock()
     QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("presets")));
     QVERIFY(parsePackPresets(QDir(), {}, scalarBlock, lcTest()).isEmpty());
 
-    // A non-object preset BODY drops that preset only; its usable neighbour stays.
+    // A non-object preset BODY drops that preset only; its usable neighbor stays.
     const QJsonObject scalarBody = jsonFrom(QStringLiteral(R"({
         "presets": { "Broken": "fast", "Fine": { "speed": 2.0 } }
     })"));

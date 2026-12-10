@@ -66,7 +66,7 @@ using PackPresets = QMap<QString, QVariantMap>;
 /// ## If a non-overlay family ever SUPPORTS an image parameter, read this first
 ///
 /// Two things are correct today ONLY because no non-overlay family binds a preset
-/// image: the overlay family is the one whose loader honours the type, and the
+/// image: the overlay family is the one whose loader honors the type, and the
 /// other three either refuse it (pointer) or reach this function with a pack
 /// directory the fail-closed guard rejects.
 ///

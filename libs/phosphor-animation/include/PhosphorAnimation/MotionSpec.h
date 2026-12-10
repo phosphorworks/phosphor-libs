@@ -47,7 +47,7 @@ struct MotionSpec
     /// for seconds after its shader was gone.
     ///
     /// The library imposes NO default: `std::nullopt` keeps the pure-physics
-    /// behaviour, which is correct for consumers deliberately outside the
+    /// behavior, which is correct for consumers deliberately outside the
     /// compositor's envelope (the daemon's SurfaceAnimator). See AnimationLimits.h.
     std::optional<int> maxLifetimeMs;
 

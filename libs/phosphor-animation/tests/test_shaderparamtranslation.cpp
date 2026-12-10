@@ -383,7 +383,7 @@ private Q_SLOTS:
         tint.defaultValue = QColor(Qt::blue);
         eff.parameters = {tint};
 
-        // SVG colour name resolves via QColor's string ctor.
+        // SVG color name resolves via QColor's string ctor.
         {
             const QVariantMap r = AnimationShaderRegistry::translateAnimationParams(
                 eff, {{QStringLiteral("tint"), QStringLiteral("red")}});
@@ -403,7 +403,7 @@ private Q_SLOTS:
         }
         // Wrong-type variant (int) falls back to the declared default
         // (blue) — int → QColor cannot resolve, int → QString gives
-        // "42", which is not a valid colour, so the chain bottoms out
+        // "42", which is not a valid color, so the chain bottoms out
         // on the declared default.
         {
             const QVariantMap r =
@@ -748,7 +748,7 @@ private Q_SLOTS:
     /// pack-default `wrap` value MUST NOT survive into the result —
     /// emitting a wrap-only key would attach a wrap mode to an
     /// unbound sampler, violating the downstream contract. Pin the
-    /// exact behaviour: neither `uTexture1` nor `uTexture1_wrap`
+    /// exact behavior: neither `uTexture1` nor `uTexture1_wrap`
     /// appears in the output even though the pack supplied both.
     void testTranslateAnimationParamsEmptyOverrideClearsPackWrap()
     {

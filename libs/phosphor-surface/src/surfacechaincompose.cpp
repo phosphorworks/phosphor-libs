@@ -70,7 +70,7 @@ QVariantMap composeStageMap(const SurfaceShaderEffect& effect, const QVariantMap
 {
     // The user's blur-quality tier, folded into every declared scale and bounded
     // into the allocator band. Mirrors the same clamp in the app's compositor effect, and
-    // the multiplier itself is sanitised first because it arrives over D-Bus in the
+    // the multiplier itself is sanitized first because it arrives over D-Bus in the
     // compositor's case and off a store read here: a non-finite or non-positive
     // value would otherwise floor every pass at kMinBufferScale.
     const qreal multiplier =

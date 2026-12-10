@@ -48,7 +48,7 @@ enum class LiveReload : quint8 {
  *
  * Strategies in this library always see the **canonical** scan order:
  * `[lowest-priority, ..., highest-priority]`, suitable for reverse-
- * iterate-first-wins. The base normalises the caller's input into this
+ * iterate-first-wins. The base normalizes the caller's input into this
  * shape before storing it in `m_directories` and handing it to the
  * strategy, so the canonical convention is enforced once at the
  * registration boundary instead of being repeated as a comment-driven
@@ -87,7 +87,7 @@ enum class RegistrationOrder : quint8 {
  *   • **Parent-directory watching** when the target doesn't exist yet
  *     (fresh-install consumers that create their data dir on first
  *     write still get hot-reload — the base notices when the target
- *     materialises and promotes to a direct watch).
+ *     materializes and promotes to a direct watch).
  *   • Re-arming individual file watches after every rescan, so editors
  *     that save via atomic rename (the new inode is a different watch
  *     candidate) still fire on the next edit.
@@ -184,7 +184,7 @@ public:
     /**
      * @brief Register multiple directories in caller-declared priority order.
      *
-     * The base normalises @p directories into the canonical
+     * The base normalizes @p directories into the canonical
      * `[lowest-priority, ..., highest-priority]` shape before storing
      * — see `RegistrationOrder` for the two accepted input forms. The
      * stored list is what `directories()` returns and what the strategy
@@ -203,7 +203,7 @@ public:
      * directories present in the current set but not in @p directories are
      * dropped, their direct watches are removed, and any ancestor proxy
      * watches they alone depended on are released. The resulting order is
-     * exactly the normalised @p directories order: surviving entries take
+     * exactly the normalized @p directories order: surviving entries take
      * their POSITION from the new list, not their old one — and position is
      * priority for every strategy, so a caller replacing the set must pass
      * the full list in the layering it wants, not rely on prior ordering
@@ -223,7 +223,7 @@ public:
      * `Off` does not disarm it.
      *
      * Same `RegistrationOrder` semantics as `registerDirectories` —
-     * @p directories is normalised into the canonical
+     * @p directories is normalized into the canonical
      * `[lowest-priority, ..., highest-priority]` shape before being
      * stored and passed to the strategy.
      *
@@ -258,7 +258,7 @@ public:
     /// caller returns.
     ///
     /// Safe to call regardless of live-reload state. If a debounced
-    /// rescan is pending it is cancelled (the synchronous run covers
+    /// rescan is pending it is canceled (the synchronous run covers
     /// the same ground).
     void rescanNow();
 
@@ -353,7 +353,7 @@ private:
     /// installed a watch on. Needed because `attachWatcherForDir` may
     /// watch a non-immediate ancestor (the climb skips over missing
     /// intermediaries), and on promotion — when the target later
-    /// materialises — the immediate parent may still not exist, so
+    /// materializes — the immediate parent may still not exist, so
     /// removing `info.absolutePath()` from `m_watchedParents` would
     /// miss the actually-watched ancestor and leak the watch for the
     /// set's lifetime. Canonicalised with `QDir::cleanPath` on both

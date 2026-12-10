@@ -94,7 +94,7 @@ void TestPointerCurve::testRenderedPathNeverChangesOnceDrawn()
     // stroke from the ring every frame.
     //
     // The ring keeps it by construction: samples are only ever appended at the
-    // head and dropped off the tail, so a sample's neighbours are the same
+    // head and dropped off the tail, so a sample's neighbors are the same
     // physical samples for its entire life. That is a stronger guarantee than
     // it looks, because a pack's curve reads TWO samples past each end of the
     // span it draws (the Catmull-Rom tangents), so dropping one sample from
@@ -138,7 +138,7 @@ void TestPointerCurve::testRenderedPathNeverChangesOnceDrawn()
             ++i;
         }
         // The last two spans are skipped, not because they may move but
-        // because their tangents read CLAMPED neighbours: the oldest span's
+        // because their tangents read CLAMPED neighbors: the oldest span's
         // shape does change as the run shortens under it. That happens at the
         // very end of the trail, where every pack has faded to nothing.
         if (i + 2 >= drawn.live - 1) {
@@ -171,7 +171,7 @@ namespace {
 
 /// A three-sample run whose head has been refreshed IN PLACE, so the two gaps
 /// either side of index 1 differ. That asymmetry is the whole point: with
-/// equal weights the middle sample is dragged toward whichever neighbour is
+/// equal weights the middle sample is dragged toward whichever neighbor is
 /// further away in time.
 PointerHistory unevenRun()
 {
@@ -189,7 +189,7 @@ PointerHistory unevenRun()
 void TestPointerCurve::testSmoothingWeightsNeighboursByInverseTimeDistance()
 {
     // The defect this weighting fixes: equal weights pull a sample toward the
-    // neighbour that is FURTHER AWAY IN TIME, and at the head -- refreshed in
+    // neighbor that is FURTHER AWAY IN TIME, and at the head -- refreshed in
     // place between appends, so its gap to index 1 is a whole interval while
     // its gap to its clamped self is nothing -- that put the stroke visibly
     // behind the cursor.
@@ -204,7 +204,7 @@ void TestPointerCurve::testSmoothingWeightsNeighboursByInverseTimeDistance()
              qPrintable(QStringLiteral("head at %1, pointer at 300").arg(drawn.smoothed(0).x())));
 
     // An interior sample with unequal gaps: dtPrev 59 ms, dtNext 30 ms, so the
-    // mean leans toward the CLOSER-in-time neighbour, giving 100.6. Equal
+    // mean leans toward the CLOSER-in-time neighbor, giving 100.6. Equal
     // weights give 125.0, and swapped weights give 149.4, so this one pins the
     // orientation of the weighting and not merely that it is uneven.
     QVERIFY2(std::abs(drawn.smoothed(1).x() - 100.617) < 0.2,

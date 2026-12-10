@@ -373,7 +373,7 @@ QSize LayerShellWindow::computeConfigureSize(uint32_t width, uint32_t height) co
     //
     // The one nuance preserved from the older logic: if the compositor returns
     // 0 on an axis (typically only happens for fully-anchored screen-spanning
-    // surfaces while the output is still being initialised), fall back to the
+    // surfaces while the output is still being initialized), fall back to the
     // app's last-known size to avoid producing a zero-size surface.
     QWindow* qwindow = m_waylandWindow->window();
     if (!qwindow) {

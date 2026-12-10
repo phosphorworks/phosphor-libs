@@ -68,7 +68,7 @@ namespace PhosphorSurfaceShaders {
  *
  * GUI-thread only for both reads and mutations. The pack map lives
  * inside the registry and is rebuilt on the GUI thread inside the
- * rescan; the public lookup methods read it without synchronisation.
+ * rescan; the public lookup methods read it without synchronization.
  *
  * `searchPaths()` is the one exception: it returns a by-value snapshot
  * of an implicitly-shared QStringList, so a GUI-thread caller can

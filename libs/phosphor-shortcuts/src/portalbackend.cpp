@@ -33,7 +33,7 @@ const QString kResponseSignal = QStringLiteral("Response");
 // Portal session handles embed a caller-chosen token. Each app using
 // GlobalShortcuts needs its own or sessions collide on-bus. Derive from the
 // Qt application name (set by QCoreApplication::setApplicationName()) and
-// sanitise to match the portal's path-component grammar. Append a per-run
+// sanitize to match the portal's path-component grammar. Append a per-run
 // UUID so a crashed prior run that left a lingering session at portal side
 // doesn't make the next CreateSession fail with a path collision — without
 // the UUID, the portal would refuse to register a session handle whose path
@@ -158,11 +158,11 @@ void PortalBackend::updateShortcut(const QString& id, const QKeySequence& defaul
     // registerShortcut and updateShortcut for consistency. The XDG spec
     // treats preferred_trigger as advisory — the compositor exposes its own
     // rebinding UI and we cannot override the user's compositor-side choice
-    // from the client side. Sending the user's customised currentSeq as
+    // from the client side. Sending the user's customized currentSeq as
     // preferred_trigger would falsely advertise it as the app's "factory"
-    // value. The user-customised key still has effect through KGlobalAccel /
+    // value. The user-customized key still has effect through KGlobalAccel /
     // any compositor that surfaces preferred_trigger as a default — but
-    // that's a behaviour the consumer chose by binding both seqs.
+    // that's a behavior the consumer chose by binding both seqs.
     auto it = m_pending.find(id);
     if (it != m_pending.end()) {
         // Already queued for next flush — refresh the preferred in-place.
@@ -254,7 +254,7 @@ void PortalBackend::createSession()
     // the Request::Response signal on that Request's path. The global
     // Response subscription is already wired in the constructor (see
     // onAnyRequestResponse), so we just pre-compute the expected path so
-    // the slot can recognise the Response as ours. If the portal ends up
+    // the slot can recognize the Response as ours. If the portal ends up
     // choosing a different path format, onSessionCreated will overwrite
     // m_createRequestPath once the async reply lands — but either way,
     // no Response is ever missed because the global subscription has no
@@ -298,7 +298,7 @@ void PortalBackend::onSessionCreated(QDBusPendingCallWatcher* watcher)
     // If the portal chose a different Request path than we predicted (some
     // portal backends use a different handle_token → path mapping than the
     // spec's "example" convention), update our expected path so the unified
-    // Response dispatcher recognises the signal as ours. The subscription
+    // Response dispatcher recognizes the signal as ours. The subscription
     // itself is path-less and needs no changes. In the common case
     // (xdg-desktop-portal-gtk / gnome / kde), the paths match exactly.
     //
@@ -306,7 +306,7 @@ void PortalBackend::onSessionCreated(QDBusPendingCallWatcher* watcher)
     // callback runs (spec-permitted), onAnyRequestResponse would have
     // received it with the actual path, compared it against the stale
     // m_createRequestPath, found no match, and dropped it — we'd hang.
-    // But Qt's D-Bus dispatch serialises signals and replies on the same
+    // But Qt's D-Bus dispatch serializes signals and replies on the same
     // thread in order of arrival on the bus, and the kernel / dbus-daemon
     // delivers the method-reply before any signal that was emitted after
     // the method returned to the bus daemon. In practice the asyncCall
@@ -330,7 +330,7 @@ void PortalBackend::handleCreateSessionResponse(uint response, const QVariantMap
     // drops them instead of re-entering this handler.
     m_createRequestPath.clear();
 
-    // response code: 0 = success, 1 = user cancelled, 2 = other failure.
+    // response code: 0 = success, 1 = user canceled, 2 = other failure.
     if (response != 0) {
         qCWarning(lcPhosphorShortcuts) << "Portal CreateSession Response: failed with response code" << response;
         m_sessionFailed = true;
@@ -359,13 +359,13 @@ void PortalBackend::handleCreateSessionResponse(uint response, const QVariantMap
 
     qCInfo(lcPhosphorShortcuts) << "Portal GlobalShortcuts session ready:" << m_sessionHandle;
 
-    // Honour the IBackend contract: registerShortcut queues, and only an
+    // Honor the IBackend contract: registerShortcut queues, and only an
     // explicit flush() (which sets m_flushRequested when the session isn't
     // ready yet) may dispatch to the portal. A non-empty m_pending alone
     // must NOT trigger a send here — consumers queuing ids without flushing
     // should not leak out to the portal just because a session became ready.
     // The only caller today is Registry, which always flushes, so this is a
-    // contract-cleanliness fix rather than a visible-behaviour one.
+    // contract-cleanliness fix rather than a visible-behavior one.
     if (m_flushRequested) {
         m_flushRequested = false;
         if (m_pending.isEmpty()) {
@@ -412,7 +412,7 @@ void PortalBackend::sendBindShortcuts()
     // canonical "done" signal is Response on that handle — that's where the
     // compositor delivers the actually-bound shortcut table. Pre-compute
     // the expected Request path so the unified Response dispatcher
-    // (onAnyRequestResponse) can recognise the signal as ours; the
+    // (onAnyRequestResponse) can recognize the signal as ours; the
     // subscription itself is the global path-less one wired in the
     // constructor, so no per-call connect is needed. If a prior
     // BindShortcuts is still in-flight (m_bindRequestPath non-empty), its

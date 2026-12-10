@@ -16,7 +16,7 @@ namespace PhosphorLayer::Testing {
  *
  * Does NOT create QScreen instances — Qt doesn't permit that. Uses the
  * QScreen* pointers from QGuiApplication (which the QTEST_MAIN macro
- * initialises with the offscreen QPA). Tests can hide/reveal screens by
+ * initializes with the offscreen QPA). Tests can hide/reveal screens by
  * toggling which of the real screens the mock reports.
  */
 class MockScreenProvider : public IScreenProvider

@@ -70,7 +70,7 @@ int runSchema(QStringList args, QString socketPath)
     }
     // QJsonDocument::toJson escapes ASCII control bytes per the JSON
     // spec, so the indented output is terminal-safe without further
-    // sanitisation. Indented mode already appends a trailing '\n',
+    // sanitization. Indented mode already appends a trailing '\n',
     // so no explicit newline suffix is needed (Compact would
     // require one, but we use Indented here).
     out << QString::fromUtf8(QJsonDocument(resultValue.toObject()).toJson(QJsonDocument::Indented));

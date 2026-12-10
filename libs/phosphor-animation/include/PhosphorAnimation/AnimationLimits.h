@@ -27,7 +27,7 @@
  *  - a shader transition's lifetime, which also folds in the spring
  *    settle-time rule, for the per-window transition and the desktop
  *    switch alike.
- * Changing a bound changes runtime behaviour on those paths, not just
+ * Changing a bound changes runtime behavior on those paths, not just
  * the slider range.
  *
  * These bounds constrain a DURATION. They do NOT bound a STATEFUL

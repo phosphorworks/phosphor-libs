@@ -50,7 +50,7 @@ class IWallpaperProvider;
 /// GUI-thread only for both reads and mutations. The shader map lives
 /// inside the registry and is rebuilt on the GUI thread inside the
 /// rescan; the public lookup methods (`availableShaders`, `shader`,
-/// `shaderInfo`, `shaderUrl`) read it without synchronisation.
+/// `shaderInfo`, `shaderUrl`) read it without synchronization.
 ///
 /// Two exceptions:
 ///
@@ -120,7 +120,7 @@ public:
         qreal bufferScale = 1.0;
         /// Buffer-pass texel format: RGBA16F when true (default — safe for
         /// HDR, signed data, and feedback accumulators), RGBA8 when the pack
-        /// declares its buffers hold plain clamped colour. Halves buffer
+        /// declares its buffers hold plain clamped color. Halves buffer
         /// bandwidth on the packs that can afford it.
         bool halfFloatBuffers = true;
         QString bufferWrap = QStringLiteral("clamp");
@@ -255,7 +255,7 @@ public:
     /// preview tool passes false: it is a developer aid that tolerantly previews
     /// whatever metadata it is handed (defaulting names, dropping out-of-range
     /// slots) rather than gatekeeping, and its own parse defaults already mirror
-    /// the tolerant behaviour. Path-traversal confinement is applied either way.
+    /// the tolerant behavior. Path-traversal confinement is applied either way.
     static ShaderInfo parsePackMetadata(const QString& packDir, QString* error = nullptr, bool validateSchema = true);
 
     Q_INVOKABLE QVariantMap presetParams(const QString& shaderId, const QString& presetName) const;

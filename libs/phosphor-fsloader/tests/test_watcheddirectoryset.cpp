@@ -3,7 +3,7 @@
 //
 // Direct coverage for WatchedDirectorySet using a hand-rolled fake
 // strategy. The DirectoryLoader test suite exercises the same
-// scaffolding through the JSON specialisation; this file pins the
+// scaffolding through the JSON specialization; this file pins the
 // contract in isolation so a refactor that breaks the strategy contract
 // surfaces here, not in a downstream test.
 
@@ -181,7 +181,7 @@ private Q_SLOTS:
     /// `[lowest, ..., highest]` shape — this is the load-bearing
     /// contract that lets every in-tree strategy reverse-iterate
     /// first-wins without negotiating order from comments. A future
-    /// refactor that drops the normalisation here would silently invert
+    /// refactor that drops the normalization here would silently invert
     /// every override on `locateAll`-shaped input.
     void testRegistrationOrder_highestPriorityFirstReversesToCanonical()
     {
@@ -205,7 +205,7 @@ private Q_SLOTS:
         QCOMPARE(strategy.lastDirectories.at(2), QDir::cleanPath(userDir.path()));
         // `directories()` reflects the stored (canonical) form too —
         // consumers reading this back never observe the caller's
-        // pre-normalisation order.
+        // pre-normalization order.
         QCOMPARE(set.directories(), strategy.lastDirectories);
     }
 
@@ -230,10 +230,10 @@ private Q_SLOTS:
         QCOMPARE(strategy.lastDirectories.at(2), QDir::cleanPath(userDir.path()));
     }
 
-    /// `setDirectories` honours `RegistrationOrder` the same way
+    /// `setDirectories` honors `RegistrationOrder` the same way
     /// `registerDirectories` does — full-replacement callers (e.g.
     /// `ScriptedAlgorithmLoader::scanAndRegister`) get the same
-    /// normalisation guarantee as append-only ones.
+    /// normalization guarantee as append-only ones.
     void testSetDirectories_honoursRegistrationOrder()
     {
         QTemporaryDir userDir;
@@ -405,7 +405,7 @@ private Q_SLOTS:
 
     /// When `attachWatcherForDir` climbs past missing intermediate
     /// directories to land on a grandparent ancestor, then later the
-    /// target materialises, the watch on the climbed ancestor must
+    /// target materializes, the watch on the climbed ancestor must
     /// be cleaned up — and only via the `m_parentWatchFor` back-
     /// reference, not via `info.absolutePath()`. The previous
     /// implementation leaked the ancestor watch in this case;
@@ -433,7 +433,7 @@ private Q_SLOTS:
         QCOMPARE(set.hasParentWatchForTest(tmp), true);
         QCOMPARE(set.watchedAncestorForTest(leaf), tmp);
 
-        // Materialise the full tree atomically and trigger a rescan —
+        // Materialize the full tree atomically and trigger a rescan —
         // the watcher's promotion logic must remove the m_tmp ancestor
         // watch (no other target needs it) and replace with a direct
         // watch on `leaf`.
@@ -446,7 +446,7 @@ private Q_SLOTS:
 
     /// Two missing-sibling targets that climb to the SAME ancestor must
     /// share that ancestor watch; promoting one of them (its tree
-    /// materialises) must NOT remove the ancestor watch as long as the
+    /// materializes) must NOT remove the ancestor watch as long as the
     /// other still relies on it. The reference-counting branch in
     /// `attachWatcherForDir` (iterates m_parentWatchFor values to check
     /// "still needed") was uncovered before.
@@ -468,7 +468,7 @@ private Q_SLOTS:
         QCOMPARE(set.watchedAncestorForTest(siblingA), tmp);
         QCOMPARE(set.watchedAncestorForTest(siblingB), tmp);
 
-        // Materialise sibling A only and trigger a rescan — the
+        // Materialize sibling A only and trigger a rescan — the
         // promotion of A must not remove the m_tmp ancestor watch
         // because B still relies on it.
         QVERIFY(QDir().mkpath(siblingA));
@@ -478,7 +478,7 @@ private Q_SLOTS:
         QCOMPARE(set.watchedAncestorForTest(siblingA), QString());
         QCOMPARE(set.watchedAncestorForTest(siblingB), tmp);
 
-        // Now materialise sibling B too — the ancestor watch can finally
+        // Now materialize sibling B too — the ancestor watch can finally
         // be released (no peer needs it).
         QVERIFY(QDir().mkpath(siblingB));
         set.rescanNow();

@@ -26,7 +26,7 @@ namespace PhosphorProtocol {
 /// is required. Unknown wire values parse to None. NOTE what that costs when
 /// a NEW enumerator is added (the effect .so is not reloaded until logout, so
 /// daemon-new/effect-old skew persists for a whole session after an upgrade):
-/// the old effect decodes the new reason as None with every behaviour bool
+/// the old effect decodes the new reason as None with every behavior bool
 /// false — a combination the canonical snap path never produced. That
 /// degrades safely today because the effect gates its work on the bools and
 /// on explicit AutotileScreen comparisons, never on "None means snap path" —
@@ -102,11 +102,11 @@ struct PHOSPHORPROTOCOLTYPES_EXPORT DragPolicy
 struct PHOSPHORPROTOCOLTYPES_EXPORT DragOutcome
 {
     enum Action : int {
-        NoOp = 0, ///< drag produced no state change (e.g. cancelled with no prior snap)
+        NoOp = 0, ///< drag produced no state change (e.g. canceled with no prior snap)
         ApplyFloat = 1, ///< autotile path: mark window floating at current position
         ApplySnap = 2, ///< snap path: apply snap geometry to a zone
         RestoreSize = 3, ///< drag-out unsnap: restore original size, keep current position
-        CancelSnap = 4, ///< snap cancelled via Escape
+        CancelSnap = 4, ///< snap canceled via Escape
         NotifyDragOutUnsnap = 5 ///< drag ended without activation trigger on a previously-snapped window
     };
 

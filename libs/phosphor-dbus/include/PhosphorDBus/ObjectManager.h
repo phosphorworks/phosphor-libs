@@ -29,7 +29,7 @@ using InterfaceMap = QMap<QString, QVariantMap>;
  *
  * Binds a `(connection, service, rootPath)` triple, issues an async
  * `GetManagedObjects` on construction, and subscribes to `InterfacesAdded` /
- * `InterfacesRemoved`. It does NOT materialise typed objects — it emits the
+ * `InterfacesRemoved`. It does NOT materialize typed objects — it emits the
  * raw `(path, interfaces)` payloads and lets each consumer build its own
  * domain objects from them. This keeps the helper reusable across every
  * ObjectManager-rooted service (BlueZ devices, logind sessions, etc.).

@@ -14,7 +14,7 @@ import org.phosphor.animation
  *
  * The chevron is a text-run glyph inside the same Label as the title (not a
  * Kirigami.Icon): its ink sits flush on the content-left edge exactly like the
- * section-header text below, whereas an icon box centres the glyph and pushes it
+ * section-header text below, whereas an icon box centers the glyph and pushes it
  * off the grid. It also mirrors under RTL (‹ → ›) for free. The bottom rule is
  * NOT drawn here — the hosting Sidebar places a Kirigami.Separator below this
  * row so it shares the section dividers' inset.

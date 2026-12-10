@@ -98,7 +98,7 @@ if(NOT TARGET PhosphorProtocol::Types)
     find_package(PhosphorProtocol CONFIG REQUIRED)
 endif()
 
-# PhosphorGeometry ships the shared directional-neighbour selector used by
+# PhosphorGeometry ships the shared directional-neighbor selector used by
 # swapper.cpp for virtual-screen swap. Qt6::Core-only, so no dependency cycle.
 # In the umbrella build the in-tree target already exists (phosphor-geometry is
 # configured before phosphor-screens); the guarded find_package satisfies a

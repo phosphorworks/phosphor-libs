@@ -18,7 +18,7 @@ namespace PhosphorShaders {
 /// no `unit` field and nothing under `libs/phosphor-surface` reads one.
 ///
 /// Every other parameter is unitless as far as the runtime is concerned: a
-/// strength, an angle, a count, a colour. Only px values have to be re-read
+/// strength, an angle, a count, a color. Only px values have to be re-read
 /// when the surface is not its real size.
 inline QLatin1String pixelUnit()
 {

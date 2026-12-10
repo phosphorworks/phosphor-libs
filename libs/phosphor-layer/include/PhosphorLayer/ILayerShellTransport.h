@@ -91,7 +91,7 @@ public:
     /// resize-from-configure path, which bypasses the clamp.
     ///
     /// Default-constructed `QSize()` clears the override and falls back to
-    /// `qwindow->size()` (preserving xdg-toplevel-style behaviour).
+    /// `qwindow->size()` (preserving xdg-toplevel-style behavior).
     virtual void setDesiredSize(QSize size) = 0;
     /// @}
 

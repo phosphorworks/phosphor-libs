@@ -1014,7 +1014,7 @@ private Q_SLOTS:
         // bufferScales is the per-pass resolution list the pyramid needs, and
         // nothing asserted it survives a scan at all. It has to arrive in ORDER
         // and it has to arrive COMPLETE: the entries are positional, so a list
-        // that lost one silently re-points every later pass at a neighbour's
+        // that lost one silently re-points every later pass at a neighbor's
         // resolution, which renders as a blur of the wrong width rather than as
         // any kind of error.
         QTemporaryDir tmp;

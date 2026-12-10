@@ -89,7 +89,7 @@ inline constexpr QLatin1String Control("org.phosphor_works.Placement.Control");
 inline constexpr QLatin1String Shader("org.phosphor_works.Placement.Shader");
 }
 
-/// D-Bus error names returned via `QDBusMessage::createErrorReply`. Centralised
+/// D-Bus error names returned via `QDBusMessage::createErrorReply`. Centralized
 /// so adaptors emit identical strings and consumers can match on them without
 /// relying on free-form text.
 namespace Error {
@@ -99,7 +99,7 @@ inline constexpr QLatin1String Shutdown("org.phosphor_works.Placement.Error.Shut
 
 /// Property names exposed by the Settings interface's runtime D-Bus surface
 /// (distinct from the persisted-config keys served by `ConfigDefaults` —
-/// these names live on the wire only). Centralised so the daemon's
+/// these names live on the wire only). Centralized so the daemon's
 /// `SettingsAdaptor` getter/setter map and remote consumers
 /// (`ClientHelpers::loadSettingAsync`) reference the same constant rather
 /// than duplicating string literals on both ends of the bus.
@@ -185,8 +185,8 @@ inline constexpr QLatin1String Activities("activities");
 /// Keys of the scrolling tab-indicator maps that cross the daemon → KWin
 /// effect boundary on org.phosphor_works.Placement.Tiling: the per-screen context-rule
 /// PAINT override map (scrollTabPaintOverridesChanged / scrollTabPaintOverrides,
-/// every key below) and the per-window rule COLOUR map (scrollTabColors /
-/// scrollTabColorsChanged, the colour keys only). The daemon produces them
+/// every key below) and the per-window rule COLOR map (scrollTabColors /
+/// scrollTabColorsChanged, the color keys only). The daemon produces them
 /// (its window paint and color key tables forward to these) and the effect
 /// reads them; this is the ONE home for the spellings, so a rename is a compile error on
 /// both sides rather than a silently dropped override. The XML DocStrings of
@@ -201,8 +201,8 @@ inline constexpr QLatin1String InactiveColor("inactiveColor");
 inline constexpr QLatin1String UrgentColor("urgentColor");
 // The tab label's font. Paint keys like TabStyle, GapsBetweenTabs and
 // CornerRadius, carried on the per-screen override map only — a window rule
-// cannot restyle one tab's text, only recolour it, so unlike the colours
-// above these have no counterpart on the colour map. There is no size key:
+// cannot restyle one tab's text, only recolor it, so unlike the colors
+// above these have no counterpart on the color map. There is no size key:
 // the effect's painter fits the label to the pill thickness.
 inline constexpr QLatin1String FontFamily("fontFamily");
 inline constexpr QLatin1String FontWeight("fontWeight");
@@ -211,7 +211,7 @@ inline constexpr QLatin1String FontUnderline("fontUnderline");
 inline constexpr QLatin1String FontStrikeout("fontStrikeout");
 }
 
-/// Keys of the scrolling BEHAVIOUR map that crosses the daemon → KWin effect
+/// Keys of the scrolling BEHAVIOR map that crosses the daemon → KWin effect
 /// boundary on org.phosphor_works.Placement.Scrolling (scrollEffectBehaviour /
 /// scrollEffectBehaviourChanged): already-resolved screen-id lists, one per
 /// key below. They are the per-context focus-follows-mouse and crop-straddlers
@@ -306,7 +306,7 @@ namespace StripModelKey {
 /// on the payload runs along this axis (main) or across it (cross).
 inline constexpr QLatin1String Axis("axis");
 /// The viewport's leading edge in strip coordinates. May overhang either end
-/// of the strip: the centering policy centres a short strip by design.
+/// of the strip: the centering policy centers a short strip by design.
 inline constexpr QLatin1String ViewOffsetPx("viewOffsetPx");
 /// The viewport's extent along the strip (the work area's main extent).
 inline constexpr QLatin1String ViewportPx("viewportPx");
@@ -435,7 +435,7 @@ inline constexpr QLatin1String Id("id");
 //       axis, so the effect springs it once per output and moves the strip
 //       rigidly instead of starting an independent per-window spring for each
 //       column; visualX / visualY / hasVisualPos, because a parked column
-//       commits below the union of all outputs but has to be SEEN travelling
+//       commits below the union of all outputs but has to be SEEN traveling
 //       while the view slides, so the safe commit and the paint position are
 //       separate answers; tabFrom, naming the tab an arriving tab replaces in a
 //       tabbed column so the effect can cross-fade the two rather than hard-cut
@@ -514,7 +514,7 @@ inline constexpr QLatin1String Id("id");
 //       ACTIVE column, while the effect dispatches it from ONE window's
 //       maximize request. Those are the same column only when the requesting window is
 //       already focused. A client's own maximize request from a background
-//       window, and a titlebar click that does not raise first, both cancelled
+//       window, and a titlebar click that does not raise first, both canceled
 //       the clicked window's maximize and then resized a different column.
 //       The window is now named on the wire so the engine can act on the
 //       column holding it. An empty windowId keeps the old meaning (the active
@@ -680,7 +680,7 @@ inline constexpr QLatin1String Id("id");
 //       already has, which decides whether its maximize and fullscreen end. A
 //       receiver whose slot takes the old eight arguments still gets the signal
 //       (QtDBus delivers a longer signal to a shorter slot) and keeps the
-//       user-verb behaviour it always had. WindowTracking also gains
+//       user-verb behavior it always had. WindowTracking also gains
 //       fullscreenHandBackRequested (s): a user verb the daemon places no
 //       geometry for (a float with nothing to restore, a move to a tiling
 //       engine), on which the effect ends the window's own fullscreen. An old
@@ -737,7 +737,7 @@ inline constexpr QLatin1String Id("id");
 //       UnknownMethod, latches the method off once per daemon
 //       session, and lays the strip out as before the method existed. An old
 //       effect never calls it, with the same result. Both degrade to the
-//       pre-method behaviour, a column that does not widen to its window, and
+//       pre-method behavior, a column that does not widen to its window, and
 //       a bump would instead refuse the whole bridge over a missing nicety. A
 //       later change that makes the method REQUIRED, or changes its arguments,
 //       needs v11.
@@ -979,7 +979,7 @@ inline constexpr int SnapAssistThumbnailMaxDimension = 1024;
 
 // The default-OFF rule for a boolean environment switch: set to any value
 // other than "0" enables, "0" or unset disables. Value-checked rather than
-// presence-checked so an explicit opt-out is honoured, and not parsed as an
+// presence-checked so an explicit opt-out is honored, and not parsed as an
 // integer so the presence-style spellings the switches have always been
 // documented with ("=1", "=true", "=yes") keep working. "=0" is the only
 // opt-out; anything else set is an opt-in.

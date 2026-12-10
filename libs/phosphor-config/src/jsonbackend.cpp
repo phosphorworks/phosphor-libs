@@ -329,7 +329,7 @@ struct JsonBackend::Data
     QSet<QString> warnedKeys;
 
     /// Sync-timing policy. Synchronous (default) keeps the pre-policy
-    /// behaviour where @c sync() flushes inline. Deferred trades that for
+    /// behavior where @c sync() flushes inline. Deferred trades that for
     /// a debounced write — see @c setSyncPolicy for the contract.
     JsonBackend::SyncPolicy syncPolicy = JsonBackend::SyncPolicy::Synchronous;
     int syncDebounceMs = 500;
@@ -689,7 +689,7 @@ void JsonGroup::deleteKey(const QString& key)
     obj.remove(key);
     if (obj.isEmpty()) {
         // Prune the group itself rather than leaving a {} husk on disk,
-        // matching removeAtPath's empty-parent pruning behaviour.
+        // matching removeAtPath's empty-parent pruning behavior.
         const auto segments = resolvePath(m_backend->d->resolver, m_groupName, "JsonGroup::deleteKey");
         if (!segments.isEmpty()) {
             removeAtPath(m_root, segments);
@@ -748,7 +748,7 @@ JsonBackend::~JsonBackend()
     // Flush any dirty in-memory state to disk before destruction. Covers
     // both Deferred mode (pending debounce timer) and Synchronous mode where
     // a consumer has written without calling sync() — matching QSettings'
-    // auto-sync-on-destroy behaviour so process shutdown doesn't silently
+    // auto-sync-on-destroy behavior so process shutdown doesn't silently
     // drop user changes. flushPending cancels any pending timer and routes
     // through flushNow, which is a no-op when clean.
     if (d->dirty) {
@@ -1004,7 +1004,7 @@ void JsonBackend::setSyncPolicy(SyncPolicy policy, int debounceMs)
     // Deferred: ensure a timer exists and reflects the current interval.
     // Re-entrant calls (consumer flipping the interval mid-run) just update
     // the existing timer's interval rather than rebuilding it so a pending
-    // coalescing window isn't accidentally cancelled.
+    // coalescing window isn't accidentally canceled.
     if (!d->syncDebounceTimer) {
         d->syncDebounceTimer = std::make_unique<QTimer>();
         d->syncDebounceTimer->setSingleShot(true);

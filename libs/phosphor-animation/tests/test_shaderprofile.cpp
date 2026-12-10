@@ -291,7 +291,7 @@ private Q_SLOTS:
     {
         // The settings setters gate their write and their signal on this
         // operator, comparing a map BUILT in C++ against one read back from
-        // disk. Normalised through JSON, the same way the overlay profile does,
+        // disk. Normalized through JSON, the same way the overlay profile does,
         // so a value whose type changed on the way through still compares equal
         // and the no-op gate does not fail open — the signal behind it reaches
         // the daemon and the compositor.
@@ -303,14 +303,14 @@ private Q_SLOTS:
         readBack.parameters = QVariantMap{{QStringLiteral("count"), 3.0}};
         QVERIFY(built == readBack);
 
-        // A different VALUE still differs, so the normalisation is not simply
+        // A different VALUE still differs, so the normalization is not simply
         // making everything equal.
         ShaderProfile other = built;
         other.parameters = QVariantMap{{QStringLiteral("count"), 4}};
         QVERIFY(built != other);
 
-        // ENGAGEMENT is not normalised away: nullopt and engaged-empty are
-        // different statements on this type, and JSON-normalising an absent map
+        // ENGAGEMENT is not normalized away: nullopt and engaged-empty are
+        // different statements on this type, and JSON-normalizing an absent map
         // would flatten both to {}.
         ShaderProfile absent;
         absent.effectId = QStringLiteral("dissolve");

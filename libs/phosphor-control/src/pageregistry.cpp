@@ -499,7 +499,7 @@ QList<PageRegistry::Entry> PageRegistry::childPages(const QString& parentId) con
     if (it == m_childrenByParent.constEnd()) {
         return out;
     }
-    // Exact reserve rather than a whole-catalogue upper bound: the index knows
+    // Exact reserve rather than a whole-catalog upper bound: the index knows
     // the child count up front.
     out.reserve(it.value().size());
     for (const qsizetype idx : it.value()) {

@@ -78,7 +78,7 @@ public:
     /// notification from the active state — so if the session was idle, `resumed()`
     /// fires and `currentStage` returns to 0. Passing an empty list therefore both
     /// disarms idle detection AND releases an already-idle session. That is contract, not
-    /// incidental behaviour, and it is pinned by IdleStateMachine's
+    /// incidental behavior, and it is pinned by IdleStateMachine's
     /// clearStagesWhileIdleResumes test: whatever a consumer gated on idleness must be
     /// released when idle detection goes away, or it stays gated on a fact nobody is
     /// reporting any more.

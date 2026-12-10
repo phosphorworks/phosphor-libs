@@ -263,7 +263,7 @@ int WatchedDirectorySet::registerDirectories(const QStringList& directories, Liv
         return m_directories.size();
     }
 
-    // Normalise to the canonical `[lowest, ..., highest]` shape ONCE at
+    // Normalize to the canonical `[lowest, ..., highest]` shape ONCE at
     // the registration boundary so every strategy in the library sees
     // the same iteration shape regardless of which `RegistrationOrder`
     // the caller chose. Strategies remain free to reverse-iterate
@@ -313,7 +313,7 @@ int WatchedDirectorySet::setDirectories(const QStringList& directories, LiveRelo
         return m_directories.size();
     }
 
-    // Same normalisation pass as `registerDirectories` — strategies
+    // Same normalization pass as `registerDirectories` — strategies
     // always see the canonical `[lowest, ..., highest]` iteration shape
     // regardless of which `RegistrationOrder` the caller declared.
     const QStringList normalised = normaliseToCanonical(directories, order);
@@ -520,7 +520,7 @@ void WatchedDirectorySet::rescanAll()
     }
 
     // If live-reload is enabled, the watcher needs a chance to promote
-    // any parent-watched target that just materialised. Do this before
+    // any parent-watched target that just materialized. Do this before
     // the strategy runs so a dir created between the last rescan and
     // this one is fully wired. `m_watcher != nullptr` is the canonical
     // "live-reload on" predicate — `installWatcherIfNeeded` only ever
@@ -801,7 +801,7 @@ void WatchedDirectorySet::attachWatcherForDir(const QString& directory)
         // end up watching `$HOME`, making every file operation in the
         // user's home trigger a full rescan. If the immediate
         // parent(s) don't exist, we silently skip the watch until the
-        // tree materialises — consumers should call `requestRescan()`
+        // tree materializes — consumers should call `requestRescan()`
         // after creating the directory structure.
         //
         // The climb is shared with `WatchedFileSet` (see

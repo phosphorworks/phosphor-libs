@@ -179,7 +179,7 @@ private Q_SLOTS:
         // Simulate "all screens removed". Provider reports empty; the
         // factory will reject any new creates (no primary), so
         // syncToScreens must remove everything without invoking the
-        // builder. Without this behaviour the registry would keep dangling
+        // builder. Without this behavior the registry would keep dangling
         // QPointers to surfaces bound to removed screens.
         s.setScreens({});
         QCOMPARE(s.screens().size(), 0);

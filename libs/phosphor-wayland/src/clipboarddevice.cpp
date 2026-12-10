@@ -580,7 +580,7 @@ void ClipboardDevice::Private::handleFinished(void* data)
         return;
 
     // Capture the MIME types of any reads still in flight before teardown drops
-    // them. We must honour the receive() contract (exactly one dataReceived per
+    // them. We must honor the receive() contract (exactly one dataReceived per
     // receive) even on invalidation, or a consumer that serializes reads (the
     // history model) would wait forever for a reply that never comes.
     QStringList unfinishedReads;

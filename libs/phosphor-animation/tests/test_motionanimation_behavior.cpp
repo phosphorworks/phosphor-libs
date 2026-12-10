@@ -179,7 +179,7 @@ Item {
     /// "stop-on-set"s the old animation and starts a fresh one
     /// targeting the new value — the in-flight animation is replaced,
     /// not queued. PhosphorMotionAnimation, as a
-    /// PropertyAnimation, inherits that behaviour.
+    /// PropertyAnimation, inherits that behavior.
     /// Pin it: the final value is the most-recent target, not the
     /// first.
     void testBehaviorRetriggerStopsAndRestartsAnimation()

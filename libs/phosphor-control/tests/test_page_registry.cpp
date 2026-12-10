@@ -419,7 +419,7 @@ private Q_SLOTS:
 
     void allPagesRefTracksTheCatalogue()
     {
-        // The by-reference catalogue walk must expose the same set allPages()
+        // The by-reference catalog walk must expose the same set allPages()
         // deep-copies, and a re-fetched reference must see a page registered
         // later (the header forbids holding one ACROSS a registration, not
         // fetching a fresh one after).

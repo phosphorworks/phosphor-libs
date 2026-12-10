@@ -204,8 +204,8 @@ int runCall(QStringList args, QString socketPath)
     // raw (no surrounding quotes for strings, easier to pipe).
     // Object / array paths route through QJsonDocument::toJson
     // which already escapes control bytes per JSON spec; raw string
-    // results bypass JSON serialisation and need explicit
-    // sanitisation against terminal escape injection before reaching
+    // results bypass JSON serialization and need explicit
+    // sanitization against terminal escape injection before reaching
     // stdout.
     if (result.isObject()) {
         // QJsonDocument::toJson(Indented) already appends a trailing

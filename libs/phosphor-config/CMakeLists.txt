@@ -80,7 +80,7 @@ generate_export_header(PhosphorConfig
 
 # Resolve KDE_INSTALL_INCLUDEDIR here so INSTALL_INTERFACE can reference it.
 # Without this, a consumer that overrides CMAKE_INSTALL_INCLUDEDIR (or the
-# KDE-flavoured equivalent) gets an export that hard-codes bare `include/`
+# KDE-flavored equivalent) gets an export that hard-codes bare `include/`
 # while install(DIRECTORY) below still writes to the overridden location —
 # find_package resolves but fails to see the headers.
 if(NOT DEFINED KDE_INSTALL_INCLUDEDIR)

@@ -121,7 +121,7 @@ public:
     Q_INVOKABLE void activate();
 
     /// Request the compositor close this toplevel. Equivalent to clicking
-    /// the X button — the owning client decides whether to honour it
+    /// the X button — the owning client decides whether to honor it
     /// (some show "save changes?" dialogs first).
     Q_INVOKABLE void close();
 

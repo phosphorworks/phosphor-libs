@@ -113,7 +113,7 @@ QString composeEntryPoint(const QString& expandedSource, const QList<EntryCandid
         }
         return out;
     }
-    // No main(), no recognised entry — return unchanged; the compiler's
+    // No main(), no recognized entry — return unchanged; the compiler's
     // missing-main() error (mapped via the resolver's #line legend) is the
     // right diagnostic, not a silent rewrite.
     return expandedSource;

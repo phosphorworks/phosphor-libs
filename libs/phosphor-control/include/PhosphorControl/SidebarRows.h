@@ -79,7 +79,7 @@ public:
      * @param flattenTree   Render the flat list instead of the tree (see the
      *                      class doc: multi-leaf drill parents stay as
      *                      expandable header rows there, everything else is
-     *                      depth 0). Still honoured while searching: a
+     *                      depth 0). Still honored while searching: a
      *                      flat-mode search returns flat rows with their
      *                      overridden titles.
      * @param searchText    Filter needle. Filtering is disabled when it is
@@ -90,7 +90,7 @@ public:
      * @param currentParentId  Drill scope for TREE mode; empty is top level.
      * @param expandedCategories  id → expanded. An ABSENT id counts as
      *                      expanded, matching the rail's open-by-default
-     *                      behaviour, so only explicit `false` collapses.
+     *                      behavior, so only explicit `false` collapses.
      * @param flatTitleOverrides  id → display title, consulted in FLAT mode
      *                      (and by a flat-mode search match) for leaves whose
      *                      registered tree-context title reads wrong alone.

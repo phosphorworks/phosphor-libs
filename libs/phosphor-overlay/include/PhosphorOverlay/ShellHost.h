@@ -299,7 +299,7 @@ public:
     /// animator not injected, empty @p screenId, or empty @p slotKey - none
     /// have a recovery path the consumer could take.
     ///
-    /// It is ALSO dropped when the hide leg is cancelled before it settles,
+    /// It is ALSO dropped when the hide leg is canceled before it settles,
     /// which the animator does per its own cancellation contract. Hiding the
     /// shell surface cancels every leg on that surface, and so does destroying
     /// it, so a @ref syncSurfaceState that unmaps the surface or a
@@ -312,10 +312,10 @@ public:
     /// Read-write accessor. Returns the existing ShellState for
     /// @p screenId, default-constructing one in place if absent so
     /// callers can populate fields without an explicit insert. Named
-    /// `getOrCreateStateFor` (not `stateFor`) to make the materialisation
+    /// `getOrCreateStateFor` (not `stateFor`) to make the materialization
     /// contract explicit — a `stateFor(...)` call that silently inserted
     /// a fresh entry on miss could surprise readers expecting a pure
-    /// accessor. Pair with @ref hasState if "peek without materialising"
+    /// accessor. Pair with @ref hasState if "peek without materializing"
     /// is the intent.
     ShellState& getOrCreateStateFor(const QString& screenId);
 

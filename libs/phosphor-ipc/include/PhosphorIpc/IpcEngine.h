@@ -34,7 +34,7 @@ class IpcRouter;
 // Thread affinity: install(), uninstall(), and routerFor() must be
 // called on the engine's owning thread (the GUI thread in typical
 // usage). QQmlEngine is thread-affine, and the bookkeeping globals
-// inside ipcengine.cpp are not synchronised; an off-thread call is
+// inside ipcengine.cpp are not synchronized; an off-thread call is
 // asserted against in debug builds.
 namespace IpcEngine {
 

@@ -304,7 +304,7 @@ private Q_SLOTS:
     {
         // D-Bus callers parse these tokens to distinguish failure modes;
         // assert the exact wire strings so accidental renames show up here
-        // rather than as silent client-side behaviour changes.
+        // rather than as silent client-side behavior changes.
         const QString physId = physIdForPrimary();
         if (physId.isEmpty()) {
             QSKIP("no primary screen available under offscreen QPA");

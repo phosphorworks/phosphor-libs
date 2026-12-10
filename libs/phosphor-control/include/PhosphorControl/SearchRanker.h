@@ -45,7 +45,7 @@ public:
     /// order preserved on ties). `limit < 0` = no cap.
     static QVector<SearchEntry> rank(const QString& query, const QVector<SearchEntry>& entries, int limit = -1);
 
-    /// Classic Levenshtein edit distance over foldForSearch-normalised
+    /// Classic Levenshtein edit distance over foldForSearch-normalized
     /// inputs, so it is case-, accent- and ß-insensitive.
     /// Retained as exported API; no in-tree production caller (closestTitle
     /// uses the pre-folded variant so it folds each side once).
@@ -63,7 +63,7 @@ public:
      *  keystroke. Idempotent. */
     static void prefold(SearchEntry& entry);
 
-    /** Normalise a string for search comparison: decompose, drop combining
+    /** Normalize a string for search comparison: decompose, drop combining
      *  marks, then simple case-fold, with ß and ẞ mapped to "ss" explicitly
      *  afterwards. So "Café" matches "cafe" and "Größe" matches "grosse".
      *

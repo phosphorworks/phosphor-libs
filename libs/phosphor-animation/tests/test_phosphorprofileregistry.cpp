@@ -354,7 +354,7 @@ private Q_SLOTS:
     /// it cannot evict an override, and pass 2 of the resolve walk keeps
     /// winning. Callers that mean to MOVE an entry into the seed layer have to
     /// unregister their own copy first, which is exactly what the composition
-    /// roots now do. Pinning the raw behaviour here keeps a future
+    /// roots now do. Pinning the raw behavior here keeps a future
     /// "just make registerProfile evict" fix from landing silently: doing that
     /// would destroy a user override every time a seed is refreshed.
     void testSeedWriteDoesNotEvictAnExistingOverrideAtTheSamePath()

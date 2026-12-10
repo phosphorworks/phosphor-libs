@@ -191,7 +191,7 @@ private Q_SLOTS:
         QCOMPARE(reg.factory(QStringLiteral("beta"))->value(), 2); // sibling untouched
         // The content edit reconciles via Registry Replace, which keeps the
         // pack's insertion-order position — a hot-reload must not reorder the
-        // catalogue. (A plain unregister+register would move alpha to the end.)
+        // catalog. (A plain unregister+register would move alpha to the end.)
         QCOMPARE(reg.ids(), orderBefore);
     }
 

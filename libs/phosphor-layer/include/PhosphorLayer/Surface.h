@@ -49,7 +49,7 @@ struct SurfaceDeps
     IScreenProvider* screenProvider = nullptr;
     /// Phase-5 hook for show/hide visual transitions. Optional: nullptr means
     /// the Surface uses the library-internal NoOp default (synchronous
-    /// onComplete; identical pre-Phase-5 behaviour). The factory propagates
+    /// onComplete; identical pre-Phase-5 behavior). The factory propagates
     /// SurfaceFactory::Deps::animator into this slot.
     ///
     /// **Lifetime contract**: when non-null, the animator MUST outlive every
@@ -109,7 +109,7 @@ class PHOSPHORLAYER_EXPORT Surface : public QObject
 public:
     enum class State {
         Constructed, ///< Config accepted; no window yet
-        Warming, ///< Engine / window / content initialising
+        Warming, ///< Engine / window / content initializing
         Shown, ///< Layer surface attached; window visible
         Hidden, ///< Attached but window hidden — show() is cheap
         Failed, ///< Unrecoverable (content error, transport rejected, …)
@@ -134,7 +134,7 @@ public:
      * the last value set either way. An out-of-range value, or a call on a
      * Failed surface, warns and is ignored.
      *
-     * Two compositor behaviours to design around, both seen under KWin:
+     * Two compositor behaviors to design around, both seen under KWin:
      * - Exclusive requested before the first presented frame reaches the
      *   compositor with the first buffer, where focus-stealing prevention may
      *   refuse a new surface the focus. A consumer that needs the grab sets

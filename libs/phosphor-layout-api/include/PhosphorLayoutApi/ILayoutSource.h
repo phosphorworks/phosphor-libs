@@ -23,7 +23,7 @@ namespace PhosphorLayout {
 ///
 /// Two-method contract:
 ///   1. @c availableLayouts — enumerate everything the source can show
-///   2. @c previewAt — produce a fully-realised preview for one entry
+///   2. @c previewAt — produce a fully-realized preview for one entry
 ///
 /// The split exists because manual layouts have a fixed shape (zones are
 /// authored, no parameters), while autotile previews depend on a window
@@ -40,7 +40,7 @@ namespace PhosphorLayout {
 /// @note Per-source contract details:
 ///   - Manual sources (e.g. ZonesLayoutSource) ignore @p windowCount and
 ///     @p canvas — authored zones have a fixed shape.
-///   - Autotile sources (e.g. AutotileLayoutSource) honour @p windowCount
+///   - Autotile sources (e.g. AutotileLayoutSource) honor @p windowCount
 ///     (they re-run the algorithm at that count) but currently ignore
 ///     @p canvas (algorithms emit relative zones independent of canvas
 ///     size).
@@ -58,7 +58,7 @@ public:
     /// a different count call @c previewAt with the entry's @c id.
     virtual QVector<LayoutPreview> availableLayouts() const = 0;
 
-    /// Produce a fully-realised preview for one layout entry.
+    /// Produce a fully-realized preview for one layout entry.
     ///
     /// @p id           the LayoutPreview::id from @c availableLayouts
     /// @p windowCount  for autotile entries, the window count to render

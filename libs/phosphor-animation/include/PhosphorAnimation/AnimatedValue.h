@@ -156,7 +156,7 @@ public:
             }
             if (stateful && newDistance > Interpolate<T>::retargetEpsilon
                 && oldDistance > Interpolate<T>::retargetEpsilon) {
-                // Map normalised velocity through world-space:
+                // Map normalized velocity through world-space:
                 //   worldRate = state.velocity * oldDistance
                 //   newNormalisedVelocity = worldRate / newDistance
                 // Per-type epsilon gates BOTH distances to prevent

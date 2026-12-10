@@ -76,7 +76,7 @@ struct FakePayload
     obj.insert(QLatin1String("score"), score);
     if (!fragName.isEmpty()) {
         obj.insert(QLatin1String("fragmentShader"), fragName);
-        // Materialise the referenced file too so per-entry watch
+        // Materialize the referenced file too so per-entry watch
         // extraction can see something on disk.
         if (!writeFile(subdirPath + QLatin1Char('/') + fragName, QByteArrayLiteral("// frag\n"))) {
             return false;
@@ -384,7 +384,7 @@ private Q_SLOTS:
     }
 
     /// `packs()` returns entries in lexicographic id order regardless
-    /// of QHash's randomised iteration. Pinned because every consumer
+    /// of QHash's randomized iteration. Pinned because every consumer
     /// uses this for UI dropdowns / snapshot tests where order leaks
     /// would surface as flake.
     void testSortedByIdOutput()

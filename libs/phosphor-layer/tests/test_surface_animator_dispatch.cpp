@@ -42,7 +42,7 @@ namespace {
 
 /// Records every interaction so tests can assert on call sequences.
 /// onComplete is intentionally NOT invoked — we want to verify the
-/// library's behaviour both with and without completion, and tests that
+/// library's behavior both with and without completion, and tests that
 /// need completion can call it explicitly via the recorded callback.
 class RecordingAnimator : public ISurfaceAnimator
 {
@@ -266,7 +266,7 @@ private Q_SLOTS:
     /// re-dispatch beginShow with a cancel of the prior in-flight
     /// animation. Without this the visual fade does not replay on
     /// repeated show() calls and the OSD just statically updates,
-    /// regressing the pre-Phase-5 QML behaviour where the show()
+    /// regressing the pre-Phase-5 QML behavior where the show()
     /// function reset opacity to 0 and re-ran showAnimation each time.
     void supersession_show_while_shown_replays_animation()
     {

@@ -164,7 +164,7 @@ ShaderProfileTree ShaderProfileTree::fromJson(const QJsonObject& obj)
 
 bool ShaderProfileTree::operator==(const ShaderProfileTree& other) const
 {
-    // Order-SENSITIVE, unlike the overlay tree's: this tree serialises its
+    // Order-SENSITIVE, unlike the overlay tree's: this tree serializes its
     // overrides as an array, so their order is observable and is therefore part
     // of what it means for two of these to be the same value. That disagreement
     // between the trees is why PathKeyedOverrides hands out the comparison pieces

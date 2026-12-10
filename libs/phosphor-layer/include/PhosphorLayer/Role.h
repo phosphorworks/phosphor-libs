@@ -30,7 +30,7 @@ enum class Layer : int {
 Q_ENUM_NS(Layer)
 
 /// Edge anchors. Combine as flags (a panel anchors Top|Left|Right; a fullscreen
-/// surface anchors all four; a centred modal anchors none).
+/// surface anchors all four; a centered modal anchors none).
 enum class Anchor : std::uint32_t {
     None = 0,
     Top = 1U << 0,

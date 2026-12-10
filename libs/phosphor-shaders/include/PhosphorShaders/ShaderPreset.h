@@ -148,7 +148,7 @@ struct PHOSPHORSHADERS_EXPORT ShaderPreset
     static constexpr qsizetype MaxParams = 64;
 
     /// Longest string VALUE kept in a preset's parameter map (an image path or a
-    /// colour literal). Shared with the settings bridge for the same reason
+    /// color literal). Shared with the settings bridge for the same reason
     /// MaxParams is.
     static constexpr qsizetype MaxValueChars = 1024;
 
@@ -165,7 +165,7 @@ struct PHOSPHORSHADERS_EXPORT ShaderPreset
         return !id.isEmpty() && !packId.isEmpty();
     }
 
-    /// Serialise a USER preset. Pack-declared presets are written by their
+    /// Serialize a USER preset. Pack-declared presets are written by their
     /// pack's `metadata.json` and never round-trip through here.
     QJsonObject toJson() const;
 

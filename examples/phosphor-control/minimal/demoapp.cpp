@@ -47,7 +47,7 @@ namespace {
 // QML module path constant — the example's qt_add_qml_module() call
 // in CMakeLists.txt sets URI `org.phosphor.control.examples.minimal`
 // with RESOURCE_PREFIX `/qt/qml`, so QML files end up under this qrc
-// prefix. Centralising the prefix here means a future module rename only
+// prefix. Centralizing the prefix here means a future module rename only
 // touches one line — and the registerPage() call sites read like the
 // declarative URLs they are, not a stringly-typed copy-paste hazard.
 //

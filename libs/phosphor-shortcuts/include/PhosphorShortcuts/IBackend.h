@@ -55,12 +55,12 @@ public:
      *                    (advisory — the compositor assigns the actual key).
      *                    DBusTrigger ignores it entirely.
      * @param currentSeq  The key sequence to actually grab now. Usually the
-     *                    user's customised value read from config; equals
+     *                    user's customized value read from config; equals
      *                    defaultSeq on a fresh install. May be empty (no grab).
      * @param description Human-readable label surfaced in portal settings
      *                    UIs and kglobalaccel listings.
      * @param persistent  When false, the binding is transient: it carries no
-     *                    user customisation and exists only while some UI
+     *                    user customization and exists only while some UI
      *                    state is up. Two duties follow for a backend that
      *                    keeps a record of its own (KGlobalAccel's
      *                    kglobalshortcutsrc). The requested currentSeq must
@@ -128,7 +128,7 @@ public:
      * This exists because unregisterShortcut() is deliberately destructive
      * on KGlobalAccel: it calls removeAllShortcuts, the one path that wipes
      * the record in kglobalshortcutsrc, so using it to park a feature-gated
-     * family destroys every chord the user customised for that family. A
+     * family destroys every chord the user customized for that family. A
      * feature toggled off and on again must give the user back the chords
      * they had.
      *
@@ -168,7 +168,7 @@ public:
      * as a transient grab a crashed earlier run left behind (see the
      * persistent parameter of registerShortcut). An id the backend does hold
      * goes through unregisterShortcut(). Never call it on a persistent id the
-     * user may have customised: it destroys the customisation.
+     * user may have customized: it destroys the customization.
      *
      * The default does nothing (no record to delete).
      */
@@ -319,7 +319,7 @@ Q_SIGNALS:
 
     /**
      * Emitted after flush() completes. Consumers that need to know when
-     * initial registration is live (e.g. to un-grey a UI element) connect
+     * initial registration is live (e.g. to un-gray a UI element) connect
      * here.
      */
     void ready();

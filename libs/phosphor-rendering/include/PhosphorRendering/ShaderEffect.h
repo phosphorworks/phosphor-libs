@@ -304,7 +304,7 @@ public:
     {
         return m_shaderParams;
     }
-    /// Push a parameter map onto the shader. Recognised keys:
+    /// Push a parameter map onto the shader. Recognized keys:
     ///   • `customParams<N>_<x|y|z|w>` (1-based) — float vec4 sub-slots
     ///   • `customColor<N>` (1-based) — color vec4 slots
     ///   • `uTexture<N>` (0-based, 0..3) — file path for the user-texture
@@ -322,7 +322,7 @@ public:
     ///
     /// **Trust boundary.** `uTexture<N>` paths are passed verbatim to
     /// `QImage::load` / `QSvgRenderer::load`. This class does NOT
-    /// sanitise traversal segments or enforce absolute-path-only — the
+    /// sanitize traversal segments or enforce absolute-path-only — the
     /// caller is the trust boundary.
     /// `AnimationShaderRegistry::translateAnimationParams` already
     /// resolves and traversal-checks pack-default paths at scan time;
@@ -345,7 +345,7 @@ public:
     /// and call `setUserTexture(slot, image)` on the GUI thread to
     /// install the result. Bitmap formats are decoded via `QImageReader`
     /// under the same `kMaxSvgPixelBytes` budget — an oversized file is
-    /// downscaled during decode with a warning, never materialised at
+    /// downscaled during decode with a warning, never materialized at
     /// full resolution — and carry the same synchronous-IO caveat.
     ///
     /// **Subclass contract.** Overrides MUST chain to
@@ -636,7 +636,7 @@ public:
      * even when `p` is byte-equal to the cached params map. The
      * intervening direct-push sets a private dirty flag that suppresses
      * the equality short-circuit on the very next call, so the cleared
-     * path is honoured and the on-disk image replaces the directly-set
+     * path is honored and the on-disk image replaces the directly-set
      * QImage. After that one re-parse, the flag is cleared and the
      * usual fast-path resumes.
      */
@@ -736,7 +736,7 @@ public:
      *  appends the generated `main()` of the first @p candidates entry function
      *  the source defines. Empty/empty (the default) disables assembly. Forces a
      *  reload so the new scaffold takes; folded into the node's bake-cache key.
-     *  NO GETTER, unlike its two neighbours: write-only, never read back. */
+     *  NO GETTER, unlike its two neighbors: write-only, never read back. */
     void setEntryScaffold(const QString& prologue, const QList<PhosphorShaders::EntryCandidate>& candidates);
 
     // ── Status ───────────────────────────────────────────────────────
@@ -949,7 +949,7 @@ private:
     void updateScaleConnections();
 
     // ── Animation state ──────────────────────────────────────────────
-    // Field order minimises padding: 8-byte (qreal/QSizeF/QPointF) members
+    // Field order minimizes padding: 8-byte (qreal/QSizeF/QPointF) members
     // grouped together, followed by 4-byte (int), trailing 1-byte bool.
     // qreal-bool-int interleaving wastes 7 bytes via alignment padding.
     qreal m_iTime = 0.0;
@@ -1048,7 +1048,7 @@ private:
     /// Per-slot SVG rasterise dimension (logical pixels, max-axis). Only
     /// consulted on `.svg` / `.svgz` paths; bitmap formats ignore this.
     /// Default 1024 carries forward the pre-unification ZoneShaderItem
-    /// behaviour — sized to be sharp at the typical zone-icon scale
+    /// behavior — sized to be sharp at the typical zone-icon scale
     /// without the 16× cost a 4096 default would impose on the common
     /// case (a 200×200 px logo doesn't need a 16 MP rasterisation).
     // Filled with kDefaultUserTextureSvgSize by the constructor rather than a
@@ -1056,7 +1056,7 @@ private:
     // new slots (qBound would then rasterise them at the 64 px floor).
     std::array<int, kMaxUserTextureSlots> m_userTextureSvgSizes{};
     /// Set by `setUserTexture` to flag that a directly-pushed QImage now
-    /// occupies one of the user-texture slots (path cache cleared). Honoured
+    /// occupies one of the user-texture slots (path cache cleared). Honored
     /// by `setShaderParams`: when the incoming params map is byte-equal to
     /// `m_shaderParams`, the early-return is normally fine, but if a direct
     /// push intervened the cleared path needs to be reloaded from the
@@ -1087,7 +1087,7 @@ private:
     /// updatePaintNode) while errorLog() is a Q_PROPERTY READ reachable from
     /// QML on the GUI thread. A QString assignment is a non-atomic d-pointer
     /// write plus a refcount touch, so an unguarded concurrent read can hand
-    /// QML a torn pointer. The neighbouring m_status is std::atomic for exactly
+    /// QML a torn pointer. The neighboring m_status is std::atomic for exactly
     /// this reason; a QString cannot be, hence the mutex. Written at most once
     /// per shader load, so contention is nil.
     mutable QMutex m_errorLogMutex;
@@ -1106,7 +1106,7 @@ private:
     /// the idle-release job reach it from the GUI and render threads at
     /// arbitrary times, and a shared_ptr swap is not a single atomic store.
     std::shared_ptr<ShaderNodeLiveness> m_renderNodeLink;
-    /// Serialises reads and writes of m_renderNodeLink. Held only long enough
+    /// Serializes reads and writes of m_renderNodeLink. Held only long enough
     /// to copy the shared_ptr out; the node call itself happens under the
     /// block's own mutex, after this one has been released. The two are never
     /// held simultaneously — see withTrackedNode() for why.

@@ -191,7 +191,7 @@ void Registry::flush()
 {
     if (!m_backend) {
         // Backend died after Registry construction (it's a QPointer). Without
-        // a backend we can't honour any flush; warn so the misuse is visible
+        // a backend we can't honor any flush; warn so the misuse is visible
         // in production logs instead of silently dropping every grab.
         qCWarning(lcPhosphorShortcuts)
             << "Registry::flush(): backend is gone — entries will not reach any backend until a new Registry is built";
@@ -207,7 +207,7 @@ void Registry::flush()
         if (!entry.active) {
             // Parked by setActive(). Release the grab through the
             // non-destructive path so the platform keeps whatever the user
-            // customised, and reset the sent-state so reviving the entry
+            // customized, and reset the sent-state so reviving the entry
             // re-registers it from scratch with the stored binding.
             if (entry.registered) {
                 m_backend->suspendShortcut(entry.binding.id);

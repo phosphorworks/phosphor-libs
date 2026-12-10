@@ -14,7 +14,7 @@ namespace PhosphorLayout {
 ///
 /// A provider library (phosphor-zones, phosphor-tiles, future
 /// phosphor-scrolling, …) has some concrete registry class that owns
-/// its in-memory catalogue of layouts and mutates it over time. That
+/// its in-memory catalog of layouts and mutates it over time. That
 /// registry inherits @c ILayoutSourceRegistry so the matching
 /// @c ILayoutSource can self-wire a single @c contentsChanged signal
 /// in its constructor, without every consumer having to know which

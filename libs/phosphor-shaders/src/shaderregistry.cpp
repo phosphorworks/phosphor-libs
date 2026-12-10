@@ -590,7 +590,7 @@ QVariantMap ShaderRegistry::translateParamsToUniforms(const QString& shaderId, c
             // No `isRelative()` pre-filter: the guard itself is what decides what
             // an absolute path means, per policy. Short-circuiting on relative-ness
             // used to skip the guard entirely for a trusted absolute path, which
-            // also skipped the cleanPath normalisation every other accepted return
+            // also skipped the cleanPath normalization every other accepted return
             // gets — so one user-picked file could reach watch keys and path-keyed
             // caches in two spellings.
             if (!imgPath.isEmpty()) {

@@ -343,7 +343,7 @@ private:
     void completeApplyIfDone();
     void completeDiscardIfDone();
 
-    // All POD-like members default-initialised here for uniformity —
+    // All POD-like members default-initialized here for uniformity —
     // m_registry is created in the ctor's initializer list, parented to
     // `this`.
     PageRegistry* m_registry = nullptr;
@@ -382,7 +382,7 @@ private:
     bool m_inTransaction = false;
     // Re-entrancy guard for recomputeDirty. A subclass that emits
     // dirtyChanged from inside its isDirty() virtual would otherwise
-    // recursively re-enter the QList::erase loop, undefined behaviour.
+    // recursively re-enter the QList::erase loop, undefined behavior.
     bool m_recomputingDirty = false;
     // Set when recomputeDirty is rejected by the re-entrancy guard;
     // the outer call replays the recompute via a queued invokeMethod
@@ -432,7 +432,7 @@ private:
     // point the set contains only pointers to still-live domains.
     // No dangling deref is reachable along the documented call paths,
     // but callers that introduce a new consumer of these pointers
-    // MUST honour the same single-threaded "remove-before-destroy"
+    // MUST honor the same single-threaded "remove-before-destroy"
     // discipline.
     QSet<StagingDomain*> m_applyOutstanding;
     QSet<StagingDomain*> m_discardOutstanding;

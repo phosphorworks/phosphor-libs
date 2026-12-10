@@ -11,7 +11,7 @@
 #include <QString>
 // For qWarning / qUtf8Printable in effectiveParameters() below. Named explicitly
 // rather than relied on through QString: this header is pulled in by the unity
-// build everywhere, where a neighbour's include hides a missing one, and the
+// build everywhere, where a neighbor's include hides a missing one, and the
 // non-unity build is the only place it shows up.
 #include <QtGlobal>
 #include <QVariantMap>
@@ -113,7 +113,7 @@ public:
     /// caught none of those four in a user session, which is the whole reason they
     /// survived review. It warns rather than refusing because the result is
     /// degraded, not dangerous, and a hard failure on a render path is worse than a
-    /// wrong colour.
+    /// wrong color.
     ///
     /// What would make this impossible rather than merely loud is moving the getter
     /// off the raw profile so a missed site fails to compile. That is a bigger
@@ -130,7 +130,7 @@ public:
         if (presetId && !presetId->isEmpty()) {
             // Guarded: this getter is const on a value type whose class doc says it is not
             // internally synchronized, and contains()+insert() on a shared QSet is not
-            // atomic (only the static's INITIALISATION is). The set is bounded by the
+            // atomic (only the static's INITIALIZATION is). The set is bounded by the
             // user's own config, so growth is not the concern; a torn read is.
             //
             // The latch is process-wide, which is why no test asserts "warns exactly

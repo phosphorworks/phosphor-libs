@@ -113,7 +113,7 @@ public:
     // Setters apply the same validation as `Profile::fromJson`: NaN/inf and
     // out-of-range values are rejected, so `effective*()` substitutes the
     // library default and a QML script that passes garbage gets the same
-    // fault-tolerant behaviour as a malformed profile JSON file rather than
+    // fault-tolerant behavior as a malformed profile JSON file rather than
     // landing pathological values into a QQuickPropertyAnimation downstream.
     //
     // Two deliberate differences from `fromJson`. A rejection here leaves the

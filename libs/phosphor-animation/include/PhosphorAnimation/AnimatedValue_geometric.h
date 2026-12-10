@@ -16,7 +16,7 @@ QRectF AnimatedValue<T, Space>::bounds() const
     return boundsImpl();
 }
 
-/// Damage rect anchored at @p anchor — QSizeF specialisation only.
+/// Damage rect anchored at @p anchor — QSizeF specialization only.
 template<typename T, ColorSpace Space>
 QRectF AnimatedValue<T, Space>::boundsAt(QPointF anchor) const
     requires detail::SizeGeometric<T>

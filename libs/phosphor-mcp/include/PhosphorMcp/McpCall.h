@@ -39,7 +39,7 @@ class McpServer;
 // error, so that the client does not wait for an answer that never comes.
 //
 // Move-only. A moved-from call holds no call, as a default-constructed one
-// does. It is not valid, not cancelled, its accessors return empty values,
+// does. It is not valid, not canceled, its accessors return empty values,
 // and its destruction sends nothing.
 //
 // Use it on the server's thread only. Off that thread every function does
@@ -62,7 +62,7 @@ public:
 
     // True while the call can still be answered.
     [[nodiscard]] bool isValid() const;
-    // True once the client cancelled the call, or the server ended or was
+    // True once the client canceled the call, or the server ended or was
     // destroyed while the call ran unanswered. It stays true.
     [[nodiscard]] bool isCancelled() const;
 
@@ -100,9 +100,9 @@ public:
     bool progress(double progress, std::optional<double> total = std::nullopt, const QString& message = QString());
 
     // Runs `callback` once when the client cancels the call
-    // (notifications/cancelled), or when the server ends while the call
+    // (notifications/canceled), or when the server ends while the call
     // runs. Nothing more goes out for the call after it, and a later
-    // finish() is dropped. On a call that is already cancelled, `callback`
+    // finish() is dropped. On a call that is already canceled, `callback`
     // runs now, inside this function. The callback may destroy this object.
     //
     // One callback per call. A second one replaces the first, which is

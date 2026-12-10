@@ -78,7 +78,7 @@ struct PHOSPHORRULES_EXPORT WindowQuery
     QString activity; ///< empty = all activities
     QString
         screenOrientation; ///< "portrait" / "landscape" of the resolving screen; empty = unknown (no geometry provider)
-    QString colorScheme; ///< "light" / "dark" system colour scheme; empty = unknown (no provider)
+    QString colorScheme; ///< "light" / "dark" system color scheme; empty = unknown (no provider)
     QString screenAspectRatio; ///< nearest common aspect ratio of the resolving screen ("16:9", "32:9", …);
                                ///< empty = the size is unknown
 

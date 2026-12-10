@@ -47,7 +47,7 @@ Item {
             id: column
 
             x: Kirigami.Units.gridUnit * 2
-            // Centred while it fits, from the top once it does not.
+            // Centered while it fits, from the top once it does not.
             y: Math.max(0, (scroller.availableHeight - column.implicitHeight) / 2)
             width: scroller.availableWidth - Kirigami.Units.gridUnit * 4
             spacing: Kirigami.Units.largeSpacing

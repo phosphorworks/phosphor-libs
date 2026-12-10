@@ -207,7 +207,7 @@ private Q_SLOTS:
     ///
     /// This used to pin the opposite, on the grounds that a self-referential
     /// link canonicalises to ITSELF and so stays contained. That was a Qt
-    /// behaviour, not a property of the guard: up to 6.11
+    /// behavior, not a property of the guard: up to 6.11
     /// `canonicalFilePath()` answers a cycle with its own spelling, and from
     /// 6.12 it answers empty, which lands in the guard's unresolvable-symlink
     /// refusal. The same pack was accepted or refused depending on the Qt the
@@ -239,7 +239,7 @@ private Q_SLOTS:
     /// `QFileInfo::canonicalFilePath()` returns empty for a missing leaf, so an
     /// implementation that falls back to a purely lexical compare here accepts
     /// the path — and this is the live-reload shape, so the accepted path is
-    /// stored, watched, and compiled when the file materialises OUTSIDE the pack.
+    /// stored, watched, and compiled when the file materializes OUTSIDE the pack.
     /// Reducing the guard to lexical-only makes this slot, and only this slot,
     /// fail.
     void refusesASymlinkedDirectoryWithAMissingLeaf_data()

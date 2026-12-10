@@ -319,7 +319,7 @@ DecorationProfileTree DecorationProfileTree::fromJson(const QJsonObject& obj)
         // case (the likeliest mistype is the wire token `appletpopup` for the
         // camelCase leaf `shell.appletPopup`). Pack ids are intentionally NOT
         // validated here — the registry
-        // loads packs asynchronously and is the catalogue, not the gate, so an
+        // loads packs asynchronously and is the catalog, not the gate, so an
         // override for a not-yet-loaded pack must survive and resolve to a no-op
         // at render time rather than be silently dropped on load. The settings
         // UI (DecorationPageController) remains the primary path validator.
@@ -334,7 +334,7 @@ DecorationProfileTree DecorationProfileTree::fromJson(const QJsonObject& obj)
         }
         // setOverride de-dups: a malformed file with duplicate entries for the
         // same path resolves to last-value-wins (keeping the first-seen position),
-        // and the next save() normalises it back to a single entry.
+        // and the next save() normalizes it back to a single entry.
         tree.setOverride(path, DecorationProfile::fromJson(entry.value(QLatin1String(kJsonFieldProfile)).toObject()));
     }
 

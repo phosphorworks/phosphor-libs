@@ -31,7 +31,7 @@ namespace {
 ///
 /// Returns a RAW pointer out of a temporary shared_ptr, which is safe only because
 /// `ShaderEffect::uniformExtension()` hands back a COPY of the member it still holds,
-/// so the refcount stays at least one after the temporary dies. Anyone "optimising"
+/// so the refcount stays at least one after the temporary dies. Anyone "optimizing"
 /// that accessor into a move, or releasing the item's own reference, breaks every
 /// caller here silently.
 inline PhosphorAnimation::AnimationUniformExtension* animExtensionFor(PhosphorRendering::ShaderEffect* shaderItem)
@@ -47,7 +47,7 @@ inline PhosphorAnimation::AnimationUniformExtension* animExtensionFor(PhosphorRe
 namespace detail {
 
 /// Apply the shader-item geometry derived from @p anchor.
-/// Centralises the math behind the per-leg syncGeometry lambda so the
+/// Centralizes the math behind the per-leg syncGeometry lambda so the
 /// reuse path can re-fire it explicitly after a metadata hot-reload
 /// that flips `fboExtentKind` between legs. Without it, the persistent
 /// lambda only re-runs on the next anchor geometry signal, which for a
@@ -246,7 +246,7 @@ void syncShaderGeometryNow(QQuickItem* anchor, PhosphorRendering::ShaderEffect* 
         // shader's FBO is the wl_surface (sized to the VS, NOT to the
         // physical screen). Adding the offset would produce absolute-
         // screen coords that overflow the FBO clip-space mapping;
-        // VS-1's centred card would land at clip-x = 2.0 and never
+        // VS-1's centered card would land at clip-x = 2.0 and never
         // render. xy MUST stay surface-local.
         QQuickItem* sceneRoot = nullptr;
         if (QQuickWindow* window = anchor->window()) {
@@ -280,7 +280,7 @@ void syncShaderGeometryNow(QQuickItem* anchor, PhosphorRendering::ShaderEffect* 
 /// QObject-parents its content to the Window (not contentItem), so
 /// findChild from contentItem walks an empty subtree. QStack-iterative
 /// to bound stack usage on deep trees. Returns the first match (prior
-/// behaviour) but warns on duplicates.
+/// behavior) but warns on duplicates.
 QQuickItem* findShaderAnchorRecursive(QQuickItem* root)
 {
     if (!root) {
@@ -428,7 +428,7 @@ QList<QPointer<QQuickItem>> hideAnchorSiblings(QQuickItem* shaderAnchor, QQuickI
 /// Called from both `attachShaderToAnchor` (fresh attach) and
 /// `runLeg`'s reuse branch (between legs of the same effect id, where
 /// a metadata.json hot-reload may have changed multipass / wallpaper /
-/// depth fields even while the id stayed stable). Centralising here
+/// depth fields even while the id stayed stable). Centralizing here
 /// keeps the two paths in lockstep so a future wired-through field
 /// can't silently apply only on fresh attach. Per-leg state — `iTime`,
 /// translated parameters, geometry, structural padding — is NOT this
@@ -515,7 +515,7 @@ void applyEffectStaticConfig(PhosphorRendering::ShaderEffect* shaderItem,
     // pack-default `uTexture<N>` paths (resolved against
     // `effect.sourceDir`) and any per-leg overrides from
     // `friendlyParams`; ShaderEffect::setShaderParams handles the actual
-    // file load + node push. Centralising loading there means SVG
+    // file load + node push. Centralizing loading there means SVG
     // rasterising, path-change detection, and slot-zero (surface)
     // protection all live in one place — same code path overlay zones
     // already use.
@@ -626,14 +626,14 @@ ShaderAttachResult attachShaderToAnchor(QQuickItem* target,
     // auto-destroys on teardown; no consumer-side bus required. The
     // handler reports point coordinates in shader-item-local pixels,
     // which equals the shader's `iResolution`, so authors can use
-    // `iMouse / iResolution` for normalised-UV math without per-runtime
+    // `iMouse / iResolution` for normalized-UV math without per-runtime
     // coordinate-system surprises. When the cursor leaves the shader's
     // bounding box it writes overlay's `(-1, -1)` off-region sentinel, so
     // shader authors get one "no cursor here" signal across both runtimes.
     createHoverTracker(shaderAnchor, shaderItem);
-    // Initialise iTime to the leg's start value BEFORE the QQuickShaderEffect
+    // Initialize iTime to the leg's start value BEFORE the QQuickShaderEffect
     // can paint a frame. Show legs run iTime 0→1 (start at 0); hide legs run
-    // 1→0 (start at 1). If we always initialised to 0.0 here, a hide leg's
+    // 1→0 (start at 1). If we always initialized to 0.0 here, a hide leg's
     // first paint between attach and the AnimatedValue's start-tick at
     // shaderTime->start(...) would briefly render at iTime=0 — i.e. the
     // "transition start" state (popin scaleFrom, slide slid-out, dissolve
@@ -738,7 +738,7 @@ ShaderAttachResult attachShaderToAnchor(QQuickItem* target,
     // effect's first sync into the scene graph. Setting it LAST,
     // after all initial uniforms, custom params, geometry, AND the
     // post-syncGeometry extension push, guarantees that the shader's
-    // first painted frame sees a fully-initialised state. Mirrors the
+    // first painted frame sees a fully-initialized state. Mirrors the
     // setITime ordering rationale above: any state mutation after
     // setSourceItem could race the first paint and produce a visible
     // flash with default-valued uniforms (un-translated shaderParameters

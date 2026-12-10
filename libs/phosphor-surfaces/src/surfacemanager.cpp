@@ -387,7 +387,7 @@ void SurfaceManager::configureWindow(PhosphorLayer::Surface* surface)
         if (wantDeviceExtensions) {
             // Request extra Vulkan device extensions (e.g. external-memory /
             // dma-buf import) on this window's QRhi device. Must be set before
-            // the scene graph initialises. Qt filters to the supported set.
+            // the scene graph initializes. Qt filters to the supported set.
             gfxCfg.setDeviceExtensions(m_impl->config.vulkanDeviceExtensions);
         }
         w->setGraphicsConfiguration(gfxCfg);
@@ -430,7 +430,7 @@ void SurfaceManager::createKeepAlive()
     // NVIDIA's proprietary Vulkan stack and pre-allocates ~25 MB at 4K for a
     // surface whose only job is to keep the QSG/QRhi device warm for
     // subsequent overlays. The surface is never shown: warmUp() leaves it
-    // in Hidden with the QQuickWindow + swapchain materialised, which is all
+    // in Hidden with the QQuickWindow + swapchain materialized, which is all
     // we need to keep the device alive. Mapping a 1x1 Background layer-shell
     // surface would render a single visible pixel at output center, because
     // compositors center anchor-less layer-shell surfaces (see #433).

@@ -124,7 +124,7 @@ private Q_SLOTS:
         // file for Role.h (or if the generated TU is dropped by the
         // linker), QMetaEnum::fromType<Layer>() returns an invalid
         // QMetaEnum and valueToKey returns nullptr. This is a linker-
-        // behaviour regression test: catches the case where a future
+        // behavior regression test: catches the case where a future
         // refactor moves Q_NAMESPACE_EXPORT into a header AUTOMOC no
         // longer processes.
         const auto layerEnum = QMetaEnum::fromType<Layer>();

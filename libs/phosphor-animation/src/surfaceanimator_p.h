@@ -297,7 +297,7 @@ public:
     /// `beginShow`/`beginHide` snap to the target opacity and fire
     /// completion synchronously, skipping the opacity / scale / shader
     /// legs entirely. Default true so an animator built without
-    /// explicit setEnabled honors the historic always-on behaviour.
+    /// explicit setEnabled honors the historic always-on behavior.
     bool m_enabled = true;
     /// Latest CAVA / audio-spectrum sample fed by the consumer via
     /// `SurfaceAnimator::setAudioSpectrum`. Pushed verbatim to every

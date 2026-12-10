@@ -255,7 +255,7 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
         //
         // Range-checked BEFORE the round, like the duration and
         // staggerInterval branches: `qRound` on a non-finite or
-        // out-of-int-range double is undefined behaviour, and this
+        // out-of-int-range double is undefined behavior, and this
         // value comes from a file a user can hand-edit. Checking the
         // rounded result instead only worked by accident, on the
         // platform where the UB conversion happens to pin to INT_MIN.
@@ -280,7 +280,7 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
         // Same rationale as minDistance / staggerInterval.
         // A non-number lands on NaN, which fails the roundable test below and
         // takes the substituting branch — sequenceMode keeps its documented
-        // engaged-default behaviour rather than being left unset. `wasNumeric`
+        // engaged-default behavior rather than being left unset. `wasNumeric`
         // only suppresses the second diagnostic: numericField has already named
         // the field, and "rejecting sequenceMode nan" would report a value the
         // file never contained.
@@ -289,7 +289,7 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
         const qreal rawDouble = sequenceValue.value_or(std::numeric_limits<qreal>::quiet_NaN());
         // Range-checked as well as finiteness-checked, like the minDistance and
         // staggerInterval branches: `std::isfinite` alone still admits 1e300,
-        // and `qRound` on a value outside the int range is undefined behaviour.
+        // and `qRound` on a value outside the int range is undefined behavior.
         //
         // The band is half a unit inside the int range on both ends, because
         // Qt's `qRound(double)` is `int(d + 0.5)` for non-negative d and
@@ -331,7 +331,7 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
                 // Log so schema drift doesn't paper over as "AllAtOnce" — a
                 // newer client writing an unknown enumerator is something a
                 // future-maintainer wants to see in logs, not discover via a
-                // mysterious animation-behaviour regression. Rate-limited to
+                // mysterious animation-behavior regression. Rate-limited to
                 // one message per distinct value per process (see
                 // shouldWarnOnce). The key space is bounded by the
                 // number of DISTINCT in-range unknown enumerators a corpus

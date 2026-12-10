@@ -318,7 +318,7 @@ private Q_SLOTS:
     {
         // The WTA/full-store shape: a decoration-only opt-out at high
         // priority must NOT cancel a lower-priority rule's placement policy
-        // when the evaluator honours only the placement family. The
+        // when the evaluator honors only the placement family. The
         // out-of-scope terminal is inert — no exclusion, no slot fill, walk
         // continues.
         RuleSet set;
@@ -365,7 +365,7 @@ private Q_SLOTS:
     void testTerminalScope_unsetHonoursEveryTerminal()
     {
         // The sliced-evaluator default: with no scope set, ANY terminal
-        // action stops the walk — the pre-scope behaviour every dedicated
+        // action stops the walk — the pre-scope behavior every dedicated
         // exclusion evaluator relies on.
         RuleSet set;
         set.addRule(makeRule(QStringLiteral("deco-optout"), 500, MatchExpression{}, {excludeDecorationsAction()}));
@@ -440,7 +440,7 @@ private Q_SLOTS:
     /// The KWin window filter force-animates a window whose rule matches, on
     /// the reasoning that authoring a matching rule is the opt-in signal. A
     /// rule whose every appearance action is inert signals nothing, so the
-    /// filter needs "matches AND is worth honouring" rather than plain
+    /// filter needs "matches AND is worth honoring" rather than plain
     /// "matches" — otherwise it overrides the user's own size and exclusion
     /// settings on behalf of a rule that cannot change anything.
     void testHasAnyMatchFiltered()
@@ -671,9 +671,9 @@ private Q_SLOTS:
     void testBorderAppearance_perSlotCascade()
     {
         // Per-property correctness: a high-priority width rule and a separate
-        // lower-priority colour rule occupy DIFFERENT slots, so BOTH apply;
+        // lower-priority color rule occupy DIFFERENT slots, so BOTH apply;
         // a second width rule (lowest priority) is shadowed by the higher one
-        // on the SAME slot. This is the behaviour that makes per-property
+        // on the SAME slot. This is the behavior that makes per-property
         // actions strictly better than a single grouped appearance blob.
         RuleSet set;
         set.addRule(makeRule(QStringLiteral("width-high"), 500, MatchExpression{}, {borderWidth(4)}));
@@ -689,8 +689,8 @@ private Q_SLOTS:
         QVERIFY(width.has_value());
         QCOMPARE(width->params.value(QString(ActionParam::Value)).toInt(), 4); // higher-priority width wins its slot
 
-        // The focused and unfocused colours land on independent slots, each
-        // carrying its colour in the single `value` param.
+        // The focused and unfocused colors land on independent slots, each
+        // carrying its color in the single `value` param.
         const auto activeColor = resolved.slot(QString(ActionSlot::BorderColorActive));
         QVERIFY(activeColor.has_value());
         QCOMPARE(activeColor->params.value(QString(ActionParam::Value)).toString(), QStringLiteral("#ff0000"));

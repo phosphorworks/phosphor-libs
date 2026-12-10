@@ -365,7 +365,7 @@ private Q_SLOTS:
     }
 
     /// The bound is checked BEFORE the round. `qRound` on a value outside the
-    /// int range is undefined behaviour, and this value comes from a file a user
+    /// int range is undefined behavior, and this value comes from a file a user
     /// can hand-edit, so the old post-round check only worked by accident — on
     /// the platform where the UB conversion happens to pin to INT_MIN, which the
     /// negative test then caught. Deleting the range clause makes this row hit
@@ -412,7 +412,7 @@ private Q_SLOTS:
         obj.insert(QLatin1String("sequenceMode"), 1e300);
         // The DIAGNOSTIC is the load-bearing assertion, and it has to be the
         // out-of-range one specifically. Deleting the range guard sends 1e300
-        // into `qRound` as undefined behaviour; in a Release build (where Qt's
+        // into `qRound` as undefined behavior; in a Release build (where Qt's
         // own Q_ASSERT is compiled out) that yields INT_MIN, which reaches the
         // unknown-enumerator branch and produces this same sequenceMode. So
         // matching on "unknown sequenceMode" would pass either way. Only
@@ -548,7 +548,7 @@ private Q_SLOTS:
 
         // The type rejection is reported once per (field, type) per process, so
         // an ignoreMessage here would fail on the second row that shares a pair.
-        // The assertion below is what pins the behaviour; the diagnostic is
+        // The assertion below is what pins the behavior; the diagnostic is
         // covered by testFromJsonReportsANonNumericFieldOnce.
         const Profile p = Profile::fromJson(obj, CurveRegistry{});
 

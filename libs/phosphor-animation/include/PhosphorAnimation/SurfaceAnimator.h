@@ -112,7 +112,7 @@ namespace PhosphorAnimationLayer {
  * ## Thread safety
  *
  * GUI-thread only. Every method touches QQuickItem / QHash state without
- * synchronisation; the underlying `AnimatedValue<T>` runtime asserts the
+ * synchronization; the underlying `AnimatedValue<T>` runtime asserts the
  * same. Construction and `registerConfigForRole` are typically called once
  * during process / OverlayService startup but must still run on the GUI
  * thread to satisfy the QHash invariant.
@@ -193,7 +193,7 @@ public:
     /// out as a separate overload so unity-build paths don't get
     /// confused by a default-arg `Config{}` on the primary ctor (the
     /// previous shape `Config defaults = Config{}` triggered a parse
-    /// ambiguity in the unity TU between the value-initialised default
+    /// ambiguity in the unity TU between the value-initialized default
     /// arg and a function-declarator interpretation).
     explicit SurfaceAnimator(PhosphorAnimation::PhosphorProfileRegistry& registry);
 
@@ -227,7 +227,7 @@ public:
     Config configForRole(const PhosphorLayer::Role& role) const;
 
     /// Mutable access to the default (unregistered-role fallback). Useful
-    /// when the consumer wants to bind every overlay's default behaviour
+    /// when the consumer wants to bind every overlay's default behavior
     /// without enumerating roles.
     void setDefaultConfig(Config cfg);
     Config defaultConfig() const;
@@ -264,7 +264,7 @@ public:
     ///     single `effect.frag` source compiles against either runtime.
     ///
     /// The single uniform that NEEDS consumer wiring is
-    /// `setAudioSpectrum` below — there is no centralised QML producer
+    /// `setAudioSpectrum` below — there is no centralized QML producer
     /// for CAVA data the way there is for hover events.
     /// @{
 
@@ -277,7 +277,7 @@ public:
     /// `IAudioSpectrumProvider::spectrumUpdated` signal here. The
     /// spectrum is also re-pushed at attach time so a shader that
     /// installs mid-stream sees the latest data on its first frame
-    /// instead of zero-initialised silence.
+    /// instead of zero-initialized silence.
     ///
     /// Pass an empty vector to clear (e.g. when audio visualization is
     /// disabled). Called at the audio framerate (typically 30-60 Hz);

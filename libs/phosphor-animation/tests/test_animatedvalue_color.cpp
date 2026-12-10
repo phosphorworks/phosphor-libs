@@ -70,12 +70,12 @@ class TestAnimatedValueColor : public QObject
 
 private Q_SLOTS:
 
-    // ─── sRGB component-wise would give grey; linear-space must not ───
+    // ─── sRGB component-wise would give gray; linear-space must not ───
 
     void testLinearSpaceMidpointOfRedAndGreenIsNotGrey()
     {
         // Midpoint of sRGB #FF0000 ↔ #00FF00 under sRGB component-wise
-        // lerp is (0.5, 0.5, 0.0) — a muddy dark yellow-grey.
+        // lerp is (0.5, 0.5, 0.0) — a muddy dark yellow-gray.
         // Linear-space lerp brightens the midpoint (both sources
         // become ~0.8 luma after sRGB→linear; their average is still
         // luminous when re-gamma'd). That's the visible correctness
@@ -87,7 +87,7 @@ private Q_SLOTS:
         const QColor mid = sampleAtProgress(v, clock, 0.5);
 
         // sRGB component-wise midpoint of red & green is
-        //   (0.5, 0.5, 0.0) → a grey-khaki.
+        //   (0.5, 0.5, 0.0) → a gray-khaki.
         // Linear-space midpoint is brighter because linear (0.5) maps
         // back to sRGB ~0.735 (not 0.5). So the red+green components
         // should be distinctly brighter than 0.5.
@@ -125,7 +125,7 @@ private Q_SLOTS:
         // cross-term in the lerp generates it. OkLab's perceptually-
         // uniform midpoint MUST have a substantial positive green
         // channel because the red↔blue perceptual path passes through
-        // colour space that biases toward luminance-balanced midtones
+        // color space that biases toward luminance-balanced midtones
         // (which requires green contribution). A degraded
         // implementation cannot fake this — green ≈ 0 is the linear
         // signature, green > 0.15 is the OkLab signature, and nothing

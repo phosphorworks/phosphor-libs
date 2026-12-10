@@ -14,7 +14,7 @@ namespace PhosphorControl {
 /**
  * Default bound for synchronous DBusBridge::call(): "definitely something
  * is wrong" rather than expected latency for in-memory daemon hash lookups.
- * Centralised so the struct default and the clamp warning agree.
+ * Centralized so the struct default and the clamp warning agree.
  */
 inline constexpr int DefaultSyncTimeoutMs = 500;
 

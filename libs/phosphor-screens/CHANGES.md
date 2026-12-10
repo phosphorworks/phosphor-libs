@@ -3,9 +3,9 @@
 
 # phosphor-screens — CHANGES
 
-This file documents user-visible behaviour changes (especially QML-payload
+This file documents user-visible behavior changes (especially QML-payload
 shape changes) so consumers can audit their binding code on upgrade. Library
-SOVERSION still follows semver; entries here flag the kind of behaviour
+SOVERSION still follows semver; entries here flag the kind of behavior
 churn that won't be caught by an ABI break.
 
 ## Phase: IScreenProvider renamed to IPhysicalScreenSource

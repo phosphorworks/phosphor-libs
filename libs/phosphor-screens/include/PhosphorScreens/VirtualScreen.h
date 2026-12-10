@@ -63,7 +63,7 @@ struct VirtualScreenDef
     /// Exact bitwise equality across every field. Safe for hashed
     /// containers (transitive) and for tests that need deterministic
     /// round-trip asserts. Change-detection sites that want to swallow
-    /// JSON-serialisation precision noise should use @ref approxEqual
+    /// JSON-serialization precision noise should use @ref approxEqual
     /// explicitly — making the default operator fuzzy used to hide a
     /// non-transitivity trap from every consumer (`a==b ∧ b==c` did
     /// not imply `a==c` once region deltas chained across the

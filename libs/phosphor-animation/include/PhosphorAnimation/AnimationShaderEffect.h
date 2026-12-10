@@ -151,7 +151,7 @@ struct PHOSPHORANIMATION_EXPORT AnimationShaderEffect
     /// `bufferShaderPaths`. Daemon-only.
     QStringList bufferFilters;
 
-    /// Allocate a depth buffer alongside the colour FBO so the shader
+    /// Allocate a depth buffer alongside the color FBO so the shader
     /// can sample window depth. Daemon-only.
     bool useDepthBuffer = false;
 

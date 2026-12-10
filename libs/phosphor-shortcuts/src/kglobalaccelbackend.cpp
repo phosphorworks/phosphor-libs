@@ -246,14 +246,14 @@ KGlobalAccelBackend::~KGlobalAccelBackend()
     //
     // removeAllShortcuts purges the binding from the persistent on-disk
     // registry (kglobalshortcutsrc). On a normal daemon shutdown that would
-    // wipe every user-customised shortcut — users would reset to defaults
+    // wipe every user-customized shortcut — users would reset to defaults
     // on each restart. Deleting the QAction is the right teardown for a
     // persistent id: the KGlobalAccel client's destroyed() handler sends
     // setInactive, which releases the grab and keeps the record.
     //
     // NON-PERSISTENT (transient) shortcuts are the opposite: they belong to
     // a UI state (drag in progress, overlay visible, layout picker open) and
-    // carry no customisation, so their record is purged here on every
+    // carry no customization, so their record is purged here on every
     // teardown. That includes a clean shutdown: a consumer stopping while one
     // of those states is up tears down the backend without unregistering the
     // transient id first. A crash skips this destructor entirely, which is
@@ -325,7 +325,7 @@ void KGlobalAccelBackend::registerShortcut(const QString& id, const QKeySequence
     // Persistent ids use the default autoloading flag, so a user override
     // stored in kglobalshortcutsrc (a System Settings rebind) wins over the
     // currentSeq passed here. Transient ids use NoAutoloading: they carry no
-    // customisation, so a stored record can only be a stale one, and
+    // customization, so a stored record can only be a stale one, and
     // autoloading it would make a re-register with a new chord keep the old
     // one.
     if (entry.lastCurrent != currentSeq) {
@@ -421,7 +421,7 @@ void KGlobalAccelBackend::suspendShortcut(const QString& id)
         return;
     }
     if (!it->persistent) {
-        // A transient grab carries no user customisation, and its on-disk
+        // A transient grab carries no user customization, and its on-disk
         // record is the very thing the destructor purges, so parking one is
         // the same operation as dropping it.
         unregisterShortcut(id);

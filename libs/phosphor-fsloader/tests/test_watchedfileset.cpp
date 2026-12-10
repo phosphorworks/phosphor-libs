@@ -138,7 +138,7 @@ private Q_SLOTS:
         m_tmp.reset();
     }
 
-    /// setPaths normalises to clean absolute form, drops empties and
+    /// setPaths normalizes to clean absolute form, drops empties and
     /// duplicates, keeps caller order, and does not itself report anything.
     void setPaths_normalisesAndDoesNotReport()
     {
