@@ -83,7 +83,7 @@
                 },
                 "wrap": {
                     "type": "string",
-                    "description": "Sampler wrap mode for an image parameter: clamp, repeat or mirror, matching the runtime normaliser in ShaderNodeRhi. Omit to take the default clamp. The vocabulary is deliberately not pinned to an enum here, because an unrecognised token draws a warning and the sampler default when the parameter is used. Rejecting the whole pack at this gate would turn a one-word typo into a pack that does not load at all."
+                    "description": "Sampler wrap mode for an image parameter: clamp, repeat or mirror, matching the runtime normalizer in ShaderNodeRhi. Omit to take the default clamp. The vocabulary is deliberately not pinned to an enum here, because an unrecognized token draws a warning and the sampler default when the parameter is used. Rejecting the whole pack at this gate would turn a one-word typo into a pack that does not load at all."
                 }
             },
             "additionalProperties": false
