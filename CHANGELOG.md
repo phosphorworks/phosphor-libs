@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   Rebuild code that uses it.
 - The log and error messages use American spelling, for example "engine not initialized" in phosphor-scripting and
   "initializing" in phosphor-shortcuts. Code that compares these messages must use the new text.
+- More log and error messages use American spelling, for example "unrecognized fboExtent" in phosphor-animation and
+  "SVG rasterize size" in phosphor-rendering.
 
 ## [0.3.0] - 2026-12-07
 
