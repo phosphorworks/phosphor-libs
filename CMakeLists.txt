@@ -139,14 +139,8 @@ find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS
     Widgets
 )
 
-# CMake's if(POLICY) knows only CMP policies. Qt's existence test for its own
-# QTP policies is the QT_KNOWN_POLICY_<policy> variable.
-if(QT_KNOWN_POLICY_QTP0001)
-    qt_policy(SET QTP0001 NEW)
-endif()
-if(QT_KNOWN_POLICY_QTP0004)
-    qt_policy(SET QTP0004 NEW)
-endif()
+qt_policy(SET QTP0001 NEW)
+qt_policy(SET QTP0004 NEW)
 
 # The private Qt modules the libraries use (QRhi, QShaderBaker, the Wayland
 # QPA plugin). Looked up here, once, so each IMPORTED target is visible to

@@ -15,9 +15,6 @@
 #include <QQuickWindow>
 #include <QRunnable>
 #include <QThread>
-#if QT_VERSION < QT_VERSION_CHECK(6, 11, 0)
-#include <QScreen>
-#endif
 #include <QSvgRenderer>
 
 #include <cmath>
@@ -938,10 +935,6 @@ void ShaderEffect::updateScaleConnections()
     // windows cannot leave a connection to the previous one behind.
     QObject::disconnect(m_scaleConnection);
     m_scaleConnection = {};
-    // Unconditional: a default-constructed Connection disconnects cleanly, and
-    // on 6.11+ this is simply always that.
-    QObject::disconnect(m_screenDprConnection);
-    m_screenDprConnection = {};
 
     QQuickWindow* w = window();
     if (!w) {
@@ -950,7 +943,6 @@ void ShaderEffect::updateScaleConnections()
         return;
     }
 
-#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
     // One connection covers every case, because devicePixelRatioChanged is the
     // NOTIFY for effectiveDevicePixelRatio, which is exactly what
     // effectiveResolutionScale() reads. It fires for a screen move, for a
@@ -960,25 +952,6 @@ void ShaderEffect::updateScaleConnections()
     m_scaleConnection = QObject::connect(w, &QQuickWindow::devicePixelRatioChanged, this, [this]() {
         update();
     });
-#else
-    // Before 6.11 the accessor has no notifier, so approximate it. The window
-    // moving to another screen changes effectiveDevicePixelRatio; re-subscribe
-    // to the new screen's own signal at the same time.
-    m_scaleConnection = QObject::connect(w, &QWindow::screenChanged, this, [this]() {
-        updateScaleConnections();
-        update();
-    });
-
-    // A screen can also be rescaled in place without the window ever moving.
-    // logicalDotsPerInch is the value that tracks Qt's high-DPI scale factor.
-    // physicalDotsPerInch is derived from geometry over physical size, and a
-    // scale change alters neither, so it would simply never fire.
-    if (QScreen* s = w->screen()) {
-        m_screenDprConnection = QObject::connect(s, &QScreen::logicalDotsPerInchChanged, this, [this]() {
-            update();
-        });
-    }
-#endif
 
     // Kick a frame on the establish path too, exactly as
     // updatePlayingConnection() does. The window we just attached to may have a

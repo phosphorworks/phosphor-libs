@@ -930,15 +930,12 @@ private:
     /// effectiveResolutionScale(). Called from itemChange when the item
     /// moves between windows.
     ///
-    /// The mechanism is version-split. On Qt 6.11+ this is a single
-    /// connection to QQuickWindow::devicePixelRatioChanged, the NOTIFY for
-    /// effectiveDevicePixelRatio, which is the exact accessor
+    /// This is a single connection to QQuickWindow::devicePixelRatioChanged,
+    /// the NOTIFY for effectiveDevicePixelRatio, which is the exact accessor
     /// effectiveResolutionScale() reads: it covers a screen move, a screen
     /// rescaled in place, and a per-surface scale change that touches no
     /// screen at all (Wayland fractional-scale-v1), which no QScreen signal
-    /// reports. Below 6.11 that notifier does not exist, so it approximates
-    /// with QWindow::screenChanged plus the screen's
-    /// logicalDotsPerInchChanged.
+    /// reports.
     ///
     /// Without this, a scale change only reaches the GPU on a frame that
     /// something else already scheduled. Moving an overlay to a
@@ -965,16 +962,8 @@ private:
     float m_legSeed = 0.0f;
     bool m_playing = false;
     QMetaObject::Connection m_playingConnection;
-    /// Assigned on both arms of the version split: the window's DPR notifier
-    /// on 6.11+, the screen-change signal below that.
+    /// The window's devicePixelRatioChanged connection.
     QMetaObject::Connection m_scaleConnection;
-    /// Pre-6.11 only: on 6.11+ the single connection above covers this case and
-    /// this stays default-constructed. Declared UNCONDITIONALLY even so. This
-    /// is an exported class in a shared library whose supported Qt range spans
-    /// the 6.11 boundary, and a member that exists only on one side of a
-    /// version check shifts every later member's offset between translation
-    /// units built against different Qt minors.
-    QMetaObject::Connection m_screenDprConnection;
 
     // ── Shader source ────────────────────────────────────────────────
     QUrl m_shaderSource;

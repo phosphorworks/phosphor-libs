@@ -33,7 +33,7 @@ endif()
 # Unconditional like phosphor-identity: the in-tree superbuild has already
 # found Qt (this re-find is a fast cache hit), and a standalone configure
 # needs it — without these the namespaced targets in target_link_libraries
-# below would fail at generate time. Config.cmake.in demands Qt 6.6 of
+# below would fail at generate time. Config.cmake.in demands this Qt floor of
 # consumers, so enforce the same minimum when building. The sibling
 # phosphor libs are resolved via find_package only when a parent scope has
 # not already defined their targets (i.e. genuine standalone configure).
