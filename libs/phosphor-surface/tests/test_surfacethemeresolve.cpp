@@ -97,8 +97,8 @@ private Q_SLOTS:
     /// border source; a halo colour falls back to half intensity.
     void unparseableColoursFallBackToTheirFamilysAlpha()
     {
-        QVariantMap values{{QStringLiteral("activeColor"), QStringLiteral("not a colour")},
-                           {QStringLiteral("glowColor"), QStringLiteral("not a colour")}};
+        QVariantMap values{{QStringLiteral("activeColor"), QStringLiteral("not a color")},
+                           {QStringLiteral("glowColor"), QStringLiteral("not a color")}};
         resolveThemeParamColors(identityPack(), values, theme());
         QCOMPARE(colorOf(values, QStringLiteral("activeColor")).alpha(), 255);
         QCOMPARE(colorOf(values, QStringLiteral("glowColor")).alpha(), 128);

@@ -7,7 +7,7 @@
         "",
         "ps_test_manager_lifecycle is deliberately NOT wired to this fixture:",
         "giving it named screens un-skips four functions of which three then",
-        "fail, because the manager's re-emit behaviour for a configfile screen",
+        "fail, because the manager's re-emit behavior for a configfile screen",
         "set has never been settled. The CMakeLists comment beside the target",
         "list carries the detail. Do not add it here without fixing that.",
         "",
