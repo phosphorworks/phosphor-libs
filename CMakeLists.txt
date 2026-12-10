@@ -34,7 +34,7 @@
 # need 3.25, and so do the CMake packages of Qt 6.12, which check it themselves.
 cmake_minimum_required(VERSION 3.23)
 
-project(PhosphorLibs VERSION 0.3.0 LANGUAGES C CXX)
+project(PhosphorLibs VERSION 0.3.1 LANGUAGES C CXX)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(PHOSPHOR_LIBS_TOP_LEVEL ON)
