@@ -61,3 +61,19 @@ target_link_libraries(test_phosphordbus_objectmanager
 add_test(NAME test_phosphordbus_objectmanager COMMAND test_phosphordbus_objectmanager)
 phosphor_apply_test_isolation(test_phosphordbus_objectmanager)
 set_property(TEST test_phosphordbus_objectmanager APPEND PROPERTY LABELS "phosphordbus")
+
+# The single-instance service on the test's private session bus.
+add_executable(test_phosphordbus_singleinstance
+    test_phosphordbus_singleinstance.cpp
+)
+
+target_link_libraries(test_phosphordbus_singleinstance
+    PRIVATE
+        PhosphorDBus::PhosphorDBus
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(NAME test_phosphordbus_singleinstance COMMAND test_phosphordbus_singleinstance)
+phosphor_apply_test_isolation(test_phosphordbus_singleinstance)
+set_property(TEST test_phosphordbus_singleinstance APPEND PROPERTY LABELS "phosphordbus")

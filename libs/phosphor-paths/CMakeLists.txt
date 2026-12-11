@@ -46,11 +46,13 @@ include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/PhosphorSuite.cmake")
 
 set(phosphorpaths_public_HDRS
     include/PhosphorPaths/SuiteDirectories.h
+    include/PhosphorPaths/Translations.h
     include/PhosphorPaths/TreeMove.h
 )
 
 set(phosphorpaths_SRCS
     src/suitedirectories.cpp
+    src/translations.cpp
     src/treemove.cpp
 )
 

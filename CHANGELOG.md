@@ -21,6 +21,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `<Qt plugin dir>/phosphor-works/<name>`, with a run path to the library directory of its app (with
   `PHOSPHOR_EMBED_APP`) or to the libdir, and the ABI stamp. `tests/seam-plugin-install` checks the run path with
   readelf and the stamp, for both installs.
+- phosphor-dbus: `SingleInstanceService` and `SingleInstanceIds`, for a program that runs once per session. It claims
+  a well-known name and exports an object, and a second launch forwards its request to the running instance with
+  `forward()`, without D-Bus activation. `SingleInstanceIds::forAppId()` makes the ids from an app id.
+- phosphor-paths: `Translations.h`. `loadTranslations()` installs the Qt translation catalogs of an app and the
+  shared catalogs of the suite from beside the program, `installTranslationCatalog()` installs one catalog from the
+  first directory that has it, and `appTranslationDirs()` and `commonTranslationDirs()` name the directories.
 - phosphor-registry: `AbiStamp.h`. `loadedRepositories()` lists the repositories of the Phosphor libraries that the
   process has loaded, from their ELF notes. `parseAbiStamp()` and `abiMismatch()` read and compare a stamp.
 
