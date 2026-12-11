@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+### Added
+
+- phosphor-protocol: the window metadata key `WindowMetadataKey::WindowTag` (`windowTag`), the tag that an app gives
+  a toplevel through the xdg-toplevel-tag-v1 protocol. It is a new constant in a header only, so the API grows and
+  the ABI does not change.
+
 ## [0.3.1] - 2026-12-10
 
 ### Changed
