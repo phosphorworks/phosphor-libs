@@ -8,7 +8,9 @@
 #include "PhosphorControl/StagingDomain.h"
 
 #include <QDebug>
+#include <QJSEngine>
 #include <QScopeGuard>
+#include <QScopedValueRollback>
 
 #include <algorithm>
 #include <utility>
@@ -31,6 +33,79 @@ ApplicationController::ApplicationController(QObject* parent)
     // did not happen. The navigation paths that CAN cheaply diff before/after
     // still do (setCurrentPageId, stepHistory).
     connect(m_registry, &PageRegistry::visibleSetChanged, this, &ApplicationController::historyChanged);
+    // The mode gate: a mode flip or a page hidden can take the current page
+    // away, and the page host would keep showing a page the sidebar no longer
+    // has.
+    connect(m_registry, &PageRegistry::visibleSetChanged, this, &ApplicationController::leaveDisallowedPage);
+}
+
+QString ApplicationController::allowedReplacementFor(const QString& id) const
+{
+    const QString counterpart = m_registry->entry(id).counterpartId;
+    if (!counterpart.isEmpty() && counterpart != id && m_registry->hasPage(counterpart)
+        && m_registry->pageAllowedInCurrentMode(counterpart)) {
+        return counterpart;
+    }
+    // The nearest ancestor that still shows, and the first page under it.
+    // One whose pages are all hidden gives way to the next one up.
+    const QStringList chain = parentChainFor(id);
+    for (auto it = chain.crbegin(); it != chain.crend(); ++it) {
+        if (!m_registry->pageAllowedInCurrentMode(*it)) {
+            continue;
+        }
+        const QString leaf = m_registry->firstVisibleLeafId(*it);
+        if (!leaf.isEmpty()) {
+            return leaf;
+        }
+    }
+    return m_registry->firstVisibleLeafId(QString());
+}
+
+void ApplicationController::leaveDisallowedPage()
+{
+    if (m_leavingDisallowedPage) {
+        // A navigation below changed the visible set again. Checked once more
+        // when it returns.
+        m_disallowedPageRecheck = true;
+        return;
+    }
+    const QScopedValueRollback<bool> leaving(m_leavingDisallowedPage, true);
+    // A few rounds at most: each one lands on an allowed page, unless what
+    // the landing ran (a module that loads) hid that page too.
+    for (int round = 0; round < 4; ++round) {
+        m_disallowedPageRecheck = false;
+        const QString current = m_currentPageId;
+        if (current.isEmpty() || !m_registry->hasPage(current) || m_registry->pageAllowedInCurrentMode(current)) {
+            return;
+        }
+        const QString target = allowedReplacementFor(current);
+        if (target.isEmpty() || target == current) {
+            return;
+        }
+        // A deep-link anchor for the page that went still means something on
+        // its counterpart, which shows the same settings in the other mode.
+        // Anywhere else it names nothing, and setCurrentPageId drops it.
+        if (!m_pendingAnchor.isEmpty() && m_pendingAnchorPage == current
+            && target == m_registry->entry(current).counterpartId) {
+            m_pendingAnchorPage = target;
+        }
+        // Not an ordinary navigation: the page that went is not recorded, since
+        // the user could not go back to it, and the forward trail stays.
+        // setCurrentPageId does not compare the history flags during the
+        // move, so they are compared here, as stepHistory does.
+        const bool couldGoBack = canGoBack();
+        const bool couldGoForward = canGoForward();
+        {
+            const QScopedValueRollback<bool> history(m_navigatingHistory, true);
+            setCurrentPageId(target);
+        }
+        if (canGoBack() != couldGoBack || canGoForward() != couldGoForward) {
+            Q_EMIT historyChanged();
+        }
+        if (!m_disallowedPageRecheck) {
+            return;
+        }
+    }
 }
 
 ApplicationController::~ApplicationController() = default;
@@ -73,7 +148,12 @@ void ApplicationController::setCurrentPageId(const QString& requestedId)
         qWarning() << "ApplicationController::setCurrentPageId: unknown page" << id;
         return;
     }
+    // The hook can load the module of the page, which can omit the page it
+    // was asked for. The visible set then changed before the page became
+    // current, so the mode gate below runs once more when it has.
+    bool hiddenByHook = false;
     if (!id.isEmpty() && m_navigationHook && m_navigationHookOwner) {
+        const bool allowedBefore = m_registry->pageAllowedInCurrentMode(id);
         const quint64 serial = m_navigationSerial;
         m_navigationHook(id);
         // The hook, or a slot it reached (a module-failed handler routing to
@@ -83,6 +163,7 @@ void ApplicationController::setCurrentPageId(const QString& requestedId)
         if (m_navigationSerial != serial) {
             return;
         }
+        hiddenByHook = allowedBefore && !m_registry->pageAllowedInCurrentMode(id);
     }
     // Record ordinary navigation in the back/forward history: push the
     // page being left and drop the forward trail (browser model). Moves
@@ -124,6 +205,9 @@ void ApplicationController::setCurrentPageId(const QString& requestedId)
         Q_EMIT pendingAnchorChanged();
     }
     Q_EMIT currentPageIdChanged();
+    if (hiddenByHook && m_currentPageId == id) {
+        leaveDisallowedPage();
+    }
 }
 
 void ApplicationController::setPendingAnchor(const QString& pageId, const QString& anchor)
@@ -208,6 +292,9 @@ void ApplicationController::registerPage(PageController* page, const QString& pa
     }
 
     trackDomain(page);
+    // A controller that was tracked already gives this page a dirty state
+    // that the cached set does not hold yet.
+    scheduleDirtyPagesChanged();
 }
 
 bool ApplicationController::bindPage(const QString& id, PageController* controller, const QUrl& qmlSource)
@@ -236,6 +323,12 @@ bool ApplicationController::bindPage(const QString& id, PageController* controll
     }
     if (bound && !m_domains.contains(QPointer<StagingDomain>(bound.data()))) {
         registerDomain(bound.data());
+    }
+    // The page now answers through its new controller, which can be a domain
+    // that was tracked already, so the cached set is out of date. A rebind of
+    // the same controller changes no dirty state.
+    if (previous != bound) {
+        scheduleDirtyPagesChanged();
     }
     return true;
 }
@@ -272,6 +365,7 @@ void ApplicationController::attachDomainToPage(StagingDomain* domain, const QStr
     QList<QPointer<StagingDomain>>& attached = m_pageAttachments[pageId];
     if (!attached.contains(QPointer<StagingDomain>(domain))) {
         attached.append(domain);
+        scheduleDirtyPagesChanged();
     }
 }
 
@@ -671,31 +765,304 @@ QString ApplicationController::goForward()
     return stepHistory(m_forwardHistory, m_backHistory);
 }
 
+bool ApplicationController::isEntryDirty(const PageRegistry::Entry& entry) const
+{
+    // Reading entry.controller directly: the entry already holds the
+    // QPointer, so controller(entry.id) would be a second hash lookup for a
+    // pointer in hand.
+    const PageController* ctrl = entry.controller.data();
+    if (ctrl != nullptr && ctrl->isDirty()) {
+        return true;
+    }
+    // A section another module adds to the page makes it dirty too, and so
+    // does a headless domain attached to it.
+    const auto attached = m_pageAttachments.constFind(entry.id);
+    if (attached == m_pageAttachments.cend()) {
+        return false;
+    }
+    return std::any_of(attached->cbegin(), attached->cend(), [](const QPointer<StagingDomain>& d) {
+        return d && d->isDirty();
+    });
+}
+
 QStringList ApplicationController::dirtyPageIds() const
 {
     QStringList ids;
-    // By reference, and reading entry.controller directly: the entry already
-    // holds the QPointer, so controller(entry.id) was a second hash lookup for
-    // a pointer in hand. QPointer::data() is null exactly when controller()
-    // would have returned null (both go through the same guarded pointer), so
-    // the null check below is unchanged.
     for (const PageRegistry::Entry& entry : m_registry->allPagesRef()) {
-        const PageController* ctrl = entry.controller.data();
-        bool dirty = ctrl != nullptr && ctrl->isDirty();
-        if (!dirty) {
-            // A section another module adds to the page makes it dirty too.
-            const auto attached = m_pageAttachments.constFind(entry.id);
-            if (attached != m_pageAttachments.cend()) {
-                dirty = std::any_of(attached->cbegin(), attached->cend(), [](const QPointer<StagingDomain>& d) {
-                    return d && d->isDirty();
-                });
-            }
-        }
-        if (dirty) {
+        if (isEntryDirty(entry)) {
             ids.append(entry.id);
         }
     }
     return ids;
+}
+
+bool ApplicationController::isPageDirty(const QString& id) const
+{
+    if (id.isEmpty() || !m_registry->hasPage(id)) {
+        return false;
+    }
+    // The sidebar asks once for each row on each dirtyPagesChanged, so the
+    // walk over every page runs once for all of them.
+    if (!m_dirtyPageSetValid) {
+        rebuildDirtyPageSet();
+    }
+    return m_dirtyPageSet.contains(id);
+}
+
+void ApplicationController::rebuildDirtyPageSet() const
+{
+    // Valid before the walk: the walk calls isDirty() of module code, which
+    // can announce a change and invalidate the set again. That must stay.
+    m_dirtyPageSetValid = true;
+    m_dirtyPageSet.clear();
+    // Each dirty page counts for itself and for every ancestor. The registry
+    // refuses a page with more than MaxParentChainHops ancestors, so the walk
+    // up reaches a root within that many steps. The walk stops at an ancestor
+    // that is in the set already, since the ancestors above it are too.
+    for (const PageRegistry::Entry& entry : m_registry->allPagesRef()) {
+        if (!isEntryDirty(entry)) {
+            continue;
+        }
+        QString cursor = entry.id;
+        for (int i = 0; i <= PageRegistry::MaxParentChainHops && !cursor.isEmpty(); ++i) {
+            if (m_dirtyPageSet.contains(cursor)) {
+                break;
+            }
+            m_dirtyPageSet.insert(cursor);
+            cursor = m_registry->parentIdOf(cursor);
+        }
+    }
+}
+
+void ApplicationController::notify(const QString& text)
+{
+    if (text.isEmpty()) {
+        return;
+    }
+    Q_EMIT notificationRequested(text);
+}
+
+bool ApplicationController::addNotice(Notice* notice)
+{
+    if (!notice) {
+        qWarning() << "ApplicationController::addNotice: null notice";
+        return false;
+    }
+    if (notice->thread() != thread()) {
+        qWarning() << "ApplicationController::addNotice: refused a notice from another thread";
+        return false;
+    }
+    if (m_notices.contains(QPointer<Notice>(notice))) {
+        qWarning() << "ApplicationController::addNotice: notice added already";
+        return false;
+    }
+    if (!notice->parent()) {
+        notice->setParent(this);
+    }
+    m_notices.append(notice);
+    // Queued: destroyed() runs inside the dying object's destructor, and the
+    // list is read by QML. Once the queued call runs, the QPointer reads null.
+    connect(notice, &QObject::destroyed, this, &ApplicationController::pruneNotices, Qt::QueuedConnection);
+    Q_EMIT noticesChanged();
+    return true;
+}
+
+QList<Notice*> ApplicationController::notices() const
+{
+    QList<Notice*> live;
+    live.reserve(m_notices.size());
+    for (const QPointer<Notice>& notice : m_notices) {
+        if (notice) {
+            live.append(notice.data());
+        }
+    }
+    return live;
+}
+
+void ApplicationController::pruneNotices()
+{
+    if (m_notices.removeIf([](const QPointer<Notice>& notice) {
+            return notice.isNull();
+        })
+        > 0) {
+        Q_EMIT noticesChanged();
+    }
+}
+
+bool ApplicationController::addUnsavedChangesMessage(Notice* message)
+{
+    if (!message) {
+        qWarning() << "ApplicationController::addUnsavedChangesMessage: null message";
+        return false;
+    }
+    if (message->thread() != thread()) {
+        qWarning() << "ApplicationController::addUnsavedChangesMessage: refused a message from another thread";
+        return false;
+    }
+    if (m_unsavedChangesMessages.contains(QPointer<Notice>(message))) {
+        qWarning() << "ApplicationController::addUnsavedChangesMessage: message added already";
+        return false;
+    }
+    if (!message->parent()) {
+        message->setParent(this);
+    }
+    m_unsavedChangesMessages.append(message);
+    connect(message, &Notice::textChanged, this, &ApplicationController::updateUnsavedChangesMessage);
+    connect(message, &QObject::destroyed, this, &ApplicationController::pruneUnsavedChangesMessages,
+            Qt::QueuedConnection);
+    updateUnsavedChangesMessage();
+    return true;
+}
+
+QString ApplicationController::unsavedChangesMessage() const
+{
+    return m_unsavedChangesMessage;
+}
+
+void ApplicationController::pruneUnsavedChangesMessages()
+{
+    m_unsavedChangesMessages.removeIf([](const QPointer<Notice>& message) {
+        return message.isNull();
+    });
+    updateUnsavedChangesMessage();
+}
+
+void ApplicationController::updateUnsavedChangesMessage()
+{
+    QStringList texts;
+    for (const QPointer<Notice>& message : std::as_const(m_unsavedChangesMessages)) {
+        if (message && !message->text().isEmpty()) {
+            texts.append(message->text());
+        }
+    }
+    const QString joined = texts.join(QLatin1Char(' '));
+    if (joined == m_unsavedChangesMessage) {
+        return;
+    }
+    m_unsavedChangesMessage = joined;
+    Q_EMIT unsavedChangesMessageChanged();
+}
+
+bool ApplicationController::setPageToggle(const QString& pageId, PageToggle* toggle)
+{
+    if (!m_registry->hasPage(pageId)) {
+        qWarning() << "ApplicationController::setPageToggle: unknown page" << pageId;
+        return false;
+    }
+    if (toggle && toggle->thread() != thread()) {
+        qWarning() << "ApplicationController::setPageToggle: refused a toggle from another thread for" << pageId;
+        return false;
+    }
+    const auto current = m_pageToggles.constFind(pageId);
+    const bool had = current != m_pageToggles.cend();
+    if (!toggle) {
+        if (had) {
+            m_pageToggles.remove(pageId);
+            Q_EMIT pageTogglesChanged();
+        }
+        return true;
+    }
+    if (had && current->data() == toggle) {
+        return true;
+    }
+    if (!toggle->parent()) {
+        toggle->setParent(this);
+    }
+    // pageToggle() hands it to QML, which takes an object that an invokable
+    // returns as its own, unless it is told otherwise, and can delete it.
+    QJSEngine::setObjectOwnership(toggle, QJSEngine::CppOwnership);
+    m_pageToggles.insert(pageId, toggle);
+    connect(toggle, &QObject::destroyed, this, &ApplicationController::prunePageToggles,
+            static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+    Q_EMIT pageTogglesChanged();
+    return true;
+}
+
+PageToggle* ApplicationController::pageToggle(const QString& pageId) const
+{
+    return m_pageToggles.value(pageId).data();
+}
+
+void ApplicationController::prunePageToggles()
+{
+    if (m_pageToggles.removeIf([](const QHash<QString, QPointer<PageToggle>>::iterator it) {
+            return it.value().isNull();
+        })
+        > 0) {
+        Q_EMIT pageTogglesChanged();
+    }
+}
+
+bool ApplicationController::setSidebarHeader(const QUrl& qmlSource, QObject* object)
+{
+    if (!qmlSource.isEmpty() && (!qmlSource.isValid() || qmlSource.isRelative())) {
+        // The sidebar would resolve it against its own location and load
+        // nothing.
+        qWarning() << "ApplicationController::setSidebarHeader: refused a QML source that is not an absolute URL"
+                   << qmlSource;
+        return false;
+    }
+    if (object && object->thread() != thread()) {
+        qWarning() << "ApplicationController::setSidebarHeader: refused an object from another thread";
+        return false;
+    }
+    // The sidebar has nothing to build again for the same header.
+    if (qmlSource == m_sidebarHeaderSource && object == m_sidebarHeaderObject.data()
+        && (object != nullptr) == m_hasSidebarHeaderObject) {
+        return true;
+    }
+    if (object && !object->parent()) {
+        object->setParent(this);
+    }
+    if (m_sidebarHeaderObject) {
+        disconnect(m_sidebarHeaderObject.data(), &QObject::destroyed, this, &ApplicationController::pruneSidebarHeader);
+    }
+    m_sidebarHeaderSource = qmlSource;
+    m_sidebarHeaderObject = object;
+    m_hasSidebarHeaderObject = object != nullptr;
+    if (object) {
+        connect(object, &QObject::destroyed, this, &ApplicationController::pruneSidebarHeader, Qt::QueuedConnection);
+    }
+    Q_EMIT sidebarHeaderChanged();
+    return true;
+}
+
+QUrl ApplicationController::sidebarHeaderSource() const
+{
+    return m_sidebarHeaderSource;
+}
+
+QObject* ApplicationController::sidebarHeaderObject() const
+{
+    return m_sidebarHeaderObject.data();
+}
+
+void ApplicationController::pruneSidebarHeader()
+{
+    // The header's object is gone. The sidebar reads the object again and
+    // rebuilds the header with null.
+    if (m_hasSidebarHeaderObject && !m_sidebarHeaderObject) {
+        m_hasSidebarHeaderObject = false;
+        Q_EMIT sidebarHeaderChanged();
+    }
+}
+
+void ApplicationController::scheduleDirtyPagesChanged()
+{
+    // Every change that can make isPageDirty() answer otherwise comes through
+    // here, so a read that follows it, before the signal, is correct too.
+    m_dirtyPageSetValid = false;
+    if (m_dirtyPagesChangedQueued) {
+        return;
+    }
+    m_dirtyPagesChangedQueued = true;
+    QMetaObject::invokeMethod(
+        this,
+        [this]() {
+            m_dirtyPagesChangedQueued = false;
+            Q_EMIT dirtyPagesChanged();
+        },
+        Qt::QueuedConnection);
 }
 
 QStringList ApplicationController::parentChainFor(const QString& id) const
@@ -776,6 +1143,7 @@ void ApplicationController::trackDomain(StagingDomain* domain)
     // accumulated from previously-destroyed domains. The walk is O(N)
     // over a settings app's domains, which is negligible.
     recomputeDirty();
+    scheduleDirtyPagesChanged();
 }
 
 void ApplicationController::untrackDomain(StagingDomain* domain)
@@ -793,6 +1161,7 @@ void ApplicationController::untrackDomain(StagingDomain* domain)
     }
     pruneAttachments();
     recomputeDirty();
+    scheduleDirtyPagesChanged();
 }
 
 void ApplicationController::pruneAttachments()
@@ -811,6 +1180,9 @@ void ApplicationController::pruneAttachments()
 
 void ApplicationController::onTrackedDomainDestroyed()
 {
+    // A page that was dirty through the domain is not dirty any more, also
+    // before the queued call below runs.
+    m_dirtyPageSetValid = false;
     // Queued: destroyed() runs inside the dying object's destructor, and the
     // recompute calls isDirty() on every other domain. By the time the queued
     // call runs, the dead entry's QPointer reads null and is compacted away,
@@ -820,12 +1192,15 @@ void ApplicationController::onTrackedDomainDestroyed()
         [this]() {
             pruneAttachments();
             recomputeDirty();
+            scheduleDirtyPagesChanged();
         },
         Qt::QueuedConnection);
 }
 
 void ApplicationController::onDomainDirtyChanged()
 {
+    // Queued and coalesced, so a batch costs one, even inside a transaction.
+    scheduleDirtyPagesChanged();
     // During applyAll / discardAll batches the outer transaction
     // emits a single recomputeDirty at the end (A15 followup) —
     // skip the per-edge walk so the batch is O(N) overall.

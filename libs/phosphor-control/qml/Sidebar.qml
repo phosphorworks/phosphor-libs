@@ -54,7 +54,18 @@ import "LoaderHelpers.js" as PhosphorLoaderHelpers
  *     drill / scroll. Used by Phosphor for the persistent daemon
  *     status + enable/disable toggle.
  *   - `headerContent`: the same, at the very TOP (above the search
- *     field). Used by Phosphor for the settings-profile switcher.
+ *     field). Used by Phosphor for the settings-profile switcher. With no
+ *     `headerContent`, the slot shows the controller's sidebar header
+ *     (ApplicationController::setSidebarHeader), which a module can set.
+ *
+ * What the controller holds for each row:
+ *
+ *   - a page switch (ApplicationController::pageToggle): a switch next to
+ *     the title. Turning it off first asks the user when the toggle has an
+ *     uncheckConfirmation. When the switch of the page whose children the
+ *     sidebar shows goes off, the sidebar goes back up one level.
+ *   - with `dirtyBadges`, a dirty badge on each row whose page, or a page
+ *     under it, has unsaved changes (ApplicationController::isPageDirty).
  */
 ColumnLayout {
     id: root
@@ -104,6 +115,64 @@ ColumnLayout {
      *  stays visible in the icon-only rail and receives the live value;
      *  one that does not is hidden there. */
     property Component headerContent: null
+
+    /** When true, each row whose page, or a page under it, has unsaved
+     *  changes shows a dirty badge (ApplicationController::isPageDirty). An
+     *  expanded collapsible header shows none, since its children show
+     *  theirs. Off by default, so an app that draws its own badge in
+     *  `trailingDelegate` does not get two. */
+    property bool dirtyBadges: false
+
+    /// Bumped on the controller's dirtyPagesChanged and pageTogglesChanged.
+    /// isPageDirty() and pageToggle() are Q_INVOKABLEs, which register no
+    /// binding dependency, so the row bindings read these.
+    property int _dirtyTick: 0
+    property int _toggleTick: 0
+
+    /// The toggle of the page whose children the sidebar shows, or null.
+    readonly property PageToggle _scopeToggle: {
+        void root._toggleTick;
+        return root.currentParentId !== "" ? root.controller.pageToggle(root.currentParentId) : null;
+    }
+
+    /// Send the user's choice for the switch of @p pageId to its toggle, after
+    /// a confirmation when the toggle asks for one.
+    function _requestToggle(pageId: string, checked: bool): void {
+        const toggle = root.controller.pageToggle(pageId);
+        // A disabled switch can still emit toggled. A disabled toggle takes
+        // no request.
+        if (toggle === null || !toggle.enabled)
+            return;
+        if (!checked && toggle.uncheckConfirmation.length > 0) {
+            toggleConfirmDialog.pendingToggle = toggle;
+            toggleConfirmDialog.open();
+            return;
+        }
+        toggle.requestChecked(checked);
+    }
+
+    /// Load the header slot: the consumer's headerContent, else the
+    /// controller's sidebar header, else nothing.
+    function _loadHeader(): void {
+        if (root.headerContent !== null) {
+            headerLoader.loadsControllerHeader = false;
+            headerLoader.sourceComponent = root.headerContent;
+            return;
+        }
+        const source = root.controller.sidebarHeaderSource.toString();
+        if (source.length > 0) {
+            headerLoader.loadsControllerHeader = true;
+            headerLoader.setSource(source, {
+                "headerObject": root.controller.sidebarHeaderObject
+            });
+            return;
+        }
+        headerLoader.loadsControllerHeader = false;
+        headerLoader.sourceComponent = null;
+        headerLoader.source = "";
+    }
+
+    onHeaderContentChanged: root._loadHeader()
 
     /** Prefix stamped onto the synthetic pageId of a divider row. Shared by
      *  both producers (the flat and tree walkers) and the navigation guard
@@ -351,6 +420,7 @@ ColumnLayout {
             _refreshModel();
     }
     Component.onCompleted: {
+        root._loadHeader();
         // Suppress per-row add Transitions for the initial fill so the
         // sidebar doesn't visibly accordion-expand every top-level row
         // on the very first paint. Held through the initial paint AND
@@ -476,6 +546,69 @@ ColumnLayout {
         target: root.controller.registry
     }
 
+    Connections {
+        function onDirtyPagesChanged() {
+            root._dirtyTick = root._dirtyTick + 1;
+        }
+
+        function onPageTogglesChanged() {
+            root._toggleTick = root._toggleTick + 1;
+        }
+
+        function onSidebarHeaderChanged() {
+            if (root.headerContent === null)
+                root._loadHeader();
+        }
+
+        target: root.controller
+    }
+
+    // The feature of the scope the sidebar shows was turned off: its
+    // children no longer apply, so go back up one level.
+    Connections {
+        function onCheckedChanged() {
+            if (root._scopeToggle !== null && !root._scopeToggle.checked)
+                root.drillOut();
+        }
+
+        target: root._scopeToggle
+    }
+
+    Kirigami.PromptDialog {
+        id: toggleConfirmDialog
+
+        /// The toggle that waits for the user's answer.
+        property PageToggle pendingToggle: null
+        /// The title and the confirming button: the toggle's own words, else
+        /// "Turn Off".
+        readonly property string actionText: pendingToggle !== null && pendingToggle.uncheckConfirmationAction.length > 0 ? pendingToggle.uncheckConfirmationAction : qsTr("Turn Off")
+
+        objectName: "sidebarToggleConfirmDialog"
+        title: toggleConfirmDialog.actionText
+        subtitle: toggleConfirmDialog.pendingToggle !== null ? toggleConfirmDialog.pendingToggle.uncheckConfirmation : ""
+        standardButtons: Kirigami.Dialog.NoButton
+        customFooterActions: [
+            Kirigami.Action {
+                text: toggleConfirmDialog.actionText
+                icon.name: "dialog-ok"
+                onTriggered: toggleConfirmDialog.accept()
+            },
+            Kirigami.Action {
+                text: qsTr("Cancel")
+                icon.name: "dialog-cancel"
+                onTriggered: toggleConfirmDialog.reject()
+            }
+        ]
+        onAccepted: {
+            const toggle = toggleConfirmDialog.pendingToggle;
+            toggleConfirmDialog.pendingToggle = null;
+            // The owner can disable the toggle while the dialog is open.
+            if (toggle !== null && toggle.enabled)
+                toggle.requestChecked(false);
+        }
+        onRejected: toggleConfirmDialog.pendingToggle = null
+    }
+
     SequentialAnimation {
         id: drillAnimation
 
@@ -525,16 +658,23 @@ ColumnLayout {
         id: headerLoader
 
         readonly property bool _consumerIsCompactAware: item ? item.hasOwnProperty("compact") : false
+        /// The item is the controller's sidebar header, not the app's own
+        /// headerContent. Set by _loadHeader().
+        property bool loadsControllerHeader: false
 
         Layout.fillWidth: true
         Layout.preferredWidth: 0
         Layout.preferredHeight: item ? item.implicitHeight : 0
-        active: root.headerContent !== null
-        visible: active && (!root.compact || _consumerIsCompactAware)
-        sourceComponent: root.headerContent
+        // The source is set by _loadHeader(): headerContent, else the
+        // controller's sidebar header.
+        visible: item !== null && (!root.compact || _consumerIsCompactAware)
         onLoaded: {
             PhosphorLoaderHelpers.bindItemWidthToLoader(headerLoader);
             PhosphorLoaderHelpers.injectIfAssignable(headerLoader.item, "compact", root.compact);
+            // Only the controller's header gets the controller. The app's own
+            // headerContent reaches it in its own way.
+            if (headerLoader.loadsControllerHeader)
+                PhosphorLoaderHelpers.injectIfAssignable(headerLoader.item, "settingsApp", root.controller);
         }
 
         Connections {
@@ -705,6 +845,15 @@ ColumnLayout {
                     compact: root.compact
                     navRowHeight: root.navRowHeight
                     trailingDelegate: root.trailingDelegate
+                    pageToggle: {
+                        void root._toggleTick;
+                        return root.controller.pageToggle(rowItem.pageId);
+                    }
+                    dirty: {
+                        void root._dirtyTick;
+                        return root.dirtyBadges && root.controller.isPageDirty(rowItem.pageId);
+                    }
+                    onToggleRequested: (pid, checked) => root._requestToggle(pid, checked)
                     onNavigationRequested: pid => {
                         // Synthetic divider rows have pageIds like
                         // "__divider__<parent>/<id>" — never route those

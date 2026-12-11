@@ -25,7 +25,11 @@ Item {
     Accessible.role: Accessible.CheckBox
     Accessible.name: root.accessibleName
     Accessible.checked: root.checked
-    Accessible.onToggleAction: root.toggled(!root.checked)
+    // A disabled switch takes no action, also from an assistive technology.
+    Accessible.onToggleAction: {
+        if (root.enabled)
+            root.toggled(!root.checked);
+    }
     // Keyboard reachable. A card's master toggle hides its rows when off, and
     // those rows leave the focus chain with them, so a toggle that only answered
     // to the mouse would strand a keyboard user in a card they cannot re-enable.

@@ -32,7 +32,9 @@ ColumnLayout {
     required property ApplicationController controller
     /// The bar's label. A host can set a context-aware message when the
     /// plain default undersells what Save will do (the settings app names
-    /// the profile a pending switch applies). Empty restores the default.
+    /// the profile a pending switch applies). Empty falls back to the
+    /// controller's unsavedChangesMessage, which the modules set, and then
+    /// to the default.
     property string message
     /// True while an async apply OR discard is in flight; both
     /// action buttons disable on this. Hoisted from per-button
@@ -169,8 +171,15 @@ ColumnLayout {
                 }
 
                 QQC2.Label {
+                    objectName: "unsavedChangesLabel"
                     Layout.fillWidth: true
-                    text: root.message.length > 0 ? root.message : qsTr("Unsaved changes")
+                    text: {
+                        if (root.message.length > 0)
+                            return root.message;
+                        if (root.controller.unsavedChangesMessage.length > 0)
+                            return root.controller.unsavedChangesMessage;
+                        return qsTr("Unsaved changes");
+                    }
                     elide: Text.ElideRight
                     color: Kirigami.Theme.neutralTextColor
                 }

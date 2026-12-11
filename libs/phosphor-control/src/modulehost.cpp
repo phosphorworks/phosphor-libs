@@ -185,6 +185,14 @@ struct ModuleHost::Module
     };
     /// The sections it registered while loading, by local extension id.
     QHash<QString, Extension> extensions;
+    /// Scoped page id → the switch it gave that page (ModuleContext::
+    /// setPageToggle). A deleted one reads null.
+    QHash<QString, QPointer<PageToggle>> pageToggles;
+    /// Its notices, in the order it registered them.
+    QList<QPointer<Notice>> notices;
+    QPointer<Notice> unsavedChangesMessage;
+    /// Its sidebar header, shown only for the primary module.
+    std::optional<ModuleContext::SidebarHeaderRegistration> sidebarHeader;
 };
 
 // The one provider the host keeps in its SearchController: every placed
@@ -245,6 +253,14 @@ public:
             const std::shared_ptr<Module> owner = m_host.m_modules.value(m_host.owningModule(pageId));
             return owner && (owner->state == ModuleState::Loaded || owner->state == ModuleState::Available)
                 && !owner->omittedPages.contains(pageId);
+        };
+        // A group of a module's metadata, which shows no page.
+        const auto isGroup = [this](const QString& pageId) {
+            const QString owner = m_host.owningModule(pageId);
+            const std::shared_ptr<Module> module = m_host.m_modules.value(owner);
+            const ModulePageMetadata* const page =
+                module ? module->metadata.page(pageId.mid(owner.size() + 1)) : nullptr;
+            return page && page->group;
         };
 
         // The placed modules in sidebar order, by their node.
@@ -363,6 +379,18 @@ public:
                             qCWarning(lcModuleHost).noquote()
                                 << "ModuleHost: module" << module->metadata.id << "lists search entries on page"
                                 << entry.pageId << "which is neither its own nor one it extends; they are left out";
+                        }
+                        continue;
+                    }
+                    // A group has no page to open, so SearchController would
+                    // drop the entry. Once per page, as above.
+                    if (isGroup(entry.pageId)) {
+                        const QString key = module->metadata.id + QLatin1Char('\x1f') + entry.pageId;
+                        if (!m_warned.contains(key)) {
+                            m_warned.insert(key);
+                            qCWarning(lcModuleHost).noquote()
+                                << "ModuleHost: module" << module->metadata.id << "lists search entries on page"
+                                << entry.pageId << "which is a group and shows no page. They are left out.";
                         }
                         continue;
                     }
@@ -1134,8 +1162,8 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
         }
         if (parent == m_primaryModule) {
             qCInfo(lcModuleHost).noquote() << "ModuleHost: module" << module->metadata.id << "nests under" << parent
-                                           << "which has no node, since it is the primary module; it goes under its "
-                                              "category";
+                                           << "which has no node, since it is the primary module. It goes under its "
+                                              "category.";
             continue;
         }
         const std::shared_ptr<Module> target = m_modules.value(parent);
@@ -1538,7 +1566,17 @@ void ModuleHost::openPage(const QString& pageId, const QString& landing, quint64
     // the page shows complete on its first paint.
     const QString owner = owningModule(pageId);
     if (const std::shared_ptr<Module> module = m_modules.value(owner);
-        module && module->state == ModuleState::Available) {
+        module && module->state == ModuleState::Available && !m_loadingModule.isEmpty()) {
+        // Reached from inside a load, for example when the mode gate moves
+        // off a page that the loading module omits. canLoadNow refuses every
+        // load now. The load that runs binds the pages of its own module. The
+        // page of another module is owed instead, and the end of the load
+        // pays it (loadOwedNavigation). loadExtenders notes its extenders as
+        // owed too.
+        if (owner != m_loadingModule) {
+            m_navigationOwed = owner;
+        }
+    } else if (module && module->state == ModuleState::Available) {
         QString error;
         if (!loadModule(owner, &error)) {
             // The placeholder page says why and offers a retry.
@@ -1770,7 +1808,8 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
         m_loadingModule.clear();
     };
     // The way out of a failed load. Its transition comes first, then what
-    // the load kept other pages from loading (loadOwedExtenders), then the
+    // the load kept other pages from loading (loadOwedNavigation and
+    // loadOwedExtenders), then the
     // search providers a query asked for meanwhile. A slot of the failure
     // transition, or of those loads, may have retried the module and loaded
     // it, which is then the outcome to report. A module the catalog stopped
@@ -1792,6 +1831,7 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
         } else {
             transition(*module, ModuleState::Failed, reason, retryable);
         }
+        loadOwedNavigation();
         loadOwedExtenders();
         if (m_searchProvidersOwed) {
             loadOwedSearchProviders();
@@ -1854,6 +1894,26 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
         if (omitted.contains(attachment.localPageId)) {
             errors.append(QStringLiteral("attached a domain to page %1, which it omits").arg(attachment.localPageId));
         }
+    }
+    // A page toggle on a page omitted after it was set, or under an omitted
+    // page. It would have no row to show on.
+    for (const ModuleContext::ToggleRegistration& toggle : std::as_const(context.m_toggles)) {
+        if (omitted.contains(toggle.localPageId)) {
+            errors.append(QStringLiteral("set a page toggle on page %1, which it omits").arg(toggle.localPageId));
+        } else if (!toggle.toggle) {
+            errors.append(QStringLiteral("page %1's toggle was deleted during registration").arg(toggle.localPageId));
+        }
+    }
+    for (const QPointer<Notice>& notice : std::as_const(context.m_notices)) {
+        if (!notice) {
+            errors.append(QStringLiteral("a notice was deleted during registration"));
+        }
+    }
+    if (context.m_hasUnsavedChangesMessage && !context.m_unsavedChangesMessage) {
+        errors.append(QStringLiteral("the unsaved changes message was deleted during registration"));
+    }
+    if (context.m_sidebarHeader && context.m_sidebarHeader->hasObject && !context.m_sidebarHeader->object) {
+        errors.append(QStringLiteral("the sidebar header's object was deleted during registration"));
     }
     for (const ModuleExtensionMetadata& extension : std::as_const(module->metadata.extensions)) {
         if (!context.m_registeredExtensions.contains(extension.id)) {
@@ -1992,6 +2052,42 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
             m_controller->attachDomainToPage(attachment.domain.data(), pageId(moduleId, attachment.localPageId));
         }
     }
+    // Its page toggles, notices and unsaved changes message go to the
+    // application now that its pages are bound. One gone by now is recorded
+    // as null and skipped. Only the primary module's sidebar header is shown.
+    for (const ModuleContext::ToggleRegistration& toggle : std::as_const(context.m_toggles)) {
+        const QString scoped = pageId(moduleId, toggle.localPageId);
+        module->pageToggles.insert(scoped, toggle.toggle);
+        if (toggle.toggle) {
+            m_controller->setPageToggle(scoped, toggle.toggle.data());
+        }
+    }
+    module->notices = context.m_notices;
+    for (const QPointer<Notice>& notice : std::as_const(context.m_notices)) {
+        if (notice) {
+            m_controller->addNotice(notice.data());
+        }
+    }
+    module->unsavedChangesMessage = context.m_unsavedChangesMessage;
+    if (context.m_unsavedChangesMessage) {
+        m_controller->addUnsavedChangesMessage(context.m_unsavedChangesMessage.data());
+    }
+    module->sidebarHeader = context.m_sidebarHeader;
+    if (context.m_sidebarHeader) {
+        if (context.m_sidebarHeader->hasObject && !context.m_sidebarHeader->object) {
+            // Deleted by module code that ran after the checks. A header
+            // whose required object is null cannot show, so none is set.
+            qCWarning(lcModuleHost).noquote() << "ModuleHost: module" << moduleId
+                                              << "deleted the object of its sidebar header while it loaded, so the "
+                                                 "header is not shown";
+        } else if (isPrimary(*module)) {
+            m_controller->setSidebarHeader(context.m_sidebarHeader->qmlSource, context.m_sidebarHeader->object.data());
+        } else {
+            qCInfo(lcModuleHost).noquote() << "ModuleHost: module" << moduleId
+                                           << "set a sidebar header, which is not shown, since it is not the primary "
+                                              "module";
+        }
+    }
     // Asked from now on (ModuleSearch), once the transition below has had the
     // index rebuilt. A notifier has the index rebuilt each time its
     // provider's entries change.
@@ -2014,6 +2110,10 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
     m_loadingModule.clear();
     transition(*module, ModuleState::Loaded, QString());
     showSectionsOn(*module);
+    // A page of another module that a slot opened while this one loaded, for
+    // example the target of the mode gate when this module omits the page on
+    // screen, loads its module now.
+    loadOwedNavigation();
     loadOwedExtenders();
     if (m_searchProvidersOwed) {
         loadOwedSearchProviders();
@@ -2599,6 +2699,43 @@ QStringList ModuleHost::boundPages(const QString& moduleId) const
 {
     const std::shared_ptr<Module> module = m_modules.value(moduleId);
     return module ? module->boundPages : QStringList();
+}
+
+QHash<QString, PageToggle*> ModuleHost::pageToggles(const QString& moduleId) const
+{
+    QHash<QString, PageToggle*> toggles;
+    if (const std::shared_ptr<Module> module = m_modules.value(moduleId)) {
+        for (auto it = module->pageToggles.cbegin(); it != module->pageToggles.cend(); ++it) {
+            toggles.insert(it.key(), it.value().data());
+        }
+    }
+    return toggles;
+}
+
+QList<Notice*> ModuleHost::notices(const QString& moduleId) const
+{
+    QList<Notice*> notices;
+    if (const std::shared_ptr<Module> module = m_modules.value(moduleId)) {
+        for (const QPointer<Notice>& notice : std::as_const(module->notices)) {
+            notices.append(notice.data());
+        }
+    }
+    return notices;
+}
+
+Notice* ModuleHost::unsavedChangesMessage(const QString& moduleId) const
+{
+    const std::shared_ptr<Module> module = m_modules.value(moduleId);
+    return module ? module->unsavedChangesMessage.data() : nullptr;
+}
+
+std::optional<ModuleHost::SidebarHeader> ModuleHost::sidebarHeader(const QString& moduleId) const
+{
+    const std::shared_ptr<Module> module = m_modules.value(moduleId);
+    if (!module || !module->sidebarHeader) {
+        return std::nullopt;
+    }
+    return SidebarHeader{module->sidebarHeader->qmlSource, module->sidebarHeader->object.data()};
 }
 
 QStringList ModuleHost::omittedPages(const QString& moduleId) const

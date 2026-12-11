@@ -6,6 +6,7 @@ import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.phosphor.animation
+import org.phosphor.control
 
 /**
  * Single row in the Sidebar's ListView delegate.
@@ -39,6 +40,13 @@ QQC2.ItemDelegate {
     required property bool compact
     required property real navRowHeight
     property Component trailingDelegate: null
+    /// The switch of the page (ApplicationController::pageToggle), or null
+    /// for none. Threaded in by the parent Sidebar.
+    property PageToggle pageToggle: null
+    /// The page or a page under it has unsaved changes. Shows the dirty
+    /// badge, except on an expanded collapsible header, whose children show
+    /// their own. Threaded in by the parent Sidebar.
+    property bool dirty: false
 
     /// Navigation intents. Parent Sidebar wires these to
     /// controller.currentPageId / toggleCategory / drillInto so the
@@ -46,6 +54,10 @@ QQC2.ItemDelegate {
     signal navigationRequested(string pageId)
     signal categoryToggleRequested(string pageId)
     signal drillIntoRequested(string pageId)
+    /// The user flipped the row's switch to @p checked. The parent Sidebar
+    /// asks for a confirmation when the toggle wants one, and then calls
+    /// PageToggle.requestChecked().
+    signal toggleRequested(string pageId, bool checked)
 
     // Guard against a null attached view: a pooled/destroyed delegate is
     // detached from its ListView and the bare access would throw.
@@ -264,6 +276,63 @@ QQC2.ItemDelegate {
             readonly property bool _isDrillParent: rowItem._isDrillParent
             readonly property bool _isExpanded: rowItem._isExpanded
             readonly property bool _isDivider: rowItem._isDivider
+        }
+
+        // ── Dirty badge ─────────────────────────────────────────────
+        // A pulsing dot while the page or a page under it has unsaved
+        // changes. Hidden in compact mode, with the other trailing parts.
+        Rectangle {
+            id: dirtyBadge
+
+            objectName: "sidebarDirtyBadge"
+            width: Kirigami.Units.smallSpacing * 1.5
+            height: Kirigami.Units.smallSpacing * 1.5
+            radius: width / 2
+            color: Kirigami.Theme.neutralTextColor
+            Layout.alignment: Qt.AlignVCenter
+            visible: rowItem.dirty && !rowItem.compact && !(rowItem._isCollapsibleHeader && rowItem._isExpanded)
+            Accessible.role: Accessible.StaticText
+            Accessible.name: qsTr("Unsaved changes")
+
+            SequentialAnimation on opacity {
+                loops: Animation.Infinite
+                running: dirtyBadge.visible
+                // Stopped mid-cycle, the dot would stay at a partial opacity.
+                onRunningChanged: if (!running)
+                    dirtyBadge.opacity = 1
+
+                PhosphorMotionAnimation {
+                    from: 1
+                    to: 0.4
+                    profile: "widget.pulse"
+                }
+
+                PhosphorMotionAnimation {
+                    from: 0.4
+                    to: 1
+                    profile: "widget.pulse"
+                }
+            }
+        }
+
+        // ── Page switch ─────────────────────────────────────────────
+        // Fully controlled: it shows the toggle's checked state and only
+        // asks for a change, which the owner of the toggle stages.
+        SettingsSwitch {
+            objectName: "sidebarToggle"
+            Layout.alignment: Qt.AlignVCenter
+            visible: rowItem.pageToggle !== null && !rowItem.compact && !rowItem._isDivider
+            checked: rowItem.pageToggle !== null && rowItem.pageToggle.checked
+            enabled: rowItem.pageToggle !== null && rowItem.pageToggle.enabled
+            accessibleName: rowItem.pageToggle !== null && rowItem.pageToggle.accessibleName.length > 0 ? rowItem.pageToggle.accessibleName : rowItem.title
+            QQC2.ToolTip.visible: rowItem.pageToggle !== null && rowItem.pageToggle.toolTip.length > 0 && toggleHover.hovered
+            QQC2.ToolTip.text: rowItem.pageToggle !== null ? rowItem.pageToggle.toolTip : ""
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            onToggled: newValue => rowItem.toggleRequested(rowItem.pageId, newValue)
+
+            HoverHandler {
+                id: toggleHover
+            }
         }
 
         Loader {

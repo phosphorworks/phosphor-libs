@@ -295,6 +295,102 @@ private Q_SLOTS:
         // And the flag agrees with what the step actually does.
         QCOMPARE(app.goBack(), QString());
     }
+
+    // ── The mode gate ───────────────────────────────────────────────────
+
+    void aModeFlipMovesToTheCounterpartWithTheAnchor()
+    {
+        ApplicationController app;
+        registerAbc(app);
+        app.registerPage(new StubPage(QStringLiteral("adv")), {}, QStringLiteral("ADV"),
+                         QUrl(QStringLiteral("qrc:/adv.qml")), QString(), false, false,
+                         PageRegistry::PageVisibility::AdvancedOnly, QStringLiteral("simple"));
+        app.registerPage(new StubPage(QStringLiteral("simple")), {}, QStringLiteral("SIMPLE"),
+                         QUrl(QStringLiteral("qrc:/simple.qml")), QString(), false, false,
+                         PageRegistry::PageVisibility::SimpleOnly, QStringLiteral("adv"));
+        app.setCurrentPageId(QStringLiteral("a"));
+        app.setCurrentPageId(QStringLiteral("adv"));
+        app.setPendingAnchor(QStringLiteral("adv"), QStringLiteral("speed"));
+
+        app.registry()->setShowAdvanced(false);
+        QCOMPARE(app.currentPageId(), QStringLiteral("simple"));
+        // The counterpart shows the same settings, so the anchor stays.
+        QCOMPARE(app.takePendingAnchor(QStringLiteral("simple")), QStringLiteral("speed"));
+        // The page that went is not on the back trail: Back goes to "a".
+        QCOMPARE(app.goBack(), QStringLiteral("a"));
+        QVERIFY(!app.canGoBack());
+        // Forward goes to where the user was put, not to the hidden page.
+        QCOMPARE(app.goForward(), QStringLiteral("simple"));
+
+        // And back again in the other direction.
+        app.registry()->setShowAdvanced(true);
+        QCOMPARE(app.currentPageId(), QStringLiteral("adv"));
+    }
+
+    void withoutACounterpartItGoesUnderTheNearestAncestor()
+    {
+        ApplicationController app;
+        registerAbc(app);
+        app.registerPage(new StubPage(QStringLiteral("cat")), {}, QStringLiteral("CAT"), QUrl());
+        app.registerPage(new StubPage(QStringLiteral("x")), QStringLiteral("cat"), QStringLiteral("X"),
+                         QUrl(QStringLiteral("qrc:/x.qml")));
+        app.registerPage(new StubPage(QStringLiteral("advx")), QStringLiteral("cat"), QStringLiteral("ADVX"),
+                         QUrl(QStringLiteral("qrc:/advx.qml")), QString(), false, false,
+                         PageRegistry::PageVisibility::AdvancedOnly);
+        app.setCurrentPageId(QStringLiteral("advx"));
+        app.setPendingAnchor(QStringLiteral("advx"), QStringLiteral("speed"));
+        QSignalSpy anchorChanged(&app, &ApplicationController::pendingAnchorChanged);
+
+        app.registry()->setShowAdvanced(false);
+        // The first visible page under "cat", not the first of the sidebar.
+        QCOMPARE(app.currentPageId(), QStringLiteral("x"));
+        // The anchor named nothing on "x", so it is gone.
+        QVERIFY(anchorChanged.count() >= 1);
+        QCOMPARE(app.takePendingAnchor(QStringLiteral("x")), QString());
+        QCOMPARE(app.takePendingAnchor(QStringLiteral("advx")), QString());
+        QVERIFY(!app.canGoBack());
+    }
+
+    void aHiddenPageFallsBackToTheFirstPageOfTheSidebar()
+    {
+        ApplicationController app;
+        registerAbc(app);
+        app.registerPage(new StubPage(QStringLiteral("cat")), {}, QStringLiteral("CAT"), QUrl());
+        app.registerPage(new StubPage(QStringLiteral("x")), QStringLiteral("cat"), QStringLiteral("X"),
+                         QUrl(QStringLiteral("qrc:/x.qml")));
+        app.setCurrentPageId(QStringLiteral("x"));
+        QSignalSpy moved(&app, &ApplicationController::currentPageIdChanged);
+
+        // The whole category goes, so no ancestor shows.
+        app.registry()->setPageHidden(QStringLiteral("cat"), true);
+        QCOMPARE(app.currentPageId(), QStringLiteral("a"));
+        QCOMPARE(moved.count(), 1);
+        QVERIFY(!app.canGoBack());
+
+        // A page that is still allowed stays where it is.
+        app.registry()->setShowAdvanced(false);
+        QCOMPARE(app.currentPageId(), QStringLiteral("a"));
+        QCOMPARE(moved.count(), 1);
+    }
+
+    void theMoveOfTheGateAnnouncesTheHistoryOnlyWhenItChanged()
+    {
+        ApplicationController app;
+        registerAbc(app);
+        app.registerPage(new StubPage(QStringLiteral("cat")), {}, QStringLiteral("CAT"), QUrl());
+        app.registerPage(new StubPage(QStringLiteral("x")), QStringLiteral("cat"), QStringLiteral("X"),
+                         QUrl(QStringLiteral("qrc:/x.qml")));
+        app.setCurrentPageId(QStringLiteral("x"));
+        QSignalSpy spy(&app, &ApplicationController::historyChanged);
+
+        // The visible set changed, which is announced once. The move to "a"
+        // leaves both flags false, so it announces nothing more.
+        app.registry()->setPageHidden(QStringLiteral("cat"), true);
+        QCOMPARE(app.currentPageId(), QStringLiteral("a"));
+        QVERIFY(!app.canGoBack());
+        QVERIFY(!app.canGoForward());
+        QCOMPARE(spy.count(), 1);
+    }
 };
 
 QTEST_MAIN(TestApplicationControllerHistory)

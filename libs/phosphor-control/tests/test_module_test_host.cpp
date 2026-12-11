@@ -68,7 +68,8 @@ bool writeFile(const QString& path, const QByteArray& content)
 // before and after a test that loads one.
 void clearCompositionFixtureState()
 {
-    for (const char* name : {"fakeNotifier", "fakeApplication", "fakeDynamicTitle", "fakeEntryOnGroup"}) {
+    for (const char* name : {"fakeNotifier", "fakeApplication", "fakeDynamicTitle", "fakeEntryOnGroup", "fakeToggle",
+                             "fakeNotice", "fakeMessage", "fakeHeaderObject"}) {
         qApp->setProperty(name, QVariant());
     }
 }
@@ -112,6 +113,9 @@ private Q_SLOTS:
         // omitted pages are not registered, and the provider's entry on the
         // omitted page passes.
         QTest::newRow("composition calls") << QStringLiteral("composer");
+        // A page toggle on a group, a notice, an unsaved changes message and a
+        // sidebar header whose QML exists.
+        QTest::newRow("state for the chrome") << QStringLiteral("status");
     }
 
     void aWellBehavedModulePasses()
@@ -177,6 +181,12 @@ private Q_SLOTS:
             << QStringLiteral("registersomitted") << QStringLiteral("registered page missing, which it omits");
         QTest::newRow("a domain attached to a group")
             << QStringLiteral("attachesgroup") << QStringLiteral("attached a domain to page group, which is a group");
+        QTest::newRow("a page toggle under an omitted page")
+            << QStringLiteral("statusomitted")
+            << QStringLiteral("set a page toggle on page missing/child, which it omits");
+        QTest::newRow("a missing sidebar header QML file")
+            << QStringLiteral("statusmissingheader")
+            << QStringLiteral("the sidebar header's QML source qrc:/fake/MissingHeader.qml does not exist");
     }
 
     void reportsAContractBreach()
@@ -341,9 +351,9 @@ private Q_SLOTS:
 
     void reportsASearchEntryOnAGroup()
     {
-        // SearchController drops an entry on a group, since a group has no
-        // page to open, so the module's CI hears of it. The entry on the
-        // omitted page passes, since the host leaves it out.
+        // The host leaves out an entry on a group, since a group has no page
+        // to open, so the module's CI hears of it. The entry on the omitted
+        // page passes, since the host leaves it out too.
         clearCompositionFixtureState();
         const auto cleanup = qScopeGuard(&clearCompositionFixtureState);
         qApp->setProperty("fakeEntryOnGroup", true);

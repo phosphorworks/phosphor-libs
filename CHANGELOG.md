@@ -30,6 +30,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   reports a search entry of a provider on a group.
 - phosphor-control: `phosphor-control-metadata` and `ModuleMetadata::parse()` know `Group` and `Collapsible`, and
   refuse a value that is not a bool.
+- phosphor-control: `ApplicationController::notify()`. `SettingsAppWindow` shows the text as a passive
+  notification.
+- phosphor-control: `Notice`, `ApplicationController::addNotice()` and `ModuleContext::registerNotice()`.
+  `SettingsAppWindow` shows a banner above the page for each notice while its text is not empty. The banner shows
+  `Notice::displayText`, the text and the detail escaped as rich text, so markup in them shows as it is.
+- phosphor-control: `ApplicationController::addUnsavedChangesMessage()` and
+  `ModuleContext::setUnsavedChangesMessage()`. `UnsavedChangesFooter` shows the text in place of "Unsaved changes"
+  when the window sets no message of its own.
+- phosphor-control: `PageToggle`, `ApplicationController::setPageToggle()` and `ModuleContext::setPageToggle()`. The
+  sidebar row of the page, a group included, shows a switch that asks its owner for a change. Turning it off can ask
+  the user first (`uncheckConfirmation`), with the words of the toggle for the title and the button
+  (`uncheckConfirmationAction`). The sidebar goes up one level when the switch of the page whose children
+  it shows goes off.
+- phosphor-control: `ApplicationController::isPageDirty()` and `dirtyPagesChanged`. A page is dirty when it, a domain
+  attached to it or a page under it is dirty. With `Sidebar.dirtyBadges`, each row shows a dirty badge from it.
+- phosphor-control: `ApplicationController::setSidebarHeader()` and `ModuleContext::setSidebarHeader()`. The sidebar
+  shows the component at the top when the app sets no `headerContent`. The host shows the header of its primary
+  module only.
+- phosphor-control: `ModuleHost::pageToggles()`, `notices()`, `unsavedChangesMessage()` and `sidebarHeader()`, and
+  `ModuleContext::isPrimaryModule()`. `ModuleTestHost` reports a sidebar header whose QML source does not exist and
+  a page toggle or notice that the module deleted while it loaded.
+- phosphor-control: the mode gate of `ApplicationController`. It runs when a mode flip or
+  `PageRegistry::setPageHidden()` takes away the current page. The controller then moves to the first page in this
+  list that exists.
+  1. The counterpart of the page, when that page is allowed.
+  2. The first visible page under the nearest allowed ancestor.
+  3. The first visible page of the sidebar.
+
+  The page that it leaves is not added to the back history. A pending anchor stays only on the counterpart. A page
+  that its module omits when the user opens it is left at once.
+- phosphor-control: `ConfigPageController::refreshDirty()` and `resyncDirty()`. A subclass whose `isDirty()` reads
+  other state runs `refreshDirty()` when that state changes. It runs `resyncDirty()` at the end of its constructor, or
+  when it attaches that state.
 - phosphor-control: the settings page kit in `org.phosphor.control`. It has `SettingsCard`, `SettingsRow`,
   `SettingsSwitch`, `SettingsSlider`, `SettingsSpinBox`, `SettingsButtonGroup`, `WideComboBox`, `ColorButton`,
   `SettingsSeparator`, `ExpandChevron` and `SettingsFlickable`. `SettingsFlickable` implements the `revealAnchor()`
@@ -66,6 +99,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-control: `ConfigPageController::dirtyChanged` now fires only on an edge of the value that `isDirty()`
+  reports.
+- phosphor-control: `PageRegistry::Entry` has the new member `isHidden`, and `ModulePageMetadata` has the new members
+  `group` and `collapsible`. Their layouts changed, so rebuild code that uses them.
 - phosphor-registry: `PluginCatalog` refuses a plugin before it loads it when its metadata has no valid `"Abi"`
   stamp, or when the stamp names a repository that the process has loaded at another major.minor version. Build each
   seam plugin with `phosphor_install_seam_plugin()` or `phosphor_stamp_seam_plugin()`.

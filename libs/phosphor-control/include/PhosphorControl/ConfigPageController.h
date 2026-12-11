@@ -96,6 +96,19 @@ Q_SIGNALS:
 
 protected:
     ConfigValueSource& source() const;
+    /// Emit dirtyChanged() when isDirty() differs from what the page last
+    /// announced. The page runs it after each change of a setting and of the
+    /// baseline. A subclass whose isDirty() also depends on other state runs
+    /// it when that state changes, so dirtyChanged() fires only on a real
+    /// edge of the value it reports.
+    void refreshDirty();
+    /// Take isDirty() as the value that the page announced last, and emit
+    /// nothing. The constructor of this class takes the answer of the base
+    /// isDirty(), since a subclass is not built yet. A subclass whose
+    /// isDirty() reads other state calls it at the end of its constructor,
+    /// or when it attaches that state. Otherwise the next refreshDirty() can
+    /// announce an edge that the subclass never reported.
+    void resyncDirty();
 
 private:
     class Private;

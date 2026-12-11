@@ -33,7 +33,11 @@ namespace PhosphorControl {
 ///     code the module runs while it loads could delete, at once or with a
 ///     deleteLater()
 ///   - each page's and each extension's QML source exists, for a `qrc:` or
-///     `file:` URL
+///     `file:` URL, and so does the QML source of its sidebar header
+///     (ModuleContext::setSidebarHeader), shown or not
+///   - each page toggle (ModuleContext::setPageToggle) is on a page the
+///     metadata declares and the module does not omit, and each page toggle
+///     and notice is still there after loading
 ///   - no page controller, headless domain or extension domain is dirty
 ///     right after loading
 ///   - every page controller, headless domain and extension domain answers

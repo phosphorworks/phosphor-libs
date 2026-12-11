@@ -15,6 +15,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace PhosphorConfig {
 class IBackend;
@@ -25,7 +26,9 @@ namespace PhosphorControl {
 class ApplicationController;
 class ModuleHost;
 class ISearchProvider;
+class Notice;
 class PageController;
+class PageToggle;
 class SearchProviderNotifier;
 class StagingDomain;
 
@@ -63,7 +66,8 @@ public:
     [[nodiscard]] QString pageId(const QString& localPageId) const;
 
     /// The application the module loads into, for reads (the page registry,
-    /// the mode, the current page), navigation and its signals. Null once the
+    /// the mode, the current page), navigation, its signals and short
+    /// messages (ApplicationController::notify). Null once the
     /// application is gone. Do not register pages or domains through it
     /// (ApplicationController::registerPage, registerDomain, bindPage,
     /// attachDomainToPage): that skips every check this context makes, and
@@ -111,12 +115,14 @@ public:
     /// search (PageRegistry::setPageHidden), keyboard next and previous skip
     /// them, and an extension that targets one of them is refused as for a
     /// page that does not exist. Until the module loads they show as its
-    /// other pages do, since only its code can tell. A page that is on screen
-    /// when its module omits it keeps its placeholder until the user leaves
-    /// it. Refused, and recorded as a module error, for a page the metadata
-    /// does not declare or one omitted twice. The host refuses the whole
-    /// registration when the module also registers an omitted page or
-    /// attaches a domain to one.
+    /// other pages do, since only its code can tell. When the page that the
+    /// user opens loads its module and the module omits it, or the page is on
+    /// screen already when its module omits it, the mode gate of
+    /// ApplicationController moves away from it at once. Refused, and
+    /// recorded as a module error, for a page the metadata does not declare
+    /// or one omitted twice. The host refuses the whole registration when
+    /// the module also registers an omitted page or attaches a domain to
+    /// one.
     bool omitPage(const QString& localPageId);
 
     /// Register a dynamic search source, for content the metadata cannot
@@ -151,6 +157,52 @@ public:
     /// the provider. Refused, and recorded as a module error, for the reasons
     /// above, a null notifier, and one that lives in another thread.
     bool registerSearchProvider(ISearchProvider* provider, SearchProviderNotifier* notifier);
+
+    /// Whether the host made this module its primary module
+    /// (ModuleHost::setPrimaryModule). Only the primary module's sidebar
+    /// header is shown (setSidebarHeader).
+    [[nodiscard]] bool isPrimaryModule() const;
+
+    /// Give the sidebar row of the page @p localPageId a switch, for example
+    /// the enable switch of the feature that the page and its children set
+    /// up. A group page can have one too. The module owns @p toggle, sets
+    /// its state, and stages the change that its checkedRequested() asks for
+    /// (see PageToggle). The host gives it to the page once the registration
+    /// is kept and the pages are bound (ApplicationController::setPageToggle).
+    /// Refused, and recorded as a module error, for a page the metadata does
+    /// not declare, a page that it omits (omitPage), a page that has one
+    /// already, a null toggle and one that lives in another thread. The host
+    /// refuses the whole registration when a page that gets a toggle is
+    /// omitted later, or is a descendant of an omitted page.
+    bool setPageToggle(const QString& localPageId, PageToggle* toggle);
+
+    /// Show @p notice in the host window while its text is not empty, for a
+    /// state of the module such as "the config file cannot be read". The
+    /// module owns it, and sets and clears its text. The host adds it once
+    /// the registration is kept (ApplicationController::addNotice). Refused,
+    /// and recorded as a module error, for a null notice, one registered
+    /// twice and one that lives in another thread.
+    bool registerNotice(Notice* notice);
+
+    /// Use the text of @p message in the unsaved changes footer while it is
+    /// not empty, for example to say what Save does beyond saving. The module
+    /// owns it, and sets and clears its text. The host adds it once the
+    /// registration is kept (ApplicationController::addUnsavedChangesMessage).
+    /// One for each module. Refused, and recorded as a module error, for a
+    /// null message, a second one and one that lives in another thread.
+    bool setUnsavedChangesMessage(Notice* message);
+
+    /// Show the QML component at @p qmlSource at the top of the sidebar, for
+    /// example a profile switcher, with @p object as its `headerObject`
+    /// property (see ApplicationController::setSidebarHeader for what the
+    /// component gets). The module owns @p object, which may be null. The
+    /// host shows the header of its primary module only (isPrimaryModule),
+    /// once the registration is kept, and records the header of any other
+    /// module without showing it (ModuleHost::sidebarHeader). One for each
+    /// module. Refused, and recorded as a module error, for a second one, a
+    /// @p qmlSource that is empty, invalid or relative (use the module's
+    /// `qrc:` URL), and an object that lives in another thread.
+    bool setSidebarHeader(const QUrl& qmlSource, QObject* object);
 
     /// Register the section for the extension @p localExtensionId the
     /// metadata declares: its staging domain and the QML the page's ExtensionSlot
@@ -255,6 +307,21 @@ private:
         QString localPageId;
     };
 
+    struct ToggleRegistration
+    {
+        QString localPageId;
+        QPointer<PageToggle> toggle;
+    };
+
+    /// What setSidebarHeader() recorded. hasObject tells an object that was
+    /// deleted from none.
+    struct SidebarHeaderRegistration
+    {
+        QUrl qmlSource;
+        QPointer<QObject> object;
+        bool hasObject = false;
+    };
+
     bool addSearchProvider(ISearchProvider* provider, SearchProviderNotifier* notifier, bool hasNotifier);
 
     /// How @p domain is already registered, for the refusal message, or empty
@@ -272,6 +339,12 @@ private:
     QList<DomainAttachment> m_attachments;
     /// The pages omitPage() named, by local id, in the order it named them.
     QStringList m_omittedPages;
+    /// setPageToggle(), in the order of the calls.
+    QList<ToggleRegistration> m_toggles;
+    QList<QPointer<Notice>> m_notices;
+    QPointer<Notice> m_unsavedChangesMessage;
+    bool m_hasUnsavedChangesMessage = false;
+    std::optional<SidebarHeaderRegistration> m_sidebarHeader;
     QStringList m_errors;
 };
 

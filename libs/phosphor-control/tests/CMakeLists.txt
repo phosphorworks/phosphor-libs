@@ -497,13 +497,13 @@ phosphorcontrol_add_fake_module(providerchecks MODE 48 METADATA [=[{
     "Pages": [ { "Id": "general", "Name": "General", "Anchors": ["list"] } ],
     "Extensions": [ { "Id": "first", "Target": "good:general", "Slot": "top", "Name": "First" } ] }]=])
 
-# The composition calls a module makes where an application's composition
-# root used to: a group, a collapsible page, an omitted page with a child, a
-# domain attached to a page and a search provider with a notifier. Each has
-# the page "general", like the page-contract variants, so the same
-# keeps-nothing checks cover the ones that break the contract. composerext
-# extends composer's pages, one of which composer omits and one of which is
-# its group.
+# The composition calls that a module makes where an application's
+# composition root used to make them. They give a group, a collapsible page,
+# an omitted page with a child, a domain attached to a page and a search
+# provider with a notifier. Each variant has the page "general", like the
+# page-contract variants. The same keeps-nothing checks thus cover the
+# variants that break the contract. composerext extends composer's pages, one
+# of which composer omits and one of which is its group.
 set(_composer_pages [=[
     "SearchProviders": true,
     "Pages": [
@@ -526,6 +526,21 @@ _fake_composer(attachesforeign 61 "Attaches Foreign")
 _fake_composer(registersomitted 62 "Registers Omitted")
 _fake_composer(omitsundeclared 63 "Omits Undeclared")
 _fake_composer(omitsattached 64 "Omits Attached")
+# The state that a module sets for the host chrome. It sets a page toggle on
+# the group, a notice, an unsaved changes message and a sidebar header. The
+# other variants set them wrongly.
+_fake_composer(status 65 "Status")
+_fake_composer(statusundeclared 66 "Status Undeclared")
+_fake_composer(statusomitted 67 "Status Omitted")
+_fake_composer(statusrelativeheader 68 "Status Relative Header")
+_fake_composer(statustwice 69 "Status Twice")
+_fake_composer(statusmissingheader 70 "Status Missing Header")
+_fake_composer(statusdeletesheader 71 "Status Deletes Header")
+# Omits its one page. It is in the category of good and sorts after it, so
+# the mode gate moves from its page to good:general.
+phosphorcontrol_add_fake_module(omitsonly MODE 72 METADATA [=[{
+    "Id": "omitsonly", "ApiVersion": 1, "Name": "Omits Only", "Category": "input", "Order": 30,
+    "Pages": [ { "Id": "missing", "Name": "Missing" } ] }]=])
 phosphorcontrol_add_fake_module(composerext MODE 0 METADATA [=[{
     "Id": "composerext", "ApiVersion": 1, "Name": "Composer Extender",
     "Pages": [ { "Id": "own", "Name": "Own" } ],
@@ -564,9 +579,14 @@ if(KF6Kirigami_FOUND)
     phosphorcontrol_add_test(test_settings_kit)
     target_link_libraries(test_settings_kit PRIVATE
         PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
+    # What the window, the sidebar and the footer show of the state that the
+    # application or a module sets on the ApplicationController.
+    phosphorcontrol_add_test(test_module_chrome)
+    target_link_libraries(test_module_chrome PRIVATE
+        PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
     # Their shared page controller stub declares Q_OBJECT in a header, which
     # AUTOMOC runs moc on only when the header is one of the target's sources.
-    foreach(test test_extension_slot test_page_host test_settings_kit)
+    foreach(test test_extension_slot test_page_host test_settings_kit test_module_chrome)
         target_sources(${test} PRIVATE simple_page.h)
     endforeach()
 else()
