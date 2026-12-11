@@ -20,7 +20,7 @@ deep-link reveal and global search. The library supplies these parts:
 | Page catalog | `PageRegistry` holds the page tree (top-level entries, and children that drill down or collapse). A stable page id is the key of each page. The registry drives the sidebar through serialized `Entry` views. |
 | Top-level orchestration | `ApplicationController` owns the registry and the registered domains. It calculates the global dirty flag again when a domain changes. It runs `applyAll()` and `discardAll()` as one transaction (synchronous or asynchronous), sends `resetToDefaults()` to one page, and keeps deep-link anchors for `PageHost` to reveal. |
 | Global search | `SearchController` builds a ranked result index from three sources: the page registry (Page entries), authored anchors (`addEntry()`) and dynamic content (`ISearchProvider`). `SearchRanker` is the scorer behind it. It is pure and headless, and it accepts typing errors. |
-| QML chrome | `org.phosphor.control` supplies `SettingsAppWindow`, `Sidebar`, `Breadcrumbs`, `UnsavedChangesFooter`, `PageHost`, `DiscardChangesDialog`, `AboutPageShell`, `ModulePage`, `ExtensionSlot` and `ExtensionFrame`, connected to the controllers above. |
+| QML chrome | `org.phosphor.control` supplies `SettingsAppWindow`, `Sidebar`, `Breadcrumbs`, `UnsavedChangesFooter`, `PageHost`, `DiscardChangesDialog`, `AboutPageShell`, `ModulePage`, `ExtensionSlot` and `ExtensionFrame`, connected to the controllers above. It also has the settings page kit, the parts that the pages of a module build from (see "Settings page kit"). |
 | Glue | `DBusBridge` calls a daemon. `LocalizedContext` gives bare-word `i18n()` in QML for builds with Qt only (no KF6). |
 
 ## Key types
@@ -381,6 +381,30 @@ drops the keys that only the other document holds.
 examine it. Modules get their backend from the context. `ModuleHost::setConfigRedirect(directory)` puts each such
 file under `directory`, at its own absolute path below it. Use it for a test that must not change the real settings.
 
+## Settings page kit
+
+The QML module `org.phosphor.control` also has the parts that a page of a control module builds from. A host that
+adds a section to such a page uses the same parts, so that the section matches the page.
+
+| Type | Purpose |
+| --- | --- |
+| `SettingsFlickable` | The root of a page. It scrolls with the wheel settings of the desktop. It implements the `revealAnchor()` contract of `PageHost`. It opens each collapsed card around the target, scrolls to the target and highlights it. `naturalContentHeight` and `holdContentHeight()` keep the scroll position while a page rebuilds its delegates. |
+| `SettingsCard` | A card with a header and a body. It can collapse, and it can have an enable toggle in the header, a trailing hint, and a `headerAccessory` next to the title. A custom `header` item replaces the default header, with its hint and its accessory. |
+| `SettingsRow` | A row with a title, a description and a control. A disabled row hides. `advancedOnly` hides a row while `advancedMode` is false. |
+| `SettingsSwitch`, `SettingsSlider`, `SettingsSpinBox`, `SettingsButtonGroup`, `WideComboBox`, `ColorButton` | The controls of a row. `WideComboBox` sizes its list to the longest entry and shows `storedValue`. |
+| `SettingsSeparator`, `ExpandChevron` | A line between rows, and the rotating indicator of an expandable row |
+
+A card and a row with a `searchAnchor` register it with the nearest `SettingsFlickable` above them. The anchor is the
+part after `#` of a search address. The strings of the kit go through `qsTr()`, so the file name of each part is its
+translation context. The library has no catalog for them. A host that translates its settings app adds these contexts
+to its own catalog, as it does for the strings of the chrome.
+
+A page that shows a dialog of its own that does not block the input of the window (an inline prompt or a native file
+dialog) calls `holdHistoryInput(owner)` of `SettingsAppWindow` while the dialog is open. It reaches the window through
+`Window.window`, and checks first that the window has the function. The back and forward inputs of the window do
+nothing until every owner calls `releaseHistoryInput(owner)`. An owner releases when its dialog closes and when it is
+destroyed.
+
 ## Design notes
 
 - **Staging is the contract, not persistence.** `ApplicationController` calls `apply()` / `discard()` only on domains
@@ -414,8 +438,8 @@ file under `directory`, at its own absolute path below it. Use it for a test tha
 | --- | --- |
 | `QtCore`, `QtDBus`, `QtQml` | Linked publicly. |
 | `QtGui` | The library links it privately. Consumers get it through `phosphor-config`. |
-| `QtQuick` | The QML module adds it. At run time, the QML imports `QtQuick.Controls`, `QtQuick.Layouts` and KF6 Kirigami (`org.kde.kirigami`). |
-| [`phosphor-animation`](../phosphor-animation/README.md) | The QML chrome imports `org.phosphor.animation` for the spring-physics motion profiles (panel fade and slide, accordion expand and collapse, widget fade, hover and tint). |
+| `QtQuick` | The QML module adds it. At run time, the QML imports `QtQuick.Controls`, `QtQuick.Layouts`, `QtQuick.Templates`, `QtQuick.Window` and KF6 Kirigami (`org.kde.kirigami`). |
+| [`phosphor-animation`](../phosphor-animation/README.md) | The QML chrome imports `org.phosphor.animation` for the spring-physics motion profiles (panel fade and slide, accordion expand and collapse, widget fade, hover, press, toggle and tint). |
 | [`phosphor-registry`](../phosphor-registry/README.md) | `PluginCatalog`, the plugin loader that `ModuleHost` uses to find and load control modules. |
 | [`phosphor-config`](../phosphor-config/README.md) | `IBackend`, the config backend that `ModuleContext::configBackend` gives to control modules, one for each file. |
 
