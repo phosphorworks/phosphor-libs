@@ -170,6 +170,11 @@ private Q_SLOTS:
                  "       Component.onCompleted: { seenAtCompletion = domain; buildLog.builds += 1; }\n"
                  "       implicitHeight: 10 }\n");
         writeQml(QStringLiteral("Broken.qml"), "import QtQuick\nItem { this is not QML }\n");
+        // Has nothing to show until a test sets sectionShown, as a section
+        // that applies only in some states does.
+        writeQml(QStringLiteral("Hidden.qml"),
+                 "import QtQuick\n"
+                 "Item { property QtObject domain; property bool sectionShown: false; implicitHeight: 10 }\n");
         // Navigates while it is being built, as a section reacting to its
         // own state might.
         writeQml(QStringLiteral("Navigate.qml"),
@@ -494,6 +499,120 @@ private Q_SLOTS:
         QVERIFY(!open->property("visible").toBool());
     }
 
+    void aSectionWithNothingToShowHidesItsFrame()
+    {
+        m_listed = {section(QStringLiteral("extender:hidden"), QStringLiteral("Hidden.qml"))};
+        QQuickItem* const slot = createSlot(m_controller.get());
+        QVERIFY(slot);
+        QQuickItem* const frame = findItem(slot, QStringLiteral("module-extension:extender:hidden"));
+        QVERIFY(frame);
+        QQuickItem* const loaded = loadedSection(frame);
+        QVERIFY(loaded);
+        // Listed, but nothing on the page: no caption and no slot spacing.
+        QCOMPARE(slot->property("count").toInt(), 1);
+        QCOMPARE(slot->property("shownCount").toInt(), 0);
+        QVERIFY(!frame->property("shown").toBool());
+        QVERIFY(!frame->isVisible());
+        QVERIFY(!slot->isVisible());
+
+        // The frame follows the section's own property, not its effective
+        // visibility, which reads false while the frame is hidden. So it
+        // comes back each time, and hides again each time.
+        for (int round = 0; round < 2; ++round) {
+            QVERIFY(loaded->setProperty("sectionShown", true));
+            QVERIFY(frame->property("shown").toBool());
+            QVERIFY(frame->isVisible());
+            QVERIFY(shown(frame, QStringLiteral("module-extension-caption")));
+            QVERIFY(shown(frame, QStringLiteral("module-extension-section")));
+            QCOMPARE(slot->property("shownCount").toInt(), 1);
+            QVERIFY(slot->isVisible());
+
+            QVERIFY(loaded->setProperty("sectionShown", false));
+            QVERIFY(!frame->property("shown").toBool());
+            QVERIFY(!frame->isVisible());
+            QCOMPARE(slot->property("shownCount").toInt(), 0);
+            QVERIFY(!slot->isVisible());
+        }
+        QCOMPARE(loadedSection(frame), loaded);
+    }
+
+    void aSectionWithoutThePropertyIsShown()
+    {
+        m_listed = {section(QStringLiteral("extender:ok"), QStringLiteral("Section.qml"))};
+        QQuickItem* const slot = createSlot(m_controller.get());
+        QVERIFY(slot);
+        QQuickItem* const frame = findItem(slot, QStringLiteral("module-extension:extender:ok"));
+        QVERIFY(frame);
+        QVERIFY(frame->property("shown").toBool());
+        QVERIFY(frame->isVisible());
+        QVERIFY(shown(frame, QStringLiteral("module-extension-caption")));
+        QCOMPARE(slot->property("shownCount").toInt(), 1);
+        QVERIFY(slot->isVisible());
+    }
+
+    void aHiddenSectionBesideAShownOneLeavesTheSlotShown()
+    {
+        m_listed = {section(QStringLiteral("extender:hidden"), QStringLiteral("Hidden.qml")),
+                    section(QStringLiteral("extender:ok"), QStringLiteral("Section.qml"))};
+        QQuickItem* const slot = createSlot(m_controller.get());
+        QVERIFY(slot);
+        QCOMPARE(slot->property("count").toInt(), 2);
+        QCOMPARE(slot->property("shownCount").toInt(), 1);
+        QVERIFY(slot->isVisible());
+        QQuickItem* const hiddenFrame = findItem(slot, QStringLiteral("module-extension:extender:hidden"));
+        QQuickItem* const okFrame = findItem(slot, QStringLiteral("module-extension:extender:ok"));
+        QVERIFY(hiddenFrame);
+        QVERIFY(okFrame);
+        QVERIFY(!hiddenFrame->isVisible());
+        QVERIFY(okFrame->isVisible());
+
+        // The shown one goes: the slot has nothing to show.
+        m_listed = {m_listed.first()};
+        m_controller->notifyExtensionsChanged(QStringLiteral("good:general"));
+        QCOMPARE(slot->property("count").toInt(), 1);
+        QCOMPARE(slot->property("shownCount").toInt(), 0);
+        QVERIFY(!slot->isVisible());
+
+        // Another shown one arrives ahead of it.
+        m_listed.prepend(section(QStringLiteral("extender:b"), QStringLiteral("Section.qml")));
+        m_controller->notifyExtensionsChanged(QStringLiteral("good:general"));
+        QCOMPARE(slot->property("count").toInt(), 2);
+        QCOMPARE(slot->property("shownCount").toInt(), 1);
+        QVERIFY(slot->isVisible());
+
+        // All go.
+        m_listed.clear();
+        m_controller->notifyExtensionsChanged(QStringLiteral("good:general"));
+        QCOMPARE(slot->property("count").toInt(), 0);
+        QCOMPARE(slot->property("shownCount").toInt(), 0);
+        QVERIFY(!slot->isVisible());
+    }
+
+    void aFailedSectionShowsItsCardWhateverItDeclares()
+    {
+        // A section with nothing to show, beside one whose module failed.
+        auto domain = std::make_unique<QObject>();
+        m_listed = {section(QStringLiteral("extender:hidden"), QStringLiteral("Hidden.qml"), domain.get()),
+                    failed(QStringLiteral("extender:broken"), QStringLiteral("it failed to load"))};
+        QQuickItem* const slot = createSlot(m_controller.get());
+        QVERIFY(slot);
+        QQuickItem* const hidden = findItem(slot, QStringLiteral("module-extension:extender:hidden"));
+        QQuickItem* const broken = findItem(slot, QStringLiteral("module-extension:extender:broken"));
+        QVERIFY(hidden);
+        QVERIFY(broken);
+        QVERIFY(!hidden->isVisible());
+        QVERIFY(broken->isVisible());
+        QVERIFY(shown(broken, QStringLiteral("module-extension-error")));
+        QCOMPARE(slot->property("shownCount").toInt(), 1);
+
+        // The hidden section's domain goes: its card shows in its place.
+        domain.reset();
+        QTRY_VERIFY(hidden->isVisible());
+        QVERIFY(shown(hidden, QStringLiteral("module-extension-error")));
+        QVERIFY(!shown(hidden, QStringLiteral("module-extension-section")));
+        QCOMPARE(slot->property("shownCount").toInt(), 2);
+    }
+
     void aSectionWhoseQmlFailsShowsTheCard()
     {
         // The engine reports the broken file once, when the frame loads it.
@@ -511,6 +630,7 @@ private Q_SLOTS:
         QCOMPARE(card->property("type").toInt(), MessageError);
         // Nothing to report from the host: the module loaded.
         QVERIFY(!shown(frame, QStringLiteral("module-extension-reason")));
+        QCOMPARE(slot->property("shownCount").toInt(), 1);
     }
 
     void aModuleThatDidNotLoadIsNamedOnTheCard()
@@ -561,7 +681,8 @@ private Q_SLOTS:
         // A page's reveal registry, as an app's scrolling page has one,
         // with a slot inside the page.
         m_listed = {section(QStringLiteral("extender:ok"), QStringLiteral("Section.qml")),
-                    failed(QStringLiteral("extender:broken"), QStringLiteral("it failed to load"))};
+                    failed(QStringLiteral("extender:broken"), QStringLiteral("it failed to load")),
+                    section(QStringLiteral("extender:hidden"), QStringLiteral("Hidden.qml"))};
         AnchorLog log;
         // The page's frames unregister their anchors from the log as they go,
         // so they go before it, on a failed check too, rather than in
@@ -593,29 +714,38 @@ private Q_SLOTS:
         page->setParentItem(&m_page);
         QQuickItem* const slot = findItem(page, QStringLiteral("slot"));
         QVERIFY(slot);
-        QCOMPARE(slot->property("count").toInt(), 2);
+        QCOMPARE(slot->property("count").toInt(), 3);
 
         // Each frame under its section's anchor, a card standing in for a
-        // section that cannot be shown too.
+        // section that cannot be shown too. A frame that hides because its
+        // section has nothing to show keeps its anchor.
         QQuickItem* const okFrame = findItem(slot, QStringLiteral("module-extension:extender:ok"));
         QQuickItem* const brokenFrame = findItem(slot, QStringLiteral("module-extension:extender:broken"));
         QVERIFY(okFrame);
         QVERIFY(brokenFrame);
-        QTRY_COMPARE(log.registered.size(), 2);
+        QQuickItem* const hiddenFrame = findItem(slot, QStringLiteral("module-extension:extender:hidden"));
+        QVERIFY(hiddenFrame);
+        QVERIFY(!hiddenFrame->property("shown").toBool());
+        QTRY_COMPARE(log.registered.size(), 3);
         QCOMPARE(log.registered.value(QStringLiteral("extender:ok")).data(), okFrame);
         QCOMPARE(log.registered.value(QStringLiteral("extender:broken")).data(), brokenFrame);
+        QCOMPARE(log.registered.value(QStringLiteral("extender:hidden")).data(), hiddenFrame);
 
         // A section that goes takes its anchor with it, and only its own.
         m_listed = {section(QStringLiteral("extender:ok"), QStringLiteral("Section.qml"))};
         m_controller->notifyExtensionsChanged(QStringLiteral("good:general"));
         QCOMPARE(slot->property("count").toInt(), 1);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        QTRY_COMPARE(log.unregistered, QStringList{QStringLiteral("extender:broken")});
+        QTRY_COMPARE(log.unregistered.size(), 2);
+        QStringList gone = log.unregistered;
+        gone.sort();
+        QCOMPARE(gone, (QStringList{QStringLiteral("extender:broken"), QStringLiteral("extender:hidden")}));
         QCOMPARE(log.registered.keys(), QStringList{QStringLiteral("extender:ok")});
 
         // The whole page going takes the rest.
         m_root.reset();
-        QCOMPARE(log.unregistered, (QStringList{QStringLiteral("extender:broken"), QStringLiteral("extender:ok")}));
+        QCOMPARE(log.unregistered.size(), 3);
+        QCOMPARE(log.unregistered.last(), QStringLiteral("extender:ok"));
         QVERIFY(log.registered.isEmpty());
     }
 

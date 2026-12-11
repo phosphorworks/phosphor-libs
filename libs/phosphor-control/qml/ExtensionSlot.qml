@@ -23,11 +23,11 @@ import org.phosphor.control
  *     }
  *
  * Each section the host resolved for that slot is shown in a
- * ExtensionFrame, in the order the extensions ask for. A slot with no
- * sections takes no space. settingsApp may arrive after the slot is built,
- * as it does on a page that does not pass context (PageHost assigns that
- * page its settingsApp once the page is created), and the sections appear
- * then.
+ * ExtensionFrame, in the order the extensions ask for. The slot shows while
+ * one of its frames shows (see ExtensionFrame's `shown`), and takes no space
+ * otherwise. settingsApp may arrive after the slot is built, as it does on a
+ * page that does not pass context (PageHost assigns that page its
+ * settingsApp once the page is created), and the sections appear then.
  */
 ColumnLayout {
     id: root
@@ -37,13 +37,33 @@ ColumnLayout {
     required property string pageId
     /** `top`, `bottom`, `before:<anchor>`, `after:<anchor>`, or an extension point id. */
     required property string slot
-    /** How many sections the slot shows. */
+    /** How many sections the slot lists, shown or not. */
     readonly property int count: sections.count
+    /** How many of its frames show (ExtensionFrame's `shown`). */
+    readonly property int shownCount: root._shownCount
 
-    visible: root.count > 0
+    property int _shownCount: 0
+
+    // Counted again when a frame comes, goes or changes `shown`. A frame that
+    // goes is out of the Repeater already when itemRemoved arrives.
+    function _countShown() {
+        let n = 0;
+        for (let i = 0; i < frames.count; ++i) {
+            const frame = frames.itemAt(i) as ExtensionFrame;
+            if (frame !== null && frame.shown)
+                ++n;
+        }
+        root._shownCount = n;
+    }
+
+    visible: root.shownCount > 0
     spacing: Kirigami.Units.largeSpacing
 
     Repeater {
+        id: frames
+
+        onItemAdded: root._countShown()
+        onItemRemoved: root._countShown()
         model: ExtensionSlotModel {
             id: sections
 
@@ -55,6 +75,7 @@ ColumnLayout {
         delegate: ExtensionFrame {
             Layout.fillWidth: true
             settingsApp: root.settingsApp
+            onShownChanged: root._countShown()
         }
     }
 }
