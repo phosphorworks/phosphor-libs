@@ -22,25 +22,29 @@ class PageController;
 /**
  * Holds the catalog of pages an application has registered.
  *
- * Pages are organized as a tree: each entry has an optional parentId.
- * Top-level pages (parentId empty) are the entries the sidebar root
- * displays; child pages are listed under their parent for drill-down.
+ * Pages are organized as a tree, and each entry has an optional parentId.
+ * Top-level pages (parentId empty) are the entries that the sidebar root
+ * shows. Child pages are listed under their parent for drill-down.
  *
- * The registry stores QPointer<PageController> weak references — ownership
- * lives with whoever constructed the controller (typically the
- * ApplicationController owning a parent QObject chain), and lookups via
- * controller(id) return nullptr if the controller has been destroyed
- * out-of-order. The catalog only ever GROWS: entries are never removed
- * at runtime, but dynamic page registration (post-startup `registerPage`
- * calls) is supported and fires `pageRegistered`. An entry also changes in
- * place, keeping its place in the tree: setPageVisibility restamps its
- * simple/advanced tier and setPageHidden hides it in both modes
- * (visibleSetChanged); bindPage replaces its controller
- * and QML source and sets its passesContext flag (pageBound, plus
- * visibleSetChanged when the entry gains or loses its QML); setPassesContext
- * sets that flag alone, and announces nothing. None of them fires
- * pageRegistered. Dynamic removal is intentionally NOT supported — apps that
- * need plugin-style hot-unload should rebuild the controller.
+ * The registry stores QPointer<PageController> weak references. Ownership
+ * stays with whoever constructed the controller, typically the
+ * ApplicationController through a parent QObject chain. When the controller
+ * was destroyed out of order, controller(id) returns nullptr.
+ *
+ * The catalog only grows. Entries are never removed at run time. A page
+ * registered after startup (`registerPage`) is supported and fires
+ * `pageRegistered`.
+ *
+ * An entry also changes in place, and keeps its place in the tree.
+ * - setPageVisibility restamps its simple or advanced tier, and
+ *   setPageHidden hides it in both modes. Both announce visibleSetChanged.
+ * - bindPage replaces its controller and QML source, and sets its
+ *   passesContext flag. It announces pageBound, and also visibleSetChanged
+ *   when the entry gains or loses its QML.
+ * - setPassesContext sets that flag alone, and announces nothing.
+ *
+ * None of them fires pageRegistered. Removal at run time is not supported.
+ * An application that must unload plugins builds the controller again.
  */
 class PHOSPHORCONTROL_EXPORT PageRegistry : public QObject
 {
@@ -395,9 +399,10 @@ Q_SIGNALS:
     void visibleSetChanged();
 
 private:
-    /// True iff @p entry should be shown under the current `m_showAdvanced`
-    /// mode: it is not hidden (Entry::isHidden), and its tier allows it
-    /// (Always always; AdvancedOnly iff advanced; SimpleOnly iff simple).
+    /// True when @p entry shows under the current `m_showAdvanced` mode. It
+    /// must not be hidden (Entry::isHidden), and its tier must allow it.
+    /// Always allows it in both modes, AdvancedOnly in advanced mode only,
+    /// and SimpleOnly in simple mode only.
     bool modeAllows(const Entry& entry) const;
     /// modeAllows against an EXPLICIT mode rather than the current one, so
     /// validateCounterparts can ask "would this be reachable in the mode that

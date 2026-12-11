@@ -6,7 +6,9 @@
 #include "PhosphorControl/ApplicationController.h"
 #include "PhosphorControl/ModuleHost.h"
 #include "PhosphorControl/ISearchProvider.h"
+#include "PhosphorControl/Notice.h"
 #include "PhosphorControl/PageController.h"
+#include "PhosphorControl/PageToggle.h"
 #include "PhosphorControl/StagingDomain.h"
 
 #include <PhosphorConfig/IBackend.h>
@@ -190,6 +192,106 @@ bool ModuleContext::omitPage(const QString& localPageId)
     // are the host's to check once registerInto returns, since the module
     // may omit a page after it registered one under it.
     m_omittedPages.append(localPageId);
+    return true;
+}
+
+bool ModuleContext::isPrimaryModule() const
+{
+    return !m_metadata.id.isEmpty() && m_host->m_primaryModule == m_metadata.id;
+}
+
+bool ModuleContext::setPageToggle(const QString& localPageId, PageToggle* toggle)
+{
+    if (!m_metadata.page(localPageId)) {
+        m_errors.append(
+            QStringLiteral("set a page toggle on page %1, which the metadata does not declare").arg(localPageId));
+        return false;
+    }
+    if (m_omittedPages.contains(localPageId)) {
+        m_errors.append(QStringLiteral("set a page toggle on page %1, which it omits").arg(localPageId));
+        return false;
+    }
+    if (!toggle) {
+        m_errors.append(QStringLiteral("set a null page toggle on page %1").arg(localPageId));
+        return false;
+    }
+    const bool twice =
+        std::any_of(m_toggles.cbegin(), m_toggles.cend(), [&localPageId](const ToggleRegistration& registration) {
+            return registration.localPageId == localPageId;
+        });
+    if (twice) {
+        m_errors.append(QStringLiteral("set a page toggle on page %1 twice").arg(localPageId));
+        return false;
+    }
+    if (toggle->thread() != QThread::currentThread()) {
+        m_errors.append(QStringLiteral("set a page toggle on page %1 that lives in another thread").arg(localPageId));
+        return false;
+    }
+    // An omitted ancestor, which the module may name after this call, is the
+    // host's to check once registerInto returns.
+    m_toggles.append(ToggleRegistration{localPageId, toggle});
+    return true;
+}
+
+bool ModuleContext::registerNotice(Notice* notice)
+{
+    if (!notice) {
+        m_errors.append(QStringLiteral("registered a null notice"));
+        return false;
+    }
+    if (m_notices.contains(QPointer<Notice>(notice))) {
+        m_errors.append(QStringLiteral("registered a notice twice"));
+        return false;
+    }
+    if (notice->thread() != QThread::currentThread()) {
+        m_errors.append(QStringLiteral("registered a notice that lives in another thread"));
+        return false;
+    }
+    m_notices.append(notice);
+    return true;
+}
+
+bool ModuleContext::setUnsavedChangesMessage(Notice* message)
+{
+    if (!message) {
+        m_errors.append(QStringLiteral("set a null unsaved changes message"));
+        return false;
+    }
+    if (m_hasUnsavedChangesMessage) {
+        m_errors.append(QStringLiteral("set an unsaved changes message twice"));
+        return false;
+    }
+    if (message->thread() != QThread::currentThread()) {
+        m_errors.append(QStringLiteral("set an unsaved changes message that lives in another thread"));
+        return false;
+    }
+    m_unsavedChangesMessage = message;
+    m_hasUnsavedChangesMessage = true;
+    return true;
+}
+
+bool ModuleContext::setSidebarHeader(const QUrl& qmlSource, QObject* object)
+{
+    if (m_sidebarHeader) {
+        m_errors.append(QStringLiteral("set a sidebar header twice"));
+        return false;
+    }
+    if (qmlSource.isEmpty() || !qmlSource.isValid()) {
+        m_errors.append(QStringLiteral("set a sidebar header with no valid QML source"));
+        return false;
+    }
+    if (qmlSource.isRelative()) {
+        // The sidebar would resolve it against org.phosphor.control's own
+        // QML directory, not the module's.
+        m_errors.append(QStringLiteral("set a sidebar header whose QML source %1 is not an absolute URL")
+                            .arg(qmlSource.toString()));
+        return false;
+    }
+    if (object && object->thread() != QThread::currentThread()) {
+        m_errors.append(QStringLiteral("set a sidebar header whose object lives in another thread"));
+        return false;
+    }
+    m_sidebarHeader = SidebarHeaderRegistration{qmlSource, object, object != nullptr};
     return true;
 }
 

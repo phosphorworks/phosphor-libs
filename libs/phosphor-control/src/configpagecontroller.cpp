@@ -10,6 +10,7 @@
 #include <QHash>
 #include <QLoggingCategory>
 #include <QMetaType>
+#include <QSet>
 
 #include <utility>
 
@@ -48,6 +49,9 @@ public:
     QHash<QString, qsizetype> byAnchor;
     QHash<ConfigKey, QStringList> anchorsByKey;
     ConfigValueMap* values = nullptr;
+    /// The keys of the page that differ from the baseline. The base
+    /// isDirty() reads it, so it costs no walk over the keys.
+    QSet<ConfigKey> modified;
     bool lastDirty = false;
 
     const ConfigEntry* entry(const QString& anchor) const
@@ -56,14 +60,26 @@ public:
         return it == byAnchor.constEnd() ? nullptr : &entries.at(*it);
     }
 
-    bool anyModified() const
+    /// Ask the source again about every key of the page, after the baseline
+    /// moved.
+    void recomputeModified()
     {
-        for (const ConfigEntry& e : entries) {
+        modified.clear();
+        for (const ConfigEntry& e : std::as_const(entries)) {
             if (source->isModified(e.group, e.key)) {
-                return true;
+                modified.insert({e.group, e.key});
             }
         }
-        return false;
+    }
+
+    /// Ask the source again about one key, after its value moved.
+    void updateModified(const QString& group, const QString& key)
+    {
+        if (source->isModified(group, key)) {
+            modified.insert({group, key});
+        } else {
+            modified.remove({group, key});
+        }
     }
 
     /// The value in the type of the key, so a QML number reaches an int key as
@@ -117,35 +133,50 @@ ConfigPageController::ConfigPageController(const QString& id, ConfigValueSource&
     for (const ConfigEntry& e : std::as_const(d->entries)) {
         d->values->insert(e.anchor, source.value(e.group, e.key));
     }
-    d->lastDirty = d->anyModified();
+    d->recomputeModified();
+    // The base answer, since a subclass is not built yet. A subclass whose
+    // isDirty() reads other state calls resyncDirty() once it has that state.
+    d->lastDirty = !d->modified.isEmpty();
 
-    const auto refreshDirty = [this]() {
-        const bool dirty = d->anyModified();
-        if (dirty != d->lastDirty) {
-            d->lastDirty = dirty;
-            Q_EMIT dirtyChanged();
+    connect(&source, &ConfigValueSource::valueChanged, this, [this](const QString& group, const QString& key) {
+        const auto it = d->anchorsByKey.constFind({group, key});
+        if (it == d->anchorsByKey.constEnd()) {
+            return;
         }
-    };
-    connect(&source, &ConfigValueSource::valueChanged, this,
-            [this, refreshDirty](const QString& group, const QString& key) {
-                const auto it = d->anchorsByKey.constFind({group, key});
-                if (it == d->anchorsByKey.constEnd()) {
-                    return;
-                }
-                const QVariant value = d->source->value(group, key);
-                bool moved = false;
-                for (const QString& anchor : *it) {
-                    if (d->values->value(anchor) != value) {
-                        d->values->insert(anchor, value);
-                        moved = true;
-                    }
-                }
-                refreshDirty();
-                if (moved) {
-                    Q_EMIT changed();
-                }
-            });
-    connect(&source, &ConfigValueSource::baselineChanged, this, refreshDirty);
+        d->updateModified(group, key);
+        const QVariant value = d->source->value(group, key);
+        bool moved = false;
+        for (const QString& anchor : *it) {
+            if (d->values->value(anchor) != value) {
+                d->values->insert(anchor, value);
+                moved = true;
+            }
+        }
+        refreshDirty();
+        if (moved) {
+            Q_EMIT changed();
+        }
+    });
+    connect(&source, &ConfigValueSource::baselineChanged, this, [this]() {
+        d->recomputeModified();
+        refreshDirty();
+    });
+}
+
+void ConfigPageController::refreshDirty()
+{
+    // isDirty() is virtual: a subclass that answers from other state gets
+    // its own edges announced here, and only those.
+    const bool dirty = isDirty();
+    if (dirty != d->lastDirty) {
+        d->lastDirty = dirty;
+        Q_EMIT dirtyChanged();
+    }
+}
+
+void ConfigPageController::resyncDirty()
+{
+    d->lastDirty = isDirty();
 }
 
 ConfigPageController::~ConfigPageController() = default;
@@ -239,7 +270,7 @@ void ConfigPageController::resetSection(const QString& section)
 
 bool ConfigPageController::isDirty() const
 {
-    return d->lastDirty;
+    return !d->modified.isEmpty();
 }
 
 void ConfigPageController::apply()

@@ -5,7 +5,9 @@
 #include <PhosphorControl/ModuleHost.h>
 #include <PhosphorControl/ISearchProvider.h>
 #include <PhosphorControl/ModulePlaceholderPage.h>
+#include <PhosphorControl/Notice.h>
 #include <PhosphorControl/PageController.h>
+#include <PhosphorControl/PageToggle.h>
 #include <PhosphorControl/PageRegistry.h>
 #include <PhosphorControl/SearchController.h>
 #include <PhosphorControl/SearchEntry.h>
@@ -191,7 +193,7 @@ struct FixtureState
              {"moduleLoadRecord", "moduleSearchLoadRecord", "fakeConfigFactoryPaths", "fakeConfigBackendsDestroyed",
               "fakeConfigNestedBackend", "fakeConfigOuterBackend", "fakeForeignController", "fakeForeignDomain",
               "fakeProviderObject", "fakeProvidersAsked", "fakeNotifier", "fakeApplication", "fakeDynamicTitle",
-              "fakeEntryOnGroup"}) {
+              "fakeEntryOnGroup", "fakeToggle", "fakeNotice", "fakeMessage", "fakeHeaderObject"}) {
             qApp->setProperty(name, QVariant());
         }
         qunsetenv("MODULE_TEST_LOAD_RECORD");
@@ -1219,6 +1221,17 @@ private Q_SLOTS:
             << QStringLiteral("omitted page nowhere, which the metadata does not declare");
         QTest::newRow("omits a page it attached a domain to")
             << QStringLiteral("omitsattached") << QStringLiteral("attached a domain to page general, which it omits");
+        QTest::newRow("a page toggle on an undeclared page")
+            << QStringLiteral("statusundeclared")
+            << QStringLiteral("set a page toggle on page nowhere, which the metadata does not declare");
+        QTest::newRow("a page toggle under an omitted page")
+            << QStringLiteral("statusomitted")
+            << QStringLiteral("set a page toggle on page missing/child, which it omits");
+        QTest::newRow("a sidebar header with a relative URL")
+            << QStringLiteral("statusrelativeheader")
+            << QStringLiteral("set a sidebar header whose QML source Header.qml is not an absolute URL");
+        QTest::newRow("two page toggles on one page")
+            << QStringLiteral("statustwice") << QStringLiteral("set a page toggle on page group twice");
     }
 
     void aModuleThatBreaksItsContractKeepsNothing()
@@ -1273,6 +1286,15 @@ private Q_SLOTS:
         QVERIFY(h.host->moduleExtensions(variant).isEmpty());
         QVERIFY(h.host->searchProviders(variant).isEmpty());
         QVERIFY(h.controller.isTrackedDomain(tracked));
+        // Nor did what it set for the chrome.
+        QVERIFY(h.host->pageToggles(variant).isEmpty());
+        QVERIFY(h.host->notices(variant).isEmpty());
+        QVERIFY(!h.host->unsavedChangesMessage(variant));
+        QVERIFY(!h.host->sidebarHeader(variant));
+        QVERIFY(h.controller.notices().isEmpty());
+        QVERIFY(h.controller.unsavedChangesMessage().isEmpty());
+        QVERIFY(h.controller.sidebarHeaderSource().isEmpty());
+        QVERIFY(!h.controller.pageToggle(ModuleHost::pageId(variant, QStringLiteral("group"))));
     }
 
     void aConfigFileThatCannotBeOpenedFailsTheLoad_data()
@@ -2524,11 +2546,11 @@ private Q_SLOTS:
         QCOMPARE(loadsOf(loaded, QStringLiteral("extender")), 1);
     }
 
-    void aPageASlotOpensDuringALoadKeepsItsUnloadedModulesPlaceholder()
+    void aPageASlotOpensDuringALoadLoadsItsModuleWhenTheLoadEnds()
     {
-        // The page a slot opens belongs to a module that is not loaded, and
-        // that load was refused while good loaded. Nothing loads it later on
-        // its own: the page shows its placeholder, which offers the load.
+        // The page a slot opens belongs to a module that is not loaded. Its
+        // load cannot run while good loads, so it is owed, and the end of
+        // the load of good pays it while that page is still on screen.
         bool navigated = false;
         Harness h({QStringLiteral("good"), QStringLiteral("early")});
         QVERIFY2(h.ok, qPrintable(h.error));
@@ -2543,11 +2565,8 @@ private Q_SLOTS:
         QVERIFY(h.host->loadModule(QStringLiteral("good")));
         QVERIFY(navigated);
         QCOMPARE(h.controller.currentPageId(), QStringLiteral("early:main"));
-        QCOMPARE(h.host->state(QStringLiteral("early")), std::optional<State>(State::Available));
-        QCOMPARE(h.registry()->entry(QStringLiteral("early:main")).qmlSource, ModuleHost::placeholderPageSource());
-        QObject* const placeholder = h.registry()->controller(QStringLiteral("early:main"));
-        QVERIFY(placeholder);
-        QVERIFY(placeholder->property("canRetry").toBool());
+        QCOMPARE(h.host->state(QStringLiteral("early")), std::optional<State>(State::Loaded));
+        QVERIFY(h.registry()->entry(QStringLiteral("early:main")).qmlSource != ModuleHost::placeholderPageSource());
     }
 
     void aNavigationDuringALoadStopsTheRest()
@@ -3632,6 +3651,39 @@ private Q_SLOTS:
         QCOMPARE(countResults(search, QStringLiteral("strayprovider:general"), QStringLiteral("list")), 1);
     }
 
+    void searchLeavesOutWhatAProviderListsOnAGroup()
+    {
+        // A group has no page to open. The host leaves the entry out and says
+        // so once, so SearchController does not drop it with a warning.
+        FixtureState fixtures;
+        qApp->setProperty("fakeEntryOnGroup", true);
+        Harness h({QStringLiteral("composer")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        QTest::ignoreMessage(QtWarningMsg,
+                             exactly(QStringLiteral("ModuleHost: module composer lists search entries on page "
+                                                    "composer:group which is a group and shows no page. They are left "
+                                                    "out.")));
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("which is a group and shows no page")));
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("dropping search entry")));
+        search.setQuery(QStringLiteral("entity"));
+        QCOMPARE(h.host->state(QStringLiteral("composer")), std::optional<State>(State::Loaded));
+        const auto onPage = [&search](const QString& pageId) {
+            const QVariantList results = search.results();
+            return std::count_if(results.cbegin(), results.cend(), [&pageId](const QVariant& result) {
+                return result.toMap().value(QStringLiteral("pageId")).toString() == pageId;
+            });
+        };
+        QVERIFY(onPage(QStringLiteral("composer:general")) >= 1);
+        QCOMPARE(onPage(QStringLiteral("composer:group")), 0);
+        // A rebuild leaves it out again, without saying so again.
+        search.invalidate();
+        QVERIFY(onPage(QStringLiteral("composer:general")) >= 1);
+        QCOMPARE(onPage(QStringLiteral("composer:group")), 0);
+    }
+
     void aDeletedSearchProviderIsNoLongerAsked()
     {
         FixtureState fixtures;
@@ -4250,6 +4302,78 @@ private Q_SLOTS:
                      .isEmpty());
     }
 
+    /// Opening a page loads its module. When the module omits that page, the
+    /// window does not stay on it.
+    void openingAPageThatItsModuleOmitsMovesAway()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("composer")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        const QString missing = QStringLiteral("composer:missing");
+        QVERIFY(h.registry()->pageAllowedInCurrentMode(missing));
+
+        h.controller.setCurrentPageId(missing);
+        QCOMPARE(h.host->omittedPages(QStringLiteral("composer")).size(), 2);
+        QVERIFY(h.registry()->entry(missing).isHidden);
+        const QString landed = h.controller.currentPageId();
+        QVERIFY2(!landed.isEmpty() && h.registry()->pageAllowedInCurrentMode(landed), qPrintable(landed));
+        QVERIFY(!h.controller.canGoBack() || h.controller.goBack() != missing);
+    }
+
+    /// A retry loads a module that omits the page on screen. The mode gate
+    /// moves to another page of the same module while the module loads, and
+    /// that page is bound by the load itself.
+    void aRetryThatOmitsTheOpenPageMovesToAPageOfTheSameModule()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("composer")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        QVERIFY(
+            writeRecord(h.sentinel, QJsonObject{{QStringLiteral("disabled"), QJsonArray{QStringLiteral("composer")}}}));
+        h.host->start();
+        QCOMPARE(h.host->state(QStringLiteral("composer")), std::optional<State>(State::DisabledAfterCrash));
+        const QString missing = QStringLiteral("composer:missing");
+        h.controller.setCurrentPageId(missing);
+        QCOMPARE(h.controller.currentPageId(), missing);
+
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("could not load module")));
+        QString error;
+        QVERIFY2(h.host->retryModule(QStringLiteral("composer"), &error), qPrintable(error));
+        QCOMPARE(h.host->state(QStringLiteral("composer")), std::optional<State>(State::Loaded));
+        QCOMPARE(h.controller.currentPageId(), QStringLiteral("composer:general"));
+        QCOMPARE(h.registry()->entry(QStringLiteral("composer:general")).qmlSource,
+                 QUrl(QStringLiteral("qrc:/fake/Page.qml")));
+    }
+
+    /// A retry loads a module that omits the page on screen. The mode gate
+    /// moves to a page of another module while the module loads, when no
+    /// module can load. That module loads once the load is over.
+    void aRetryThatOmitsTheOpenPageLoadsTheModuleOfThePageItMovesTo()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("good"), QStringLiteral("omitsonly")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        QVERIFY(writeRecord(h.sentinel,
+                            QJsonObject{{QStringLiteral("disabled"), QJsonArray{QStringLiteral("omitsonly")}}}));
+        h.host->start();
+        QCOMPARE(h.host->state(QStringLiteral("omitsonly")), std::optional<State>(State::DisabledAfterCrash));
+        const QString missing = QStringLiteral("omitsonly:missing");
+        h.controller.setCurrentPageId(missing);
+        QCOMPARE(h.controller.currentPageId(), missing);
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Available));
+
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("could not load module")));
+        QString error;
+        QVERIFY2(h.host->retryModule(QStringLiteral("omitsonly"), &error), qPrintable(error));
+        QCOMPARE(h.host->state(QStringLiteral("omitsonly")), std::optional<State>(State::Loaded));
+        QVERIFY(h.registry()->entry(missing).isHidden);
+        QCOMPARE(h.controller.currentPageId(), QStringLiteral("good:general"));
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Loaded));
+        QCOMPARE(h.registry()->entry(QStringLiteral("good:general")).qmlSource,
+                 QUrl(QStringLiteral("qrc:/fake/Page.qml")));
+    }
+
     void anAttachedDomainCountsTowardItsPage()
     {
         FixtureState fixtures;
@@ -4313,6 +4437,89 @@ private Q_SLOTS:
         h.host->start();
         QVERIFY(h.host->loadModule(QStringLiteral("composer")));
         QCOMPARE(qApp->property("fakeApplication").value<QObject*>(), static_cast<QObject*>(&h.controller));
+    }
+
+    void aModuleSetsWhatTheChromeShows()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("status")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->setPrimaryModule(QStringLiteral("status"));
+        h.host->start();
+        const QString group = QStringLiteral("status:group");
+
+        // Before it loads, nothing of it shows.
+        QVERIFY(!h.controller.pageToggle(group));
+        QVERIFY(h.controller.notices().isEmpty());
+        QVERIFY(h.controller.sidebarHeaderSource().isEmpty());
+
+        QString error;
+        QVERIFY2(h.host->loadModule(QStringLiteral("status"), &error), qPrintable(error));
+        auto* const toggle = qobject_cast<PageToggle*>(qApp->property("fakeToggle").value<QObject*>());
+        auto* const notice = qobject_cast<Notice*>(qApp->property("fakeNotice").value<QObject*>());
+        auto* const message = qobject_cast<Notice*>(qApp->property("fakeMessage").value<QObject*>());
+        QObject* const headerObject = qApp->property("fakeHeaderObject").value<QObject*>();
+        QVERIFY(toggle && notice && message && headerObject);
+
+        // The toggle is on the group page, which has no QML of the module.
+        QCOMPARE(h.controller.pageToggle(group), toggle);
+        QCOMPARE(h.host->pageToggles(QStringLiteral("status")), (QHash<QString, PageToggle*>{{group, toggle}}));
+        QCOMPARE(h.controller.notices(), QList<Notice*>{notice});
+        QCOMPARE(h.host->notices(QStringLiteral("status")), QList<Notice*>{notice});
+        QCOMPARE(h.host->unsavedChangesMessage(QStringLiteral("status")), message);
+        // The primary module's header is shown.
+        QCOMPARE(h.controller.sidebarHeaderSource(), QUrl(QStringLiteral("qrc:/fake/Page.qml")));
+        QCOMPARE(h.controller.sidebarHeaderObject(), headerObject);
+
+        // The module sets the message, and the footer text follows.
+        QSignalSpy messageChanged(&h.controller, &ApplicationController::unsavedChangesMessageChanged);
+        message->setText(QStringLiteral("Saving applies the profile Work."));
+        QCOMPARE(h.controller.unsavedChangesMessage(), QStringLiteral("Saving applies the profile Work."));
+        QCOMPARE(messageChanged.count(), 1);
+    }
+
+    void aSidebarHeaderWhoseObjectWasDeletedWhileItLoadedIsNotShown()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("statusdeletesheader")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->setPrimaryModule(QStringLiteral("statusdeletesheader"));
+        h.host->start();
+        QSignalSpy headerChanged(&h.controller, &ApplicationController::sidebarHeaderChanged);
+        QTest::ignoreMessage(QtWarningMsg,
+                             exactly(QStringLiteral("ModuleHost: module statusdeletesheader deleted the object of its "
+                                                    "sidebar header while it loaded, so the header is not shown")));
+        QString error;
+        QVERIFY2(h.host->loadModule(QStringLiteral("statusdeletesheader"), &error), qPrintable(error));
+        // Nothing is set, so the sidebar builds no header with a null object.
+        QVERIFY(h.controller.sidebarHeaderSource().isEmpty());
+        QVERIFY(!h.controller.sidebarHeaderObject());
+        QCOMPARE(headerChanged.count(), 0);
+        const std::optional<ModuleHost::SidebarHeader> header =
+            h.host->sidebarHeader(QStringLiteral("statusdeletesheader"));
+        QVERIFY(header);
+        QVERIFY(!header->object);
+        // The rest of what it set still shows.
+        QVERIFY(h.controller.pageToggle(QStringLiteral("statusdeletesheader:group")));
+    }
+
+    void onlyThePrimaryModulesSidebarHeaderShows()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("status")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QVERIFY(h.host->loadModule(QStringLiteral("status")));
+        // Recorded, not shown: the module is not the primary module.
+        const std::optional<ModuleHost::SidebarHeader> header = h.host->sidebarHeader(QStringLiteral("status"));
+        QVERIFY(header);
+        QCOMPARE(header->qmlSource, QUrl(QStringLiteral("qrc:/fake/Page.qml")));
+        QCOMPARE(header->object, qApp->property("fakeHeaderObject").value<QObject*>());
+        QVERIFY(h.controller.sidebarHeaderSource().isEmpty());
+        QVERIFY(!h.controller.sidebarHeaderObject());
+        // The rest shows as for the primary module.
+        QVERIFY(h.controller.pageToggle(QStringLiteral("status:group")));
+        QCOMPARE(h.controller.notices().size(), 1);
     }
 
     void aPrimaryModuleTakesTheTopLevel()

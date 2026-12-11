@@ -34,6 +34,8 @@ class ModuleConfigBackends;
 class ModuleContext;
 class ModuleLoadRecord;
 class ISearchProvider;
+class Notice;
+class PageToggle;
 class SearchController;
 class StagingDomain;
 
@@ -80,6 +82,16 @@ class StagingDomain;
 /// module's pages, and then the category nodes. The rest of its pages go
 /// where they ask, as any module's do. A page whose target is missing falls
 /// back to the top level, after the module's other pages there.
+///
+/// A module can set state that the host chrome shows, once its registration
+/// is kept: a switch on the sidebar row of one of its pages, a group
+/// included (ModuleContext::setPageToggle), a notice in the window
+/// (registerNotice), a message in the unsaved changes footer
+/// (setUnsavedChangesMessage) and a sidebar header (setSidebarHeader). Of the
+/// sidebar headers, the host shows the primary module's only, so the header
+/// does not depend on which module loaded first. A header that the
+/// application sets on the sidebar itself comes before it. A module that sets
+/// none of these changes nothing on screen.
 ///
 /// A module page with `"Group": true` is a group (ModulePageMetadata::group):
 /// a node with no QML and a placeholder controller that is never dirty, as a
@@ -361,6 +373,28 @@ public:
     /// The search providers the module of @p moduleId registered while
     /// loading, but for one that is a QObject and was deleted since.
     [[nodiscard]] QList<ISearchProvider*> searchProviders(const QString& moduleId) const;
+    /// The page toggles the module of @p moduleId set while loading
+    /// (ModuleContext::setPageToggle), by scoped page id. A deleted one reads
+    /// null. The host gave each one to its page
+    /// (ApplicationController::setPageToggle).
+    [[nodiscard]] QHash<QString, PageToggle*> pageToggles(const QString& moduleId) const;
+    /// The notices the module of @p moduleId registered while loading, in
+    /// their order. A deleted one reads null.
+    [[nodiscard]] QList<Notice*> notices(const QString& moduleId) const;
+    /// The unsaved changes message the module of @p moduleId set while
+    /// loading, or null.
+    [[nodiscard]] Notice* unsavedChangesMessage(const QString& moduleId) const;
+    /// A sidebar header a module set while loading (ModuleContext::
+    /// setSidebarHeader).
+    struct SidebarHeader
+    {
+        QUrl qmlSource;
+        /// Null when the module gave none, or it was deleted since.
+        QObject* object = nullptr;
+    };
+    /// The sidebar header the module of @p moduleId set while loading, shown
+    /// or not, or nullopt. The host shows the primary module's only.
+    [[nodiscard]] std::optional<SidebarHeader> sidebarHeader(const QString& moduleId) const;
 
     /// The config backend modules share for the file at @p path, an absolute
     /// path in any spelling of the file (ModuleContext::configBackend), or
@@ -459,12 +493,14 @@ private:
     /// What a navigation to @p pageId loads: its own module, when it is
     /// Available, then the modules that extend it (loadExtenders). Stops, as
     /// loadExtenders does, when a newer navigation took the current page
-    /// elsewhere.
+    /// elsewhere. While a module loads, it loads no module. The page of
+    /// another module is owed then (m_navigationOwed).
     void openPage(const QString& pageId, const QString& landing, quint64 navigations);
-    /// Open the page on screen, as a navigation would, when the navigation
-    /// that reached it came while modules took their place and so loaded
-    /// nothing (m_navigationOwed), and the page still belongs to the module
-    /// it was owed for. Called once a module has taken its place (addModule).
+    /// Open the page on screen, as a navigation would. This applies when the
+    /// navigation that reached it loaded nothing (m_navigationOwed), because
+    /// modules took their place or a module loaded. The page must still
+    /// belong to the module it was owed for. Called once a module has taken
+    /// its place (addModule), and as each load ends.
     void loadOwedNavigation();
     /// Load the modules that extend @p pageId, once its own module is loaded.
     /// Stops when a newer navigation, which a slot reacting to a load can
@@ -560,8 +596,9 @@ private:
     /// loadOwedExtenders, at the end of that load or once the placing is
     /// over.
     bool m_extendersOwed = false;
-    /// Set when the navigation hook ran while modules took their place, and
-    /// so loaded nothing: the module that owns the page it opened, empty for
+    /// Set when the navigation hook loaded nothing. Either modules took their
+    /// place, or it opened a page of another module while a module loaded.
+    /// It holds the module that owns the page it opened, empty for
     /// a page no module owns. Paid and cleared by loadOwedNavigation, and
     /// cleared by any later navigation, which loads what it opens itself.
     std::optional<QString> m_navigationOwed;

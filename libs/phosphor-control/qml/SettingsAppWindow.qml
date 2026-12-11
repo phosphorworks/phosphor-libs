@@ -17,6 +17,12 @@ import org.phosphor.control
  *
  * Consumers create one of these per app, set `controller`, and optionally
  * override `title` and `headerExtras`.
+ *
+ * The window also shows what the controller holds for the chrome: a passive
+ * notification for each ApplicationController::notify(), and a banner above
+ * the page for each notice (ApplicationController::notices) while its text
+ * is not empty. The sidebar and the footer show the rest (page toggles,
+ * dirty badges, the sidebar header and the unsaved changes message).
  */
 Kirigami.ApplicationWindow {
     id: root
@@ -285,6 +291,12 @@ Kirigami.ApplicationWindow {
             }
             closeFlow.forceClosing = true;
             Qt.callLater(root.close);
+        }
+
+        // A short message that the application or a module asked for
+        // (ApplicationController::notify).
+        function onNotificationRequested(text) {
+            root.showPassiveNotification(text);
         }
 
         function onDiscardAllComplete(ok, errors) {
@@ -633,6 +645,41 @@ Kirigami.ApplicationWindow {
 
                     Kirigami.Separator {
                         Layout.fillWidth: true
+                    }
+
+                    // The notices of the application and its modules
+                    // (ApplicationController::addNotice), one banner each
+                    // while its text is not empty, above every page. A
+                    // destroyed notice reads null until the controller drops
+                    // it from the list.
+                    Repeater {
+                        model: root.controller.notices
+
+                        delegate: Kirigami.InlineMessage {
+                            required property Notice modelData
+
+                            objectName: "notice"
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Kirigami.Units.largeSpacing
+                            Layout.rightMargin: Kirigami.Units.largeSpacing
+                            Layout.topMargin: Kirigami.Units.smallSpacing
+                            visible: modelData !== null && modelData.text.length > 0
+                            // Escaped rich text, so a detail that holds a
+                            // path or a parser message shows as it is.
+                            text: modelData !== null ? modelData.displayText : ""
+                            type: {
+                                if (modelData === null)
+                                    return Kirigami.MessageType.Information;
+                                switch (modelData.severity) {
+                                case Notice.Error:
+                                    return Kirigami.MessageType.Error;
+                                case Notice.Warning:
+                                    return Kirigami.MessageType.Warning;
+                                default:
+                                    return Kirigami.MessageType.Information;
+                                }
+                            }
+                        }
                     }
 
                     PageHost {

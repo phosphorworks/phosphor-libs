@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include "PhosphorControl/Notice.h"
 #include "PhosphorControl/PageRegistry.h"
+#include "PhosphorControl/PageToggle.h"
 #include "phosphorcontrol_export.h"
 
 #include <QHash>
@@ -33,6 +35,17 @@ class StagingDomain;
  * a per-page resetToDefaults() to the current page only: its controller and
  * the domains attached to it (attachDomainToPage).
  *
+ * The mode gate runs when the visible set changes (a simple or advanced
+ * flip, or PageRegistry::setPageHidden) and the current page is no longer
+ * allowed in the current mode. The controller then moves to the first page
+ * in this list that exists.
+ * 1. The counterpart of the page, when that page is allowed.
+ * 2. The first visible page under the nearest allowed ancestor.
+ * 3. The first visible page of the sidebar.
+ *
+ * The page that it leaves is not added to the back history. A pending
+ * deep-link anchor stays only when the move lands on the counterpart.
+ *
  * Apps typically subclass this to declare their pages in the constructor.
  * Note that titles passed to registerPage must already be translated by
  * the caller (the subclass uses its own QObject::tr() context — this
@@ -52,6 +65,10 @@ class PHOSPHORCONTROL_EXPORT ApplicationController : public QObject
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY historyChanged)
     Q_PROPERTY(bool applying READ isApplying NOTIFY applyingChanged)
     Q_PROPERTY(bool discarding READ isDiscarding NOTIFY discardingChanged)
+    Q_PROPERTY(QList<PhosphorControl::Notice*> notices READ notices NOTIFY noticesChanged)
+    Q_PROPERTY(QString unsavedChangesMessage READ unsavedChangesMessage NOTIFY unsavedChangesMessageChanged)
+    Q_PROPERTY(QUrl sidebarHeaderSource READ sidebarHeaderSource NOTIFY sidebarHeaderChanged)
+    Q_PROPERTY(QObject* sidebarHeaderObject READ sidebarHeaderObject NOTIFY sidebarHeaderChanged)
 
 public:
     explicit ApplicationController(QObject* parent = nullptr);
@@ -254,6 +271,72 @@ public:
      *  green and silently swallowed the apply-on-close failure path it fed.
      *  In C++ the compiler checks it and a unit test covers it. */
     Q_INVOKABLE QStringList dirtyPageIds() const;
+    /// True when the page @p id, or a page under it at any depth, is dirty:
+    /// its controller is, or a domain attached to it (attachDomainToPage). Every
+    /// page under it counts, also one that the current mode or setPageHidden
+    /// hides, so a row stands for what it holds. A group, whose placeholder is
+    /// never dirty, is dirty through its children. False for an unknown id.
+    /// The sidebar shows it as the dirty badge of a row (Sidebar.dirtyBadges).
+    /// dirtyPagesChanged says when it can answer otherwise.
+    Q_INVOKABLE bool isPageDirty(const QString& id) const;
+
+    /// Show @p text, translated, for a short time in the window, for example
+    /// to say that an action failed. Emits notificationRequested, which
+    /// SettingsAppWindow shows as a passive notification. Empty text shows
+    /// nothing and emits nothing. A module calls it through
+    /// ModuleContext::application().
+    Q_INVOKABLE void notify(const QString& text);
+
+    /// Show @p notice in the window while its text is not empty
+    /// (SettingsAppWindow puts a banner above the page), in the order of the
+    /// calls. Returns false, with a warning, for a null notice, one added
+    /// already and one from another thread. A notice with no QObject parent is
+    /// adopted. A notice that is destroyed leaves the list.
+    bool addNotice(Notice* notice);
+    /// The notices addNotice() added that are still there, in their order,
+    /// with an empty text or not.
+    [[nodiscard]] QList<Notice*> notices() const;
+
+    /// Use the text of @p message for the unsaved changes footer while it is
+    /// not empty (see unsavedChangesMessage). Returns false, with a warning,
+    /// for a null message, one added already and one from another thread. A
+    /// message with no QObject parent is adopted. A message that is destroyed
+    /// stops counting.
+    bool addUnsavedChangesMessage(Notice* message);
+    /// The texts of the messages of addUnsavedChangesMessage() that are not
+    /// empty, in the order of the calls, joined with a space. Empty when there
+    /// are none. UnsavedChangesFooter shows it in place of "Unsaved changes"
+    /// while there are unsaved changes, unless the window sets its own
+    /// message (SettingsAppWindow.unsavedChangesMessage), which comes first.
+    [[nodiscard]] QString unsavedChangesMessage() const;
+
+    /// Give the sidebar row of page @p pageId the switch @p toggle, or remove
+    /// the switch with null. A group page can have one too. Replaces a switch
+    /// that the page had. Returns false, with a warning, for a page that is
+    /// not registered and a toggle from another thread. A toggle with no
+    /// QObject parent is adopted. A toggle that is destroyed leaves its page.
+    bool setPageToggle(const QString& pageId, PageToggle* toggle);
+    /// The switch of the row of page @p pageId, or null. pageTogglesChanged
+    /// says when it can answer otherwise.
+    Q_INVOKABLE PhosphorControl::PageToggle* pageToggle(const QString& pageId) const;
+
+    /// Show the QML component at @p qmlSource at the top of the sidebar, above
+    /// the search field, or nothing with an empty URL. The sidebar creates the
+    /// component with @p object as its `headerObject` property, which the root
+    /// of the component must declare (QtObject, and it may be required). It
+    /// also sets `settingsApp`, the ApplicationController, and `compact`, the
+    /// state of the icon-only rail, if the root declares them. A root that
+    /// declares `compact` stays visible in the rail. A header that the
+    /// application sets on the sidebar itself (Sidebar.headerContent) comes
+    /// first. Replaces the header that was set, and emits nothing when the
+    /// source and the object are the ones set already. Returns false, with a
+    /// warning, for a relative URL and for an object from another thread.
+    /// An object with no QObject parent is adopted.
+    bool setSidebarHeader(const QUrl& qmlSource, QObject* object);
+    [[nodiscard]] QUrl sidebarHeaderSource() const;
+    /// The object of the sidebar header, or null when there is none or it was
+    /// destroyed.
+    [[nodiscard]] QObject* sidebarHeaderObject() const;
 
 public Q_SLOTS:
     void applyAll();
@@ -315,12 +398,58 @@ Q_SIGNALS:
     void discardAllComplete(bool ok, const QStringList& errors);
     /// The sections added to page @p pageId changed (notifyExtensionsChanged).
     void extensionsChanged(const QString& pageId);
+    /// isPageDirty() and dirtyPageIds() can answer otherwise: a domain changed
+    /// its dirty state, or a domain or page was added, attached, bound or
+    /// destroyed. Emitted once in the event loop for each such run of changes,
+    /// so a batch that touches many domains costs one.
+    void dirtyPagesChanged();
+    /// notify() asked to show @p text.
+    void notificationRequested(const QString& text);
+    void noticesChanged();
+    void unsavedChangesMessageChanged();
+    /// A page got, lost or changed its switch (setPageToggle).
+    void pageTogglesChanged();
+    void sidebarHeaderChanged();
 
 private Q_SLOTS:
     void onDomainDirtyChanged();
     void onTrackedDomainDestroyed();
+    /// The mode gate. When the current page is no longer allowed
+    /// (PageRegistry::pageAllowedInCurrentMode) after the visible set
+    /// changed, move to allowedReplacementFor() it. The page left is not
+    /// recorded in the back history, and a pending anchor stays only when
+    /// the move lands on the counterpart.
+    void leaveDisallowedPage();
 
 private:
+    /// The page that the mode gate sends the user to from @p id. It is the
+    /// first page in this list that exists.
+    /// 1. The counterpart (PageRegistry::Entry::counterpartId), when that
+    ///    page is allowed.
+    /// 2. The first visible page under the nearest allowed ancestor that has
+    ///    one.
+    /// 3. The first visible page of the sidebar.
+    ///
+    /// Empty when no page shows.
+    [[nodiscard]] QString allowedReplacementFor(const QString& id) const;
+    /// Emit dirtyPagesChanged once the event loop runs, once for all the
+    /// changes until then.
+    void scheduleDirtyPagesChanged();
+    /// Whether the controller of @p entry, or a domain attached to its page,
+    /// is dirty.
+    [[nodiscard]] bool isEntryDirty(const PageRegistry::Entry& entry) const;
+    /// Fill m_dirtyPageSet with each dirty page and its ancestors.
+    void rebuildDirtyPageSet() const;
+    /// Calculate unsavedChangesMessage() again, and emit
+    /// unsavedChangesMessageChanged when it changed.
+    void updateUnsavedChangesMessage();
+    /// Drop what was destroyed, and announce it. Queued from destroyed(), so
+    /// the QPointer of the object reads null when they run.
+    void pruneNotices();
+    void pruneUnsavedChangesMessages();
+    void prunePageToggles();
+    void pruneSidebarHeader();
+
     void trackDomain(StagingDomain* domain);
     void untrackDomain(StagingDomain* domain);
     /// Drop attachments whose domain is gone, and pages left with none.
@@ -357,6 +486,29 @@ private:
     /// Page id → the domains attached to it (attachDomainToPage), which count
     /// toward its dirty mark and reset with it.
     QHash<QString, QList<QPointer<StagingDomain>>> m_pageAttachments;
+    /// leaveDisallowedPage() runs, and the visible set changed again under it.
+    bool m_leavingDisallowedPage = false;
+    bool m_disallowedPageRecheck = false;
+    /// A dirtyPagesChanged is queued (scheduleDirtyPagesChanged).
+    bool m_dirtyPagesChangedQueued = false;
+    /// The pages that isPageDirty() calls dirty, which are each dirty page
+    /// and its ancestors. Made again on the first read after
+    /// scheduleDirtyPagesChanged() or the destruction of a tracked domain
+    /// marks it out of date.
+    mutable QSet<QString> m_dirtyPageSet;
+    mutable bool m_dirtyPageSetValid = false;
+    /// addNotice(), in order.
+    QList<QPointer<Notice>> m_notices;
+    /// addUnsavedChangesMessage(), in order, and the text they make now.
+    QList<QPointer<Notice>> m_unsavedChangesMessages;
+    QString m_unsavedChangesMessage;
+    /// Page id → its switch (setPageToggle).
+    QHash<QString, QPointer<PageToggle>> m_pageToggles;
+    /// setSidebarHeader(). m_hasSidebarHeaderObject tells an object that was
+    /// destroyed from none.
+    QUrl m_sidebarHeaderSource;
+    QPointer<QObject> m_sidebarHeaderObject;
+    bool m_hasSidebarHeaderObject = false;
     // Back/forward navigation history (see canGoBack/goBack). The back
     // stack's last entry is the page goBack() lands on; symmetric for
     // the forward stack. m_navigatingHistory suppresses recording while

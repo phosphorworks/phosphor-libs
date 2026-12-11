@@ -109,15 +109,15 @@
 //      FAKE_REMOVE_FAIL is set, which fails the load.
 //  56  delete the root object with deleteLater() and register nothing
 //  57  the composition calls, on metadata with the pages general, a group
-//      "group", and missing (see tests/CMakeLists.txt): omit missing and so
-//      register neither it nor its descendants, attach the headless domain to
-//      general, register a search provider with a notifier, and put
-//      context.application() into the application property fakeApplication
+//      "group", and missing (see tests/CMakeLists.txt). Omit missing, and so
+//      register neither it nor its descendants. Attach the headless domain to
+//      general, and register a search provider with a notifier. Put
+//      context.application() into the application property fakeApplication,
 //      and the notifier into fakeNotifier. The provider lists an entity entry
-//      on general, titled by the application property fakeDynamicTitle when
-//      it is set ("Dynamic entity" when not), and one on missing. It also
-//      lists one on the group when the application property fakeEntryOnGroup
-//      is true.
+//      on general and one on missing. The application property
+//      fakeDynamicTitle gives the title of the first ("Dynamic entity" when
+//      it is not set). The provider also lists one on the group when the
+//      application property fakeEntryOnGroup is true.
 //  58  like 57, and also register the group page
 //  59  like 57, and also attach the headless domain to the group page
 //  60  like 57, and also attach the headless domain to missing
@@ -125,6 +125,22 @@
 //  62  like 57, and also register missing
 //  63  like 57, and also omit a page the metadata does not declare
 //  64  like 57, and also omit general once the domain is attached to it
+//  65  like 57, and also set a page toggle on the group page, register a
+//      notice, set an unsaved changes message and set a sidebar header
+//      (qrc:/fake/Page.qml) with an object. It puts them into the application
+//      properties fakeToggle, fakeNotice, fakeMessage and fakeHeaderObject.
+//  66  like 65, and also set a page toggle on a page the metadata does not
+//      declare
+//  67  like 65, and also set a page toggle on missing/child, which is under
+//      the omitted page missing
+//  68  like 65, with a relative sidebar header URL
+//  69  like 65, and also set a second page toggle on the group page
+//  70  like 65, with a sidebar header URL that names no file
+//  71  like 65, and the headless domain's first isDirty() deletes the object
+//      of the sidebar header, as module code running while the host registers
+//      what passed its checks
+//  72  register every page like 0, but omit the page missing and do not
+//      register it
 //
 // Every mode but 58 registers no group page.
 //
@@ -151,7 +167,9 @@
 #include <PhosphorControl/ModuleContext.h>
 #include <PhosphorControl/ControlModule.h>
 #include <PhosphorControl/ISearchProvider.h>
+#include <PhosphorControl/Notice.h>
 #include <PhosphorControl/PageController.h>
+#include <PhosphorControl/PageToggle.h>
 #include <PhosphorControl/StagingDomain.h>
 
 #include <PhosphorConfig/IBackend.h>
@@ -173,7 +191,7 @@
 #include <utility>
 
 static_assert((FAKE_MODE >= 0 && FAKE_MODE <= 10) || (FAKE_MODE >= 12 && FAKE_MODE <= 14)
-                  || (FAKE_MODE >= 16 && FAKE_MODE <= 64),
+                  || (FAKE_MODE >= 16 && FAKE_MODE <= 72),
               "FAKE_MODE must be one of the modes listed above");
 
 #if FAKE_MODE == 44
@@ -282,12 +300,12 @@ public:
     }
     bool isDirty() const override
     {
-        if (FAKE_MODE == 29 || FAKE_MODE == 54) {
+        if (FAKE_MODE == 29 || FAKE_MODE == 54 || FAKE_MODE == 71) {
             deleteVictims();
         }
         return m_dirty;
     }
-    /// Delete @p victim on this domain's first isDirty() in modes 29 and 54,
+    /// Delete @p victim on this domain's first isDirty() in modes 29, 54 and 71,
     /// and on its first apply() in mode 52.
     void addVictim(QObject* victim)
     {
@@ -388,7 +406,7 @@ private:
     QVector<PhosphorControl::SearchEntry> m_entries;
 };
 
-// The provider of the composition modes (57 to 64), which reads what it lists
+// The provider of the composition modes (57 to 71), which reads what it lists
 // each time it is asked, so a test can change it and say so through the
 // notifier.
 class DynamicProvider : public PhosphorControl::ISearchProvider
@@ -508,11 +526,11 @@ public:
             qApp->setProperty("moduleLoadRecord", QString::fromUtf8(content));
         }
         const auto& pages = context.metadata().pages;
-        const bool composing = FAKE_MODE >= 57 && FAKE_MODE <= 64;
+        const bool composing = FAKE_MODE >= 57 && FAKE_MODE <= 71;
         // The pages a composition mode omits, with their local descendants,
         // which come after their parent in the metadata's order.
         QSet<QString> omitted;
-        if (composing) {
+        if (composing || FAKE_MODE == 72) {
             context.omitPage(QStringLiteral("missing"));
             if (FAKE_MODE == 63) {
                 context.omitPage(QStringLiteral("nowhere"));
@@ -640,6 +658,38 @@ public:
             context.registerSearchProvider(m_dynamicProvider.get(), m_notifier.data());
             qApp->setProperty("fakeNotifier", QVariant::fromValue<QObject*>(m_notifier.data()));
             qApp->setProperty("fakeApplication", QVariant::fromValue<QObject*>(context.application()));
+        }
+        if (FAKE_MODE >= 65 && FAKE_MODE <= 71) {
+            auto* const toggle = new PhosphorControl::PageToggle(this);
+            auto* const notice = new PhosphorControl::Notice(this);
+            auto* const message = new PhosphorControl::Notice(this);
+            auto* const headerObject = new QObject(this);
+            context.setPageToggle(QStringLiteral("group"), toggle);
+            context.registerNotice(notice);
+            context.setUnsavedChangesMessage(message);
+            QUrl header(QStringLiteral("qrc:/fake/Page.qml"));
+            if (FAKE_MODE == 68) {
+                header = QUrl(QStringLiteral("Header.qml"));
+            } else if (FAKE_MODE == 70) {
+                header = QUrl(QStringLiteral("qrc:/fake/MissingHeader.qml"));
+            }
+            context.setSidebarHeader(header, headerObject);
+            if (FAKE_MODE == 71) {
+                domain->addVictim(headerObject);
+            }
+            if (FAKE_MODE == 66) {
+                context.setPageToggle(QStringLiteral("nowhere"), new PhosphorControl::PageToggle(this));
+            }
+            if (FAKE_MODE == 67) {
+                context.setPageToggle(QStringLiteral("missing/child"), new PhosphorControl::PageToggle(this));
+            }
+            if (FAKE_MODE == 69) {
+                context.setPageToggle(QStringLiteral("group"), new PhosphorControl::PageToggle(this));
+            }
+            qApp->setProperty("fakeToggle", QVariant::fromValue<QObject*>(toggle));
+            qApp->setProperty("fakeNotice", QVariant::fromValue<QObject*>(notice));
+            qApp->setProperty("fakeMessage", QVariant::fromValue<QObject*>(message));
+            qApp->setProperty("fakeHeaderObject", QVariant::fromValue<QObject*>(headerObject));
         }
         if (FAKE_MODE == 54) {
             auto* const victim = new FakeDomain(this);

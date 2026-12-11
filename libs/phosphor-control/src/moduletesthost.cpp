@@ -155,7 +155,7 @@ QStringList checkSearchProviders(const ModuleHost& host, const QString& moduleId
                 continue;
             }
             if (page && page->group) {
-                // SearchController drops it: a group has no page to open.
+                // The host leaves it out, since a group has no page to open.
                 problems.append(QStringLiteral("search entry %1 (%2) is on page %3, which is a group and shows no page")
                                     .arg(entry.title, entry.address(), entry.pageId));
                 continue;
@@ -487,6 +487,30 @@ QStringList ModuleTestHost::run()
             domains.append(Checked{QStringLiteral("extension %1's domain").arg(scoped), extension.domain});
         } else {
             problems.append(QStringLiteral("extension %1's domain was deleted while the module loaded").arg(scoped));
+        }
+    }
+
+    // What the module set for the chrome, which the host checked while it
+    // loaded: still there, and a sidebar header whose QML exists. The host
+    // shows the header of its primary module only, and this run makes the
+    // module primary for no one, so it is checked as recorded.
+    const QHash<QString, PageToggle*> toggles = host.pageToggles(moduleId);
+    for (auto it = toggles.cbegin(); it != toggles.cend(); ++it) {
+        if (!it.value()) {
+            problems.append(QStringLiteral("page %1's toggle was deleted while the module loaded").arg(it.key()));
+        }
+    }
+    const QList<Notice*> notices = host.notices(moduleId);
+    for (qsizetype i = 0; i < notices.size(); ++i) {
+        if (!notices.at(i)) {
+            problems.append(
+                QStringLiteral("notice %1 was deleted while the module loaded").arg(QString::number(i + 1)));
+        }
+    }
+    if (const std::optional<ModuleHost::SidebarHeader> header = host.sidebarHeader(moduleId)) {
+        if (qmlSourceExists(header->qmlSource) == false) {
+            problems.append(
+                QStringLiteral("the sidebar header's QML source %1 does not exist").arg(header->qmlSource.toString()));
         }
     }
 

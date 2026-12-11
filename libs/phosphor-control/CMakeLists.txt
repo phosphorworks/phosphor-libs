@@ -149,6 +149,8 @@ set(phosphorcontrol_public_HDRS
     include/PhosphorControl/ModulePlaceholderPage.h
     include/PhosphorControl/ConfigValueSource.h
     include/PhosphorControl/ConfigPageController.h
+    include/PhosphorControl/Notice.h
+    include/PhosphorControl/PageToggle.h
 )
 
 set(phosphorcontrol_SRCS
@@ -177,6 +179,8 @@ set(phosphorcontrol_SRCS
     src/configvaluesource.cpp
     src/configpagecontroller.cpp
     src/configvaluemap_p.h
+    src/notice.cpp
+    src/pagetoggle.cpp
 )
 
 # Suppress -Wmissing-include-dirs for Qt-managed AUTOMOC scratch dirs.

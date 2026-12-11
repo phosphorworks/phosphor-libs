@@ -8,8 +8,10 @@
 #include <PhosphorControl/ExtensionSlotModel.h>
 #include <PhosphorControl/LocalizedContext.h>
 #include <PhosphorControl/ModulePlaceholderPage.h>
+#include <PhosphorControl/Notice.h>
 #include <PhosphorControl/PageController.h>
 #include <PhosphorControl/PageRegistry.h>
+#include <PhosphorControl/PageToggle.h>
 #include <PhosphorControl/SidebarRows.h>
 #include <PhosphorControl/StagingDomain.h>
 
@@ -61,6 +63,14 @@ struct ModulePlaceholderPageForeign
     QML_UNCREATABLE("ModulePlaceholderPage is an abstract base; ModuleHost creates the placeholders.")
 };
 
+struct NoticeForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::Notice)
+    QML_NAMED_ELEMENT(Notice)
+    QML_UNCREATABLE("Notice is created in C++ by the object that owns it.")
+};
+
 struct PageControllerForeign
 {
     Q_GADGET
@@ -75,6 +85,14 @@ struct PageRegistryForeign
     QML_FOREIGN(PhosphorControl::PageRegistry)
     QML_NAMED_ELEMENT(PageRegistry)
     QML_UNCREATABLE("PageRegistry is owned by ApplicationController.")
+};
+
+struct PageToggleForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::PageToggle)
+    QML_NAMED_ELEMENT(PageToggle)
+    QML_UNCREATABLE("PageToggle is created in C++ by the object that owns it.")
 };
 
 struct SidebarRowsForeign

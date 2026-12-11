@@ -10,13 +10,17 @@
 #include <memory>
 
 #include "PhosphorControl/ApplicationController.h"
+#include "PhosphorControl/Notice.h"
 #include "PhosphorControl/PageController.h"
+#include "PhosphorControl/PageToggle.h"
 #include "PhosphorControl/PageRegistry.h"
 #include "PhosphorControl/StagingDomain.h"
 
 using PhosphorControl::ApplicationController;
+using PhosphorControl::Notice;
 using PhosphorControl::PageController;
 using PhosphorControl::PageRegistry;
+using PhosphorControl::PageToggle;
 using PhosphorControl::StagingDomain;
 
 // A named namespace (not anonymous) so these helpers have external
@@ -1449,6 +1453,282 @@ private Q_SLOTS:
         controller.resetCurrentPage();
         QCOMPARE(domain->resetCount, 1);
         QVERIFY(controller.dirtyPageIds().isEmpty());
+    }
+
+    /// A page registered with a controller that was tracked already answers
+    /// through it at once, also after the dirty state was read.
+    void aPageRegisteredWithATrackedDirtyControllerIsDirty()
+    {
+        ApplicationController controller;
+        controller.registerPage(new StubPage(QStringLiteral("other"), &controller), QString(), QStringLiteral("Other"),
+                                QUrl(QStringLiteral("qrc:/other.qml")));
+        auto* const tracked = new StubPage(QStringLiteral("page"), &controller);
+        controller.registerDomain(tracked);
+        tracked->setDirty(true);
+        QTest::qWait(0);
+        QVERIFY(!controller.isPageDirty(QStringLiteral("other")));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("already tracked")));
+        controller.registerPage(tracked, QString(), QStringLiteral("Page"), QUrl(QStringLiteral("qrc:/page.qml")));
+        QVERIFY(controller.isPageDirty(QStringLiteral("page")));
+    }
+
+    /// A rebind of the same controller announces no change of the dirty
+    /// pages.
+    void aRebindOfTheSameControllerAnnouncesNothing()
+    {
+        ApplicationController controller;
+        auto* const page = new StubPage(QStringLiteral("page"), &controller);
+        controller.registerPage(page, QString(), QStringLiteral("Page"), QUrl(QStringLiteral("qrc:/page.qml")));
+        QTest::qWait(0);
+        QSignalSpy changed(&controller, &ApplicationController::dirtyPagesChanged);
+        QVERIFY(controller.bindPage(QStringLiteral("page"), page, QUrl(QStringLiteral("qrc:/other.qml"))));
+        QTest::qWait(0);
+        QCOMPARE(changed.count(), 0);
+    }
+
+    void aPageIsDirtyThroughItsDescendantsAndAttachments()
+    {
+        ApplicationController controller;
+        // A group with no QML, a child under it and a grandchild under that,
+        // and a page beside them.
+        controller.registerPage(new StubPage(QStringLiteral("group"), &controller), QString(), QStringLiteral("Group"),
+                                QUrl());
+        auto* const child = new StubPage(QStringLiteral("child"), &controller);
+        controller.registerPage(child, QStringLiteral("group"), QStringLiteral("Child"),
+                                QUrl(QStringLiteral("qrc:/child.qml")));
+        auto* const grandchild = new StubPage(QStringLiteral("grandchild"), &controller);
+        controller.registerPage(grandchild, QStringLiteral("child"), QStringLiteral("Grandchild"),
+                                QUrl(QStringLiteral("qrc:/grandchild.qml")));
+        controller.registerPage(new StubPage(QStringLiteral("other"), &controller), QString(), QStringLiteral("Other"),
+                                QUrl(QStringLiteral("qrc:/other.qml")));
+        QTest::qWait(0);
+        QSignalSpy changed(&controller, &ApplicationController::dirtyPagesChanged);
+
+        QVERIFY(!controller.isPageDirty(QStringLiteral("group")));
+        grandchild->setDirty(true);
+        for (const char* id : {"group", "child", "grandchild"}) {
+            QVERIFY2(controller.isPageDirty(QString::fromLatin1(id)), id);
+        }
+        QVERIFY(!controller.isPageDirty(QStringLiteral("other")));
+        QVERIFY(!controller.isPageDirty(QStringLiteral("unknown")));
+        QVERIFY(!controller.isPageDirty(QString()));
+
+        // Announced once, after the event loop, for a run of changes.
+        child->setDirty(true);
+        grandchild->setDirty(false);
+        QCOMPARE(changed.count(), 0);
+        QTRY_COMPARE(changed.count(), 1);
+        QTest::qWait(10);
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(controller.isPageDirty(QStringLiteral("group")));
+        child->setDirty(false);
+        QVERIFY(!controller.isPageDirty(QStringLiteral("group")));
+
+        // An attached domain counts for its page and the pages above it, and
+        // attaching it is announced.
+        auto* const domain = new ResettableHeadlessDomain(&controller);
+        QVERIFY(controller.registerDomain(domain));
+        controller.attachDomainToPage(domain, QStringLiteral("grandchild"));
+        changed.clear();
+        domain->setDirty(true);
+        QVERIFY(controller.isPageDirty(QStringLiteral("group")));
+        QTRY_COMPARE(changed.count(), 1);
+
+        // The answers are kept between changes. A domain destroyed while it
+        // is dirty clears them at once, before the queued clean-up runs.
+        QVERIFY(controller.isPageDirty(QStringLiteral("child")));
+        changed.clear();
+        std::unique_ptr<ResettableHeadlessDomain> owned(domain);
+        owned.reset();
+        QVERIFY(!controller.isPageDirty(QStringLiteral("group")));
+        QVERIFY(!controller.isPageDirty(QStringLiteral("grandchild")));
+        QTRY_COMPARE(changed.count(), 1);
+        QVERIFY(!controller.isPageDirty(QStringLiteral("group")));
+    }
+
+    void notifyAsksTheWindowToShowAMessage()
+    {
+        ApplicationController controller;
+        QSignalSpy requested(&controller, &ApplicationController::notificationRequested);
+        controller.notify(QString());
+        QCOMPARE(requested.count(), 0);
+        controller.notify(QStringLiteral("Could not save the layout."));
+        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.first().first().toString(), QStringLiteral("Could not save the layout."));
+    }
+
+    void noticesStayInTheirOrderUntilTheyAreDestroyed()
+    {
+        ApplicationController controller;
+        QSignalSpy changed(&controller, &ApplicationController::noticesChanged);
+        // Owned here, so the test can destroy it. The controller's parent
+        // link is dropped as it goes.
+        auto firstOwned = std::make_unique<Notice>(&controller);
+        Notice* const first = firstOwned.get();
+        auto* const second = new Notice();
+        QVERIFY(controller.addNotice(first));
+        QVERIFY(controller.addNotice(second));
+        QCOMPARE(changed.count(), 2);
+        // A parentless notice is adopted.
+        QCOMPARE(second->parent(), &controller);
+        QCOMPARE(controller.notices(), (QList<Notice*>{first, second}));
+
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("addNotice: notice added already")));
+        QVERIFY(!controller.addNotice(first));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("addNotice: null notice")));
+        QVERIFY(!controller.addNotice(nullptr));
+
+        // A notice shows by its text, which its owner sets and clears.
+        QSignalSpy textChanged(first, &Notice::textChanged);
+        first->setText(QStringLiteral("The config file cannot be read."));
+        first->setText(QStringLiteral("The config file cannot be read."));
+        QCOMPARE(textChanged.count(), 1);
+        first->setSeverity(Notice::Severity::Warning);
+        QCOMPARE(first->severity(), Notice::Severity::Warning);
+
+        changed.clear();
+        firstOwned.reset();
+        QTRY_COMPARE(changed.count(), 1);
+        QCOMPARE(controller.notices(), QList<Notice*>{second});
+    }
+
+    void aNoticeEscapesItsDisplayText()
+    {
+        Notice notice;
+        QSignalSpy changed(&notice, &Notice::displayTextChanged);
+        // A detail with no text shows nothing.
+        notice.setDetail(QStringLiteral("x"));
+        QVERIFY(notice.displayText().isEmpty());
+        QCOMPARE(changed.count(), 0);
+        notice.setText(QStringLiteral("Cannot read <b>~/a & b</b>"));
+        QCOMPARE(changed.count(), 1);
+        notice.setDetail(QStringLiteral("Line 1\nexpected <b>"));
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(notice.displayText(),
+                 QStringLiteral("<qt>Cannot read &lt;b&gt;~/a &amp; b&lt;/b&gt;<br/>Line 1<br/>"
+                                "expected &lt;b&gt;</qt>"));
+        notice.setDetail(QString());
+        QCOMPARE(notice.displayText(), QStringLiteral("<qt>Cannot read &lt;b&gt;~/a &amp; b&lt;/b&gt;</qt>"));
+    }
+
+    void theUnsavedChangesMessageJoinsTheTextsThatAreSet()
+    {
+        ApplicationController controller;
+        QSignalSpy changed(&controller, &ApplicationController::unsavedChangesMessageChanged);
+        auto* const first = new Notice(&controller);
+        auto secondOwned = std::make_unique<Notice>(&controller);
+        Notice* const second = secondOwned.get();
+        QVERIFY(controller.addUnsavedChangesMessage(first));
+        QVERIFY(controller.addUnsavedChangesMessage(second));
+        QVERIFY(controller.unsavedChangesMessage().isEmpty());
+        QCOMPARE(changed.count(), 0);
+
+        second->setText(QStringLiteral("Second."));
+        QCOMPARE(controller.unsavedChangesMessage(), QStringLiteral("Second."));
+        first->setText(QStringLiteral("First."));
+        QCOMPARE(controller.unsavedChangesMessage(), QStringLiteral("First. Second."));
+        QCOMPARE(changed.count(), 2);
+
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression(QStringLiteral("addUnsavedChangesMessage: message added already")));
+        QVERIFY(!controller.addUnsavedChangesMessage(first));
+
+        secondOwned.reset();
+        QTRY_COMPARE(controller.unsavedChangesMessage(), QStringLiteral("First."));
+        first->setText(QString());
+        QVERIFY(controller.unsavedChangesMessage().isEmpty());
+    }
+
+    void aPageToggleBelongsToARegisteredPage()
+    {
+        ApplicationController controller;
+        controller.registerPage(new StubPage(QStringLiteral("group"), &controller), QString(), QStringLiteral("Group"),
+                                QUrl());
+        QSignalSpy changed(&controller, &ApplicationController::pageTogglesChanged);
+        // Owned here, so the test can destroy it. The controller adopts it as
+        // its child, and the destruction drops that link.
+        auto toggleOwned = std::make_unique<PageToggle>();
+        PageToggle* const toggle = toggleOwned.get();
+
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("setPageToggle: unknown page")));
+        QVERIFY(!controller.setPageToggle(QStringLiteral("missing"), toggle));
+        QVERIFY(!toggle->parent());
+
+        // A group page can have one.
+        QVERIFY(controller.setPageToggle(QStringLiteral("group"), toggle));
+        QCOMPARE(toggle->parent(), &controller);
+        QCOMPARE(controller.pageToggle(QStringLiteral("group")), toggle);
+        QCOMPARE(changed.count(), 1);
+        // The same one again changes nothing.
+        QVERIFY(controller.setPageToggle(QStringLiteral("group"), toggle));
+        QCOMPARE(changed.count(), 1);
+
+        // The switch only asks. The owner decides what checked becomes.
+        QSignalSpy requested(toggle, &PageToggle::checkedRequested);
+        QSignalSpy checkedChanged(toggle, &PageToggle::checkedChanged);
+        toggle->requestChecked(true);
+        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.first().first().toBool(), true);
+        QVERIFY(!toggle->isChecked());
+        QCOMPARE(checkedChanged.count(), 0);
+        toggle->setChecked(true);
+        toggle->setChecked(true);
+        QCOMPARE(checkedChanged.count(), 1);
+        QVERIFY(toggle->isEnabled());
+
+        // Null removes it, and a destroyed one leaves its page.
+        QVERIFY(controller.setPageToggle(QStringLiteral("group"), nullptr));
+        QVERIFY(!controller.pageToggle(QStringLiteral("group")));
+        QCOMPARE(changed.count(), 2);
+        QVERIFY(controller.setPageToggle(QStringLiteral("group"), toggle));
+        toggleOwned.reset();
+        QVERIFY(!controller.pageToggle(QStringLiteral("group")));
+        QTRY_COMPARE(changed.count(), 4);
+    }
+
+    void theSidebarHeaderNeedsAnAbsoluteUrl()
+    {
+        ApplicationController controller;
+        QSignalSpy changed(&controller, &ApplicationController::sidebarHeaderChanged);
+        // Owned here, so the test can destroy it. The controller adopts it as
+        // its child, and the destruction drops that link.
+        auto objectOwned = std::make_unique<QObject>();
+        QObject* const object = objectOwned.get();
+
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression(QStringLiteral("setSidebarHeader: refused a QML source")));
+        QVERIFY(!controller.setSidebarHeader(QUrl(QStringLiteral("Header.qml")), object));
+        QVERIFY(controller.sidebarHeaderSource().isEmpty());
+        QCOMPARE(changed.count(), 0);
+
+        QVERIFY(controller.setSidebarHeader(QUrl(QStringLiteral("qrc:/header/Header.qml")), object));
+        QCOMPARE(controller.sidebarHeaderSource(), QUrl(QStringLiteral("qrc:/header/Header.qml")));
+        QCOMPARE(controller.sidebarHeaderObject(), object);
+        QCOMPARE(object->parent(), &controller);
+        QCOMPARE(changed.count(), 1);
+
+        // The same header again changes nothing, so nothing is announced.
+        QVERIFY(controller.setSidebarHeader(QUrl(QStringLiteral("qrc:/header/Header.qml")), object));
+        QCOMPARE(changed.count(), 1);
+        // Another object for the same source is a change.
+        QObject other;
+        QVERIFY(controller.setSidebarHeader(QUrl(QStringLiteral("qrc:/header/Header.qml")), &other));
+        QCOMPARE(changed.count(), 2);
+        QVERIFY(controller.setSidebarHeader(QUrl(QStringLiteral("qrc:/header/Header.qml")), object));
+        QCOMPARE(changed.count(), 3);
+
+        // Its object goes, and the sidebar is told to build the header again.
+        objectOwned.reset();
+        QVERIFY(!controller.sidebarHeaderObject());
+        QTRY_COMPARE(changed.count(), 4);
+
+        // An empty URL removes the header.
+        QVERIFY(controller.setSidebarHeader(QUrl(), nullptr));
+        QVERIFY(controller.sidebarHeaderSource().isEmpty());
+        QCOMPARE(changed.count(), 5);
+        // And again, nothing more is announced.
+        QVERIFY(controller.setSidebarHeader(QUrl(), nullptr));
+        QCOMPARE(changed.count(), 5);
     }
 };
 

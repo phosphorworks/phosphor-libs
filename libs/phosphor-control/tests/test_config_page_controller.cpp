@@ -106,6 +106,32 @@ QList<PhosphorControl::ConfigEntry> editorEntries()
     };
 }
 
+/// A page whose dirty state comes from other state than its settings, as a
+/// page that asks a session does.
+class ExternalDirtyPage : public PhosphorControl::ConfigPageController
+{
+public:
+    ExternalDirtyPage(const QString& id, PhosphorControl::ConfigValueSource& source,
+                      const QList<PhosphorControl::ConfigEntry>& entries)
+        : ConfigPageController(id, source, entries)
+    {
+        // The base constructor took the answer of the base isDirty().
+        resyncDirty();
+    }
+
+    bool external = false;
+
+    bool isDirty() const override
+    {
+        return external;
+    }
+    void setExternal(bool dirty)
+    {
+        external = dirty;
+        refreshDirty();
+    }
+};
+
 } // namespace
 
 class TestConfigPageController : public QObject
@@ -238,6 +264,49 @@ private Q_SLOTS:
         QCOMPARE(page.values()->value(QStringLiteral("snapModifier")).toInt(), 1);
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("no setting in section")));
         page.resetSection(QStringLiteral("unknown"));
+    }
+
+    /// The page announces an edge of isDirty() only, also when a subclass
+    /// answers isDirty() from other state than the settings.
+    void dirtyChanged_followsTheValueThatIsDirtyReports()
+    {
+        FakeSource source;
+        PhosphorControl::ConfigPageController page(QStringLiteral("editor"), source, editorEntries());
+        QSignalSpy plain(&page, &PhosphorControl::StagingDomain::dirtyChanged);
+        source.setValue(QStringLiteral("Editor"), QStringLiteral("Grid"), false);
+        QVERIFY(page.isDirty());
+        source.setValue(QStringLiteral("Editor"), QStringLiteral("Modifier"), 1);
+        QCOMPARE(plain.count(), 1);
+
+        FakeSource other;
+        ExternalDirtyPage external(QStringLiteral("external"), other, editorEntries());
+        QSignalSpy edges(&external, &PhosphorControl::StagingDomain::dirtyChanged);
+        // A setting moves, but the value that isDirty() reports does not.
+        other.setValue(QStringLiteral("Editor"), QStringLiteral("Grid"), false);
+        QCOMPARE(edges.count(), 0);
+        external.setExternal(true);
+        QCOMPARE(edges.count(), 1);
+        other.setValue(QStringLiteral("Editor"), QStringLiteral("Grid"), true);
+        QCOMPARE(edges.count(), 1);
+        external.setExternal(true);
+        QCOMPARE(edges.count(), 1);
+        external.setExternal(false);
+        QCOMPARE(edges.count(), 2);
+
+        // A setting differs from the baseline before the page is built. The
+        // base isDirty() says dirty, and the page reports clean. Its first
+        // edge is the one it reports.
+        FakeSource modified;
+        modified.setValue(QStringLiteral("Editor"), QStringLiteral("Grid"), false);
+        ExternalDirtyPage late(QStringLiteral("late"), modified, editorEntries());
+        QSignalSpy lateEdges(&late, &PhosphorControl::StagingDomain::dirtyChanged);
+        QVERIFY(!late.isDirty());
+        modified.setValue(QStringLiteral("Editor"), QStringLiteral("Modifier"), 1);
+        QCOMPARE(lateEdges.count(), 0);
+        late.setExternal(true);
+        QCOMPARE(lateEdges.count(), 1);
+        late.setExternal(false);
+        QCOMPARE(lateEdges.count(), 2);
     }
 
     void configKeys_listsTheKeysInOrder()

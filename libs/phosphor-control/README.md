@@ -27,10 +27,12 @@ deep-link reveal and global search. The library supplies these parts:
 
 | Type | Purpose |
 | --- | --- |
-| `PhosphorControl::ApplicationController` | The top-level orchestrator. It owns the registry and the domains, the global dirty flag, the batched `applyAllAsync` and `discardAllAsync`, the current page and the deep-link anchor. `bindPage` binds a page whose controller arrives late. One owned navigation hook (`setNavigationHook`) lets a plugin host load pages. Other modules add sections to a page through one owned extension provider (`setExtensionProvider`), behind `extensionsFor` and `extensionsChanged`. `attachDomainToPage` makes the domain of a section count toward the dirty mark and the reset of its page. |
+| `PhosphorControl::ApplicationController` | The top-level orchestrator. It owns the registry and the domains, the global dirty flag, the batched `applyAllAsync` and `discardAllAsync`, the current page and the deep-link anchor. `bindPage` binds a page whose controller arrives late. One owned navigation hook (`setNavigationHook`) lets a plugin host load pages. Other modules add sections to a page through one owned extension provider (`setExtensionProvider`), behind `extensionsFor` and `extensionsChanged`. `attachDomainToPage` makes the domain of a section count toward the dirty mark and the reset of its page. It also holds what the chrome shows for the app and its modules. These are short messages (`notify`), notices (`addNotice`) and the unsaved changes message (`addUnsavedChangesMessage`). They also include a switch for each page row (`setPageToggle`), the sidebar header (`setSidebarHeader`) and the dirty state of a page with its descendants (`isPageDirty`, `dirtyPagesChanged`). Its mode gate moves away from a current page that a mode flip or `setPageHidden` takes away. |
 | `PhosphorControl::StagingDomain` | The abstract unit of staged changes: `isDirty()`, `apply()`, `discard()`, `resetToDefaults()`, with the asynchronous signals `applyResult` and `discardResult`. |
 | `PhosphorControl::PageController` | A `StagingDomain` that also has a QML page and a sidebar row, with a stable page id that is unique in the app. |
 | `PhosphorControl::PageRegistry` | The catalog of registered pages as a tree (one `Entry` for each page). It grows at run time and never shrinks. `registerPage` adds a page (optionally at a sibling slot). `bindPage` replaces the controller and QML of a page in place. `setPageVisibility` sets a new tier. `setPageHidden` takes a page and its descendants out of the sidebar, search and keyboard navigation in both modes. |
+| `PhosphorControl::Notice` | A message with a text, a detail and a severity that stays on screen while its text is not empty. Its owner sets and clears the text. `SettingsAppWindow` shows a notice as a banner above the page, and `UnsavedChangesFooter` shows the text of an unsaved changes message. |
+| `PhosphorControl::PageToggle` | The switch on the sidebar row of one page, a group included. Its owner sets `checked`, `enabled`, `toolTip`, `accessibleName` and `uncheckConfirmation`. The switch only calls `requestChecked()`, which emits `checkedRequested`, and the owner stages the change. |
 | `PhosphorControl::SearchController` | Global settings search. It ranks results from the page registry, the authored anchors and the registered providers. |
 | `PhosphorControl::SearchRanker` | Scoring and ranking that is pure, stateless and accepts typing errors. It is headless and uses no Qt but `QString`. |
 | `PhosphorControl::ISearchProvider` | A source of dynamic search entries that the app implements (rules, shaders, layouts and similar). |
@@ -40,7 +42,7 @@ deep-link reveal and global search. The library supplies these parts:
 | `PhosphorControl::LocalizedContext` | A QML i18n context that sends `i18n()`/`i18nc()`/`i18np()` through Qt translation, for consumers with Qt only and no KF6. |
 | `PhosphorControl::IControlModule` | The interface that the root object of a control module implements (`registerInto(ModuleContext&)`), IID `org.phosphor_works.PhosphorControl.Module/1`. |
 | `PhosphorControl::ModuleMetadata` | The embedded metadata of a module, parsed and validated for each locale: id, name, icon, category, parent module, the categories it defines, pages and their anchors, extension points, extensions, search entries, and if it registers search providers. A page can be a group (`"Group": true`), a node with no QML that shows while one of its children does, and can be collapsible (`"Collapsible": true`). |
-| `PhosphorControl::ModuleContext` | What a module registers into: its page controllers by local page id, its headless staging domains, the domain and QML of each section it adds to the page of another module, and its search providers (`registerSearchProvider`, optionally with a `SearchProviderNotifier`). `attachDomainToPage` makes a headless domain count toward one of its pages, and `omitPage` leaves out a declared page and its descendants. It also gives one config backend for each file, shared by all modules that write that file, and the `ApplicationController` (`application()`). |
+| `PhosphorControl::ModuleContext` | What a module registers into: its page controllers by local page id, its headless staging domains, the domain and QML of each section it adds to the page of another module, and its search providers (`registerSearchProvider`, optionally with a `SearchProviderNotifier`). `attachDomainToPage` makes a headless domain count toward one of its pages, and `omitPage` leaves out a declared page and its descendants. It also gives one config backend for each file, shared by all modules that write that file, and the `ApplicationController` (`application()`). A module sets what the chrome shows for it with `setPageToggle`, `registerNotice`, `setUnsavedChangesMessage` and `setSidebarHeader`. |
 | `PhosphorControl::ModuleHost` | Finds control modules through a `PhosphorRegistry::PluginCatalog` and fills the page registry with placeholders. It resolves extensions against their target pages. It loads a module the first time a user opens one of its pages, or a page it extends. While a search query is not blank, it loads each available module that has search providers (not loaded yet, not failed, and not turned off after a crash). With a `SearchController`, it lists the pages and search entries of all modules before they load. `setPrimaryModule` puts the root pages of one module at the top level of the sidebar, with no module node. |
 | `PhosphorControl::ModulePlaceholderPage` | The controller of a page that stands in for a module page while the module is not loaded. It holds the module name, if the module failed or was turned off after a crash, the reason from the host, and `retry()`. `ModuleHost` registers one for each placeholder, and `ModulePage` shows it. |
 | `PhosphorControl::ExtensionSlotModel` | The sections in one slot of one page, for `ExtensionSlot`. It reads `extensionsFor` again on `extensionsChanged`, and keeps the row of a section that stays. |
@@ -125,11 +127,11 @@ metadata of each module without loading it, and fills the page registry before a
   keeps its placeholder. It needs at least one child page of its own module. It cannot have `Anchors`, a
   `Counterpart`, an extension point or a search entry, and no extension can target it.
 
-**The primary module.** `ModuleHost::setPrimaryModule`, called before `start()`, makes one module the main content
-of the app. The module gets no node and no category node. Its root pages go to the top level in the order of its
-metadata, after the pages that the app registered before `start()` and before the category nodes. Its pages that
-name a `Category` still go to that category. A module that names the primary module as its `Parent` goes under its
-category. The primary module loads, fails and retries like any other module.
+**The primary module.** `ModuleHost::setPrimaryModule`, called before `start()`, makes one module the main content of
+the app. The module gets no node and no category node. Its root pages go to the top level in the order of its metadata.
+The top level holds, in this order, the pages that the app registered before `start()`, these pages, and the category
+nodes. Its pages that name a `Category` still go to that category. A module that names the primary module as its
+`Parent` goes under its category. The primary module loads, fails and retries like any other module.
 
 ### Loading
 
@@ -149,15 +151,30 @@ domains at once. If something is wrong, it keeps nothing and fails the module wi
 - a page omitted two times, or a page omitted that the metadata does not declare
 - a domain attached to a page that is not one of its headless domains, to a page that the metadata does not
   declare, to a group or to an omitted page, or attached to the same page two times
+- a page toggle on a page that the metadata does not declare, on an omitted page or under one, two page toggles on
+  one page, or a page toggle that is null or in another thread
+- a notice that is null, registered two times or in another thread, and an unsaved changes message that is null,
+  set two times or in another thread
+- a sidebar header set two times, with a QML source that is empty, invalid or relative, or with an object in another
+  thread
 
 **Composition calls.** A module can do what the composition root of an app does with `registerPage`:
 
 | Call | Effect |
 | --- | --- |
-| `omitPage(localPageId)` | The page and its descendants leave the sidebar, search and keyboard navigation, in both modes. `ModuleHost::omittedPages` lists them. The module registers none of them. An extension that targets one is refused. A placeholder page that is open while the module loads stays open. |
+| `omitPage(localPageId)` | The page and its descendants leave the sidebar, search and keyboard navigation, in both modes. `ModuleHost::omittedPages` lists them. The module registers none of them. An extension that targets one is refused. When the user opens such a page, which loads the module, the window moves to the nearest page that shows. |
 | `attachDomainToPage(domain, localPageId)` | A headless domain of the module counts toward the dirty mark and the reset of the page, as `ApplicationController::attachDomainToPage` does. |
 | `registerSearchProvider(provider, notifier)` | Each `entriesChanged` of the notifier makes the host rebuild the search index, so the entries of the provider stay current. |
-| `application()` | The `ApplicationController` of the host, for the calls that the module needs at run time. Do not register pages or domains through it, because that skips the checks of the host. |
+| `application()` | The `ApplicationController` of the host, for the calls that the module needs at run time, such as `notify(text)` for a short message in the window. Do not register pages or domains through it, because that skips the checks of the host. |
+| `setPageToggle(localPageId, toggle)` | The sidebar row of the page, a group included, shows a switch that the module owns (`PageToggle`). The switch asks with `checkedRequested`, and the module stages the change in its own domain. |
+| `registerNotice(notice)` | The window shows the notice as a banner above the page while its text is not empty, for a state such as a config file that cannot be read. |
+| `setUnsavedChangesMessage(message)` | The unsaved changes footer shows the text of the message while it is not empty, in place of "Unsaved changes". |
+| `setSidebarHeader(qmlSource, object)` | The sidebar shows the QML component at the top, with `object` as its `headerObject`. The host shows the header of its primary module only, so the header does not depend on which module loaded first. A header that the app sets on the sidebar itself (`Sidebar.headerContent`) comes first. |
+
+A module that sets none of these changes nothing on screen. When the app sets `Sidebar.dirtyBadges`, the sidebar shows a
+dirty badge on each row whose page or a page under it has unsaved changes. The module calls nothing for it. A module
+loads when its first page opens, so what it sets shows from then on. A host that wants the switches and the header of
+its primary module from the start loads that module at start (`ModuleHost::loadModule`).
 
 Only one call does more than record: `ModuleContext::configBackend` (see "Shared config files"). It shares the
 backend of the file at once, and the backend stays shared when the host does not keep the registration. A module
@@ -347,6 +364,8 @@ problems:
 - a page controller or domain that code of the module deleted while the module loaded
 - a domain that does not answer apply or discard exactly one time
 - a search entry of a provider on a group, which `SearchController` drops because a group has no page to open
+- a sidebar header whose QML source does not exist, shown or not
+- a page toggle or a notice that code of the module deleted while the module loaded
 
 A group and an omitted page, with its descendants, need no binding. An entry on an omitted page passes, because the
 host leaves it out.
