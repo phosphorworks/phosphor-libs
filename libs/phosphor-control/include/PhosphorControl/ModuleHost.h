@@ -71,6 +71,25 @@ class StagingDomain;
 /// pages already there that name one of them, and warns about each that does
 /// not resolve.
 ///
+/// The host application can make one module its primary module
+/// (setPrimaryModule), the module the application is built around. That
+/// module has no category node and no module node. Its pages with neither a
+/// `Parent` nor a `Category` take their place at the top level of the
+/// sidebar, in metadata order. So the top level holds, in this order, the
+/// pages the application registered itself before start(), the primary
+/// module's pages, and then the category nodes. The rest of its pages go
+/// where they ask, as any module's do. A page whose target is missing falls
+/// back to the top level, after the module's other pages there.
+///
+/// A module page with `"Group": true` is a group (ModulePageMetadata::group):
+/// a node with no QML and a placeholder controller that is never dirty, as a
+/// module node is. It shows while one of its children does. A page with
+/// `"Collapsible": true` is an inline header in the sidebar
+/// (PageRegistry::Entry::isCollapsible), before and after its module loads.
+/// A module can omit some of its pages when it loads (ModuleContext::omitPage):
+/// the host hides them (PageRegistry::setPageHidden) and lists them in
+/// omittedPages().
+///
 /// Page ids: a category node is `@category/<id>`, a module node is the module
 /// id, and a module page is `<module>:<page>` (ModuleContext::pageId). These
 /// forms cannot collide with each other, because module ids contain neither
@@ -220,6 +239,15 @@ public:
     /// it is destroyed, so the modules' providers are asked only while the
     /// host lives. @p search may go first.
     void setSearchController(SearchController* search);
+    /// Make @p moduleId the primary module: the host places its pages at the
+    /// top level of the sidebar, with no category node and no module node
+    /// (see the class description for the order). The host application
+    /// chooses it, and no module can ask for it in its metadata. A module
+    /// that names the primary module as its `Parent` goes under its
+    /// category. A primary module that fails to load keeps its placeholders,
+    /// as any module does. Before start(), ignored with a warning after.
+    /// Default: empty, which makes no module primary.
+    void setPrimaryModule(const QString& moduleId);
 
     /// Find the modules and build the placeholder sidebar. Call once.
     void start();
@@ -326,6 +354,10 @@ public:
     [[nodiscard]] QList<ModuleExtension> moduleExtensions(const QString& moduleId) const;
     /// The page ids the module of @p moduleId registered while loading.
     [[nodiscard]] QStringList boundPages(const QString& moduleId) const;
+    /// The page ids the module of @p moduleId omitted while loading
+    /// (ModuleContext::omitPage), with their local descendants, in its
+    /// metadata's order. Each one is hidden in the sidebar.
+    [[nodiscard]] QStringList omittedPages(const QString& moduleId) const;
     /// The search providers the module of @p moduleId registered while
     /// loading, but for one that is a QObject and was deleted since.
     [[nodiscard]] QList<ISearchProvider*> searchProviders(const QString& moduleId) const;
@@ -350,7 +382,7 @@ Q_SIGNALS:
     void refusedExtensionsChanged();
 
 private:
-    // For sharedConfigBackend.
+    // For sharedConfigBackend and m_controller (ModuleContext::application).
     friend class ModuleContext;
     struct Module;
     class ModuleSearch;
@@ -379,10 +411,20 @@ private:
     void withdrawModule(Module& module);
     void placeModules(QList<std::shared_ptr<Module>> modules);
     /// Register a placeholder for @p module's node (@p page null) or for its
-    /// page @p page. False when the registry refuses it.
+    /// page @p page. A node is a collapsible header with no QML. A page shows
+    /// placeholderPageSource(), but for a group, which has no QML, and is
+    /// collapsible when its metadata says so. False when the registry
+    /// refuses it.
     bool registerPlaceholder(const QString& id, const QString& parentId, const QString& title, const QString& icon,
-                             const QUrl& qmlSource, bool isCollapsible, const Module& module,
-                             const ModulePageMetadata* page, qsizetype pageSlot = -1);
+                             const Module& module, const ModulePageMetadata* page, qsizetype pageSlot = -1);
+    /// Whether @p module is the primary module (setPrimaryModule).
+    [[nodiscard]] bool isPrimary(const Module& module) const;
+    /// Where a page of @p module goes when it has no parent of its own: the
+    /// module node, or the top level for the primary module.
+    [[nodiscard]] QString moduleRoot(const Module& module) const;
+    /// The slot among the top-level entries for a page of the primary
+    /// module: before the first category node.
+    [[nodiscard]] qsizetype primaryPageSlot() const;
     /// Check the counterparts (PageRegistry::validateCounterparts) of the
     /// pages of those of @p modules that were placed, and of the pages
     /// already in the sidebar that name one of theirs, warning for each that
@@ -466,6 +508,8 @@ private:
 
     QPointer<ApplicationController> m_controller;
     QPointer<SearchController> m_search;
+    /// setPrimaryModule().
+    QString m_primaryModule;
     /// The one provider the host keeps in m_search, from start() on.
     std::unique_ptr<ModuleSearch> m_searchProvider;
     /// True while loadOwedSearchProviders runs.

@@ -497,6 +497,43 @@ phosphorcontrol_add_fake_module(providerchecks MODE 48 METADATA [=[{
     "Pages": [ { "Id": "general", "Name": "General", "Anchors": ["list"] } ],
     "Extensions": [ { "Id": "first", "Target": "good:general", "Slot": "top", "Name": "First" } ] }]=])
 
+# The composition calls a module makes where an application's composition
+# root used to: a group, a collapsible page, an omitted page with a child, a
+# domain attached to a page and a search provider with a notifier. Each has
+# the page "general", like the page-contract variants, so the same
+# keeps-nothing checks cover the ones that break the contract. composerext
+# extends composer's pages, one of which composer omits and one of which is
+# its group.
+set(_composer_pages [=[
+    "SearchProviders": true,
+    "Pages": [
+        { "Id": "general", "Name": "General", "Collapsible": true, "Anchors": ["speed"] },
+        { "Id": "group", "Name": "Group", "Group": true, "Collapsible": true },
+        { "Id": "group/inner", "Name": "Inner", "Parent": "group" },
+        { "Id": "missing", "Name": "Missing", "Anchors": ["gone"] },
+        { "Id": "missing/child", "Name": "Missing child", "Parent": "missing" } ],
+    "Search": [ { "Page": "general", "Anchor": "speed", "Title": "Composer speed" },
+                { "Page": "missing", "Anchor": "gone", "Title": "Omitted setting" } ]]=])
+macro(_fake_composer variant mode name)
+    phosphorcontrol_add_fake_module(${variant} MODE ${mode} METADATA
+        "{ \"Id\": \"${variant}\", \"ApiVersion\": 1, \"Name\": \"${name}\",${_composer_pages} }")
+endmacro()
+_fake_composer(composer 57 "Composer")
+_fake_composer(registersgroup 58 "Registers Group")
+_fake_composer(attachesgroup 59 "Attaches Group")
+_fake_composer(attachesomitted 60 "Attaches Omitted")
+_fake_composer(attachesforeign 61 "Attaches Foreign")
+_fake_composer(registersomitted 62 "Registers Omitted")
+_fake_composer(omitsundeclared 63 "Omits Undeclared")
+_fake_composer(omitsattached 64 "Omits Attached")
+phosphorcontrol_add_fake_module(composerext MODE 0 METADATA [=[{
+    "Id": "composerext", "ApiVersion": 1, "Name": "Composer Extender",
+    "Pages": [ { "Id": "own", "Name": "Own" } ],
+    "Extensions": [
+        { "Id": "on-general", "Target": "composer:general", "Slot": "top", "Name": "On general" },
+        { "Id": "on-missing", "Target": "composer:missing", "Slot": "top", "Name": "On missing" },
+        { "Id": "on-group", "Target": "composer:group", "Slot": "top", "Name": "On group" } ] }]=])
+
 phosphorcontrol_add_test(test_module_host)
 # Its page controller stub is simple_page.h, which declares Q_OBJECT in a
 # header: AUTOMOC runs moc on it only when it is one of the target's sources.

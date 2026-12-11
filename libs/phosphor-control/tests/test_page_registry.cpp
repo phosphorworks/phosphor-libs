@@ -838,6 +838,61 @@ private Q_SLOTS:
         QCOMPARE(visibleSpy.count(), 2);
     }
 
+    void aHiddenPageLeavesEveryModeWithItsDescendants()
+    {
+        PageRegistry reg;
+        QVERIFY(buildTieredRegistry(reg));
+        const auto ids = [](const QList<PageRegistry::Entry>& entries) {
+            QStringList out;
+            for (const PageRegistry::Entry& entry : entries) {
+                out.append(entry.id);
+            }
+            return out;
+        };
+        QVERIFY(ids(reg.visibleChildPages(QString())).contains(QStringLiteral("cat")));
+        QSignalSpy modeSpy(&reg, &PageRegistry::showAdvancedChanged);
+        QSignalSpy visibleSpy(&reg, &PageRegistry::visibleSetChanged);
+
+        // Hiding a category hides what is under it, in both modes.
+        reg.setPageHidden(QStringLiteral("cat"), true);
+        QCOMPARE(visibleSpy.count(), 1);
+        QCOMPARE(modeSpy.count(), 0);
+        QVERIFY(reg.entry(QStringLiteral("cat")).isHidden);
+        QVERIFY(!reg.entry(QStringLiteral("cat.deep")).isHidden);
+        for (const bool advanced : {true, false}) {
+            QVERIFY(!reg.allowedInMode(QStringLiteral("cat"), advanced));
+            QVERIFY(!reg.allowedInMode(QStringLiteral("cat.deep"), advanced));
+        }
+        QVERIFY(!ids(reg.visibleChildPages(QString())).contains(QStringLiteral("cat")));
+        QVERIFY(reg.visibleChildPages(QStringLiteral("cat")).isEmpty());
+        QVERIFY(reg.firstVisibleLeafId(QStringLiteral("cat")).isEmpty());
+        // A navigable page goes the same way, and the entry stays in the
+        // catalog.
+        reg.setPageHidden(QStringLiteral("home"), true);
+        QVERIFY(!reg.pageAllowedInCurrentMode(QStringLiteral("home")));
+        QVERIFY(!ids(reg.visibleChildPages(QString())).contains(QStringLiteral("home")));
+        QVERIFY(reg.hasPage(QStringLiteral("home")));
+        QVERIFY(reg.controller(QStringLiteral("home")));
+        QCOMPARE(visibleSpy.count(), 2);
+
+        // Setting what is already set announces nothing.
+        reg.setPageHidden(QStringLiteral("home"), true);
+        QCOMPARE(visibleSpy.count(), 2);
+
+        // Shown again, it is back where it was.
+        reg.setPageHidden(QStringLiteral("cat"), false);
+        QCOMPARE(visibleSpy.count(), 3);
+        QVERIFY(reg.allowedInMode(QStringLiteral("cat.deep"), true));
+        QCOMPARE(reg.firstVisibleLeafId(QStringLiteral("cat")), QStringLiteral("cat.deep"));
+
+        // An unknown id is warn-and-ignore.
+        QTest::ignoreMessage(
+            QtWarningMsg, QRegularExpression(QStringLiteral("setPageHidden: ignored for unknown page id .*no-such")));
+        reg.setPageHidden(QStringLiteral("no-such"), true);
+        QCOMPARE(visibleSpy.count(), 3);
+        QCOMPARE(modeSpy.count(), 0);
+    }
+
     void bindPageReplacesAControllerInPlace()
     {
         PageRegistry reg;

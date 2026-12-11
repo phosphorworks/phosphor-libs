@@ -108,6 +108,25 @@
 //      register like 0, or nothing at all when the environment variable
 //      FAKE_REMOVE_FAIL is set, which fails the load.
 //  56  delete the root object with deleteLater() and register nothing
+//  57  the composition calls, on metadata with the pages general, a group
+//      "group", and missing (see tests/CMakeLists.txt): omit missing and so
+//      register neither it nor its descendants, attach the headless domain to
+//      general, register a search provider with a notifier, and put
+//      context.application() into the application property fakeApplication
+//      and the notifier into fakeNotifier. The provider lists an entity entry
+//      on general, titled by the application property fakeDynamicTitle when
+//      it is set ("Dynamic entity" when not), and one on missing. It also
+//      lists one on the group when the application property fakeEntryOnGroup
+//      is true.
+//  58  like 57, and also register the group page
+//  59  like 57, and also attach the headless domain to the group page
+//  60  like 57, and also attach the headless domain to missing
+//  61  like 57, and also attach a domain it did not register to general
+//  62  like 57, and also register missing
+//  63  like 57, and also omit a page the metadata does not declare
+//  64  like 57, and also omit general once the domain is attached to it
+//
+// Every mode but 58 registers no group page.
 //
 // The first search provider asked for its entries, of any mode, copies the
 // load record's content at that moment into the application property
@@ -128,6 +147,7 @@
 
 #include "fake_module_config.h"
 
+#include <PhosphorControl/ApplicationController.h>
 #include <PhosphorControl/ModuleContext.h>
 #include <PhosphorControl/ControlModule.h>
 #include <PhosphorControl/ISearchProvider.h>
@@ -142,6 +162,7 @@
 #include <QFile>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QStringList>
 #include <QThread>
 #include <QTimer>
@@ -152,7 +173,7 @@
 #include <utility>
 
 static_assert((FAKE_MODE >= 0 && FAKE_MODE <= 10) || (FAKE_MODE >= 12 && FAKE_MODE <= 14)
-                  || (FAKE_MODE >= 16 && FAKE_MODE <= 56),
+                  || (FAKE_MODE >= 16 && FAKE_MODE <= 64),
               "FAKE_MODE must be one of the modes listed above");
 
 #if FAKE_MODE == 44
@@ -367,6 +388,47 @@ private:
     QVector<PhosphorControl::SearchEntry> m_entries;
 };
 
+// The provider of the composition modes (57 to 64), which reads what it lists
+// each time it is asked, so a test can change it and say so through the
+// notifier.
+class DynamicProvider : public PhosphorControl::ISearchProvider
+{
+public:
+    DynamicProvider(QString general, QString missing, QString group)
+        : m_general(std::move(general))
+        , m_missing(std::move(missing))
+        , m_group(std::move(group))
+    {
+    }
+    QVector<PhosphorControl::SearchEntry> searchEntries() const override
+    {
+        using PhosphorControl::SearchEntry;
+        const QVariant title = qApp->property("fakeDynamicTitle");
+        SearchEntry dynamic;
+        dynamic.kind = SearchEntry::Kind::Entity;
+        dynamic.pageId = m_general;
+        dynamic.title = title.isValid() ? title.toString() : QStringLiteral("Dynamic entity");
+        SearchEntry omitted;
+        omitted.kind = SearchEntry::Kind::Entity;
+        omitted.pageId = m_missing;
+        omitted.title = QStringLiteral("Omitted entity");
+        QVector<SearchEntry> entries{dynamic, omitted};
+        if (qApp->property("fakeEntryOnGroup").toBool()) {
+            SearchEntry onGroup;
+            onGroup.kind = SearchEntry::Kind::Entity;
+            onGroup.pageId = m_group;
+            onGroup.title = QStringLiteral("Group entity");
+            entries.append(onGroup);
+        }
+        return entries;
+    }
+
+private:
+    QString m_general;
+    QString m_missing;
+    QString m_group;
+};
+
 // A provider that is a QObject too, for the checks ModuleContext and the host
 // make on one.
 class ObjectProvider : public QObject, public FakeProvider
@@ -446,9 +508,30 @@ public:
             qApp->setProperty("moduleLoadRecord", QString::fromUtf8(content));
         }
         const auto& pages = context.metadata().pages;
+        const bool composing = FAKE_MODE >= 57 && FAKE_MODE <= 64;
+        // The pages a composition mode omits, with their local descendants,
+        // which come after their parent in the metadata's order.
+        QSet<QString> omitted;
+        if (composing) {
+            context.omitPage(QStringLiteral("missing"));
+            if (FAKE_MODE == 63) {
+                context.omitPage(QStringLiteral("nowhere"));
+            }
+            for (const PhosphorControl::ModulePageMetadata& page : pages) {
+                if (page.id == QLatin1String("missing") || omitted.contains(page.parent)) {
+                    omitted.insert(page.id);
+                }
+            }
+        }
         QObject* firstPage = nullptr;
         for (qsizetype i = 0; i < pages.size(); ++i) {
             if (FAKE_MODE == 1 && i == pages.size() - 1) {
+                continue;
+            }
+            if (pages.at(i).group && FAKE_MODE != 58) {
+                continue;
+            }
+            if (omitted.contains(pages.at(i).id) && !(FAKE_MODE == 62 && pages.at(i).id == QLatin1String("missing"))) {
                 continue;
             }
             const QString local = pages.at(i).id;
@@ -533,6 +616,30 @@ public:
             if (auto* const tracked = qobject_cast<PhosphorControl::StagingDomain*>(foreign)) {
                 context.registerDomain(tracked);
             }
+        }
+        if (composing) {
+            context.attachDomainToPage(domain, QStringLiteral("general"));
+            if (FAKE_MODE == 59) {
+                context.attachDomainToPage(domain, QStringLiteral("group"));
+            }
+            if (FAKE_MODE == 60) {
+                context.attachDomainToPage(domain, QStringLiteral("missing"));
+            }
+            if (FAKE_MODE == 61) {
+                context.attachDomainToPage(new FakeDomain(this), QStringLiteral("general"));
+            }
+            if (FAKE_MODE == 64) {
+                context.omitPage(QStringLiteral("general"));
+            }
+            if (!m_dynamicProvider) {
+                m_dynamicProvider = std::make_unique<DynamicProvider>(context.pageId(QStringLiteral("general")),
+                                                                      context.pageId(QStringLiteral("missing")),
+                                                                      context.pageId(QStringLiteral("group")));
+                m_notifier = new PhosphorControl::SearchProviderNotifier(this);
+            }
+            context.registerSearchProvider(m_dynamicProvider.get(), m_notifier.data());
+            qApp->setProperty("fakeNotifier", QVariant::fromValue<QObject*>(m_notifier.data()));
+            qApp->setProperty("fakeApplication", QVariant::fromValue<QObject*>(context.application()));
         }
         if (FAKE_MODE == 54) {
             auto* const victim = new FakeDomain(this);
@@ -737,6 +844,8 @@ public:
 private:
     std::unique_ptr<FakeProvider> m_provider;
     QPointer<ObjectProvider> m_objectProvider;
+    std::unique_ptr<DynamicProvider> m_dynamicProvider;
+    QPointer<PhosphorControl::SearchProviderNotifier> m_notifier;
 };
 
 #include "fakemodule.moc"

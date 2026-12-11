@@ -84,6 +84,38 @@ private Q_SLOTS:
         QVERIFY(!metadata.page(QStringLiteral("nope")));
     }
 
+    void parsesGroupsAndCollapsiblePages()
+    {
+        QJsonObject object;
+        QVERIFY(json(R"({
+            "Id": "m", "Name": "M",
+            "Pages": [ { "Id": "tools", "Name": "Tools", "Group": true, "Collapsible": true },
+                       { "Id": "tools/calibrate", "Name": "Calibrate", "Parent": "tools", "Collapsible": false },
+                       { "Id": "list", "Name": "List", "Collapsible": true, "Group": false } ] })",
+                     &object));
+        QStringList errors;
+        QStringList warnings;
+        const ModuleMetadata metadata = ModuleMetadata::parse(object, QLocale::c(), &errors, &warnings);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+        // Both keys are known, so neither is an unknown-key warning.
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
+        const ModulePageMetadata* const tools = metadata.page(QStringLiteral("tools"));
+        QVERIFY(tools);
+        QVERIFY(tools->group);
+        QVERIFY(tools->collapsible);
+        const ModulePageMetadata* const calibrate = metadata.page(QStringLiteral("tools/calibrate"));
+        QVERIFY(calibrate);
+        QVERIFY(!calibrate->group);
+        QVERIFY(!calibrate->collapsible);
+        const ModulePageMetadata* const list = metadata.page(QStringLiteral("list"));
+        QVERIFY(list);
+        QVERIFY(!list->group);
+        QVERIFY(list->collapsible);
+        // A group shows no page, so it offers no slot to extend.
+        QCOMPARE(metadata.slotVersion(QStringLiteral("tools"), QStringLiteral("top")), 0);
+        QCOMPARE(metadata.slotVersion(QStringLiteral("list"), QStringLiteral("top")), 1);
+    }
+
     void keepsTabsAndNewlinesInText()
     {
         QJsonObject object;
@@ -639,6 +671,39 @@ private Q_SLOTS:
         row("divider not a bool",
             R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "DividerAfter": 1 } ] })",
             QStringLiteral("\"DividerAfter\" must be"));
+        row("group not a bool",
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Group": "yes" } ] })",
+            QStringLiteral("page a: \"Group\" must be true or false"));
+        row("collapsible not a bool",
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Collapsible": 1 } ] })",
+            QStringLiteral("page a: \"Collapsible\" must be true or false"));
+        row("group with no child page",
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "g", "Name": "G", "Group": true } ] })",
+            QStringLiteral("page g is a group with no child page"));
+        row("group with anchors",
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "g", "Name": "G", "Group": true, "Anchors": ["x"] },
+                                                    { "Id": "g/c", "Name": "C", "Parent": "g" } ] })",
+            QStringLiteral("page g is a group, which has no QML to hold \"Anchors\""));
+        row("group with a counterpart",
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "g", "Name": "G", "Group": true, "Counterpart": "a" },
+                                                    { "Id": "g/c", "Name": "C", "Parent": "g" },
+                                                    { "Id": "a", "Name": "A" } ] })",
+            QStringLiteral("page g is a group, which has no page to be a \"Counterpart\" of"));
+        row("counterpart that is a group",
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "g", "Name": "G", "Group": true },
+                                                    { "Id": "g/c", "Name": "C", "Parent": "g" },
+                                                    { "Id": "a", "Name": "A", "Counterpart": "g" } ] })",
+            QStringLiteral("page a has counterpart g, which is a group"));
+        row("extension point on a group",
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "g", "Name": "G", "Group": true },
+                                                    { "Id": "g/c", "Name": "C", "Parent": "g" } ],
+                 "ExtensionPoints": [ { "Page": "g", "Id": "panel" } ] })",
+            QStringLiteral("extension point panel is on page g, which is a group and shows no page"));
+        row("search entry on a group",
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "g", "Name": "G", "Group": true },
+                                                    { "Id": "g/c", "Name": "C", "Parent": "g" } ],
+                 "Search": [ { "Page": "g", "Anchor": "x", "Title": "X" } ] })",
+            QStringLiteral("search entry g#x is on page g, which is a group and shows no page"));
         row("counterpart not declared",
             R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Counterpart": "x" } ] })",
             QStringLiteral("not another page of this module"));

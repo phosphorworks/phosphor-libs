@@ -24,10 +24,14 @@ namespace PhosphorControl {
 ///     that checks it
 ///   - it loads, and registerInto registers exactly the pages and extensions
 ///     its metadata declares, each page with a controller of the matching id
-///     and an absolute QML source (the rules ModuleContext enforces)
-///   - every page was bound, and every headless domain and every extension's
-///     domain is still there, which code the module runs while it loads
-///     could delete, at once or with a deleteLater()
+///     and an absolute QML source (the rules ModuleContext enforces). A group
+///     and a page the module omits (ModuleContext::omitPage), with its
+///     descendants, are not registered, and a domain attached to a page
+///     (ModuleContext::attachDomainToPage) is attached to one it registers
+///   - every page was bound, but for a group and an omitted page, and every
+///     headless domain and every extension's domain is still there, which
+///     code the module runs while it loads could delete, at once or with a
+///     deleteLater()
 ///   - each page's and each extension's QML source exists, for a `qrc:` or
 ///     `file:` URL
 ///   - no page controller, headless domain or extension domain is dirty
@@ -43,7 +47,9 @@ namespace PhosphorControl {
 ///     page, and on a page it extends when that page's module is a target,
 ///     where the anchor `<module>:<extension>` of one of the module's own
 ///     sections on that page passes too. One with no anchor points at the
-///     page as a whole and passes.
+///     page as a whole and passes. An entry on a group is reported, since a
+///     group has no page to open. One on an omitted page passes: the host
+///     leaves it out.
 ///   - with addTargetModule(), every extension aimed at a target module fits
 ///     the slot and version that module offers
 ///   - with setPreviousAnchors(), no page of the previous release is gone, no

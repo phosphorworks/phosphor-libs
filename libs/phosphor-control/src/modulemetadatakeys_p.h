@@ -91,6 +91,7 @@ inline constexpr Key Page[] = {
     {QLatin1String("Category")},    {QLatin1String("Keywords"), Localizable::List},
     {QLatin1String("Visibility")},  {QLatin1String("DividerAfter")},
     {QLatin1String("Counterpart")}, {QLatin1String("Anchors")},
+    {QLatin1String("Group")},       {QLatin1String("Collapsible")},
 };
 
 inline constexpr Key ExtensionPoint[] = {
