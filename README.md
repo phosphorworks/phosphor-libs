@@ -136,6 +136,11 @@ says. Thus a plugin shares the host's copy of each Phosphor library that both li
 stamp names another major.minor of a loaded repository. `tests/seam-plugin-install` checks the run path and the
 stamp of both installs.
 
+`cmake/PhosphorLinkFirewall.cmake` holds `phosphor_link_firewall()`. It fails the configure when a target reaches a
+forbidden target through its link closure, or compiles with an include directory of the app that added the tree. A
+library tree uses it to keep a layer free of a dependency, and an app uses it to keep a tier to the libraries that it
+may use. `tests/link-firewall` shows that each rule fails the configure.
+
 The QML modules `org.phosphor.animation`, `org.phosphor.surface`, `org.phosphor.control` and `Phosphor.Ipc` are
 STATIC. A program links each module and its plugin, for example `PhosphorAnimation::PhosphorAnimationQml` and
 `PhosphorAnimationQmlplugin`. The developer install exports both, so a program that links an installed phosphor-libs

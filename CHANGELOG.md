@@ -29,6 +29,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   first directory that has it. `appTranslationDirs()` and `commonTranslationDirs()` name the directories.
 - phosphor-registry: `AbiStamp.h`. `loadedRepositories()` lists the repositories of the Phosphor libraries that the
   process has loaded, from their ELF notes. `parseAbiStamp()` and `abiMismatch()` read and compare a stamp.
+- `phosphor_link_firewall()` (`cmake/PhosphorLinkFirewall.cmake`) fails the configure when a target reaches a
+  forbidden target through its link closure, reaches a target outside an allowed set, or uses a target or an include
+  directory of the app that added the tree.
 
 ### Changed
 
