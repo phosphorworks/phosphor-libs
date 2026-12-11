@@ -3,12 +3,16 @@
 
 #include "test_plugin_helpers.h"
 
+#include <PhosphorRegistry/AbiStamp.h>
 #include <PhosphorRegistry/IBarWidgetPlugin.h>
 #include <PhosphorRegistry/PluginCatalog.h>
 #include <PhosphorRegistry/PluginLoader.h>
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QPluginLoader>
 #include <QLibraryInfo>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -19,6 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -248,6 +253,188 @@ private Q_SLOTS:
             QVERIFY2(reason.contains(QStringLiteral("built against Qt %1.%2").arg(major).arg(minor)),
                      qPrintable(reason));
         }
+    }
+
+    void aPluginWhoseQtMetadataQtCannotReadIsNotCalledNoPlugin()
+    {
+        // A newer Qt can write its metadata in a newer format, which this Qt
+        // reads as no metadata at all. The reason must name the Qt the plugin
+        // is built against, not call it no plugin.
+        const QVersionNumber running = QLibraryInfo::version();
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path =
+            stagePluginBuiltAgainstQt(root.path(), QStringLiteral("fake-plugin"), running.majorVersion(),
+                                      running.minorVersion() + 1, QString(), 0x7f);
+        QVERIFY(!path.isEmpty());
+        QVERIFY(QPluginLoader(path).metaData().isEmpty());
+        auto catalog = makeCatalog({{root.path(), PluginOrigin::User}});
+        QStringList warnings;
+        {
+            MessageCapture capture(warnings);
+            catalog->scan();
+        }
+
+        QVERIFY(catalog->plugins().isEmpty());
+        const QString reason = reasonFor(*catalog, path);
+        QVERIFY2(reason.contains(QStringLiteral("built against Qt %1.%2 with plugin metadata format 127")
+                                     .arg(running.majorVersion())
+                                     .arg(running.minorVersion() + 1)),
+                 qPrintable(reason));
+        QVERIFY(!isMapped(canonical(path)));
+    }
+
+    void theProcessKnowsTheRepositoriesOfItsPhosphorLibraries()
+    {
+        // This test links PhosphorRegistry, whose repository note names it.
+        const QList<RepositoryVersion> loaded = loadedRepositories();
+        const auto it = std::find_if(loaded.cbegin(), loaded.cend(), [](const RepositoryVersion& entry) {
+            return entry.library.contains(QStringLiteral("libPhosphorRegistry.so"));
+        });
+        QVERIFY2(it != loaded.cend(), "libPhosphorRegistry has no repository note");
+        QCOMPARE(it->repository, QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY));
+        QCOMPARE(it->version, QVersionNumber::fromString(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION)));
+    }
+
+    void theBuildStampsAPluginWithTheRepositoriesItLinks()
+    {
+        const QJsonObject metaData = QPluginLoader(fixturePath(QStringLiteral("fake-plugin"))).metaData();
+        const QVersionNumber version =
+            QVersionNumber::fromString(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION));
+        const QString expected = QStringLiteral("%1 %2.%3")
+                                     .arg(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY))
+                                     .arg(version.majorVersion())
+                                     .arg(version.minorVersion());
+        const QJsonArray stamp = metaData.value(QLatin1String(AbiStampKey)).toArray();
+        QVERIFY2(stamp.contains(expected), qPrintable(QString::fromUtf8(QJsonDocument(metaData).toJson())));
+        // The plugin's own metadata is left as it is.
+        QVERIFY(!metaData.value(QLatin1String("MetaData")).toObject().contains(QLatin1String(AbiStampKey)));
+    }
+
+    void offersAndLoadsAPluginWhoseStampFitsTheProcess_data()
+    {
+        QTest::addColumn<QString>("variant");
+        QTest::newRow("the loaded repositories") << QStringLiteral("fake-plugin");
+        QTest::newRow("and a repository that is not loaded") << QStringLiteral("fake-plugin-abi-foreign");
+    }
+
+    void offersAndLoadsAPluginWhoseStampFitsTheProcess()
+    {
+        QFETCH(QString, variant);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = stagePlugin(root.path(), variant);
+        QVERIFY(!path.isEmpty());
+        auto catalog = makeCatalog({{root.path(), PluginOrigin::User}});
+        catalog->scan();
+
+        QVERIFY2(catalog->refused().isEmpty(), qPrintable(reasonFor(*catalog, path)));
+        QString error;
+        QVERIFY2(catalog->load(variant, &error), qPrintable(error));
+    }
+
+    void refusesAPluginWithoutAFittingStampBeforeLoadingIt_data()
+    {
+        QTest::addColumn<QString>("variant");
+        QTest::addColumn<QString>("expected");
+        const QVersionNumber version =
+            QVersionNumber::fromString(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION));
+        QTest::newRow("another minor version of a loaded repository")
+            << QStringLiteral("fake-plugin-abi-wrong")
+            << QStringLiteral("it is built against %1 %2.%3, and this process has %1 %4 loaded from ")
+                   .arg(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY))
+                   .arg(version.majorVersion())
+                   .arg(version.minorVersion() + 1)
+                   .arg(version.toString());
+        QTest::newRow("no stamp") << QStringLiteral("fake-plugin-abi-none")
+                                  << QStringLiteral("its metadata has no \"Abi\" stamp");
+        QTest::newRow("a malformed stamp") << QStringLiteral("fake-plugin-abi-malformed")
+                                           << QStringLiteral("which is not \"<repository> <major>.<minor>\"");
+    }
+
+    void refusesAPluginWithoutAFittingStampBeforeLoadingIt()
+    {
+        QFETCH(QString, variant);
+        QFETCH(QString, expected);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = stagePlugin(root.path(), variant);
+        QVERIFY(!path.isEmpty());
+        auto catalog = makeCatalog({{root.path(), PluginOrigin::User}});
+        QStringList warnings;
+        QString error;
+        {
+            MessageCapture capture(warnings);
+            catalog->scan();
+            // The variant ends the process when it is mapped, so a load that
+            // got through would end the test here.
+            QCOMPARE(catalog->load(variant, &error), nullptr);
+        }
+
+        QVERIFY(catalog->plugins().isEmpty());
+        QCOMPARE(catalog->refused().size(), 1);
+        QCOMPARE(catalog->refused().first().id, variant);
+        const QString reason = reasonFor(*catalog, path);
+        QVERIFY2(reason.contains(expected), qPrintable(reason));
+        QCOMPARE(countContaining(warnings, path), 1);
+        QVERIFY(error.contains(variant));
+        QVERIFY(!isMapped(canonical(path)));
+    }
+
+    void parsesAndComparesAStamp_data()
+    {
+        QTest::addColumn<QJsonValue>("stamp");
+        QTest::addColumn<QString>("error");
+        QTest::addColumn<QString>("mismatch");
+        const auto list = [](std::initializer_list<const char*> entries) {
+            QJsonArray array;
+            for (const char* entry : entries) {
+                array.append(QString::fromUtf8(entry));
+            }
+            return QJsonValue(array);
+        };
+        QTest::newRow("fits") << list({"Alpha 1.2", "Beta 0.3"}) << QString() << QString();
+        QTest::newRow("another minor version") << list({"Beta 0.4"}) << QString()
+                                               << QStringLiteral(
+                                                      "built against Beta 0.4, and this process has "
+                                                      "Beta 0.3.7 loaded from libBeta.so");
+        QTest::newRow("another major version")
+            << list({"Alpha 2.2"}) << QString() << QStringLiteral("built against Alpha 2.2");
+        QTest::newRow("missing") << QJsonValue(QJsonValue::Undefined) << QStringLiteral("has no \"Abi\" stamp")
+                                 << QString();
+        QTest::newRow("a string") << QJsonValue(QStringLiteral("Alpha 1.2"))
+                                  << QStringLiteral("is not a list of repositories") << QString();
+        QTest::newRow("empty") << QJsonValue(QJsonArray()) << QStringLiteral("is not a list of repositories")
+                               << QString();
+        QTest::newRow("no version") << list({"Alpha"}) << QStringLiteral("the entry \"Alpha\"") << QString();
+        QTest::newRow("one part") << list({"Alpha 1"}) << QStringLiteral("the entry \"Alpha 1\"") << QString();
+        QTest::newRow("twice") << list({"Alpha 1.2", "Alpha 1.2"}) << QStringLiteral("names Alpha more than once")
+                               << QString();
+    }
+
+    void parsesAndComparesAStamp()
+    {
+        QFETCH(QJsonValue, stamp);
+        QFETCH(QString, error);
+        QFETCH(QString, mismatch);
+        QJsonObject metaData;
+        if (!stamp.isUndefined()) {
+            metaData.insert(QLatin1String(AbiStampKey), stamp);
+        }
+        QString parseError;
+        const auto parsed = parseAbiStamp(metaData, &parseError);
+        QCOMPARE(parsed.has_value(), error.isEmpty());
+        if (!parsed) {
+            QVERIFY2(parseError.contains(error), qPrintable(parseError));
+            return;
+        }
+        const QList<RepositoryVersion> loaded{
+            {QStringLiteral("Alpha"), QVersionNumber(1, 2, 9), QStringLiteral("libAlpha.so")},
+            {QStringLiteral("Beta"), QVersionNumber(0, 3, 7), QStringLiteral("libBeta.so")},
+        };
+        const QString result = abiMismatch(*parsed, loaded);
+        QCOMPARE(result.isEmpty(), mismatch.isEmpty());
+        QVERIFY2(result.contains(mismatch), qPrintable(result));
     }
 
     void refusesMetadataWithoutAValidId_data()

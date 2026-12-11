@@ -98,6 +98,7 @@ set(phosphorregistry_public_HDRS
     include/PhosphorRegistry/IOSDFactory.h
     include/PhosphorRegistry/IDesktopWidgetFactory.h
     include/PhosphorRegistry/IBarWidgetPlugin.h
+    include/PhosphorRegistry/AbiStamp.h
     include/PhosphorRegistry/PluginCatalog.h
     include/PhosphorRegistry/PluginLoader.h
     include/PhosphorRegistry/MetadataPackLoader.h
@@ -106,6 +107,7 @@ set(phosphorregistry_public_HDRS
 
 set(phosphorregistry_SRCS
     src/registrynotifier.cpp
+    src/abistamp.cpp
     src/plugincatalog.cpp
     src/pluginloader.cpp
 )

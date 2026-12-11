@@ -25,7 +25,25 @@
 extern "C" Q_DECL_IMPORT int phosphor_registry_test_missing_function();
 #endif
 
+#if FAKE_ABORT_ON_LOAD
+#include <cstdlib>
+#endif
+
 namespace {
+
+#if FAKE_ABORT_ON_LOAD
+// Ends the process when the library is mapped and its constructors run, so a
+// test that refuses this variant fails loudly if anything loads it anyway.
+// Reading the metadata runs no constructor.
+struct AbortOnLoad
+{
+    AbortOnLoad()
+    {
+        std::abort();
+    }
+};
+const AbortOnLoad abortOnLoad;
+#endif
 
 // A widget type whose code lives in the plugin, so using one after the
 // library were unmapped would crash instead of passing.

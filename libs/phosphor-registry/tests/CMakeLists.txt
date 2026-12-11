@@ -43,7 +43,8 @@ set(PHOSPHOR_REGISTRY_FIXTURE_DIR ${CMAKE_CURRENT_BINARY_DIR}/fixtures)
 set(phosphorregistry_fixture_targets "")
 
 # phosphorregistry_add_fake_plugin(<variant> FACTORY_ID <id> METADATA <json body>
-#     [IID <iid>] [NULL_FACTORY] [NO_INTERFACE] [UNRESOLVED_SYMBOL])
+#     [IID <iid>] [NULL_FACTORY] [NO_INTERFACE] [UNRESOLVED_SYMBOL]
+#     [ABORT_ON_LOAD] [NO_ABI | ABI <entry>...])
 #
 # Without IID the variant declares PhosphorRegistryBarWidgetPlugin_iid itself,
 # so the fixtures cannot drift from the header. METADATA must not contain a
@@ -55,8 +56,12 @@ set(phosphorregistry_fixture_targets "")
 #                      the call goes through a lazily bound PLT slot, so only
 #                      an eager bind at load time can catch it. Without -fplt
 #                      a -fno-plt in CXXFLAGS would bind it at dlopen anyway.
+#   ABORT_ON_LOAD      the library ends the process when it is mapped.
+# The ABI stamp is the one phosphor_stamp_seam_plugin() writes, unless NO_ABI
+# leaves it out or ABI gives the entries of the "Abi" list instead.
 function(phosphorregistry_add_fake_plugin variant)
-    cmake_parse_arguments(ARG "NULL_FACTORY;NO_INTERFACE;UNRESOLVED_SYMBOL" "IID;FACTORY_ID;METADATA" "" ${ARGN})
+    cmake_parse_arguments(ARG "NULL_FACTORY;NO_INTERFACE;UNRESOLVED_SYMBOL;ABORT_ON_LOAD;NO_ABI"
+        "IID;FACTORY_ID;METADATA" "ABI" ${ARGN})
     set(target phosphor_registry_fixture_${variant})
     set(configDir ${CMAKE_CURRENT_BINARY_DIR}/fixture-config/${variant})
     if(ARG_IID)
@@ -65,7 +70,7 @@ function(phosphorregistry_add_fake_plugin variant)
         set(FAKE_PLUGIN_IID_EXPR "PhosphorRegistryBarWidgetPlugin_iid")
     endif()
     set(FAKE_FACTORY_ID "${ARG_FACTORY_ID}")
-    foreach(flag NULL_FACTORY NO_INTERFACE UNRESOLVED_SYMBOL)
+    foreach(flag NULL_FACTORY NO_INTERFACE UNRESOLVED_SYMBOL ABORT_ON_LOAD)
         if(ARG_${flag})
             set(FAKE_${flag} 1)
         else()
@@ -99,6 +104,13 @@ function(phosphorregistry_add_fake_plugin variant)
         LIBRARY_OUTPUT_DIRECTORY ${PHOSPHOR_REGISTRY_FIXTURE_DIR}
         AUTOMOC ON
     )
+    if(ARG_ABI)
+        foreach(entry IN LISTS ARG_ABI)
+            set_property(TARGET ${target} APPEND PROPERTY AUTOMOC_MOC_OPTIONS "-MAbi=${entry}")
+        endforeach()
+    elseif(NOT ARG_NO_ABI)
+        phosphor_stamp_seam_plugin(${target})
+    endif()
     set(phosphorregistry_fixture_targets ${phosphorregistry_fixture_targets} ${target} PARENT_SCOPE)
 endfunction()
 
@@ -138,6 +150,27 @@ phosphorregistry_add_fake_plugin(fake-plugin-badid FACTORY_ID "../escape"
 # The JSON escape decodes to a real newline at the end of the id.
 phosphorregistry_add_fake_plugin(fake-plugin-newline FACTORY_ID "fake-plugin-newline"
     METADATA [=[{ "Id": "fake-plugin-newline\n", "ApiVersion": 1 }]=])
+
+# The ABI stamp. The repository of PhosphorRegistry is loaded in every test
+# process, as the repository of a host's libraries is.
+get_target_property(phosphorregistry_repository PhosphorRegistry PHOSPHOR_REPOSITORY)
+get_target_property(phosphorregistry_repository_version PhosphorRegistry PHOSPHOR_REPOSITORY_VERSION)
+string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" _ "${phosphorregistry_repository_version}")
+math(EXPR phosphorregistry_other_minor "${CMAKE_MATCH_2} + 1")
+# Built against another minor version of the loaded repository.
+phosphorregistry_add_fake_plugin(fake-plugin-abi-wrong FACTORY_ID "fake-plugin-abi-wrong" ABORT_ON_LOAD
+    ABI "${phosphorregistry_repository} ${CMAKE_MATCH_1}.${phosphorregistry_other_minor}"
+    METADATA [=[{ "Id": "fake-plugin-abi-wrong", "ApiVersion": 1 }]=])
+# The right version, and a repository this process has not loaded.
+phosphorregistry_add_fake_plugin(fake-plugin-abi-foreign FACTORY_ID "fake-plugin-abi-foreign"
+    ABI "${phosphorregistry_repository} ${CMAKE_MATCH_1}.${CMAKE_MATCH_2}" "ExampleRepository 7.1"
+    METADATA [=[{ "Id": "fake-plugin-abi-foreign", "ApiVersion": 1 }]=])
+phosphorregistry_add_fake_plugin(fake-plugin-abi-none FACTORY_ID "fake-plugin-abi-none" ABORT_ON_LOAD NO_ABI
+    METADATA [=[{ "Id": "fake-plugin-abi-none", "ApiVersion": 1 }]=])
+# A version with a patch part, which the stamp never has.
+phosphorregistry_add_fake_plugin(fake-plugin-abi-malformed FACTORY_ID "fake-plugin-abi-malformed" ABORT_ON_LOAD
+    ABI "${phosphorregistry_repository} ${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.0"
+    METADATA [=[{ "Id": "fake-plugin-abi-malformed", "ApiVersion": 1 }]=])
 
 # A shared library that is not a Qt plugin.
 add_library(phosphor_registry_fixture_plain MODULE ${CMAKE_CURRENT_SOURCE_DIR}/fake_plugin/plain.cpp)
@@ -185,7 +218,9 @@ phosphorregistry_add_test(test_phosphor_registry_pluginloader)
 # splits an ENVIRONMENT value on ';'.
 foreach(test test_phosphor_registry_plugincatalog test_phosphor_registry_pluginloader)
     target_compile_definitions(${test}
-        PRIVATE PHOSPHOR_REGISTRY_FIXTURE_DIR="${PHOSPHOR_REGISTRY_FIXTURE_DIR}")
+        PRIVATE PHOSPHOR_REGISTRY_FIXTURE_DIR="${PHOSPHOR_REGISTRY_FIXTURE_DIR}"
+                PHOSPHOR_REGISTRY_TEST_REPOSITORY="${phosphorregistry_repository}"
+                PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION="${phosphorregistry_repository_version}")
     target_link_libraries(${test} PRIVATE ${CMAKE_DL_LIBS})
     add_dependencies(${test} ${phosphorregistry_fixture_targets})
     phosphor_append_test_environment(${test} "QT_LOGGING_RULES=phosphorregistry.*=true")

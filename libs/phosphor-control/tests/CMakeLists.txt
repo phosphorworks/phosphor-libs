@@ -202,6 +202,8 @@ function(phosphorcontrol_add_fake_module variant)
         UNITY_BUILD OFF
     )
     phosphor_add_control_module_metadata(${target} METADATA ${configDir}/metadata.json TS_FILES ${ARG_TS_FILES} ${invalid})
+    # The ABI stamp, without which PluginCatalog refuses the module.
+    phosphor_stamp_seam_plugin(${target})
     set(phosphorcontrol_fixture_targets ${phosphorcontrol_fixture_targets} ${target} PARENT_SCOPE)
 endfunction()
 
