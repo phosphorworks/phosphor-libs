@@ -12,6 +12,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-control: the settings page kit in `org.phosphor.control`. It has `SettingsCard`, `SettingsRow`,
+  `SettingsSwitch`, `SettingsSlider`, `SettingsSpinBox`, `SettingsButtonGroup`, `WideComboBox`, `ColorButton`,
+  `SettingsSeparator`, `ExpandChevron` and `SettingsFlickable`. `SettingsFlickable` implements the `revealAnchor()`
+  contract of `PageHost`. The pages of a control module and the sections that a host adds to them use these parts.
+- phosphor-control: `holdHistoryInput()` and `releaseHistoryInput()` of `SettingsAppWindow`. A page holds the back and
+  forward inputs of the window while it shows a dialog that does not block the input of the window. The inputs work
+  again when every owner released its hold.
 - The ABI stamp of seam plugins. `phosphor_install_targets()` records the repository of each library in the exported
   target properties `PHOSPHOR_REPOSITORY` and `PHOSPHOR_REPOSITORY_VERSION`. These are the name and version of the
   root `project()`. It also puts an ELF note with them in each shared library. `phosphor_stamp_seam_plugin()` in

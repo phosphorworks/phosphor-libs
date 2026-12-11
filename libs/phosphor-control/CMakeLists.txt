@@ -333,6 +333,20 @@ set(phosphorcontrol_qml_FILES
     qml/ExtensionSlot.qml
     qml/ExtensionFrame.qml
     qml/ModulePage.qml
+    # The settings page kit: the parts that the pages of a control module
+    # build from. SettingsFlickable implements the revealAnchor() contract of
+    # PageHost.
+    qml/ColorButton.qml
+    qml/ExpandChevron.qml
+    qml/SettingsButtonGroup.qml
+    qml/SettingsCard.qml
+    qml/SettingsFlickable.qml
+    qml/SettingsRow.qml
+    qml/SettingsSeparator.qml
+    qml/SettingsSlider.qml
+    qml/SettingsSpinBox.qml
+    qml/SettingsSwitch.qml
+    qml/WideComboBox.qml
 )
 
 # JS helpers shared by the QML chrome, which imports them by relative
@@ -340,6 +354,7 @@ set(phosphorcontrol_qml_FILES
 # module.
 set(phosphorcontrol_qml_RESOURCES
     qml/LoaderHelpers.js
+    qml/SearchAnchorHelpers.js
 )
 
 # The foreign types, the only C++ of the module.
@@ -372,10 +387,8 @@ target_compile_features(PhosphorControlQml PUBLIC cxx_std_20)
 target_link_libraries(PhosphorControlQml
     PUBLIC
         PhosphorControl::PhosphorControl
-        # The chrome QML files import org.phosphor.animation for the
-        # motion profiles they bind (panel.fadeIn/Out, panel.slideIn/Out,
-        # widget.accordionExpand/Collapse, widget.fadeIn, widget.hover,
-        # widget.tint, widget.tint.fast).
+        # The QML files import org.phosphor.animation for the motion
+        # profiles that they bind.
         # Linking the QML plugin here pulls phosphor-animation into
         # the consumer's QML import path automatically.
         PhosphorAnimation::PhosphorAnimationQml

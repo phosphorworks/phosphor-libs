@@ -93,6 +93,34 @@ Kirigami.ApplicationWindow {
      *  gating any page-step shortcuts) to keep history navigation from
      *  firing under those. Defaults true. */
     property bool navigationShortcutsEnabled: true
+    /** True while something holds the back and forward inputs with
+     *  holdHistoryInput(). While it is true, those inputs do nothing. */
+    readonly property bool historyInputHeld: root._historyHolds.length > 0
+    property list<QtObject> _historyHolds
+
+    /** Holds the back and forward inputs of the window for @p owner, for
+     *  example a page that shows a dialog of its own that does not block
+     *  the input of the window (an inline prompt or a native file
+     *  dialog). They cannot take the user off the page under the dialog.
+     *  Each owner holds once, and the inputs work again when every owner
+     *  released its hold. An owner releases with releaseHistoryInput()
+     *  when its dialog closes and when it is destroyed. A destroyed
+     *  owner that did not release keeps the hold until the next call of
+     *  holdHistoryInput() or releaseHistoryInput(). A page reaches
+     *  the window through `Window.window`, and checks first that the
+     *  window has this function, because another host can show the page
+     *  in another window. */
+    function holdHistoryInput(owner: QtObject): void {
+        const holds = root._historyHolds.filter(o => o !== null && o !== owner);
+        if (owner !== null)
+            holds.push(owner);
+        root._historyHolds = holds;
+    }
+    /** Releases the hold of @p owner. A release without a hold does nothing. */
+    function releaseHistoryInput(owner: QtObject): void {
+        root._historyHolds = root._historyHolds.filter(o => o !== null && o !== owner);
+    }
+    readonly property bool _historyInputEnabled: root.navigationShortcutsEnabled && !root.historyInputHeld
 
     /** Emitted when the user picked Apply in the close-confirmation
      *  prompt, applyAll() ran, and the controller is STILL dirty —
@@ -303,14 +331,14 @@ Kirigami.ApplicationWindow {
         // silently consumed here, mirroring the enabled-gating the
         // replaced Shortcut items had.
         Keys.onShortcutOverride: event => {
-            if (!root.navigationShortcutsEnabled)
+            if (!root._historyInputEnabled)
                 return;
 
             if ((event.matches(StandardKey.Back) && root.controller.canGoBack) || (event.matches(StandardKey.Forward) && root.controller.canGoForward))
                 event.accepted = true;
         }
         Keys.onPressed: event => {
-            if (!root.navigationShortcutsEnabled)
+            if (!root._historyInputEnabled)
                 return;
 
             if (event.matches(StandardKey.Back) && root.controller.canGoBack) {
@@ -342,7 +370,7 @@ Kirigami.ApplicationWindow {
             anchors.fill: parent
             acceptedButtons: Qt.BackButton | Qt.ForwardButton
             onPressed: function (mouse) {
-                if (!root.navigationShortcutsEnabled)
+                if (!root._historyInputEnabled)
                     return;
 
                 if (mouse.button === Qt.BackButton)
