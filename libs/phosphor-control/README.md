@@ -208,7 +208,7 @@ links `PhosphorControl` and installs into the `control` seam of a Qt plugin dire
 `<Qt plugin dir>/phosphor-works/control/`. `ModuleHost` looks there by default (`PhosphorRegistry::PluginCatalog`
 lists the full search path). `phosphor_install_seam_plugin()` from `PhosphorSuite.cmake`, which `PhosphorPaths`
 brings, installs it there. It gives the module a run path to the libraries of its app and the ABI stamp, without
-which the host refuses the module (phosphor-registry README).
+which the host refuses the module ([phosphor-registry README](../phosphor-registry/README.md)).
 
 ```cmake
 find_package(Qt6 REQUIRED COMPONENTS Core)

@@ -111,7 +111,9 @@ endfunction()
 
 # The targets that <roots> link, directly or through other targets, the roots
 # included. Imported targets end the walk (Qt, the system's), except the
-# Phosphor libraries of an installed tree, whose link interface it follows.
+# Phosphor libraries of an installed tree. For those it follows the link
+# interface and the shared libraries that they link PRIVATE, which the export
+# lists in IMPORTED_LINK_DEPENDENT_LIBRARIES(_<CONFIG>) only.
 function(_phosphor_link_closure out)
     set(_queue ${ARGN})
     set(_seen)
@@ -148,6 +150,23 @@ function(_phosphor_link_closure out)
         get_target_property(_links "${_target}" INTERFACE_LINK_LIBRARIES)
         if(_links)
             list(APPEND _items ${_links})
+        endif()
+        if(_imported AND NOT _type STREQUAL "INTERFACE_LIBRARY")
+            get_target_property(_configs "${_target}" IMPORTED_CONFIGURATIONS)
+            set(_dependent_properties IMPORTED_LINK_DEPENDENT_LIBRARIES)
+            if(NOT _configs)
+                set(_configs)
+            endif()
+            foreach(_config IN LISTS _configs)
+                string(TOUPPER "${_config}" _config)
+                list(APPEND _dependent_properties IMPORTED_LINK_DEPENDENT_LIBRARIES_${_config})
+            endforeach()
+            foreach(_property IN LISTS _dependent_properties)
+                get_target_property(_links "${_target}" ${_property})
+                if(_links)
+                    list(APPEND _items ${_links})
+                endif()
+            endforeach()
         endif()
         foreach(_item IN LISTS _items)
             # ::@(dir) marks a link made from another directory. A generator
@@ -266,7 +285,7 @@ endfunction()
 
 # ── The ABI stamp ─────────────────────────────────────────────────────────────
 #
-# Every library of the four Phosphor library repositories has SOVERSION 0, and
+# Every Qt library of the Phosphor library repositories has SOVERSION 0, and
 # the dynamic loader reuses a library that is already loaded when its SONAME
 # matches. A plugin built against another minor version of a repository than
 # the one its host loaded would therefore bind to the host's copy with no
@@ -356,9 +375,14 @@ endfunction()
 # it directly only for a plugin that is not installed, such as one that a
 # test or PHOSPHOR_WORKS_PLUGIN_PATH loads from the build tree.
 #
-# The link closure is read at the end of the calling directory, so links
-# added after the call in that directory count. A plugin whose closure holds
-# no Phosphor library stops the configure: it cannot implement a seam.
+# The link closure is read twice, and the stamp has the repositories of both
+# reads. The first read is at the end of the calling directory, which sees
+# the imported targets that its find_package() calls made. The second read
+# is at the end of the top-level directory, which sees the libraries that
+# later directories define. So links added after the call count too. A
+# library that only a subdirectory of the calling directory imports is in
+# neither read. A plugin whose closure holds no Phosphor library stops the
+# configure, because it cannot implement a seam.
 function(phosphor_stamp_seam_plugin target)
     if(NOT TARGET ${target})
         message(FATAL_ERROR "phosphor_stamp_seam_plugin: ${target} is not a target")
@@ -375,17 +399,16 @@ function(phosphor_stamp_seam_plugin target)
         return()
     endif()
     set_target_properties(${target} PROPERTIES _PHOSPHOR_SEAM_STAMPED TRUE)
-    cmake_language(EVAL CODE "cmake_language(DEFER CALL _phosphor_stamp_seam_plugin_now [[${target}]])")
+    cmake_language(EVAL CODE "cmake_language(DEFER CALL _phosphor_stamp_seam_plugin_read [[${target}]])")
+    cmake_language(EVAL CODE
+                   "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL _phosphor_stamp_seam_plugin_now [[${target}]])")
 endfunction()
 
-function(_phosphor_stamp_seam_plugin_now target)
-    get_target_property(_automoc ${target} AUTOMOC)
-    if(NOT _automoc)
-        message(FATAL_ERROR "phosphor_stamp_seam_plugin: ${target} must be built with AUTOMOC, which writes the "
-                            "stamp into its metadata")
-    endif()
+# The stamp entries ("<repository> <major>.<minor>") of the Phosphor
+# libraries in the link closure of <target> that this directory sees.
+function(_phosphor_seam_stamp_entries out target)
     _phosphor_link_closure(_closure ${target})
-    set(_stamp)
+    set(_entries)
     foreach(_linked IN LISTS _closure)
         get_target_property(_repository ${_linked} PHOSPHOR_REPOSITORY)
         if(NOT _repository)
@@ -396,8 +419,30 @@ function(_phosphor_stamp_seam_plugin_now target)
             message(FATAL_ERROR "phosphor_stamp_seam_plugin(${target}): ${_linked} has the repository version "
                                 "\"${_version}\", which has no major.minor")
         endif()
-        list(APPEND _stamp "${_repository} ${CMAKE_MATCH_1}.${CMAKE_MATCH_2}")
+        set(_major "${CMAKE_MATCH_1}")
+        set(_minor "${CMAKE_MATCH_2}")
+        list(APPEND _entries "${_repository} ${_major}.${_minor}")
     endforeach()
+    set(${out} ${_entries} PARENT_SCOPE)
+endfunction()
+
+# The first read, at the end of the calling directory.
+function(_phosphor_stamp_seam_plugin_read target)
+    _phosphor_seam_stamp_entries(_entries ${target})
+    set_target_properties(${target} PROPERTIES _PHOSPHOR_SEAM_LOCAL_STAMP "${_entries}")
+endfunction()
+
+function(_phosphor_stamp_seam_plugin_now target)
+    get_target_property(_automoc ${target} AUTOMOC)
+    if(NOT _automoc)
+        message(FATAL_ERROR "phosphor_stamp_seam_plugin: ${target} must be built with AUTOMOC, which writes the "
+                            "stamp into its metadata")
+    endif()
+    _phosphor_seam_stamp_entries(_stamp ${target})
+    get_target_property(_local ${target} _PHOSPHOR_SEAM_LOCAL_STAMP)
+    if(_local)
+        list(APPEND _stamp ${_local})
+    endif()
     list(REMOVE_DUPLICATES _stamp)
     list(SORT _stamp)
     if(NOT _stamp)
@@ -425,10 +470,10 @@ function(_phosphor_stamp_seam_plugin_now target)
     # stamp only on the next run. Such a .cpp depends on a file that changes
     # with the stamp, and stays out of a unity source, which would not carry
     # that dependency.
-    set(_stamp_file "${CMAKE_CURRENT_BINARY_DIR}/${target}_phosphor_abi_stamp.txt")
-    file(CONFIGURE OUTPUT "${_stamp_file}" CONTENT "${_stamp}\n")
     get_target_property(_target_source_dir ${target} SOURCE_DIR)
     get_target_property(_target_binary_dir ${target} BINARY_DIR)
+    set(_stamp_file "${_target_binary_dir}/${target}_phosphor_abi_stamp.txt")
+    file(CONFIGURE OUTPUT "${_stamp_file}" CONTENT "${_stamp}\n")
     get_target_property(_sources ${target} SOURCES)
     foreach(_source IN LISTS _sources)
         if(_source MATCHES "\\$<" OR NOT _source MATCHES "\\.(cpp|cc|cxx|c\\+\\+)$")

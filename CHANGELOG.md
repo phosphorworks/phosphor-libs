@@ -12,21 +12,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
-- The ABI stamp of seam plugins. `phosphor_install_targets()` records the repository of each library (the name and
-  version of its root `project()`) in the exported target properties `PHOSPHOR_REPOSITORY` and
-  `PHOSPHOR_REPOSITORY_VERSION`, and puts an ELF note with them in each shared library.
-  `phosphor_stamp_seam_plugin()` in `cmake/PhosphorSuite.cmake` writes the list `"Abi"` into the metadata of a plugin:
-  the major.minor version of each repository of Phosphor libraries in its link closure.
+- The ABI stamp of seam plugins. `phosphor_install_targets()` records the repository of each library in the exported
+  target properties `PHOSPHOR_REPOSITORY` and `PHOSPHOR_REPOSITORY_VERSION`. These are the name and version of the
+  root `project()`. It also puts an ELF note with them in each shared library. `phosphor_stamp_seam_plugin()` in
+  `cmake/PhosphorSuite.cmake` writes the list `"Abi"` into the metadata of a plugin. The list has the major.minor
+  version of each repository of Phosphor libraries in the plugin's link closure.
 - `phosphor_install_seam_plugin(<target> SEAM <name>)` in `cmake/PhosphorSuite.cmake`. It installs a seam plugin in
-  `<Qt plugin dir>/phosphor-works/<name>`, with a run path to the library directory of its app (with
-  `PHOSPHOR_EMBED_APP`) or to the libdir, and the ABI stamp. `tests/seam-plugin-install` checks the run path with
-  readelf and the stamp, for both installs.
-- phosphor-dbus: `SingleInstanceService` and `SingleInstanceIds`, for a program that runs once per session. It claims
-  a well-known name and exports an object, and a second launch forwards its request to the running instance with
-  `forward()`, without D-Bus activation. `SingleInstanceIds::forAppId()` makes the ids from an app id.
+  `<Qt plugin dir>/phosphor-works/<name>`, with the ABI stamp. The run path goes to the library directory of its app
+  (with `PHOSPHOR_EMBED_APP`), else to the libdir. `tests/seam-plugin-install` checks the run path and the stamp of
+  both installs with readelf.
+- phosphor-dbus: `SingleInstanceService` and `SingleInstanceIds`, for a program that runs once per session. The
+  service claims a well-known name and exports an object. A second launch forwards its request to the running
+  instance with `forward()`, without D-Bus activation. `SingleInstanceIds::forAppId()` makes the ids from an app id.
 - phosphor-paths: `Translations.h`. `loadTranslations()` installs the Qt translation catalogs of an app and the
-  shared catalogs of the suite from beside the program, `installTranslationCatalog()` installs one catalog from the
-  first directory that has it, and `appTranslationDirs()` and `commonTranslationDirs()` name the directories.
+  shared catalogs of the suite from beside the program. `installTranslationCatalog()` installs one catalog from the
+  first directory that has it. `appTranslationDirs()` and `commonTranslationDirs()` name the directories.
 - phosphor-registry: `AbiStamp.h`. `loadedRepositories()` lists the repositories of the Phosphor libraries that the
   process has loaded, from their ELF notes. `parseAbiStamp()` and `abiMismatch()` read and compare a stamp.
 
@@ -36,9 +36,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   stamp, or when the stamp names a repository that the process has loaded at another major.minor version. Build each
   seam plugin with `phosphor_install_seam_plugin()` or `phosphor_stamp_seam_plugin()`.
 - phosphor-registry: `PluginCatalog` gives the right reason for a plugin whose metadata the running Qt cannot read,
-  such as one from a newer Qt with a newer metadata format: the Qt version and the format it is built with. Before, it
-  called such a plugin "not a Qt plugin".
-
+  such as one from a newer Qt with a newer metadata format. The reason names the Qt version and the format of the
+  plugin. A plugin with damaged metadata in a format that this Qt knows gets a reason of its own. Before, the
+  catalog called both "not a Qt plugin".
+- `phosphor_install_targets()` stops the configure when the `project()` of the calling directory has no plain name or
+  no `VERSION`, because the ABI stamp needs both. It also adds a generated source, the ELF note, to each shared
+  library that it installs.
 - The libraries need Qt 6.11 or newer. The configure stops with an error on Qt 6.10. `QT_MIN_VERSION` is 6.11.0, and
   each installed CMake package config asks for Qt 6.11.
 - `PhosphorRendering::ShaderEffect` has no member for the screen connection of Qt 6.10 now, so its layout changed.

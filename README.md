@@ -119,8 +119,8 @@ the app reads the two directories with `phosphor_embedded_dirs(LIBDIR <var> LICE
 executables and plugins a run path to the library directory. `PhosphorWayland::registerLayerShellPlugin()` finds the
 plugin directory beside the libraries by itself. Without `PHOSPHOR_EMBED_APP`, the install is the developer install
 of a library repository: the libdir, the headers, the CMake packages and Qt's plugin and QML directories. The functions
-in `cmake/PhosphorSuite.cmake` (`phosphor_install_targets`, `_devel`, `_static_qml_module`, `_qt_plugin`, `_notice`,
-`_app_data`) decide this for every library, and a new install rule goes through them.
+in `cmake/PhosphorSuite.cmake` (`phosphor_install_targets`, `_devel`, `_static_qml_module`, `_qt_plugin`,
+`_seam_plugin`, `_notice`, `_app_data`) decide this for every library, and a new install rule goes through them.
 
 A seam plugin of an app, such as a settings module, installs with `phosphor_install_seam_plugin(<target> SEAM <name>)`:
 
@@ -129,11 +129,11 @@ A seam plugin of an app, such as a settings module, installs with `phosphor_inst
 | The plugin | `<Qt plugin dir>/phosphor-works/<seam>`, where the `PluginCatalog` of every app that hosts the seam finds it |
 | Its run path | `$ORIGIN` to `<libdir>/phosphor-works/<app>` with `PHOSPHOR_EMBED_APP`, else to the libdir |
 | The libraries it links | As for a program of the app (`phosphor_install_embedded`) |
-| Its ABI stamp | The plugin metadata key `"Abi"`: the major.minor version of each repository of Phosphor libraries that it links (phosphor-registry README) |
+| Its ABI stamp | The plugin metadata key `"Abi"`: the major.minor version of each repository of Phosphor libraries that it links ([phosphor-registry README](libs/phosphor-registry/README.md)) |
 
 The dynamic loader reuses a library that the host has loaded already when its SONAME matches, whatever the run path
-says. Thus a plugin shares the host's copy of each Phosphor library that both link, and the catalog refuses a plugin
-whose stamp names another major.minor of a loaded repository. `tests/seam-plugin-install` checks the run path and the
+says. Thus a plugin shares the host's copy of each Phosphor library that both link. The catalog refuses a plugin whose
+stamp names another major.minor of a loaded repository. `tests/seam-plugin-install` checks the run path and the
 stamp of both installs.
 
 The QML modules `org.phosphor.animation`, `org.phosphor.surface`, `org.phosphor.control` and `Phosphor.Ipc` are

@@ -35,7 +35,9 @@ add_test(NAME phosphor_libs_static_qml_install
 )
 # The install copies the whole tree and the consumer build compiles Qt's
 # generated sources, which takes longer than a unit test.
+# The install tests share the build tree's install_manifest.txt.
 set_tests_properties(phosphor_libs_static_qml_install PROPERTIES
     TIMEOUT 600
     LABELS install
+    RESOURCE_LOCK phosphor_libs_install_tree
 )

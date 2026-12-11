@@ -3,6 +3,7 @@
 
 #include <PhosphorRegistry/AbiStamp.h>
 
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QRegularExpression>
@@ -10,6 +11,8 @@
 #include <link.h>
 
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace PhosphorRegistry {
 
@@ -37,8 +40,17 @@ constexpr size_t alignUp(size_t value, size_t alignment)
     return (value + alignment - 1) & ~(alignment - 1);
 }
 
+/// The text of one repository note and the path of the object that holds it,
+/// as raw bytes. The loader lock is held while they are collected, so they are
+/// parsed only after dl_iterate_phdr returns.
+struct RawNote
+{
+    std::string library;
+    std::string text;
+};
+
 // The notes of one PT_NOTE segment, at @p begin with @p size bytes.
-void readNotes(const char* begin, size_t size, size_t alignment, const QString& library, QList<RepositoryVersion>& out)
+void readNotes(const char* begin, size_t size, size_t alignment, const char* library, std::vector<RawNote>& out)
 {
     constexpr size_t ownerSize = sizeof(RepositoryNoteOwner);
     size_t offset = 0;
@@ -49,19 +61,21 @@ void readNotes(const char* begin, size_t size, size_t alignment, const QString& 
         if (header.n_namesz > size - nameAt) {
             return;
         }
+        if (header.n_type == RepositoryNoteType && header.n_namesz == ownerSize
+            && std::memcmp(begin + nameAt, RepositoryNoteOwner, ownerSize) == 0 && header.n_descsz > 0) {
+            // phosphor_install_targets() pads its note to 4 bytes, so its
+            // descriptor follows the name at 4-byte padding in either walk.
+            const size_t textAt = alignUp(nameAt + header.n_namesz, 4);
+            if (textAt <= size && header.n_descsz <= size - textAt) {
+                const char* text = begin + textAt;
+                // The text ends at its terminating zero, or at the end of the
+                // descriptor when it has none.
+                out.push_back(RawNote{library, std::string(text, strnlen(text, header.n_descsz))});
+            }
+        }
         const size_t descAt = alignUp(nameAt + header.n_namesz, alignment);
         if (descAt > size || header.n_descsz > size - descAt) {
             return;
-        }
-        if (header.n_type == RepositoryNoteType && header.n_namesz == ownerSize
-            && std::memcmp(begin + nameAt, RepositoryNoteOwner, ownerSize) == 0 && header.n_descsz > 0) {
-            const char* text = begin + descAt;
-            // The text ends at its terminating zero, or at the end of the
-            // descriptor when it has none.
-            const size_t length = strnlen(text, header.n_descsz);
-            if (auto entry = parseEntry(QString::fromUtf8(text, qsizetype(length)), library)) {
-                out.append(*entry);
-            }
         }
         offset = alignUp(descAt + header.n_descsz, alignment);
     }
@@ -69,17 +83,28 @@ void readNotes(const char* begin, size_t size, size_t alignment, const QString& 
 
 int collect(struct dl_phdr_info* info, size_t /*size*/, void* data)
 {
-    auto& out = *static_cast<QList<RepositoryVersion>*>(data);
-    const QString library = QString::fromLocal8Bit(info->dlpi_name ? info->dlpi_name : "");
+    auto& out = *static_cast<std::vector<RawNote>*>(data);
+    const char* const library = info->dlpi_name ? info->dlpi_name : "";
     for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
         const ElfW(Phdr) & segment = info->dlpi_phdr[i];
         if (segment.p_type != PT_NOTE) {
             continue;
         }
-        // A note segment is aligned to 4 or 8 bytes, and so are its notes.
-        const size_t alignment = segment.p_align == 8 ? 8 : 4;
-        readNotes(reinterpret_cast<const char*>(info->dlpi_addr + segment.p_vaddr), segment.p_memsz, alignment, library,
-                  out);
+        // The notes of a segment are padded to 4 or 8 bytes. A segment can be
+        // aligned to 8 bytes and still hold notes padded to 4: mold puts the
+        // GNU property note (aligned to 8), the GNU build id and the
+        // repository note (both padded to 4) in one segment. A walk with one
+        // padding can then miss a note that the other padding reaches. So
+        // the 4-byte walk comes first, and the 8-byte walk only when the
+        // segment is aligned to 8 and the 4-byte walk found no repository
+        // note. Either walk reads the text of a repository note at 4-byte
+        // padding, which is how the note is written.
+        const char* const begin = reinterpret_cast<const char*>(info->dlpi_addr + segment.p_vaddr);
+        const size_t before = out.size();
+        readNotes(begin, segment.p_memsz, 4, library, out);
+        if (out.size() == before && segment.p_align == 8) {
+            readNotes(begin, segment.p_memsz, 8, library, out);
+        }
     }
     return 0;
 }
@@ -88,8 +113,14 @@ int collect(struct dl_phdr_info* info, size_t /*size*/, void* data)
 
 QList<RepositoryVersion> loadedRepositories()
 {
+    std::vector<RawNote> notes;
+    dl_iterate_phdr(collect, &notes);
     QList<RepositoryVersion> out;
-    dl_iterate_phdr(collect, &out);
+    for (const RawNote& note : notes) {
+        if (auto entry = parseEntry(QString::fromStdString(note.text), QFile::decodeName(note.library.c_str()))) {
+            out.append(*entry);
+        }
+    }
     return out;
 }
 

@@ -77,9 +77,10 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
 - After a bump, run the dep-pins check of each app that repeats the pins in its recipes, against this checkout. It
   names every recipe that misses the new pin.
 - Each shared library has `SOVERSION 0`, except `phosphor-channel`, whose soname carries `major.minor` below 1.0.
-  The only ABI check is the stamp of seam plugins: `PluginCatalog` refuses a plugin built against another major.minor
-  of a loaded repository (phosphor-registry README). Every library installs through `phosphor_install_targets()`,
-  which records its repository, so a library outside it is missing from the stamp.
+  The only ABI check is the stamp of seam plugins. `PluginCatalog` refuses a plugin built against another major.minor
+  of a loaded repository ([phosphor-registry README](libs/phosphor-registry/README.md)). Every library installs
+  through `phosphor_install_targets()`, which records its repository, so a library outside it is missing from the
+  stamp.
 
 ## Other repositories
 
@@ -104,8 +105,8 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
   `phosphor_install_embedded(FOR ...)`. The install then holds only the libraries those link, with the plugins,
   notices and data of their directories, in the app's own directories (README, "Use from an app"). Every install rule
   goes through the functions of `cmake/PhosphorSuite.cmake` (`phosphor_install_targets`, `_devel`, `_qt_plugin`,
-  `_seam_plugin`, `_notice`, `_app_data`), never a bare `install()`, or the embedded install misses or leaks a file. A plugin, notice
-  or data file goes with the libraries of the directory that registers it.
+  `_seam_plugin`, `_notice`, `_app_data`), never a bare `install()`, or the embedded install misses or leaks a file.
+  A plugin, notice or data file goes with the libraries of the directory that registers it.
 - `PHOSPHOR_LIBS_QT=OFF` builds only the libraries without Qt (`phosphor-channel`), for a program with no Qt.
 - `PHOSPHOR_LIBS_PACKAGES` builds `phosphor-packages`. It is `ON` at the top level and `OFF` as a subproject, so an app
   that installs no packages needs no libarchive.
