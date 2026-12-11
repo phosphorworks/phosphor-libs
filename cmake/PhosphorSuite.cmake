@@ -399,9 +399,11 @@ __asm__(".pushsection .note.phosphor-works.repository,\"a\",%note\n"
 ]=])
     target_sources(${target} PRIVATE "${_source}")
     # Kept out of a unity source and of the precompiled header, which it does
-    # not need.
+    # not need. It is not marked GENERATED. CMake gives a GENERATED source a
+    # placeholder build rule, and the clean of Ninja deletes the output of
+    # that rule. The configure writes the file only once, so the next build
+    # would not find it.
     set_source_files_properties("${_source}" TARGET_DIRECTORY ${target} PROPERTIES
-        GENERATED TRUE
         SKIP_UNITY_BUILD_INCLUSION ON
         SKIP_PRECOMPILE_HEADERS ON
         SKIP_AUTOGEN ON)

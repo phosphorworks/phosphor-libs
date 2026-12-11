@@ -126,6 +126,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - `PhosphorRendering::ShaderEffect` has no member for the screen connection of Qt 6.10 now, so its layout changed.
   Rebuild code that uses it.
 
+### Fixed
+
+- A clean (`cmake --build --clean-first` or the `clean` target) no longer deletes the source of the ELF note that
+  `phosphor_install_targets()` writes at configure time. Before, the next build stopped because the file was missing.
+
 ## [0.3.1] - 2026-12-10
 
 ### Changed
