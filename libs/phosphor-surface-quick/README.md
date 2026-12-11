@@ -55,7 +55,9 @@ An empty `decorationChain` makes the host inert, and the content draws normally.
 |--------------|------|-----|
 | `PhosphorSurfaceQuick::PhosphorSurfaceQuick` | SHARED library | C++ consumers |
 | `PhosphorSurfaceQuick::PhosphorSurfaceQuickQml` and `PhosphorSurfaceQuickQmlplugin` | STATIC QML module, `org.phosphor.surface` 1.0, and its plugin | Programs that link the module, in this tree or from an installed phosphor-libs |
-| `PhosphorSurfaceQuickQmlShared` | SHARED QML plugin | Built and installed only when `PHOSPHOR_SURFACE_QUICK_QML_INSTALL` is on |
+| `PhosphorSurfaceQuickQmlShared` | SHARED QML module, `org.phosphor.surface` 1.0 | Programs that load the module from an import directory. Built when `PHOSPHOR_SURFACE_QUICK_QML_INSTALL` is on (the default) |
+
+Both modules register `SurfaceShaderItem` of the library as a foreign type, so the class has one copy in a process.
 
 ## Dependencies
 

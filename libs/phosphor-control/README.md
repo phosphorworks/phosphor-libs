@@ -401,10 +401,12 @@ file under `directory`, at its own absolute path below it. Use it for a test tha
   with the weights title > keywords > subtitle, and uses edit distance only as a "did you mean" fallback.
   `SearchController` combines it with the page registry and the providers. The app supplies translated strings, and
   the index stores them as they are.
-- **STATIC QML module, SHARED when you ask for it.** `org.phosphor.control` builds STATIC. A program links
-  `PhosphorControl::PhosphorControlQml` and `PhosphorControlQmlplugin`, from the tree or from an installed
-  phosphor-libs. A program that loads the module from Qt's QML directory without linking it needs the SHARED runtime
-  plugin. Set `-DPHOSPHOR_CONTROL_QML_INSTALL=ON` to build it (the same as phosphor-animation).
+- **One copy of each class.** `org.phosphor.control` registers the classes of the library as foreign types
+  (`src/qml/phosphorcontrolforeign.h`), so a host, the QML engine and each control module share the library's one
+  copy. A program that links the module links `PhosphorControl::PhosphorControlQml` and `PhosphorControlQmlplugin`,
+  from the tree or from an installed phosphor-libs. A settings host that loads control modules links no QML module:
+  it loads the SHARED variant (`PhosphorControlQmlShared`, built when `PHOSPHOR_CONTROL_QML_INSTALL` is on, the
+  default) from an import directory, and each module imports `org.phosphor.control` by URI.
 
 ## Dependencies
 

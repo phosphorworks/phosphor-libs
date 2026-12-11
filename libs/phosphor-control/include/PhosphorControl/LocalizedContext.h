@@ -6,7 +6,6 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
-#include <QtQml/qqmlregistration.h>
 
 #include "phosphorcontrol_export.h"
 
@@ -33,7 +32,6 @@ class PHOSPHORCONTROL_EXPORT LocalizedContext : public QObject
     Q_OBJECT
     Q_PROPERTY(
         QString translationContext READ translationContext WRITE setTranslationContext NOTIFY translationContextChanged)
-    QML_NAMED_ELEMENT(LocalizedContext)
 
 public:
     explicit LocalizedContext(QObject* parent = nullptr);

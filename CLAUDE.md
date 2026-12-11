@@ -39,6 +39,14 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
   STATIC module that a program links with its plugin (`<Target>Qmlplugin`). `phosphor_install_static_qml_module()`
   installs and exports both for a program that links an installed tree (the Nix packages of the apps), and
   `tests/static-qml-install/` builds such a program against an install of the build.
+- The first three also have a SHARED variant (`<Target>QmlShared`), for a program that loads plugins and so links no
+  QML module. `phosphor_install_qml_module()` installs it in Qt's QML directory, or embedded in the app's
+  `qml/` import directory when the app names it (`phosphor_install_embedded(QML_MODULES ...)`).
+  `tests/shared-qml-install/` checks both installs.
+- `org.phosphor.control` and `org.phosphor.surface` register the classes of their C++ libraries as foreign types
+  (`src/qml/*foreign.h`). They never compile the library's sources again, so a program, the QML engine and each plugin
+  share one copy of each class. The QML types of `org.phosphor.animation` are only in the module, so a process links
+  one of its two forms, never both.
 - `data/schemas/` holds the JSON schemas of the shared pack contracts. An app's schema check reads them from the
   pinned commit.
 
@@ -105,8 +113,8 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
   `phosphor_install_embedded(FOR ...)`. The install then holds only the libraries those link, with the plugins,
   notices and data of their directories, in the app's own directories (README, "Use from an app"). Every install rule
   goes through the functions of `cmake/PhosphorSuite.cmake` (`phosphor_install_targets`, `_devel`, `_qt_plugin`,
-  `_seam_plugin`, `_notice`, `_app_data`), never a bare `install()`, or the embedded install misses or leaks a file.
-  A plugin, notice or data file goes with the libraries of the directory that registers it.
+  `_seam_plugin`, `_qml_module`, `_notice`, `_app_data`), never a bare `install()`, or the embedded install misses or
+  leaks a file. A plugin, notice or data file goes with the libraries of the directory that registers it.
 - `PHOSPHOR_LIBS_QT=OFF` builds only the libraries without Qt (`phosphor-channel`), for a program with no Qt.
 - `PHOSPHOR_LIBS_PACKAGES` builds `phosphor-packages`. It is `ON` at the top level and `OFF` as a subproject, so an app
   that installs no packages needs no libarchive.

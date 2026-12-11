@@ -134,8 +134,8 @@ target_include_directories(PhosphorSurfaceQuick
 
 target_compile_features(PhosphorSurfaceQuick PUBLIC cxx_std_20)
 
-# Qt6::Qml is PUBLIC because the public header includes <qqmlregistration.h>
-# for QML_NAMED_ELEMENT. PhosphorRendering and PhosphorSurface are PUBLIC
+# Qt6::Qml and Qt6::Quick are PUBLIC because the public header derives from a
+# Qt Quick item, whose API names QtQml types. PhosphorRendering and PhosphorSurface are PUBLIC
 # because the header derives from ShaderEffect and names ShaderNodeRhi.
 target_link_libraries(PhosphorSurfaceQuick
     PUBLIC
@@ -163,48 +163,42 @@ set_target_properties(PhosphorSurfaceQuick PROPERTIES
 # QML Module — org.phosphor.surface (STATIC)
 # ===============================================================================
 #
-# Re-compiles the item source so qmltyperegistrar sees the QML_NAMED_ELEMENT
-# marker and emits the registration into this module, beside the QML host.
-# Same three-target shape as phosphor-control: the C++ library for C++
-# consumers (the daemon's warm bake calls SurfaceShaderItem::surfaceIncludePaths),
-# this STATIC module for in-tree QML consumers, and an optional SHARED variant
-# below for the installed QML import path.
+# Registers the item of the library above as a foreign type
+# (src/qml/surfaceshaderitemforeign.h), beside the QML host, so the item's code
+# and meta-object exist once, in the library. Same three-target shape as
+# phosphor-control: the C++ library for C++ consumers (the daemon's warm bake
+# calls SurfaceShaderItem::surfaceIncludePaths), this STATIC module for
+# programs that link it, and a SHARED variant below for a program that loads
+# the module from a QML import directory.
 #
 # The STATIC module and its plugin are installed and exported too
 # (phosphor_install_static_qml_module below), for a program that links an
 # installed phosphor-libs.
+
+# The meta-types of the item, for the foreign registration.
+qt_extract_metatypes(PhosphorSurfaceQuick)
+
+set(phosphorsurfacequick_qml_SOURCES
+    src/qml/surfaceshaderitemforeign.h
+)
 
 qt_add_qml_module(PhosphorSurfaceQuickQml
     URI org.phosphor.surface
     VERSION 1.0
     STATIC
     RESOURCE_PREFIX /qt/qml
-    SOURCES
-        ${phosphorsurfacequick_public_HDRS}
-        ${phosphorsurfacequick_SRCS}
+    SOURCES ${phosphorsurfacequick_qml_SOURCES}
     QML_FILES ${phosphorsurfacequick_qml_FILES}
     OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml/org/phosphor/surface
 )
 
 add_library(PhosphorSurfaceQuick::PhosphorSurfaceQuickQml ALIAS PhosphorSurfaceQuickQml)
 
-# Same sources as the SHARED library above under a second target name; define
-# the export symbol so PHOSPHORSURFACEQUICK_EXPORT resolves to
-# visibility("default") here too.
-target_compile_definitions(PhosphorSurfaceQuickQml PRIVATE PhosphorSurfaceQuick_EXPORTS)
-
 target_include_directories(PhosphorSurfaceQuickQml
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
-        $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
     PRIVATE
-        # The generated <module>_qmltyperegistrations.cpp guards each registered
-        # type with `#if __has_include(<SurfaceShaderItem.h>)` using the BARE
-        # header name, so the header's own directory must be on the include
-        # path for a non-unity build to resolve it. PRIVATE: consumers keep the
-        # <PhosphorSurfaceQuick/…> spelling.
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/PhosphorSurfaceQuick>
+        # The generated type registration guards each type with
+        # `#if __has_include(<surfaceshaderitemforeign.h>)`, using the bare name.
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/qml>
 )
 
 target_compile_features(PhosphorSurfaceQuickQml PUBLIC cxx_std_20)
@@ -212,46 +206,24 @@ target_compile_features(PhosphorSurfaceQuickQml PUBLIC cxx_std_20)
 target_link_libraries(PhosphorSurfaceQuickQml
     PUBLIC
         PhosphorSurfaceQuick::PhosphorSurfaceQuick
-        Qt6::Core
-        Qt6::Gui
         Qt6::Qml
         Qt6::Quick
-    PRIVATE
-        PhosphorShaders::PhosphorShaders
-        # ShaderNodeRhi.h includes <rhi/qrhi.h>; the same private-header
-        # dependency that the item had before it moved here.
-        Qt6::GuiPrivate
 )
 
 # ===============================================================================
-# QML Module — SHARED (install-only runtime plugin)
+# QML Module — SHARED
 # ===============================================================================
 #
-# Every in-tree consumer links the STATIC module, and a shell.qml or overlay
-# QML file loaded from the user's config directory resolves the import from
-# the plugin linked into that binary. The SHARED variant exists for an
-# out-of-tree QML consumer that imports org.phosphor.surface from the
-# installed QML path. Same opt-in shape as phosphor-control.
+# The same module as a plugin that a program loads from a QML import directory,
+# without linking it: a program that loads plugins which import the module by
+# URI, or an out-of-tree QML consumer of the installed QML path (it also gives
+# qmllint and qmlls the types of the module). phosphor_install_qml_module
+# installs it in Qt's QML directory, or, embedded, in the app's own import
+# directory when the app names it.
 
-# Off by default: every in-tree consumer links the STATIC module, including
-# the shell binary, so the installed user-editable copy of shell.qml still
-# resolves `import org.phosphor.surface` at runtime. What the STATIC-only
-# build does not provide is qmldir/qmltypes on the installed QML path, so
-# qmllint and qmlls have no types for this module when pointed at that copy
-# (phosphor-animation installs its twin and gets them). Turn this on to ship
-# them.
 option(PHOSPHOR_SURFACE_QUICK_QML_INSTALL
     "Also build a SHARED variant of org.phosphor.surface and install it"
-    OFF)
-
-function(_phosphor_surface_quick_apply_plugin_rpath plugin_target)
-    if(NOT TARGET ${plugin_target})
-        message(WARNING "phosphor-surface-quick: plugin target ${plugin_target} not found at install-rpath set time"
-                        " — packaging may need LD_LIBRARY_PATH for the QML module directory.")
-        return()
-    endif()
-    set_target_properties(${plugin_target} PROPERTIES INSTALL_RPATH "$ORIGIN")
-endfunction()
+    ON)
 
 if(PHOSPHOR_SURFACE_QUICK_QML_INSTALL)
     qt_add_qml_module(PhosphorSurfaceQuickQmlShared
@@ -259,50 +231,27 @@ if(PHOSPHOR_SURFACE_QUICK_QML_INSTALL)
         VERSION 1.0
         SHARED
         RESOURCE_PREFIX /qt/qml
-        SOURCES
-            ${phosphorsurfacequick_public_HDRS}
-            ${phosphorsurfacequick_SRCS}
+        SOURCES ${phosphorsurfacequick_qml_SOURCES}
         QML_FILES ${phosphorsurfacequick_qml_FILES}
         OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml_install/org/phosphor/surface
     )
 
-    target_compile_definitions(PhosphorSurfaceQuickQmlShared PRIVATE PhosphorSurfaceQuick_EXPORTS)
-
     target_include_directories(PhosphorSurfaceQuickQmlShared
-        PUBLIC
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
         PRIVATE
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/PhosphorSurfaceQuick>
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/qml>
     )
-
-    target_compile_features(PhosphorSurfaceQuickQmlShared PUBLIC cxx_std_20)
 
     target_link_libraries(PhosphorSurfaceQuickQmlShared
         PUBLIC
             PhosphorSurfaceQuick::PhosphorSurfaceQuick
-            Qt6::Core
-            Qt6::Gui
             Qt6::Qml
             Qt6::Quick
-        PRIVATE
-            PhosphorShaders::PhosphorShaders
-            Qt6::GuiPrivate
     )
 
     set_target_properties(PhosphorSurfaceQuickQmlShared PROPERTIES
         VERSION ${PHOSPHORSURFACEQUICK_VERSION}
         SOVERSION 0
     )
-
-    set(_phosphor_surface_quick_qml_shared_plugin_target PhosphorSurfaceQuickQmlSharedplugin)
-
-    # The plugin and its backing library install side by side in the QML module
-    # directory, which is off the linker's default search path; $ORIGIN resolves
-    # the sibling. Deferred because Qt finalizes the plugin target at end of
-    # directory scope.
-    cmake_language(DEFER CALL _phosphor_surface_quick_apply_plugin_rpath
-        ${_phosphor_surface_quick_qml_shared_plugin_target})
 endif()
 
 # ===============================================================================
@@ -363,31 +312,5 @@ phosphor_install_devel(FILES
 )
 
 if(PHOSPHOR_SURFACE_QUICK_QML_INSTALL)
-    set(_phosphor_surface_quick_qml_install_dir "${KDE_INSTALL_QMLDIR}/org/phosphor/surface")
-
-    # No EXPORT clause on purpose: QML modules are consumed through the QML
-    # import path at runtime, not through find_package, and an export set
-    # that is never install(EXPORT)ed leaves a dangling reference (the same
-    # correction phosphor-control made).
-    phosphor_install_devel(TARGETS PhosphorSurfaceQuickQmlShared
-        RUNTIME DESTINATION ${_phosphor_surface_quick_qml_install_dir}
-        LIBRARY DESTINATION ${_phosphor_surface_quick_qml_install_dir}
-        ARCHIVE DESTINATION ${_phosphor_surface_quick_qml_install_dir}
-    )
-    # Qt realizes the plugin target lazily in its finalizer; gate on its
-    # existence so the module install succeeds even when it has not
-    # materialized yet (the rpath helper above warns in the same condition).
-    if(TARGET ${_phosphor_surface_quick_qml_shared_plugin_target})
-        phosphor_install_devel(TARGETS ${_phosphor_surface_quick_qml_shared_plugin_target}
-            RUNTIME DESTINATION ${_phosphor_surface_quick_qml_install_dir}
-            LIBRARY DESTINATION ${_phosphor_surface_quick_qml_install_dir}
-            ARCHIVE DESTINATION ${_phosphor_surface_quick_qml_install_dir}
-        )
-    endif()
-
-    phosphor_install_devel(FILES
-            ${CMAKE_BINARY_DIR}/qml_install/org/phosphor/surface/qmldir
-            ${CMAKE_BINARY_DIR}/qml_install/org/phosphor/surface/PhosphorSurfaceQuickQmlShared.qmltypes
-        DESTINATION ${_phosphor_surface_quick_qml_install_dir}
-    )
+    phosphor_install_qml_module(PhosphorSurfaceQuickQmlShared)
 endif()

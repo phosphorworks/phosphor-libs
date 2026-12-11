@@ -10,8 +10,6 @@ project(PhosphorStaticQmlConsumer LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
-# The static PhosphorSurfaceQuickQml links Qt's GuiPrivate, which warns about it.
-set(QT_NO_PRIVATE_MODULE_WARNING ON)
 
 find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Qml Quick)
 

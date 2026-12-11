@@ -12,7 +12,6 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
-#include <QtQml/qqmlregistration.h>
 
 #include "phosphorcontrol_export.h"
 
@@ -45,8 +44,6 @@ class PageController;
 class PHOSPHORCONTROL_EXPORT PageRegistry : public QObject
 {
     Q_OBJECT
-    QML_NAMED_ELEMENT(PageRegistry)
-    QML_UNCREATABLE("PageRegistry is owned by ApplicationController.")
     /// Master toggle for the two-tier "simple vs advanced" sidebar. When
     /// false, entries marked AdvancedOnly are filtered out of the tree
     /// accessors (visibleChildPages / firstVisibleLeafId /

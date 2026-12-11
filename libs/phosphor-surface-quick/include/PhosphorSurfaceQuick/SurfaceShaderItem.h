@@ -9,7 +9,6 @@
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
-#include <qqmlregistration.h>
 
 QT_BEGIN_NAMESPACE
 class QSGNode;
@@ -51,14 +50,14 @@ namespace PhosphorSurfaceQuick {
  * unfocused, zero geometry) are the safe identity a host that binds nothing
  * gets.
  *
- * Registered as `SurfaceShaderItem` in the `org.phosphor.surface` QML module
- * (QML_NAMED_ELEMENT below), the same module that ships SurfaceDecoration.qml,
- * so any process that links the module's plugin resolves both together.
+ * Registered as `SurfaceShaderItem` in the `org.phosphor.surface` QML module,
+ * as a foreign type (src/qml/surfaceshaderitemforeign.h), the same module that
+ * ships SurfaceDecoration.qml, so a process that loads the module resolves
+ * both together.
  */
 class PHOSPHORSURFACEQUICK_EXPORT SurfaceShaderItem : public PhosphorRendering::ShaderEffect
 {
     Q_OBJECT
-    QML_NAMED_ELEMENT(SurfaceShaderItem)
 
     /** Host fade factor for the decoration's output, 0..1. Multiplied with the
      * scene graph's inherited opacity into the shader's qt_Opacity, which the

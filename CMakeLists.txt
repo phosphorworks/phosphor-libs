@@ -261,6 +261,9 @@ if(PHOSPHOR_LIBS_TESTS)
     # phosphor_install_seam_plugin(): the run path and the ABI stamp of an
     # installed seam plugin.
     add_subdirectory(tests/seam-plugin-install)
+    # The install of a SHARED QML module (phosphor_install_qml_module), as a
+    # developer install and embedded in an app, on a fixture.
+    add_subdirectory(tests/shared-qml-install)
     # The link firewall (phosphor_link_firewall), on a fixture.
     add_subdirectory(tests/link-firewall)
     # The isolation of discovered GoogleTest tests, on a project of its own.

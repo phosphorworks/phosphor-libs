@@ -179,19 +179,6 @@ set(phosphorcontrol_SRCS
     src/configvaluemap_p.h
 )
 
-# NOTE: three near-identical targets (PhosphorControl C++ lib +
-# PhosphorControlQml STATIC QML module + optional
-# PhosphorControlQmlShared install-only plugin) compile the same
-# source files three times. This mirrors phosphor-animation and is
-# intentional defense-in-depth — unifying them risks Qt's
-# qmltyperegistrar emitting clashing type registrations into multiple
-# targets that the linker would then resolve in a generator-dependent
-# order. WATCH FOR: a "Type already registered" warning at QML import
-# time if anyone ever adds a `qmlRegisterUncreatableType()` (or any
-# side-effecting registration) to one of the shared sources — that
-# would surface the triple-registration footgun and need plumbing
-# (split source between targets, or a single-target install path).
-
 # Suppress -Wmissing-include-dirs for Qt-managed AUTOMOC scratch dirs.
 # KDECompilerSettings (in the Phosphor parent build) enables the
 # warning globally, and qt_add_qml_module adds `<target>_autogen/include`
@@ -230,10 +217,8 @@ target_link_libraries(PhosphorControl
     PUBLIC
         Qt6::Core
         Qt6::DBus
-        # Qt6::Qml is PUBLIC because the public headers include
-        # `<qqmlregistration.h>` (QML_NAMED_ELEMENT etc.) — consumers
-        # need the Qml include path at compile time even if they don't
-        # use the registration macros themselves.
+        # Qt6::Qml is PUBLIC because ConfigPageController.h and
+        # LocalizedContext.h name QtQml types.
         Qt6::Qml
         # PUBLIC: ModuleHost.h exposes PluginSeam, PluginSearchPath and
         # RefusedPlugin, the shared plugin catalog's types.
@@ -268,6 +253,11 @@ if(PHOSPHOR_CONTROL_BUILD_SHARED)
         SOVERSION 0
     )
 endif()
+
+# The meta-types of the library's classes, for the QML module below, which
+# registers them as foreign types, and for an app's own QML module that
+# derives from them.
+qt_extract_metatypes(PhosphorControl)
 
 # Surface the CMake version to the C++ version() accessor so the two
 # stay in sync (avoid drift between the project metadata + a hardcoded
@@ -315,34 +305,19 @@ endif()
 # ═══════════════════════════════════════════════════════════════════════════════
 # QML Module — org.phosphor.control (STATIC)
 #
-# The C++ library above links Qt6::Qml only for the registration macros
-# its headers carry, and avoids Qt6::Quick, so non-QML consumers (e.g.
-# headless tests) stay light. The QML module target
-# below re-compiles the same public C++ sources so qmltyperegistrar
-# sees the QML_NAMED_ELEMENT markers and emits the type registrations
-# into the org.phosphor.control module — no separate foreigntypes
-# .cpp is needed because every exposed type lives in this lib's own
-# headers.
+# The module registers the classes of the library above as foreign types
+# (src/qml/phosphorcontrolforeign.h), so their code and their meta-objects
+# exist once, in the library. A program, the QML engine and each control
+# module plugin then share that one copy.
 #
 # This QML module is a STATIC archive. A program links
 # `PhosphorControl::PhosphorControlQml` and its plugin
 # `PhosphorControlQmlplugin`, in this tree or from an installed
 # phosphor-libs: phosphor_install_static_qml_module below installs and
-# exports both. A program that loads the module from Qt's QML directory
-# at run time, without linking it, needs the SHARED variant
-# (-DPHOSPHOR_CONTROL_QML_INSTALL=ON), which installs its plugin .so,
-# qmldir and qmltypes under `${KDE_INSTALL_QMLDIR}/org/phosphor/control/`
-# (the same pattern as phosphor-animation's PHOSPHOR_ANIMATION_QML_INSTALL).
-#
-# The SHARED variant (PhosphorControlQmlShared, further down) is opt-in
-# through PHOSPHOR_CONTROL_QML_INSTALL, off by default because every
-# in-tree consumer links the STATIC module. Turn it on for an out-of-tree
-# consumer that imports the module from the installed QML path.
+# exports both. A program that loads control module plugins loads the
+# SHARED variant (PhosphorControlQmlShared, further down) from a QML
+# import directory instead, and links no QML module of its own.
 # ═══════════════════════════════════════════════════════════════════════════════
-
-# The QML module re-compiles the same public headers + sources as the C++
-# lib so qmltyperegistrar sees the QML_NAMED_ELEMENT markers and emits
-# registrations into org.phosphor.control. This mirrors phosphor-animation.
 
 set(phosphorcontrol_qml_FILES
     qml/SettingsAppWindow.qml
@@ -367,43 +342,29 @@ set(phosphorcontrol_qml_RESOURCES
     qml/LoaderHelpers.js
 )
 
+# The foreign types, the only C++ of the module.
+set(phosphorcontrol_qml_SOURCES
+    src/qml/phosphorcontrolforeign.h
+)
+
 qt_add_qml_module(PhosphorControlQml
     URI org.phosphor.control
     VERSION 1.0
     STATIC
     RESOURCE_PREFIX /qt/qml
-    SOURCES
-        ${phosphorcontrol_public_HDRS}
-        ${phosphorcontrol_SRCS}
+    SOURCES ${phosphorcontrol_qml_SOURCES}
     QML_FILES ${phosphorcontrol_qml_FILES}
     RESOURCES ${phosphorcontrol_qml_RESOURCES}
     OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml/org/phosphor/control
 )
 
-# The QML target compiles the same .cpp files as the C++ SHARED library;
-# set the export define so PHOSPHORCONTROL_EXPORT resolves to
-# visibility("default") on both builds. Mirrors phosphor-animation.
-# Also surface PHOSPHORCONTROL_VERSION_STR so the shared
-# phosphorcontrol.cpp's version() accessor compiles in this target too.
-target_compile_definitions(PhosphorControlQml PRIVATE
-    PhosphorControl_EXPORTS
-    PHOSPHORCONTROL_VERSION_STR="${PHOSPHORCONTROL_VERSION}"
-)
-
 add_library(PhosphorControl::PhosphorControlQml ALIAS PhosphorControlQml)
 
 target_include_directories(PhosphorControlQml
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
-        $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
     PRIVATE
-        # The generated <module>_qmltyperegistrations.cpp guards each registered
-        # type with `#if __has_include(<Header.h>)` using the BARE header name,
-        # so the header's own directory must be on the include path for a
-        # non-unity build (which compiles that TU alone) to resolve it. PRIVATE —
-        # consumers still use the <PhosphorControl/…> spelling above.
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/PhosphorControl>
+        # The generated type registration guards each type with
+        # `#if __has_include(<phosphorcontrolforeign.h>)`, using the bare name.
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/qml>
 )
 
 target_compile_features(PhosphorControlQml PUBLIC cxx_std_20)
@@ -431,66 +392,42 @@ target_link_libraries(PhosphorControlQml
 # phosphor-popout / phosphor-theme). The SHARED variant below keeps its own.
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# QML Module — SHARED (install-only runtime plugin)
+# QML Module — SHARED
 # ═══════════════════════════════════════════════════════════════════════════════
 #
-# The STATIC PhosphorControlQml target above is fine for in-tree
-# consumers — they link it directly
-# and Qt's plugin registration runs at link time. Out-of-tree
-# consumers using `find_package(PhosphorControl)` get the C++
-# target via the export set, but cannot consume STATIC QML modules:
-# Qt only loads QML modules from the QML module search path
-# (KDE_INSTALL_QMLDIR/org/phosphor/control/), which requires a
-# SHARED plugin .so. Mirror phosphor-animation's pattern — build a
-# parallel SHARED target gated behind PHOSPHOR_CONTROL_QML_INSTALL
-# so packagers can opt in to shipping the QML module separately from
-# in-tree consumers that don't need it.
+# The same module as a plugin that a program loads from a QML import
+# directory, without linking it: a program that loads control module plugins
+# (they import the module by URI and link none), or a program that links an
+# installed phosphor-libs without the STATIC module. phosphor_install_qml_module
+# installs it in Qt's QML directory, or, embedded, in the app's own import
+# directory when the app names it. The chrome imports org.phosphor.animation,
+# which the engine loads from the import path as well.
 
 option(PHOSPHOR_CONTROL_QML_INSTALL
     "Also build a SHARED variant of org.phosphor.control and install it"
-    OFF)
+    ON)
 
 if(PHOSPHOR_CONTROL_QML_INSTALL)
     qt_add_qml_module(PhosphorControlQmlShared
         URI org.phosphor.control
         VERSION 1.0
         SHARED
-        SOURCES
-            ${phosphorcontrol_public_HDRS}
-            ${phosphorcontrol_SRCS}
+        RESOURCE_PREFIX /qt/qml
+        SOURCES ${phosphorcontrol_qml_SOURCES}
         QML_FILES ${phosphorcontrol_qml_FILES}
         RESOURCES ${phosphorcontrol_qml_RESOURCES}
         OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml_install/org/phosphor/control
     )
 
     target_include_directories(PhosphorControlQmlShared
-        PUBLIC
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
-            $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
         PRIVATE
-            # Same bare-`__has_include(<Header.h>)` resolution as the
-            # PhosphorControlQml target above.
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/PhosphorControl>
+            # Same bare-name `__has_include` as the STATIC module above.
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/qml>
     )
-
-    # The SHARED variant compiles the same sources under a different
-    # target name; set the export define so PHOSPHORCONTROL_EXPORT
-    # resolves to visibility("default") on the SHARED build too.
-    target_compile_definitions(PhosphorControlQmlShared PRIVATE
-        PhosphorControl_EXPORTS
-        PHOSPHORCONTROL_VERSION_STR="${PHOSPHORCONTROL_VERSION}"
-    )
-
-    target_compile_features(PhosphorControlQmlShared PUBLIC cxx_std_20)
 
     target_link_libraries(PhosphorControlQmlShared
         PUBLIC
             PhosphorControl::PhosphorControl
-            PhosphorAnimation::PhosphorAnimationQml
-            Qt6::Core
-            Qt6::DBus
-            Qt6::Gui
             Qt6::Qml
             Qt6::Quick
     )
@@ -499,17 +436,6 @@ if(PHOSPHOR_CONTROL_QML_INSTALL)
         VERSION ${PHOSPHORCONTROL_VERSION}
         SOVERSION 0
     )
-
-    set(_phosphor_control_qml_shared_plugin_target PhosphorControlQmlSharedplugin)
-
-    # The QML plugin and its backing PhosphorControlQmlShared library
-    # install side-by-side in the QML module directory, which is not on
-    # the linker's default search path. $ORIGIN on the plugin's
-    # INSTALL_RPATH resolves the sibling library at runtime and during
-    # dpkg-shlibdeps packaging scans. qt_add_qml_module creates the
-    # plugin target before it returns on every Qt this library supports,
-    # so it can be set here directly.
-    set_target_properties(${_phosphor_control_qml_shared_plugin_target} PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -538,10 +464,6 @@ target_include_directories(phosphor-control-metadata PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     # phosphorcontrol_export.h
     ${CMAKE_CURRENT_BINARY_DIR}
-    # ModuleMetadata.h includes PageRegistry.h, which includes
-    # <QtQml/qqmlregistration.h>. The parser uses no QtQml symbol, so the
-    # headers are enough and the tool does not link QtQml.
-    $<TARGET_PROPERTY:Qt6::Qml,INTERFACE_INCLUDE_DIRECTORIES>
 )
 target_compile_features(phosphor-control-metadata PRIVATE cxx_std_20)
 target_link_libraries(phosphor-control-metadata PRIVATE Qt6::Core)
@@ -617,38 +539,14 @@ phosphor_install_devel(FILES
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/PhosphorControl
 )
 
-# QML module install (SHARED variant) — gated behind the option above.
+# QML module install (SHARED variant).
 if(PHOSPHOR_CONTROL_QML_INSTALL)
-    if(NOT DEFINED KDE_INSTALL_QMLDIR)
-        # Without ECM the QML dir falls back to a Qt-side install
-        # location. Match the freedesktop convention so the consumer
-        # can drop the lib under any standard prefix.
-        set(KDE_INSTALL_QMLDIR ${KDE_INSTALL_LIBDIR}/qt6/qml)
+    # The module's QML imports org.phosphor.animation: its compiler reads the
+    # type information of the SHARED variant, which must exist first.
+    if(TARGET PhosphorAnimationQmlShared)
+        add_dependencies(PhosphorControlQmlShared PhosphorAnimationQmlShared)
     endif()
-    set(_phosphor_control_qml_install_dir "${KDE_INSTALL_QMLDIR}/org/phosphor/control")
-
-    # NOTE: no EXPORT clause here on purpose — QML modules are consumed
-    # via the QML import path at runtime, not via `find_package` +
-    # `target_link_libraries`. Earlier revisions registered these to
-    # an export set that was never installed via `install(EXPORT ...)`,
-    # which left a dangling reference for any consumer that tried to
-    # use the QML targets through CMake.
-    phosphor_install_devel(TARGETS PhosphorControlQmlShared
-        RUNTIME DESTINATION ${_phosphor_control_qml_install_dir}
-        LIBRARY DESTINATION ${_phosphor_control_qml_install_dir}
-        ARCHIVE DESTINATION ${_phosphor_control_qml_install_dir}
-    )
-    phosphor_install_devel(TARGETS ${_phosphor_control_qml_shared_plugin_target}
-        RUNTIME DESTINATION ${_phosphor_control_qml_install_dir}
-        LIBRARY DESTINATION ${_phosphor_control_qml_install_dir}
-        ARCHIVE DESTINATION ${_phosphor_control_qml_install_dir}
-    )
-
-    phosphor_install_devel(FILES
-            ${CMAKE_BINARY_DIR}/qml_install/org/phosphor/control/qmldir
-            ${CMAKE_BINARY_DIR}/qml_install/org/phosphor/control/PhosphorControlQmlShared.qmltypes
-        DESTINATION ${_phosphor_control_qml_install_dir}
-    )
+    phosphor_install_qml_module(PhosphorControlQmlShared)
 endif()
 
 # ═══════════════════════════════════════════════════════════════════════════════

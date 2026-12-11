@@ -9,7 +9,6 @@
 #include <QPointer>
 #include <QString>
 #include <QVariantMap>
-#include <QtQml/qqmlregistration.h>
 
 namespace PhosphorControl {
 
@@ -32,7 +31,6 @@ class PHOSPHORCONTROL_EXPORT ExtensionSlotModel : public QAbstractListModel
     Q_PROPERTY(QString pageId READ pageId WRITE setPageId NOTIFY pageIdChanged)
     Q_PROPERTY(QString slot READ slotId WRITE setSlotId NOTIFY slotIdChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
-    QML_ELEMENT
 
 public:
     enum Role {

@@ -109,18 +109,20 @@ library come the plugins, notices and data of its directory. All of it goes in t
 | The Qt plugins, such as the Wayland shell integration | `<libdir>/phosphor-works/<app>/plugins/<type>` |
 | The license notices of the code compiled in (Luau, Lua, jsoncons, the Wayland protocols) | `share/licenses/<app>` |
 | Data for the app's users, such as the type definitions for tiling scripts | `share/phosphor-works/<app>` |
+| The shared QML modules that the app names, as the import directory of its programs | `<libdir>/phosphor-works/<app>/qml` |
 
 The install rules are made at the end of the app's top-level directory, when every target exists. An app that sets
 `PHOSPHOR_EMBED_APP` and names no target fails to configure.
 
-Headers, CMake packages, the development symlinks, the shared QML modules and the developer programs are not
-installed. Two apps therefore never install the same file, and each runs the commit it pins. After it adds the tree,
-the app reads the two directories with `phosphor_embedded_dirs(LIBDIR <var> LICENSEDIR <var>)` and gives its own
-executables and plugins a run path to the library directory. `PhosphorWayland::registerLayerShellPlugin()` finds the
+Headers, CMake packages, the development symlinks and the developer programs are not installed. Two apps therefore
+never install the same file, and each runs the commit it pins. After it adds the tree, the app reads the directories
+with `phosphor_embedded_dirs(LIBDIR <var> LICENSEDIR <var> QMLDIR <var>)` and gives its own executables and plugins a
+run path to the library directory. `PhosphorWayland::registerLayerShellPlugin()` finds the
 plugin directory beside the libraries by itself. Without `PHOSPHOR_EMBED_APP`, the install is the developer install
 of a library repository: the libdir, the headers, the CMake packages and Qt's plugin and QML directories. The functions
-in `cmake/PhosphorSuite.cmake` (`phosphor_install_targets`, `_devel`, `_static_qml_module`, `_qt_plugin`,
-`_seam_plugin`, `_notice`, `_app_data`) decide this for every library, and a new install rule goes through them.
+in `cmake/PhosphorSuite.cmake` (`phosphor_install_targets`, `_devel`, `_static_qml_module`, `_qml_module`,
+`_qt_plugin`, `_seam_plugin`, `_notice`, `_app_data`) decide this for every library, and a new install rule goes
+through them.
 
 A seam plugin of an app, such as a settings module, installs with `phosphor_install_seam_plugin(<target> SEAM <name>)`:
 
@@ -136,13 +138,29 @@ says. Thus a plugin shares the host's copy of each Phosphor library that both li
 stamp names another major.minor of a loaded repository. `tests/seam-plugin-install` checks the run path and the
 stamp of both installs.
 
+A program that loads plugins, such as a settings host that loads control modules, links no QML module. Each plugin
+imports the modules by URI, and a module linked into the program as well would give the process a second copy of its
+types and state. Such a program loads the SHARED variant of each module from an import directory. The app names the
+modules where it names the program:
+
+```cmake
+phosphor_install_embedded(FOR <program> QML_MODULES org.phosphor.control org.phosphor.animation)
+```
+
+Each module then installs in `<libdir>/phosphor-works/<app>/qml`: its plugin, qmldir and type information below the
+path of its URI, and its backing library in the library directory. The program adds the import directory that
+`phosphor_embedded_dirs(QMLDIR <var>)` gives to its QML engine. It can link the backing library for the C++ API of a
+module, as a settings host links `PhosphorAnimation::PhosphorAnimationQmlShared` for `QtQuickClockManager`, and then
+shares the one copy with the engine. A library makes its SHARED variant with `phosphor_install_qml_module()`.
+`tests/shared-qml-install` checks the two installs on a fixture.
+
 `cmake/PhosphorLinkFirewall.cmake` holds `phosphor_link_firewall()`. It fails the configure when a target reaches a
 forbidden target through its link closure, or compiles with an include directory of the app that added the tree. A
 library tree uses it to keep a layer free of a dependency, and an app uses it to keep a tier to the libraries that it
 may use. `tests/link-firewall` shows that each rule fails the configure.
 
 The QML modules `org.phosphor.animation`, `org.phosphor.surface`, `org.phosphor.control` and `Phosphor.Ipc` are
-STATIC. A program links each module and its plugin, for example `PhosphorAnimation::PhosphorAnimationQml` and
+STATIC, and the first three also have a SHARED variant (see above). A program links each STATIC module and its plugin, for example `PhosphorAnimation::PhosphorAnimationQml` and
 `PhosphorAnimationQmlplugin`. The developer install exports both, so a program that links an installed phosphor-libs
 with `find_package` links the same targets. `qt_import_qml_plugins()` also links the plugins when the program's
 `QT_QML_IMPORT_PATH` holds `<Package>_STATIC_QML_IMPORT_PATH`, the directory of the installed qmldir files

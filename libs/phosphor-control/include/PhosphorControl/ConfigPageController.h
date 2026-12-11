@@ -53,8 +53,6 @@ PHOSPHORCONTROL_EXPORT ConfigKeyList configKeys(const QList<ConfigEntry>& entrie
 class PHOSPHORCONTROL_EXPORT ConfigPageController : public PageController
 {
     Q_OBJECT
-    QML_NAMED_ELEMENT(ConfigPageController)
-    QML_UNCREATABLE("ConfigPageController is created in C++ with the data of its page.")
 
     /// The value of each setting, keyed by its anchor. QML reads and writes it.
     Q_PROPERTY(QQmlPropertyMap* values READ values CONSTANT)
