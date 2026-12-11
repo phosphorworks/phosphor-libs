@@ -64,6 +64,11 @@ The `org.phosphor.animation` module uses only the public Qt Quick API.
 | `PhosphorAnimation::PhosphorMotionResolver`   | Resolves the profile (a registry path or a `PhosphorProfile` value) into the `duration` and `easing` that `PhosphorMotionAnimation` binds. A registry edit applies at the next start of the animation, not to an animation that runs |
 | `PhosphorAnimation::PhosphorProfile`, `PhosphorCurve`, `PhosphorEasing`, `PhosphorSpring` | QML value types for profiles and curves |
 
+The module has two forms. A program links the STATIC one, `PhosphorAnimation::PhosphorAnimationQml` with
+`PhosphorAnimationQmlplugin`. A program that loads plugins loads the SHARED one from an import directory, and links its
+backing library `PhosphorAnimation::PhosphorAnimationQmlShared` when it needs `QtQuickClockManager` or
+`PhosphorCurve`, so that it sets the default manager and registry in the copy that the QML engine uses.
+
 ### Shader-transition runtime
 
 | Type | Purpose |

@@ -14,7 +14,6 @@
 #include <QStringList>
 #include <QUrl>
 #include <QVariantList>
-#include <QtQml/qqmlregistration.h>
 
 #include <functional>
 
@@ -53,8 +52,6 @@ class PHOSPHORCONTROL_EXPORT ApplicationController : public QObject
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY historyChanged)
     Q_PROPERTY(bool applying READ isApplying NOTIFY applyingChanged)
     Q_PROPERTY(bool discarding READ isDiscarding NOTIFY discardingChanged)
-    QML_NAMED_ELEMENT(ApplicationController)
-    QML_UNCREATABLE("ApplicationController is constructed in C++.")
 
 public:
     explicit ApplicationController(QObject* parent = nullptr);

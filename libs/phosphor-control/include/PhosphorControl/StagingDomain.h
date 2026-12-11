@@ -4,7 +4,6 @@
 
 #include <QObject>
 #include <QString>
-#include <QtQml/qqmlregistration.h>
 
 #include "phosphorcontrol_export.h"
 
@@ -30,8 +29,6 @@ class PHOSPHORCONTROL_EXPORT StagingDomain : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool dirty READ isDirty NOTIFY dirtyChanged)
-    QML_NAMED_ELEMENT(StagingDomain)
-    QML_UNCREATABLE("StagingDomain is an abstract base; subclass in C++.")
 
 public:
     explicit StagingDomain(QObject* parent = nullptr);

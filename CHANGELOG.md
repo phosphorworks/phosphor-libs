@@ -29,9 +29,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   first directory that has it. `appTranslationDirs()` and `commonTranslationDirs()` name the directories.
 - phosphor-registry: `AbiStamp.h`. `loadedRepositories()` lists the repositories of the Phosphor libraries that the
   process has loaded, from their ELF notes. `parseAbiStamp()` and `abiMismatch()` read and compare a stamp.
+- `phosphor_install_qml_module(<target> [EXPORT <set>])` installs the SHARED variant of a QML module: the backing
+  library in the libdir, and the plugin, the qmldir and the type information in Qt's QML directory. Embedded, an app
+  names the modules that its program loads with `phosphor_install_embedded(FOR <program> QML_MODULES <uri>...)`, and
+  they install in `<libdir>/phosphor-works/<app>/qml`, which `phosphor_embedded_dirs(QMLDIR <var>)` gives.
 - `phosphor_link_firewall()` (`cmake/PhosphorLinkFirewall.cmake`) fails the configure when a target reaches a
   forbidden target through its link closure, reaches a target outside an allowed set, or uses a target or an include
   directory of the app that added the tree.
+- `PhosphorAnimation::PhosphorAnimationQmlShared`, the backing library of the SHARED `org.phosphor.animation`, is in
+  the export set, so a program that links an installed phosphor-libs can link it.
 
 ### Changed
 
@@ -45,6 +51,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - `phosphor_install_targets()` stops the configure when the `project()` of the calling directory has no plain name or
   no `VERSION`, because the ABI stamp needs both. It also adds a generated source, the ELF note, to each shared
   library that it installs.
+- `org.phosphor.control` and `org.phosphor.surface` register the classes of their libraries as foreign types. The QML
+  modules no longer compile a second copy of `PhosphorControl` and `SurfaceShaderItem`, so a program and the QML engine
+  use one copy of each class. The public headers of `PhosphorControl` and `SurfaceShaderItem` no longer have
+  `QML_ELEMENT`, `QML_NAMED_ELEMENT` or `QML_UNCREATABLE`.
+- `PHOSPHOR_CONTROL_QML_INSTALL` and `PHOSPHOR_SURFACE_QUICK_QML_INSTALL` are `ON` by default, as
+  `PHOSPHOR_ANIMATION_QML_INSTALL` is. An app that embeds the libraries installs a SHARED module only when it names it.
+- The developer install of a SHARED QML module puts the backing library in the libdir, not beside the plugin in Qt's
+  QML directory.
 - The libraries need Qt 6.11 or newer. The configure stops with an error on Qt 6.10. `QT_MIN_VERSION` is 6.11.0, and
   each installed CMake package config asks for Qt 6.11.
 - `PhosphorRendering::ShaderEffect` has no member for the screen connection of Qt 6.10 now, so its layout changed.

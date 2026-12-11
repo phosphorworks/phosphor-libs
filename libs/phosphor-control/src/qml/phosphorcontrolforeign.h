@@ -1,0 +1,95 @@
+// SPDX-FileCopyrightText: 2026 Phosphor Works Team
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#pragma once
+
+#include <PhosphorControl/ApplicationController.h>
+#include <PhosphorControl/ConfigPageController.h>
+#include <PhosphorControl/ExtensionSlotModel.h>
+#include <PhosphorControl/LocalizedContext.h>
+#include <PhosphorControl/ModulePlaceholderPage.h>
+#include <PhosphorControl/PageController.h>
+#include <PhosphorControl/PageRegistry.h>
+#include <PhosphorControl/SidebarRows.h>
+#include <PhosphorControl/StagingDomain.h>
+
+#include <QObject>
+#include <QtQml/qqmlregistration.h>
+
+// The types of the PhosphorControl library in the org.phosphor.control QML
+// module. Each one is a foreign type: the class stays in the shared library,
+// so a host, the QML engine and each control module plugin use the same copy
+// of its code and of its meta-object.
+
+namespace PhosphorControl::QmlForeign {
+
+struct ApplicationControllerForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::ApplicationController)
+    QML_NAMED_ELEMENT(ApplicationController)
+    QML_UNCREATABLE("ApplicationController is constructed in C++.")
+};
+
+struct ConfigPageControllerForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::ConfigPageController)
+    QML_NAMED_ELEMENT(ConfigPageController)
+    QML_UNCREATABLE("ConfigPageController is created in C++ with the data of its page.")
+};
+
+struct ExtensionSlotModelForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::ExtensionSlotModel)
+    QML_NAMED_ELEMENT(ExtensionSlotModel)
+};
+
+struct LocalizedContextForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::LocalizedContext)
+    QML_NAMED_ELEMENT(LocalizedContext)
+};
+
+struct ModulePlaceholderPageForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::ModulePlaceholderPage)
+    QML_NAMED_ELEMENT(ModulePlaceholderPage)
+    QML_UNCREATABLE("ModulePlaceholderPage is an abstract base; ModuleHost creates the placeholders.")
+};
+
+struct PageControllerForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::PageController)
+    QML_NAMED_ELEMENT(PageController)
+    QML_UNCREATABLE("PageController is an abstract base; subclass in C++.")
+};
+
+struct PageRegistryForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::PageRegistry)
+    QML_NAMED_ELEMENT(PageRegistry)
+    QML_UNCREATABLE("PageRegistry is owned by ApplicationController.")
+};
+
+struct SidebarRowsForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::SidebarRows)
+    QML_NAMED_ELEMENT(SidebarRows)
+};
+
+struct StagingDomainForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::StagingDomain)
+    QML_NAMED_ELEMENT(StagingDomain)
+    QML_UNCREATABLE("StagingDomain is an abstract base; subclass in C++.")
+};
+
+} // namespace PhosphorControl::QmlForeign

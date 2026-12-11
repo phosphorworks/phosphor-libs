@@ -33,11 +33,15 @@ set_property(GLOBAL PROPERTY PHOSPHOR_SUITE_DIRECTORY_NAME "${PHOSPHOR_SUITE_DIR
 #
 #     <libdir>/phosphor-works/<app>/                  the shared libraries
 #     <libdir>/phosphor-works/<app>/plugins/<type>/   the Qt plugins
+#     <libdir>/phosphor-works/<app>/qml/              the shared QML modules
+#                                                     that the app names
 #     share/licenses/<app>/                           the license notices
 #     share/phosphor-works/<app>/                     data for the app's users
 #
-#   Headers, CMake packages, the development symlinks, the programs for
-#   developers and the shared QML modules are not installed. Each app ships its
+#   Headers, CMake packages, the development symlinks and the programs for
+#   developers are not installed. A shared QML module is installed only when
+#   the app names it in phosphor_install_embedded(QML_MODULES ...), because a
+#   program loads it at run time and does not link it. Each app ships its
 #   own copy of the libraries at the commit it pins, so two apps never install
 #   the same file. A library finds its siblings, and a plugin the libraries,
 #   through an $ORIGIN run path. phosphor_embedded_dirs() gives the app the
@@ -88,15 +92,19 @@ function(_phosphor_embed_record_file file destination)
     set_property(GLOBAL PROPERTY _PHOSPHOR_EMBED_FILE_COUNT ${_count})
 endfunction()
 
-# phosphor_install_embedded(FOR <target>...)
+# phosphor_install_embedded(FOR <target>... [QML_MODULES <uri>...])
 #
 # For an app that set PHOSPHOR_EMBED_APP: the programs and plugins that it
 # installs. The embedded libraries that they link are installed, and no
-# others. Call it where the targets are made; it can be called more than once.
+# others. QML_MODULES names the shared QML modules (phosphor_install_qml_module)
+# that these programs load at run time from the import directory that
+# phosphor_embedded_dirs(QMLDIR) gives. Each module is installed there with the
+# libraries that it links. Call it where the targets are made. It can be called
+# more than once.
 function(phosphor_install_embedded)
-    cmake_parse_arguments(arg "" "" "FOR" ${ARGN})
+    cmake_parse_arguments(arg "" "" "FOR;QML_MODULES" ${ARGN})
     if(arg_UNPARSED_ARGUMENTS OR NOT arg_FOR)
-        message(FATAL_ERROR "phosphor_install_embedded: FOR <target>..., got: ${ARGN}")
+        message(FATAL_ERROR "phosphor_install_embedded: FOR <target>... [QML_MODULES <uri>...], got: ${ARGN}")
     endif()
     if(NOT PHOSPHOR_EMBED_APP)
         message(FATAL_ERROR "phosphor_install_embedded: set PHOSPHOR_EMBED_APP to the app's name before adding the libraries")
@@ -107,6 +115,12 @@ function(phosphor_install_embedded)
         endif()
     endforeach()
     set_property(GLOBAL APPEND PROPERTY _PHOSPHOR_EMBED_ROOTS ${arg_FOR})
+    if(arg_QML_MODULES)
+        # The module trees may come after the app's programs, so the names are
+        # resolved when the install rules are made.
+        _phosphor_embed_defer()
+        set_property(GLOBAL APPEND PROPERTY _PHOSPHOR_EMBED_QML_MODULES ${arg_QML_MODULES})
+    endif()
 endfunction()
 
 # The targets that <roots> link, directly or through other targets, the roots
@@ -196,7 +210,21 @@ function(_phosphor_embed_finish)
         message(FATAL_ERROR "PHOSPHOR_EMBED_APP is \"${PHOSPHOR_EMBED_APP}\", but no phosphor_install_embedded(FOR ...) "
                             "names the programs and plugins of the app, so no Phosphor library would be installed.")
     endif()
-    _phosphor_link_closure(_used ${_roots})
+    get_property(_qml_modules GLOBAL PROPERTY _PHOSPHOR_EMBED_QML_MODULES)
+    list(REMOVE_DUPLICATES _qml_modules)
+    set(_qml_plugins)
+    foreach(_uri IN LISTS _qml_modules)
+        get_property(_plugin GLOBAL PROPERTY _PHOSPHOR_QML_MODULE_PLUGIN_${_uri})
+        if(NOT _plugin)
+            message(FATAL_ERROR "phosphor_install_embedded names the QML module ${_uri}, but no library of this "
+                                "build installs it as a shared module (phosphor_install_qml_module). Turn on the "
+                                "option of the library that builds its SHARED variant (<LIBRARY>_QML_INSTALL). "
+                                "A build directory can keep an OFF in its cache: set the option ON before the "
+                                "tree is added, or configure with -D<option>=ON.")
+        endif()
+        list(APPEND _qml_plugins ${_plugin})
+    endforeach()
+    _phosphor_link_closure(_used ${_roots} ${_qml_plugins})
     get_property(_libraries GLOBAL PROPERTY _PHOSPHOR_EMBED_LIBRARYS)
     set(_directories)
     foreach(_target IN LISTS _libraries)
@@ -206,6 +234,12 @@ function(_phosphor_embed_finish)
             install(TARGETS ${_target} LIBRARY DESTINATION ${_destination} NAMELINK_SKIP)
             list(APPEND _directories "${_directory}")
         endif()
+    endforeach()
+    foreach(_plugin IN LISTS _qml_plugins)
+        get_target_property(_destination ${_plugin} _PHOSPHOR_EMBED_DESTINATION)
+        get_target_property(_files ${_plugin} _PHOSPHOR_EMBED_QML_FILES)
+        install(TARGETS ${_plugin} LIBRARY DESTINATION ${_destination})
+        install(FILES ${_files} DESTINATION ${_destination})
     endforeach()
     get_property(_plugins GLOBAL PROPERTY _PHOSPHOR_EMBED_PLUGINS)
     foreach(_target IN LISTS _plugins)
@@ -253,6 +287,10 @@ macro(_phosphor_install_dirs)
     if(NOT _phosphor_datadir)
         set(_phosphor_datadir "${CMAKE_INSTALL_DATADIR}")
     endif()
+    set(_phosphor_qmldir "${KDE_INSTALL_QMLDIR}")
+    if(NOT _phosphor_qmldir)
+        set(_phosphor_qmldir "${_phosphor_libdir}/qt6/qml")
+    endif()
     set(_phosphor_embed_libdir "")
     set(_phosphor_embed_licensedir "")
     set(_phosphor_embed_datadir "")
@@ -264,13 +302,14 @@ macro(_phosphor_install_dirs)
     endif()
 endmacro()
 
-# phosphor_embedded_dirs([LIBDIR <var>] [LICENSEDIR <var>])
+# phosphor_embedded_dirs([LIBDIR <var>] [LICENSEDIR <var>] [QMLDIR <var>])
 #
 # For an app that set PHOSPHOR_EMBED_APP: the directory of the embedded
-# libraries (its plugins are in plugins/ below it) and of their license
-# notices, relative to the install prefix.
+# libraries (its plugins are in plugins/ below it), of their license notices,
+# and the QML import directory of the shared QML modules that the app names,
+# relative to the install prefix.
 function(phosphor_embedded_dirs)
-    cmake_parse_arguments(arg "" "LIBDIR;LICENSEDIR" "" ${ARGN})
+    cmake_parse_arguments(arg "" "LIBDIR;LICENSEDIR;QMLDIR" "" ${ARGN})
     if(NOT PHOSPHOR_EMBED_APP)
         message(FATAL_ERROR "phosphor_embedded_dirs: set PHOSPHOR_EMBED_APP to the app's name before adding the libraries")
     endif()
@@ -280,6 +319,9 @@ function(phosphor_embedded_dirs)
     endif()
     if(arg_LICENSEDIR)
         set(${arg_LICENSEDIR} "${_phosphor_embed_licensedir}" PARENT_SCOPE)
+    endif()
+    if(arg_QMLDIR)
+        set(${arg_QMLDIR} "${_phosphor_embed_libdir}/qml" PARENT_SCOPE)
     endif()
 endfunction()
 
@@ -648,23 +690,26 @@ function(_phosphor_install_static_qml_module_now target export)
     phosphor_static_qml_import_dir(_import_dir)
     set(_module_dir "${_import_dir}/${_target_path}")
     phosphor_install_devel(FILES "${_qmldir}" "${_typeinfo}" DESTINATION "${_module_dir}")
-    # A QML file or a resource has a deploy path below the module directory,
-    # unless the module gave it a prefix of its own.
-    foreach(_kind IN ITEMS qml resource)
-        if(_kind STREQUAL "qml")
-            set(_files "${_qml_files}")
-            set(_paths "${_qml_paths}")
-        else()
-            set(_files "${_resources}")
-            set(_paths "${_resource_paths}")
+    _phosphor_install_qml_sources("${_module_dir}" _qml_files _qml_paths)
+    _phosphor_install_qml_sources("${_module_dir}" _resources _resource_paths)
+endfunction()
+
+# _phosphor_install_qml_sources(<module dir> <files var> <deploy paths var>)
+#
+# Installs the QML files or the resources of a QML module, as
+# qt_query_qml_module gives them, below <module dir> for the tools that read
+# the files (qmllint, qmlls). A file has a deploy path below the module
+# directory, unless the module gave it a prefix of its own: then the path is
+# empty and the file is not installed. The deploy path also holds the alias of
+# the file. The lists are passed by name, so that an empty path keeps its
+# place.
+function(_phosphor_install_qml_sources module_dir files_var paths_var)
+    foreach(_file _path IN ZIP_LISTS ${files_var} ${paths_var})
+        if(_path)
+            cmake_path(GET _path PARENT_PATH _subdir)
+            cmake_path(GET _path FILENAME _name)
+            phosphor_install_devel(FILES "${_file}" DESTINATION "${module_dir}/${_subdir}" RENAME "${_name}")
         endif()
-        foreach(_file _path IN ZIP_LISTS _files _paths)
-            if(_path)
-                cmake_path(GET _path PARENT_PATH _subdir)
-                cmake_path(GET _path FILENAME _name)
-                phosphor_install_devel(FILES "${_file}" DESTINATION "${_module_dir}/${_subdir}" RENAME "${_name}")
-            endif()
-        endforeach()
     endforeach()
 endfunction()
 
@@ -726,27 +771,109 @@ function(phosphor_install_seam_plugin target)
     else()
         set(_libraries "${_phosphor_libdir}")
     endif()
-    # Relative to the install prefix unless absolute, as the run path of an
-    # app's program is.
-    foreach(_dir IN ITEMS _destination _libraries)
-        if(IS_ABSOLUTE "${${_dir}}")
-            set(${_dir}_full "${${_dir}}")
-        else()
-            set(${_dir}_full "${CMAKE_INSTALL_PREFIX}/${${_dir}}")
-        endif()
-    endforeach()
-    file(RELATIVE_PATH _relative "${_destination_full}" "${_libraries_full}")
-    string(REGEX REPLACE "/+$" "" _relative "${_relative}")
-    if(_relative STREQUAL "")
-        set(_rpath "$ORIGIN")
-    else()
-        set(_rpath "$ORIGIN/${_relative}")
-    endif()
+    _phosphor_origin_rpath(_rpath "${_destination}" "${_libraries}")
     set_target_properties(${target} PROPERTIES INSTALL_RPATH "${_rpath}")
     if(PHOSPHOR_EMBED_APP)
         phosphor_install_embedded(FOR ${target})
     endif()
     install(TARGETS ${target} LIBRARY DESTINATION "${_destination}")
+endfunction()
+
+# phosphor_install_qml_module(<target> [EXPORT <set>])
+#
+# A SHARED QML module (qt_add_qml_module(<target> ... SHARED)), which a program
+# loads at run time from a QML import directory and does not link. A program
+# or a plugin that needs the C++ API of the module links the backing library
+# <target>, and then shares its one copy of the module's types and state with
+# the QML engine.
+#
+# - Developer install: the backing library in the libdir, in the export set
+#   <set> when one is given, and the plugin, the qmldir and the type
+#   information in Qt's QML directory, below the path of the module's URI.
+# - Embedded: the backing library in the app's library directory, and the
+#   plugin, the qmldir and the type information in qml/<path of the URI>
+#   below it, when the app names the URI in phosphor_install_embedded
+#   (QML_MODULES).
+#
+# The plugin finds the backing library and the libraries that it links through
+# an $ORIGIN run path. The module's QML files and other resources are
+# resources of the backing library, and the qmldir prefers them. The developer
+# install also puts them beside the qmldir, for qmllint and qmlls.
+function(phosphor_install_qml_module target)
+    cmake_parse_arguments(arg "" "EXPORT" "" ${ARGN})
+    if(arg_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "phosphor_install_qml_module: <target> [EXPORT <set>], got: ${ARGN}")
+    endif()
+    get_target_property(_type ${target} TYPE)
+    if(NOT _type STREQUAL "SHARED_LIBRARY")
+        message(FATAL_ERROR "phosphor_install_qml_module: ${target} is a ${_type}, not a SHARED QML module")
+    endif()
+    qt_query_qml_module(${target}
+        URI _uri
+        PLUGIN_TARGET _plugin
+        TARGET_PATH _path
+        QMLDIR _qmldir
+        TYPEINFO _typeinfo
+        QML_FILES _qml_files
+        QML_FILES_DEPLOY_PATHS _qml_deploy_paths
+        RESOURCES _qml_resources
+        RESOURCES_DEPLOY_PATHS _qml_resource_deploy_paths
+    )
+    if(NOT _plugin)
+        message(FATAL_ERROR "phosphor_install_qml_module: ${target} has no plugin target")
+    endif()
+    get_property(_owner GLOBAL PROPERTY _PHOSPHOR_QML_MODULE_PLUGIN_${_uri})
+    if(_owner)
+        message(FATAL_ERROR "phosphor_install_qml_module: ${_owner} already installs the QML module ${_uri}")
+    endif()
+    set(_export)
+    if(arg_EXPORT)
+        set(_export EXPORT ${arg_EXPORT})
+    endif()
+    phosphor_install_targets(TARGETS ${target} ${_export})
+    _phosphor_install_dirs()
+    if(PHOSPHOR_EMBED_APP)
+        set(_libdir "${_phosphor_embed_libdir}")
+        set(_destination "${_phosphor_embed_libdir}/qml/${_path}")
+    else()
+        set(_libdir "${_phosphor_libdir}")
+        set(_destination "${_phosphor_qmldir}/${_path}")
+    endif()
+    _phosphor_origin_rpath(_rpath "${_destination}" "${_libdir}")
+    # The QML engine looks for lib<plugin>.so on Linux. An app's
+    # KDECMakeSettings sets CMAKE_SHARED_MODULE_PREFIX to "", which would
+    # leave the qmldir naming a file that the engine never finds.
+    set_target_properties(${_plugin} PROPERTIES INSTALL_RPATH "${_rpath}" PREFIX "${CMAKE_SHARED_LIBRARY_PREFIX}")
+    set_property(GLOBAL PROPERTY _PHOSPHOR_QML_MODULE_PLUGIN_${_uri} ${_plugin})
+    if(PHOSPHOR_EMBED_APP)
+        set_target_properties(${_plugin} PROPERTIES
+            _PHOSPHOR_EMBED_DESTINATION "${_destination}"
+            _PHOSPHOR_EMBED_QML_FILES "${_qmldir};${_typeinfo}")
+    else()
+        install(TARGETS ${_plugin} LIBRARY DESTINATION "${_destination}")
+        install(FILES "${_qmldir}" "${_typeinfo}" DESTINATION "${_destination}")
+        _phosphor_install_qml_sources("${_destination}" _qml_files _qml_deploy_paths)
+        _phosphor_install_qml_sources("${_destination}" _qml_resources _qml_resource_deploy_paths)
+    endif()
+endfunction()
+
+# _phosphor_origin_rpath(<var> <from> <to>)
+#
+# The $ORIGIN run path of a file installed in <from> that reaches <to>. Each
+# directory is relative to the install prefix, or absolute.
+function(_phosphor_origin_rpath out from to)
+    foreach(_var IN ITEMS from to)
+        if(NOT IS_ABSOLUTE "${${_var}}")
+            set(${_var} "${CMAKE_INSTALL_PREFIX}/${${_var}}")
+        endif()
+    endforeach()
+    file(RELATIVE_PATH _relative "${from}" "${to}")
+    string(REGEX REPLACE "/+$" "" _relative "${_relative}")
+    if(_relative)
+        set(${out} "$ORIGIN/${_relative}" PARENT_SCOPE)
+    else()
+        set(${out} "$ORIGIN" PARENT_SCOPE)
+    endif()
 endfunction()
 
 # phosphor_install_notice(<file> [RENAME <name>])

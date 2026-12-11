@@ -424,18 +424,7 @@ if(PHOSPHOR_ANIMATION_QML_INSTALL)
         SOVERSION 0
     )
 
-    set(_phosphor_animation_qml_shared_plugin_target PhosphorAnimationQmlSharedplugin)
-
-    # The QML plugin and its backing PhosphorAnimationQmlShared library
-    # install side by side in the QML module directory, which is not on
-    # the linker's default search path. Give the plugin an $ORIGIN
-    # install RPATH so it resolves the sibling library — both at runtime
-    # and when Debian's dpkg-shlibdeps walks the dependency graph during
-    # packaging. Its other dependencies (PhosphorAnimation, Qt) live in
-    # the standard libdir and need no RPATH entry.
-    set_target_properties(${_phosphor_animation_qml_shared_plugin_target} PROPERTIES
-        INSTALL_RPATH "$ORIGIN"
-    )
+    add_library(PhosphorAnimation::PhosphorAnimationQmlShared ALIAS PhosphorAnimationQmlShared)
 endif()
 
 # ===============================================================================
@@ -492,20 +481,9 @@ phosphor_install_devel(FILES
     DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/PhosphorAnimation
 )
 
-# QML module install (SHARED variant)
+# QML module install (SHARED variant): the plugin in the QML directory, and the
+# backing library, which a program links for QtQuickClockManager and
+# PhosphorCurve, in the libdir and the export set.
 if(PHOSPHOR_ANIMATION_QML_INSTALL)
-    set(_phosphor_animation_qml_install_dir "${KDE_INSTALL_QMLDIR}/org/phosphor/animation")
-
-    phosphor_install_devel(TARGETS PhosphorAnimationQmlShared ${_phosphor_animation_qml_shared_plugin_target}
-        EXPORT PhosphorAnimationQmlTargets
-        RUNTIME DESTINATION ${_phosphor_animation_qml_install_dir}
-        LIBRARY DESTINATION ${_phosphor_animation_qml_install_dir}
-        ARCHIVE DESTINATION ${_phosphor_animation_qml_install_dir}
-    )
-
-    phosphor_install_devel(FILES
-            ${CMAKE_BINARY_DIR}/qml_install/org/phosphor/animation/qmldir
-            ${CMAKE_BINARY_DIR}/qml_install/org/phosphor/animation/PhosphorAnimationQmlShared.qmltypes
-        DESTINATION ${_phosphor_animation_qml_install_dir}
-    )
+    phosphor_install_qml_module(PhosphorAnimationQmlShared EXPORT PhosphorAnimationTargets)
 endif()

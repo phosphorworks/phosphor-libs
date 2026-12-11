@@ -6,7 +6,6 @@
 #include "phosphorcontrol_export.h"
 
 #include <QString>
-#include <QtQml/qqmlregistration.h>
 
 namespace PhosphorControl {
 
@@ -34,8 +33,6 @@ class PHOSPHORCONTROL_EXPORT ModulePlaceholderPage : public PageController
     Q_PROPERTY(QString reason READ reason NOTIFY moduleStateChanged)
     /// Whether retry() can load the module now.
     Q_PROPERTY(bool canRetry READ canRetry NOTIFY moduleStateChanged)
-    QML_NAMED_ELEMENT(ModulePlaceholderPage)
-    QML_UNCREATABLE("ModulePlaceholderPage is an abstract base; ModuleHost creates the placeholders.")
 
 public:
     explicit ModulePlaceholderPage(const QString& id, QObject* parent = nullptr);

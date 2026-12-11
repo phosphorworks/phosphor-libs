@@ -15,7 +15,6 @@
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
-#include <QtQml/qqmlregistration.h>
 
 namespace PhosphorControl {
 
@@ -57,7 +56,6 @@ namespace PhosphorControl {
 class PHOSPHORCONTROL_EXPORT SidebarRows : public QObject
 {
     Q_OBJECT
-    QML_NAMED_ELEMENT(SidebarRows)
     Q_PROPERTY(PhosphorControl::PageRegistry* registry READ registry WRITE setRegistry NOTIFY registryChanged)
 
 public:

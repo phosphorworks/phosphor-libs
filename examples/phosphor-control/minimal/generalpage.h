@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include <QtQml/qqmlregistration.h>
+
 #include "PhosphorControl/PageController.h"
 
 namespace PhosphorControlExamplesMinimal {
