@@ -8,6 +8,8 @@
 #include <PhosphorRegistry/PluginCatalog.h>
 #include <PhosphorRegistry/PluginLoader.h>
 
+#include <QByteArray>
+#include <QByteArrayView>
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonArray>
@@ -28,8 +30,14 @@
 #include <cstdio>
 #include <cstring>
 
+#include <link.h>
+
 using namespace PhosphorRegistry;
 using namespace PhosphorRegistryTestHelpers;
+
+#ifdef PHOSPHOR_REGISTRY_TEST_MOLD_LIBRARY
+Q_DECL_IMPORT int phosphorRegistryTestMoldNotes();
+#endif
 
 class TestPluginCatalog : public QObject
 {
@@ -284,6 +292,35 @@ private Q_SLOTS:
         QVERIFY(!isMapped(canonical(path)));
     }
 
+    void aPluginWithDamagedQtMetadataGetsItsOwnReason()
+    {
+        // The header names this Qt and a format it knows, but the metadata
+        // after it cannot be parsed. The reason must say so, not blame a
+        // newer Qt or call it no plugin.
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = stagePluginWithDamagedQtMetadata(root.path(), QStringLiteral("fake-plugin"));
+        QVERIFY(!path.isEmpty());
+        QVERIFY(QPluginLoader(path).metaData().isEmpty());
+        auto catalog = makeCatalog({{root.path(), PluginOrigin::User}});
+        QStringList warnings;
+        {
+            MessageCapture capture(warnings);
+            catalog->scan();
+        }
+
+        QVERIFY(catalog->plugins().isEmpty());
+        const QString reason = reasonFor(*catalog, path);
+        QVERIFY2(reason.contains(QStringLiteral("its Qt plugin metadata (Qt %1.%2, format %3) cannot be read")
+                                     .arg(QT_VERSION_MAJOR)
+                                     .arg(QT_VERSION_MINOR)
+                                     .arg(int(QPluginMetaData::CurrentMetaDataVersion))),
+                 qPrintable(reason));
+        QVERIFY2(!reason.contains(QStringLiteral("not a Qt plugin")), qPrintable(reason));
+        QVERIFY2(!reason.contains(QStringLiteral("which this process")), qPrintable(reason));
+        QVERIFY(!isMapped(canonical(path)));
+    }
+
     void theProcessKnowsTheRepositoriesOfItsPhosphorLibraries()
     {
         // This test links PhosphorRegistry, whose repository note names it.
@@ -294,6 +331,57 @@ private Q_SLOTS:
         QVERIFY2(it != loaded.cend(), "libPhosphorRegistry has no repository note");
         QCOMPARE(it->repository, QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY));
         QCOMPARE(it->version, QVersionNumber::fromString(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION)));
+    }
+
+    void findsTheNoteOfALibraryLinkedWithMold()
+    {
+#ifdef PHOSPHOR_REGISTRY_TEST_MOLD_LIBRARY
+        // mold puts the GNU property note (aligned to 8), the build id and the
+        // repository note (both padded to 4) in one note segment.
+        QCOMPARE(phosphorRegistryTestMoldNotes(), 7);
+        // The case is only tested when the repository note starts at an
+        // offset that is not a multiple of 8 in such a segment, where a read
+        // with the segment's own padding cannot reach it.
+        struct Layout
+        {
+            bool found = false;
+        } layout;
+        dl_iterate_phdr(
+            [](struct dl_phdr_info* info, size_t, void* data) {
+                const QByteArray name(info->dlpi_name ? info->dlpi_name : "");
+                if (!name.endsWith("/" PHOSPHOR_REGISTRY_TEST_MOLD_LIBRARY)) {
+                    return 0;
+                }
+                const QByteArray owner(RepositoryNoteOwner, sizeof(RepositoryNoteOwner));
+                for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+                    const ElfW(Phdr) & segment = info->dlpi_phdr[i];
+                    if (segment.p_type != PT_NOTE || segment.p_align != 8) {
+                        continue;
+                    }
+                    const QByteArrayView bytes(reinterpret_cast<const char*>(info->dlpi_addr + segment.p_vaddr),
+                                               qsizetype(segment.p_memsz));
+                    const qsizetype at = bytes.indexOf(owner);
+                    if (at >= 12 && (at - 12) % 8 != 0) {
+                        static_cast<Layout*>(data)->found = true;
+                    }
+                }
+                return 0;
+            },
+            &layout);
+        if (!layout.found) {
+            QSKIP("this mold does not put the repository note at an offset that 8-byte padding misses");
+        }
+        const QList<RepositoryVersion> loaded = loadedRepositories();
+        const auto matches = std::count_if(loaded.cbegin(), loaded.cend(), [](const RepositoryVersion& entry) {
+            return entry.library.endsWith(QStringLiteral("/" PHOSPHOR_REGISTRY_TEST_MOLD_LIBRARY))
+                && entry.repository == QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY)
+                && entry.version
+                == QVersionNumber::fromString(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION));
+        });
+        QCOMPARE(matches, 1);
+#else
+        QSKIP("mold, or CMake 3.29 for LINKER_TYPE, is not available");
+#endif
     }
 
     void theBuildStampsAPluginWithTheRepositoriesItLinks()

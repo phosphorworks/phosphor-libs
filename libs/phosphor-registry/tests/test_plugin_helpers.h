@@ -11,6 +11,7 @@
 #include <QString>
 #include <QStringList>
 #include <QtGlobal>
+#include <QtPlugin>
 
 #include <dlfcn.h>
 
@@ -149,6 +150,26 @@ inline constexpr QFileDevice::Permissions OwnerWritableMode = QFileDevice::ReadO
         source.readAll());
 }
 
+/// The offset of the `qt-project!` note name in @p bytes, followed by this
+/// Qt's metadata header (the current format, then the major and the minor
+/// version), or -1 when it is not there exactly once. @p headerSize is the
+/// length of the name and those three bytes. The bytes are Qt-private, so the
+/// helpers below fail loudly rather than patch the wrong place.
+[[nodiscard]] inline qsizetype findQtMetaDataHeader(const QByteArray& bytes, qsizetype* headerSize)
+{
+    QByteArray header = QByteArrayLiteral("qt-project!");
+    header.append('\0');
+    header.append(char(QPluginMetaData::CurrentMetaDataVersion));
+    header.append(char(QT_VERSION_MAJOR));
+    header.append(char(QT_VERSION_MINOR));
+    *headerSize = header.size();
+    const qsizetype at = bytes.indexOf(header);
+    if (at < 0 || bytes.indexOf(header, at + 1) >= 0) {
+        return -1;
+    }
+    return at;
+}
+
 /// Like stagePlugin, but the copy's plugin metadata says it was built against
 /// Qt @p major.@p minor, in the metadata format @p format (-1 keeps the
 /// format). Qt keeps these in the `qt-project!` ELF note: the format byte,
@@ -164,24 +185,45 @@ inline constexpr QFileDevice::Permissions OwnerWritableMode = QFileDevice::ReadO
         return QString();
     }
     QByteArray bytes = source.readAll();
-    QByteArray header = QByteArrayLiteral("qt-project!");
-    header.append('\0');
-    header.append('\x01');
-    header.append(char(QT_VERSION_MAJOR));
-    header.append(char(QT_VERSION_MINOR));
-    const qsizetype at = bytes.indexOf(header);
-    if (at < 0 || bytes.indexOf(header, at + 1) >= 0) {
+    qsizetype headerSize = 0;
+    const qsizetype at = findQtMetaDataHeader(bytes, &headerSize);
+    if (at < 0) {
         qWarning() << "stagePluginBuiltAgainstQt: the Qt metadata header of" << source.fileName()
                    << "is not where this helper expects it";
         return QString();
     }
     if (format >= 0) {
-        bytes[at + header.size() - 3] = char(format);
+        bytes[at + headerSize - 3] = char(format);
     }
-    bytes[at + header.size() - 2] = char(major);
-    bytes[at + header.size() - 1] = char(minor);
+    bytes[at + headerSize - 2] = char(major);
+    bytes[at + headerSize - 1] = char(minor);
     return writePlugin(
         QDir(directory).absoluteFilePath(fileName.isEmpty() ? variant + QStringLiteral(".so") : fileName), bytes);
+}
+
+/// Like stagePlugin, but the copy's Qt metadata is damaged: its header (this
+/// Qt, the current format) is intact, and the CBOR after it is no map. The
+/// header is the format, major, minor and architecture byte, so the CBOR
+/// starts one byte after the version bytes that findQtMetaDataHeader
+/// finds.
+[[nodiscard]] inline QString stagePluginWithDamagedQtMetadata(const QString& directory, const QString& variant)
+{
+    QFile source(fixturePath(variant));
+    if (!QDir().mkpath(directory) || !makeOwnerWritable(directory) || !source.open(QIODevice::ReadOnly)) {
+        qWarning() << "stagePluginWithDamagedQtMetadata: cannot prepare" << directory << "or read" << source.fileName();
+        return QString();
+    }
+    QByteArray bytes = source.readAll();
+    qsizetype headerSize = 0;
+    const qsizetype at = findQtMetaDataHeader(bytes, &headerSize);
+    if (at < 0 || bytes.size() <= at + headerSize + 1) {
+        qWarning() << "stagePluginWithDamagedQtMetadata: the Qt metadata header of" << source.fileName()
+                   << "is not where this helper expects it";
+        return QString();
+    }
+    // A CBOR unsigned integer 0, where Qt expects a map.
+    bytes[at + headerSize + 1] = '\0';
+    return writePlugin(QDir(directory).absoluteFilePath(variant + QStringLiteral(".so")), bytes);
 }
 
 /// Whether the library at @p canonicalPath is mapped into this process.

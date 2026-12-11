@@ -18,7 +18,9 @@ foreach(_phosphor_dir IN ITEMS CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_INCLUDEDIR KDE
     endif()
 endforeach()
 
-find_program(PHOSPHOR_READELF NAMES readelf eu-readelf REQUIRED)
+# GNU readelf and llvm-readelf print the same format, which the checks read.
+# eu-readelf does not.
+find_program(PHOSPHOR_READELF NAMES readelf llvm-readelf REQUIRED)
 get_target_property(_phosphor_seam_repository PhosphorRegistry PHOSPHOR_REPOSITORY)
 get_target_property(_phosphor_seam_repository_version PhosphorRegistry PHOSPHOR_REPOSITORY_VERSION)
 
@@ -38,7 +40,9 @@ add_test(NAME phosphor_libs_seam_plugin_install
         "-DPHOSPHOR_REPOSITORY_VERSION=${_phosphor_seam_repository_version}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/RunInstallTest.cmake"
 )
+# The install tests share the build tree's install_manifest.txt.
 set_tests_properties(phosphor_libs_seam_plugin_install PROPERTIES
     TIMEOUT 600
     LABELS install
+    RESOURCE_LOCK phosphor_libs_install_tree
 )

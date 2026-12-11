@@ -25,7 +25,7 @@ the same template for each UI seam.
   Qt plugin (`qt_add_plugin` + `Q_PLUGIN_METADATA`). Its IID is the IID of the seam, and its metadata has `"Id"` and
   `"ApiVersion"`. `PluginLoader` is the bar-widget seam on top of the catalog.
 - **One copy of each Phosphor library in a process.** The dynamic loader reuses a loaded library with the same
-  SONAME, and every Phosphor library has SOVERSION 0. Thus a plugin binds to the host's copy of each Phosphor library
+  SONAME, and every Phosphor Qt library has SOVERSION 0. Thus a plugin binds to the host's copy of each Phosphor library
   that it links, whatever its run path says. The build writes an ABI stamp into the metadata of each seam plugin: the
   major.minor version of each repository of Phosphor libraries that the plugin links. The catalog refuses a plugin
   whose stamp does not fit the libraries that the process has loaded (see "Arbitration and lifecycle").
@@ -268,9 +268,10 @@ the override.
 - **A wrong seam or version is refused before the load.** The catalog refuses a plugin from its metadata alone in
   these cases: its IID is not the seam's, it is built against a Qt that this process cannot load (or with a plugin
   metadata format that this Qt cannot read), its metadata has no valid `"Id"`, or its integer `"ApiVersion"` is not
-  the seam's. The catalog logs it one time and lists it in `PluginCatalog::refused()` with the reason. The catalog never maps its library. For each change to the interface or
-  metadata of a seam that a plugin relies on, increase the seam's `apiVersion` and the `/N` of its IID together. A
-  plugin built for the old version then fails the IID check first.
+  the seam's. The catalog logs it one time and lists it in `PluginCatalog::refused()` with the reason. The catalog
+  never maps its library. For each change to the interface or metadata of a seam that a plugin relies on, increase
+  the seam's `apiVersion` and the `/N` of its IID together. A plugin built for the old version then fails the IID
+  check first.
 - **A plugin built against other Phosphor libraries is refused before the load.** The ABI stamp is the top-level
   metadata key `"Abi"`, a list such as `["PhosphorLibs 0.3", "PhosphorEngineLibs 0.2"]`. Each entry is the name of
   the root `project()` of a repository and its major.minor version. `phosphor_stamp_seam_plugin()` in
@@ -283,7 +284,7 @@ the override.
   | An entry is not `"<repository> <major>.<minor>"`, or names a repository two times. | The stamp is malformed. |
   | A stamped repository is loaded in the process at another major.minor version. | The plugin would bind to libraries of another ABI. |
 
-  A stamped repository that the process has not loaded is no conflict: the plugin loads its own copy through its run
+  A stamped repository that the process has not loaded is no conflict. The plugin loads its own copy through its run
   path. The catalog reads the loaded repositories from the ELF note that `phosphor_install_targets()` puts in each
   shared Phosphor library.
 - **Unload only drops the registry entry.** When the catalog withdraws a plugin (its file is removed or now refused),

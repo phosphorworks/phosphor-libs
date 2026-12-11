@@ -21,6 +21,7 @@
 #include <QPointer>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QtPlugin>
 #include <QVersionNumber>
 
 #include <sys/stat.h>
@@ -452,6 +453,16 @@ PluginCatalog::Vetted PluginCatalog::vet(const QString& filePath, PluginOrigin o
             return refuse(QString(), QStringLiteral("not a Qt plugin"));
         }
         const QVersionNumber running = QLibraryInfo::version();
+        if (header->format <= QPluginMetaData::CurrentMetaDataVersion) {
+            // A format that this Qt knows, so Qt failed to find or parse the
+            // metadata. errorString() says why.
+            return refuse(QString(),
+                          QStringLiteral("its Qt plugin metadata (Qt %1.%2, format %3) cannot be read: %4")
+                              .arg(header->qtMajor)
+                              .arg(header->qtMinor)
+                              .arg(header->format)
+                              .arg(metaDataReader.errorString()));
+        }
         return refuse(QString(),
                       QStringLiteral("it is built against Qt %1.%2 with plugin metadata format %3, which this "
                                      "process (Qt %4.%5) cannot read: %6")

@@ -53,6 +53,12 @@ parseAbiStamp(const QJsonObject& pluginMetaData, QString* error = nullptr);
 /// Why a plugin with the ABI stamp @p stamp must not load into a process that
 /// has @p loaded: the first stamped repository that is loaded at another
 /// major.minor. An empty string when the plugin fits.
+///
+/// A stamped repository that this process has not loaded is not compared. The
+/// plugin brings it in through its own run path, which
+/// phosphor_install_seam_plugin() points at the app's library directory or
+/// the libdir. A loaded library built before the note existed has no note, so
+/// it is not compared either.
 [[nodiscard]] PHOSPHORREGISTRY_EXPORT QString abiMismatch(const QList<RepositoryVersion>& stamp,
                                                           const QList<RepositoryVersion>& loaded);
 

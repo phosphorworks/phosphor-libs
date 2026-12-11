@@ -156,20 +156,22 @@ phosphorregistry_add_fake_plugin(fake-plugin-newline FACTORY_ID "fake-plugin-new
 get_target_property(phosphorregistry_repository PhosphorRegistry PHOSPHOR_REPOSITORY)
 get_target_property(phosphorregistry_repository_version PhosphorRegistry PHOSPHOR_REPOSITORY_VERSION)
 string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" _ "${phosphorregistry_repository_version}")
-math(EXPR phosphorregistry_other_minor "${CMAKE_MATCH_2} + 1")
+set(phosphorregistry_major "${CMAKE_MATCH_1}")
+set(phosphorregistry_minor "${CMAKE_MATCH_2}")
+math(EXPR phosphorregistry_other_minor "${phosphorregistry_minor} + 1")
 # Built against another minor version of the loaded repository.
 phosphorregistry_add_fake_plugin(fake-plugin-abi-wrong FACTORY_ID "fake-plugin-abi-wrong" ABORT_ON_LOAD
-    ABI "${phosphorregistry_repository} ${CMAKE_MATCH_1}.${phosphorregistry_other_minor}"
+    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_other_minor}"
     METADATA [=[{ "Id": "fake-plugin-abi-wrong", "ApiVersion": 1 }]=])
 # The right version, and a repository this process has not loaded.
 phosphorregistry_add_fake_plugin(fake-plugin-abi-foreign FACTORY_ID "fake-plugin-abi-foreign"
-    ABI "${phosphorregistry_repository} ${CMAKE_MATCH_1}.${CMAKE_MATCH_2}" "ExampleRepository 7.1"
+    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_minor}" "ExampleRepository 7.1"
     METADATA [=[{ "Id": "fake-plugin-abi-foreign", "ApiVersion": 1 }]=])
 phosphorregistry_add_fake_plugin(fake-plugin-abi-none FACTORY_ID "fake-plugin-abi-none" ABORT_ON_LOAD NO_ABI
     METADATA [=[{ "Id": "fake-plugin-abi-none", "ApiVersion": 1 }]=])
 # A version with a patch part, which the stamp never has.
 phosphorregistry_add_fake_plugin(fake-plugin-abi-malformed FACTORY_ID "fake-plugin-abi-malformed" ABORT_ON_LOAD
-    ABI "${phosphorregistry_repository} ${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.0"
+    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_minor}.0"
     METADATA [=[{ "Id": "fake-plugin-abi-malformed", "ApiVersion": 1 }]=])
 
 # A shared library that is not a Qt plugin.
@@ -225,3 +227,19 @@ foreach(test test_phosphor_registry_plugincatalog test_phosphor_registry_pluginl
     add_dependencies(${test} ${phosphorregistry_fixture_targets})
     phosphor_append_test_environment(${test} "QT_LOGGING_RULES=phosphorregistry.*=true")
 endforeach()
+
+# A library linked with mold, which puts the GNU property note (aligned to 8
+# bytes), the build id and the repository note (both padded to 4) in one note
+# segment. The catalog test links it and must find its repository note.
+# Without ld.mold, which the compiler runs for LINKER_TYPE MOLD, or before
+# CMake 3.29 (LINKER_TYPE), the test skips the case.
+find_program(PHOSPHOR_REGISTRY_TEST_MOLD NAMES ld.mold)
+if(PHOSPHOR_REGISTRY_TEST_MOLD AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
+    add_library(phosphor_registry_test_mold_notes SHARED mold_notes/mold_notes.cpp)
+    set_target_properties(phosphor_registry_test_mold_notes PROPERTIES LINKER_TYPE MOLD)
+    target_link_options(phosphor_registry_test_mold_notes PRIVATE "LINKER:--build-id")
+    _phosphor_mark_repository(phosphor_registry_test_mold_notes)
+    target_link_libraries(test_phosphor_registry_plugincatalog PRIVATE phosphor_registry_test_mold_notes)
+    target_compile_definitions(test_phosphor_registry_plugincatalog
+        PRIVATE PHOSPHOR_REGISTRY_TEST_MOLD_LIBRARY="$<TARGET_FILE_NAME:phosphor_registry_test_mold_notes>")
+endif()
