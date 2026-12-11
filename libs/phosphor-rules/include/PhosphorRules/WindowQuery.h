@@ -71,6 +71,7 @@ struct PHOSPHORRULES_EXPORT WindowQuery
     std::optional<int> positionX; ///< frame left edge X in px
     std::optional<int> positionY; ///< frame top edge Y in px
     std::optional<QString> captionNormal; ///< title without the WM-added app-name suffix
+    std::optional<QString> windowTag; ///< the toplevel's tag (xdg-toplevel-tag-v1); empty when the app gives none
 
     // ── Context attributes — always present (except the two optionals below) ──
     QString screenId;

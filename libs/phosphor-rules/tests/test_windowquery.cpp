@@ -125,6 +125,7 @@ private Q_SLOTS:
         QVERIFY(!q.valueForField(Field::PositionX).has_value());
         QVERIFY(!q.valueForField(Field::PositionY).has_value());
         QVERIFY(!q.valueForField(Field::CaptionNormal).has_value());
+        QVERIFY(!q.valueForField(Field::WindowTag).has_value());
         QVERIFY(!q.hasWindow());
 
         q.keepAbove = true;
@@ -140,6 +141,7 @@ private Q_SLOTS:
         q.positionX = -50; // a negative X is valid (window straddling the left edge)
         q.positionY = 100;
         q.captionNormal = QStringLiteral("Firefox");
+        q.windowTag = QString(); // an app that gives no tag: present, and empty
 
         QCOMPARE(q.valueForField(Field::KeepAbove)->toBool(), true);
         // Present even though false (the bool-field contract).
@@ -158,6 +160,10 @@ private Q_SLOTS:
         QCOMPARE(q.valueForField(Field::PositionX)->toInt(), -50);
         QCOMPARE(q.valueForField(Field::PositionY)->toInt(), 100);
         QCOMPARE(q.valueForField(Field::CaptionNormal)->toString(), QStringLiteral("Firefox"));
+        QVERIFY(q.valueForField(Field::WindowTag).has_value());
+        QVERIFY(q.valueForField(Field::WindowTag)->toString().isEmpty());
+        q.windowTag = QStringLiteral("region-editor");
+        QCOMPARE(q.valueForField(Field::WindowTag)->toString(), QStringLiteral("region-editor"));
         QVERIFY(q.hasWindow());
     }
 

@@ -101,6 +101,8 @@ std::optional<QVariant> WindowQuery::valueForField(Field field) const
         return positionY ? std::optional<QVariant>(*positionY) : std::nullopt;
     case Field::CaptionNormal:
         return captionNormal ? std::optional<QVariant>(*captionNormal) : std::nullopt;
+    case Field::WindowTag:
+        return windowTag ? std::optional<QVariant>(*windowTag) : std::nullopt;
     }
     if (isBuiltinField(field)) {
         return std::nullopt;

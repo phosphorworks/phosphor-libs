@@ -20,7 +20,7 @@ private Q_SLOTS:
         // Canary: the loop bound is derived from BuiltinFieldCount, not
         // hard-coded. If this fails, an enumerator was added/removed without
         // updating BuiltinFieldCount in MatchTypes.h.
-        QCOMPARE(BuiltinFieldCount, 37);
+        QCOMPARE(BuiltinFieldCount, 38);
         QTest::addColumn<int>("fieldValue");
         for (int v = 0; v < BuiltinFieldCount; ++v) {
             QTest::addRow("field-%d", v) << v;
@@ -160,6 +160,9 @@ private Q_SLOTS:
         QVERIFY(!fieldIsContext(Field::PositionX));
         QVERIFY(!fieldIsContext(Field::PositionY));
         QVERIFY(!fieldIsContext(Field::CaptionNormal));
+        QVERIFY(!fieldIsContext(Field::WindowTag));
+        QVERIFY(fieldIsString(Field::WindowTag));
+        QCOMPARE(fieldToString(Field::WindowTag), QStringLiteral("windowTag"));
 
         int contextFields = 0;
         for (const FieldDescriptor& d : kFieldTable) {

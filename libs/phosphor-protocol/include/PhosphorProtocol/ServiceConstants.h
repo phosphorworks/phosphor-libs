@@ -172,6 +172,9 @@ inline constexpr QLatin1String Height("height");
 inline constexpr QLatin1String PositionX("positionX");
 inline constexpr QLatin1String PositionY("positionY");
 inline constexpr QLatin1String CaptionNormal("captionNormal");
+/// The toplevel's tag (xdg-toplevel-tag-v1). Sent whenever the compositor
+/// reports tags, as an empty string when the app gives none.
+inline constexpr QLatin1String WindowTag("windowTag");
 /// Full 1-based desktop-number list for a window on SEVERAL (but not all)
 /// virtual desktops. Sent only when the window spans more than one desktop;
 /// the positional virtualDesktop arg stays the first entry for compatibility.
