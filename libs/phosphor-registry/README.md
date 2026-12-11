@@ -220,10 +220,13 @@ public:
 ```cmake
 qt_add_plugin(my-plugin SHARED myplugin.cpp)
 target_link_libraries(my-plugin PRIVATE PhosphorRegistry::PhosphorRegistry Qt6::Core Qt6::Quick)
-# The ABI stamp, without which the catalog refuses the plugin.
-phosphor_stamp_seam_plugin(my-plugin)
-install(TARGETS my-plugin LIBRARY DESTINATION ${KDE_INSTALL_PLUGINDIR}/phosphor-works/bar-widget)
+# <Qt plugin dir>/phosphor-works/bar-widget, with the ABI stamp, without which
+# the catalog refuses the plugin. PhosphorSuite.cmake comes with PhosphorPaths.
+phosphor_install_seam_plugin(my-plugin SEAM bar-widget)
 ```
+
+A plugin that a build tree runs from `PHOSPHOR_WORKS_PLUGIN_PATH` without an install gets the stamp from
+`phosphor_stamp_seam_plugin(my-plugin)`.
 
 Only the owner can have write permission on the library and its directory. A umask of 002 is the default for
 user-private groups on some distributions. It makes both group-writable, and the catalog then refuses the plugin. Run

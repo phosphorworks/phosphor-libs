@@ -206,11 +206,14 @@ ExtensionSlot {
 A module embeds generated metadata, not its source file, so that the build can validate it and add translations. It
 links `PhosphorControl` and installs into the `control` seam of a Qt plugin directory,
 `<Qt plugin dir>/phosphor-works/control/`. `ModuleHost` looks there by default (`PhosphorRegistry::PluginCatalog`
-lists the full search path). `KDE_INSTALL_QTPLUGINDIR` below comes from `KDEInstallDirs6` of ECM.
+lists the full search path). `phosphor_install_seam_plugin()` from `PhosphorSuite.cmake`, which `PhosphorPaths`
+brings, installs it there. It gives the module a run path to the libraries of its app and the ABI stamp, without
+which the host refuses the module (phosphor-registry README).
 
 ```cmake
 find_package(Qt6 REQUIRED COMPONENTS Core)
 find_package(PhosphorControl REQUIRED)
+find_package(PhosphorPaths REQUIRED)
 # AUTOMOC, which Q_PLUGIN_METADATA needs.
 qt_standard_project_setup()
 
@@ -220,7 +223,7 @@ target_link_libraries(control_module_mine PRIVATE PhosphorControl::PhosphorContr
 phosphor_add_control_module_metadata(control_module_mine
     METADATA metadata.json
     TS_FILES translations/control-module-mine_de.ts translations/control-module-mine_fr.ts)
-install(TARGETS control_module_mine DESTINATION ${KDE_INSTALL_QTPLUGINDIR}/phosphor-works/control)
+phosphor_install_seam_plugin(control_module_mine SEAM control)
 ```
 
 ```cpp

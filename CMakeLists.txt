@@ -258,6 +258,9 @@ add_subdirectory(libs/phosphor-control) # reusable Qt6/QML/Kirigami settings-app
 # against an install of this build.
 if(PHOSPHOR_LIBS_TESTS)
     add_subdirectory(tests/static-qml-install)
+    # phosphor_install_seam_plugin(): the run path and the ABI stamp of an
+    # installed seam plugin.
+    add_subdirectory(tests/seam-plugin-install)
     # The isolation of discovered GoogleTest tests, on a project of its own.
     add_subdirectory(tests/test-isolation)
 endif()
@@ -284,11 +287,11 @@ if(PHOSPHOR_LIBS_TOP_LEVEL)
     endif()
 
     # Every test of this tree runs with the test isolation. Last, so that it
-    # sees every test. The static QML install check is not a Qt program: it is
-    # a CMake script that builds a consumer.
+    # sees every test. The two install checks are not Qt programs: each is a
+    # CMake script that builds a consumer.
     if(PHOSPHOR_LIBS_TESTS)
         include("${PHOSPHOR_LIBS_CMAKE_DIR}/PhosphorTestIsolation.cmake")
-        phosphor_check_test_isolation(EXCLUDE phosphor_libs_static_qml_install)
+        phosphor_check_test_isolation(EXCLUDE phosphor_libs_static_qml_install phosphor_libs_seam_plugin_install)
     endif()
 
     feature_summary(WHAT REQUIRED_PACKAGES_FOUND REQUIRED_PACKAGES_NOT_FOUND

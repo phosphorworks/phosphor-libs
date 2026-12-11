@@ -639,6 +639,71 @@ function(phosphor_install_qt_plugin target type)
     endif()
 endfunction()
 
+# phosphor_install_seam_plugin(<target> SEAM <name>)
+#
+# A plugin of a seam of the suite, which PhosphorRegistry::PluginCatalog
+# loads, such as a settings module or a bar widget. It installs in Qt's plugin
+# directory, in phosphor-works/<name>, where the catalog of every app that
+# hosts the seam finds it: KDE_INSTALL_QTPLUGINDIR when ECM set it, else
+# QT6_INSTALL_PLUGINS. Its run path reaches the directory of the libraries it
+# links: the app's library directory when PHOSPHOR_EMBED_APP is set (the
+# libraries the plugin links are then installed as for a program of the app),
+# else the libdir. It gets the ABI stamp (phosphor_stamp_seam_plugin).
+#
+# The dynamic loader reuses a library that the host has loaded already when
+# its SONAME matches, whatever the run path says. The run path supplies only
+# the libraries that the host has not loaded, and the stamp keeps a plugin of
+# another ABI out.
+function(phosphor_install_seam_plugin target)
+    cmake_parse_arguments(arg "" "SEAM" "" ${ARGN})
+    if(arg_UNPARSED_ARGUMENTS OR NOT arg_SEAM)
+        message(FATAL_ERROR "phosphor_install_seam_plugin: <target> SEAM <name>, got: ${target} ${ARGN}")
+    endif()
+    # The pattern PluginSeam names follow.
+    if(NOT arg_SEAM MATCHES "^[A-Za-z0-9][A-Za-z0-9._-]*$")
+        message(FATAL_ERROR "phosphor_install_seam_plugin(${target}): SEAM \"${arg_SEAM}\" is not a plain "
+                            "directory name")
+    endif()
+    phosphor_stamp_seam_plugin(${target})
+    _phosphor_install_dirs()
+    if(DEFINED KDE_INSTALL_QTPLUGINDIR AND NOT KDE_INSTALL_QTPLUGINDIR STREQUAL "")
+        set(_plugindir "${KDE_INSTALL_QTPLUGINDIR}")
+    elseif(DEFINED QT6_INSTALL_PLUGINS AND NOT QT6_INSTALL_PLUGINS STREQUAL "")
+        set(_plugindir "${QT6_INSTALL_PLUGINS}")
+    else()
+        message(FATAL_ERROR "phosphor_install_seam_plugin(${target}): neither KDE_INSTALL_QTPLUGINDIR nor "
+                            "QT6_INSTALL_PLUGINS is set. Call find_package(Qt6) first.")
+    endif()
+    get_property(_suite GLOBAL PROPERTY PHOSPHOR_SUITE_DIRECTORY_NAME)
+    set(_destination "${_plugindir}/${_suite}/${arg_SEAM}")
+    if(PHOSPHOR_EMBED_APP)
+        set(_libraries "${_phosphor_embed_libdir}")
+    else()
+        set(_libraries "${_phosphor_libdir}")
+    endif()
+    # Relative to the install prefix unless absolute, as the run path of an
+    # app's program is.
+    foreach(_dir IN ITEMS _destination _libraries)
+        if(IS_ABSOLUTE "${${_dir}}")
+            set(${_dir}_full "${${_dir}}")
+        else()
+            set(${_dir}_full "${CMAKE_INSTALL_PREFIX}/${${_dir}}")
+        endif()
+    endforeach()
+    file(RELATIVE_PATH _relative "${_destination_full}" "${_libraries_full}")
+    string(REGEX REPLACE "/+$" "" _relative "${_relative}")
+    if(_relative STREQUAL "")
+        set(_rpath "$ORIGIN")
+    else()
+        set(_rpath "$ORIGIN/${_relative}")
+    endif()
+    set_target_properties(${target} PROPERTIES INSTALL_RPATH "${_rpath}")
+    if(PHOSPHOR_EMBED_APP)
+        phosphor_install_embedded(FOR ${target})
+    endif()
+    install(TARGETS ${target} LIBRARY DESTINATION "${_destination}")
+endfunction()
+
 # phosphor_install_notice(<file> [RENAME <name>])
 #
 # A license notice of code compiled into a library. Developer install: in
