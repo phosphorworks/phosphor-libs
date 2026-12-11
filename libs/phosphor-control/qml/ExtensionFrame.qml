@@ -25,6 +25,15 @@ import "LoaderHelpers.js" as PhosphorLoaderHelpers
  * goes below the card, except for a module turned off after a crash, where
  * the card says it all.
  *
+ * A section that has nothing to show in some states declares
+ * `property bool sectionShown`. Give it a binding. A `bool` property with
+ * no value reads false, and then the frame stays hidden. While it is false,
+ * the whole frame hides, caption included, and `shown` is false. It shows
+ * again when the property turns true. A section that does not declare it always shows. A card for a
+ * failure shows whatever the section declares. The frame reads the property
+ * itself, not the section's `visible`, which reads false while the frame is
+ * hidden.
+ *
  * The frame is the search anchor ModuleHost's results name for the section,
  * `<module>:<extension>` (its extensionId). It registers under that anchor
  * with the nearest ancestor that has registerSearchAnchor(anchorId, item),
@@ -32,7 +41,9 @@ import "LoaderHelpers.js" as PhosphorLoaderHelpers
  * pending anchor through its revealAnchor()), and unregisters with
  * unregisterSearchAnchor(anchorId, item) as it goes. A frame with no such
  * ancestor registers nowhere: PageHost's top and bottom slots sit outside the
- * page's scrolling area and are always on screen.
+ * page's scrolling area and are always on screen. A hidden frame keeps its
+ * anchor. The page's reveal treats it as any hidden target and goes to the
+ * nearest card, or to the top of the page.
  */
 ColumnLayout {
     id: root
@@ -51,6 +62,14 @@ ColumnLayout {
     /** The host's untranslated reason when failed. */
     required property string error
     required property ApplicationController settingsApp
+
+    /**
+     * The frame shows: a card for a failure, or a section that does not set
+     * `sectionShown` to false.
+     */
+    // Duck-typed, as registerSearchAnchor is: a section that does not
+    // declare the property reads undefined, so it shows.
+    readonly property bool shown: root.failed || root._qmlFailed || root._domainGone || sectionLoader.item === null || sectionLoader.item.sectionShown !== false
 
     readonly property bool _qmlFailed: !root.failed && sectionLoader.status === Loader.Error
     // Listed as showable but its domain is gone: the provider has not
@@ -102,6 +121,7 @@ ColumnLayout {
     }
 
     objectName: "module-extension:" + root.extensionId
+    visible: root.shown
     spacing: Kirigami.Units.smallSpacing
     Component.onCompleted: {
         root._complete = true;
@@ -122,6 +142,7 @@ ColumnLayout {
     }
 
     QQC2.Label {
+        objectName: "module-extension-caption"
         Layout.fillWidth: true
         text: qsTr("From %1").arg(root.moduleName)
         textFormat: Text.PlainText

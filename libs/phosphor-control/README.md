@@ -233,6 +233,13 @@ section with its `domain` already set, which the section must declare (it can ma
 card in place of the section when the module did not load, the domain of the section was deleted, or its QML failed.
 When the module is the cause, the card has a button to the own page of the module.
 
+A section that has nothing to show in some states declares `property bool sectionShown`. Give it a binding. A `bool`
+property with no value reads false, and then the frame stays hidden. While it is false, the frame hides with its
+caption, so the page shows no empty section. A section that does not declare it always shows. A card for a failure shows
+whatever the section declares. The slot shows while one of its frames shows. Its `count` gives the sections it lists and
+`shownCount` the frames that show. A hidden frame keeps its search anchor. A search result for it goes to the nearest
+card or to the top of the page, as for any hidden target.
+
 ```qml
 ExtensionSlot {
     Layout.fillWidth: true
