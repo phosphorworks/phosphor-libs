@@ -53,12 +53,14 @@ set(phosphordbus_SRCS
     src/client.cpp
     src/logging.cpp
     src/objectmanager.cpp
+    src/singleinstanceservice.cpp
 )
 
 set(phosphordbus_public_HDRS
     include/PhosphorDBus/Client.h
     include/PhosphorDBus/Logging.h
     include/PhosphorDBus/ObjectManager.h
+    include/PhosphorDBus/SingleInstanceService.h
     include/PhosphorDBus/Streaming.h
 )
 

@@ -4,7 +4,7 @@
 # phosphor-paths
 
 phosphor-paths names the folders where every Phosphor app keeps its files. It also moves a tree that an app kept in an
-earlier place into its new place, one time.
+earlier place into its new place, one time. It loads the translation catalogs of an app from beside its program.
 
 ## Responsibility
 
@@ -31,6 +31,9 @@ It depends on Qt6::Core only.
 | `appConfigDir()`, `appDataDir()`, `appStateDir()`, `appCacheDir()` | `SuiteDirectories.h` | The writable config, data, state and cache directories of the app |
 | `appPackagesSubdir()`, `appPackagesDir()` | `SuiteDirectories.h` | The package library of the app: `phosphor-works/<app>/packages` relative to the data roots, and its writable directory |
 | `appPackagesLockFile()` | `SuiteDirectories.h` | `packages.lock.json` beside the config of the app, which the package installer writes |
+| `appTranslationDirs()`, `commonTranslationDirs()` | `Translations.h` | The directories of the app's own Qt translation catalogs (installed in `share/phosphor-works/<app>/translations`, or in a build tree) and of the suite's shared ones (`share/phosphor-works/translations`), relative to the program's directory |
+| `installTranslationCatalog(app, name, dirs)` | `Translations.h` | Installs the catalog `<name>_<locale>.qm` of the current locale from the first directory that has it, as a child of the application object |
+| `loadTranslations(app, appCatalogs, commonCatalogs)` | `Translations.h` | Installs the app's catalogs, then the shared ones. Call it for each application object |
 | `moveTreeContents(from, to)` | `TreeMove.h` | Moves the files of a tree into a new place, and keeps the files that are already there |
 
 ## Use
@@ -50,6 +53,15 @@ int main(int argc, char** argv)
     const QStringList packs = QStandardPaths::locateAll(QStandardPaths::GenericDataLocation,
         PhosphorPaths::commonDataSubdir(QStringLiteral("shaders/surface")), QStandardPaths::LocateDirectory);
 }
+```
+
+The app's catalogs (`myapp_de.qm`) and the shared catalog of a component library (`components_de.qm`) load from
+beside the program. Qt asks the catalog installed last first:
+
+```cpp
+#include <PhosphorPaths/Translations.h>
+
+PhosphorPaths::loadTranslations(&app, {QStringLiteral("myapp")}, {QStringLiteral("components")});
 ```
 
 An app that kept its files in `<root>/myapp` before moves them one time, if the new config is not there yet.

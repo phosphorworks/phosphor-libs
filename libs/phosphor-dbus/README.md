@@ -4,6 +4,8 @@
 # phosphor-dbus
 
 phosphor-dbus gives generic D-Bus client utilities for Qt applications. It does not depend on a particular service.
+It also registers a program that runs once per session, so that a second launch hands its request to the running
+instance.
 
 ## Responsibility
 
@@ -21,10 +23,12 @@ directly with its own endpoints.
 
 | Type | Purpose |
 |------|---------|
-| `PhosphorDBus::Client`           | Value-type method-call client bound to a `(connection, service, objectPath)` triple. Provides `fireAndForget`, `sendOneWay`, `asyncCall`, `syncCall`, `createCall`. |
-| `PhosphorDBus::ObjectManager`    | Service-agnostic observer for `org.freedesktop.DBus.ObjectManager`. Issues `GetManagedObjects`, tracks `InterfacesAdded` / `InterfacesRemoved`, and emits raw `(path, interfaces)` payloads for consumers to materialize their own typed objects. |
-| `PhosphorDBus::HasDBusStreaming` | Compile-time check that a type has `QDBusArgument` `operator<<` / `operator>>`. Use in `static_assert` to catch a missing marshaller at build time. |
-| `PhosphorDBus::lcPhosphorDBus`   | Default logging category for call-failure warnings. |
+| `PhosphorDBus::Client`                | Value-type method-call client bound to a `(connection, service, objectPath)` triple. Provides `fireAndForget`, `sendOneWay`, `asyncCall`, `syncCall`, `createCall`. |
+| `PhosphorDBus::ObjectManager`         | Service-agnostic observer for `org.freedesktop.DBus.ObjectManager`. Issues `GetManagedObjects`, tracks `InterfacesAdded` / `InterfacesRemoved`, and emits raw `(path, interfaces)` payloads for consumers to materialize their own typed objects. |
+| `PhosphorDBus::HasDBusStreaming`      | Compile-time check that a type has `QDBusArgument` `operator<<` / `operator>>`. Use in `static_assert` to catch a missing marshaller at build time. |
+| `PhosphorDBus::SingleInstanceService` | The registration of a program that runs once per session: it claims a well-known name and exports an object with its adaptors, and releases both when it goes. Its static `isRunning()` and `forward()` let a second launch hand its request to the running instance, without D-Bus activation. |
+| `PhosphorDBus::SingleInstanceIds`     | The service name, object path and interface of such a program. `forAppId()` makes them from an app id after the freedesktop convention. |
+| `PhosphorDBus::lcPhosphorDBus`        | Default logging category for call-failure warnings. |
 
 ## Use
 
@@ -47,6 +51,22 @@ QDBusPendingCall pending =
     client.asyncCall(QStringLiteral("org.example.Iface"), QStringLiteral("query"));
 ```
 
+A program that runs once per session claims its name at startup. A second launch forwards its request and exits:
+
+```cpp
+#include <PhosphorDBus/SingleInstanceService.h>
+
+const auto ids = PhosphorDBus::SingleInstanceIds::forAppId(QStringLiteral("org.example.App"));
+if (PhosphorDBus::SingleInstanceService::forward(ids, QStringLiteral("activate"), {page})) {
+    return 0; // the running instance has the request
+}
+// The controller owns the service and has an adaptor with activate(QString).
+m_singleInstance = std::make_unique<PhosphorDBus::SingleInstanceService>(ids, controller);
+if (!m_singleInstance->claim()) {
+    return 1; // another instance claimed the name first
+}
+```
+
 ```cpp
 #include <PhosphorDBus/Streaming.h>
 
@@ -62,6 +82,9 @@ static_assert(PhosphorDBus::HasDBusStreaming<MyEntry>::value,
   `Q_GLOBAL_STATIC`.
 - **No synchronous introspection.** Calls use `QDBusMessage::createMethodCall`, never `QDBusInterface`. Thus a call
   never blocks the calling thread on wire introspection. This is important for compositor plugins.
+- **A second launch never starts a program.** `SingleInstanceService::isRunning()` asks the bus with `NameHasOwner`,
+  and `forward()` calls only a name that has an owner, with auto-start off. A stray `.service` file for the name
+  therefore cannot start a program through D-Bus activation.
 - **Errors go to a category that the caller supplies.** `Client` takes an optional `QLoggingCategory*`. Thus
   consumers see failures under their own category, not under a category of this library.
 - **`ObjectManager` has no types.** It demarshals the `a{oa{sa{sv}}}` / `a{sa{sv}}` payloads by hand (no
