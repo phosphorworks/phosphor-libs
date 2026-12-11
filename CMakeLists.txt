@@ -268,6 +268,8 @@ if(PHOSPHOR_LIBS_TESTS)
     add_subdirectory(tests/link-firewall)
     # The isolation of discovered GoogleTest tests, on a project of its own.
     add_subdirectory(tests/test-isolation)
+    # The repository note of a shared library, which a clean must not break.
+    add_subdirectory(tests/repository-note)
 endif()
 
 # The example programs in examples/: source for authors of apps and servers,
