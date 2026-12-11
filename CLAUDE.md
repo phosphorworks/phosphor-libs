@@ -77,7 +77,9 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
 - After a bump, run the dep-pins check of each app that repeats the pins in its recipes, against this checkout. It
   names every recipe that misses the new pin.
 - Each shared library has `SOVERSION 0`, except `phosphor-channel`, whose soname carries `major.minor` below 1.0.
-  There is no ABI check yet.
+  The only ABI check is the stamp of seam plugins: `PluginCatalog` refuses a plugin built against another major.minor
+  of a loaded repository (phosphor-registry README). Every library installs through `phosphor_install_targets()`,
+  which records its repository, so a library outside it is missing from the stamp.
 
 ## Other repositories
 

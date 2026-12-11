@@ -10,7 +10,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+### Added
+
+- The ABI stamp of seam plugins. `phosphor_install_targets()` records the repository of each library (the name and
+  version of its root `project()`) in the exported target properties `PHOSPHOR_REPOSITORY` and
+  `PHOSPHOR_REPOSITORY_VERSION`, and puts an ELF note with them in each shared library.
+  `phosphor_stamp_seam_plugin()` in `cmake/PhosphorSuite.cmake` writes the list `"Abi"` into the metadata of a plugin:
+  the major.minor version of each repository of Phosphor libraries in its link closure.
+- phosphor-registry: `AbiStamp.h`. `loadedRepositories()` lists the repositories of the Phosphor libraries that the
+  process has loaded, from their ELF notes. `parseAbiStamp()` and `abiMismatch()` read and compare a stamp.
+
 ### Changed
+
+- phosphor-registry: `PluginCatalog` refuses a plugin before it loads it when its metadata has no valid `"Abi"`
+  stamp, or when the stamp names a repository that the process has loaded at another major.minor version. Build each
+  seam plugin with `phosphor_install_seam_plugin()` or `phosphor_stamp_seam_plugin()`.
+- phosphor-registry: `PluginCatalog` gives the right reason for a plugin whose metadata the running Qt cannot read,
+  such as one from a newer Qt with a newer metadata format: the Qt version and the format it is built with. Before, it
+  called such a plugin "not a Qt plugin".
 
 - The libraries need Qt 6.11 or newer. The configure stops with an error on Qt 6.10. `QT_MIN_VERSION` is 6.11.0, and
   each installed CMake package config asks for Qt 6.11.

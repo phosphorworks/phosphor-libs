@@ -150,11 +150,13 @@ inline constexpr QFileDevice::Permissions OwnerWritableMode = QFileDevice::ReadO
 }
 
 /// Like stagePlugin, but the copy's plugin metadata says it was built against
-/// Qt @p major.@p minor. Qt keeps that in the `qt-project!` ELF note, right
-/// after a format byte. The bytes are Qt-private, so this fails loudly rather
-/// than patching the wrong place when they do not match exactly once.
+/// Qt @p major.@p minor, in the metadata format @p format (-1 keeps the
+/// format). Qt keeps these in the `qt-project!` ELF note: the format byte,
+/// then the major and the minor version. The bytes are Qt-private, so this
+/// fails loudly rather than patching the wrong place when they do not match
+/// exactly once.
 [[nodiscard]] inline QString stagePluginBuiltAgainstQt(const QString& directory, const QString& variant, int major,
-                                                       int minor, const QString& fileName = QString())
+                                                       int minor, const QString& fileName = QString(), int format = -1)
 {
     QFile source(fixturePath(variant));
     if (!QDir().mkpath(directory) || !makeOwnerWritable(directory) || !source.open(QIODevice::ReadOnly)) {
@@ -172,6 +174,9 @@ inline constexpr QFileDevice::Permissions OwnerWritableMode = QFileDevice::ReadO
         qWarning() << "stagePluginBuiltAgainstQt: the Qt metadata header of" << source.fileName()
                    << "is not where this helper expects it";
         return QString();
+    }
+    if (format >= 0) {
+        bytes[at + header.size() - 3] = char(format);
     }
     bytes[at + header.size() - 2] = char(major);
     bytes[at + header.size() - 1] = char(minor);

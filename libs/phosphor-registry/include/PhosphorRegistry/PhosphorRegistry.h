@@ -6,6 +6,7 @@
 // consumers can `#include <PhosphorRegistry/PhosphorRegistry.h>`
 // without enumerating every individual header.
 
+#include <PhosphorRegistry/AbiStamp.h>
 #include <PhosphorRegistry/IBarWidgetFactory.h>
 #include <PhosphorRegistry/IBarWidgetPlugin.h>
 #include <PhosphorRegistry/IControlCenterTileFactory.h>

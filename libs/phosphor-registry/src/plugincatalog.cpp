@@ -3,9 +3,12 @@
 
 #include <PhosphorRegistry/PluginCatalog.h>
 
+#include <PhosphorRegistry/AbiStamp.h>
+
 #include <PhosphorFsLoader/IScanStrategy.h>
 #include <PhosphorFsLoader/WatchedDirectorySet.h>
 
+#include <QByteArrayView>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -24,6 +27,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <optional>
 #include <cerrno>
 #include <cstring>
 
@@ -86,6 +90,52 @@ QString originName(PluginOrigin origin)
         return QStringLiteral("system");
     }
     return QString();
+}
+
+// The header of the Qt plugin metadata, which Qt keeps in an ELF note right
+// after the note's name. Qt-private, but stable in Qt 6: a format version and
+// the Qt major and minor version the plugin was built against.
+struct QtMetaDataHeader
+{
+    int format = 0;
+    int qtMajor = 0;
+    int qtMinor = 0;
+};
+
+// The Qt metadata header of the plugin at @p filePath, or std::nullopt when
+// the file has no Qt plugin note. Read only when Qt itself cannot read the
+// metadata, to tell a plugin from a newer Qt from a file that is no plugin.
+std::optional<QtMetaDataHeader> qtMetaDataHeader(const QString& filePath)
+{
+    // The note: name size 12, a descriptor size, type 0x74510001, the name,
+    // then the header. The type and the name together identify it.
+    static const QByteArray marker = [] {
+        QByteArray bytes(4, '\0');
+        const quint32 type = 0x74510001;
+        std::memcpy(bytes.data(), &type, sizeof(type));
+        bytes.append("qt-project!", 11);
+        bytes.append('\0');
+        return bytes;
+    }();
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return std::nullopt;
+    }
+    const qint64 size = file.size();
+    const uchar* const data = file.map(0, size);
+    if (!data) {
+        return std::nullopt;
+    }
+    const QByteArrayView bytes(reinterpret_cast<const char*>(data), size);
+    const qsizetype at = bytes.indexOf(marker);
+    if (at < 0 || bytes.size() - (at + marker.size()) < 3) {
+        return std::nullopt;
+    }
+    const auto byteAt = [&bytes](qsizetype index) {
+        return int(static_cast<uchar>(bytes.at(index)));
+    };
+    const qsizetype header = at + marker.size();
+    return QtMetaDataHeader{byteAt(header), byteAt(header + 1), byteAt(header + 2)};
 }
 
 QString directoryOf(const QString& filePath)
@@ -391,9 +441,26 @@ PluginCatalog::Vetted PluginCatalog::vet(const QString& filePath, PluginOrigin o
     // offers it again. The other order would record the new file beside the
     // old metadata and never offer the new metadata.
     const FileIdentity identity = identityOf(filePath);
-    const QJsonObject pluginMetaData = QPluginLoader(filePath).metaData();
+    const QPluginLoader metaDataReader(filePath);
+    const QJsonObject pluginMetaData = metaDataReader.metaData();
     if (pluginMetaData.isEmpty()) {
-        return refuse(QString(), QStringLiteral("not a Qt plugin"));
+        // Qt gives no metadata both for a file that is no plugin and for a
+        // plugin whose metadata it cannot read, such as one from a newer Qt
+        // with a newer metadata format.
+        const std::optional<QtMetaDataHeader> header = qtMetaDataHeader(filePath);
+        if (!header) {
+            return refuse(QString(), QStringLiteral("not a Qt plugin"));
+        }
+        const QVersionNumber running = QLibraryInfo::version();
+        return refuse(QString(),
+                      QStringLiteral("it is built against Qt %1.%2 with plugin metadata format %3, which this "
+                                     "process (Qt %4.%5) cannot read: %6")
+                          .arg(header->qtMajor)
+                          .arg(header->qtMinor)
+                          .arg(header->format)
+                          .arg(running.majorVersion())
+                          .arg(running.minorVersion())
+                          .arg(metaDataReader.errorString()));
     }
     const QString iid = pluginMetaData.value(IidKey).toString();
     if (iid != m_seam.iid) {
@@ -428,6 +495,17 @@ PluginCatalog::Vetted PluginCatalog::vet(const QString& filePath, PluginOrigin o
         return refuse(id,
                       QStringLiteral("plugin %1 is built for ApiVersion %2, this build loads %3")
                           .arg(id, QString::number(apiVersion), QString::number(m_seam.apiVersion)));
+    }
+    // The Phosphor libraries the plugin was built against must be the ones
+    // this process has loaded, or the loader would bind it to the host's
+    // copies of another ABI (see AbiStamp.h).
+    QString stampError;
+    const std::optional<QList<RepositoryVersion>> stamp = parseAbiStamp(pluginMetaData, &stampError);
+    if (!stamp) {
+        return refuse(id, stampError);
+    }
+    if (const QString mismatch = abiMismatch(*stamp, loadedRepositories()); !mismatch.isEmpty()) {
+        return refuse(id, mismatch);
     }
     Vetted accepted{PluginMetadata{id, filePath, origin, own}, id, QString(), true};
     accepted.identity = identity;
