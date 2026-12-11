@@ -64,6 +64,15 @@ bool writeFile(const QString& path, const QByteArray& content)
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(content) == content.size();
 }
 
+// What the composition fixtures read and write (see fakemodule.cpp), cleared
+// before and after a test that loads one.
+void clearCompositionFixtureState()
+{
+    for (const char* name : {"fakeNotifier", "fakeApplication", "fakeDynamicTitle", "fakeEntryOnGroup"}) {
+        qApp->setProperty(name, QVariant());
+    }
+}
+
 // What the config fixtures read and write (see fakemodule.cpp), cleared
 // before and after a test that loads one.
 void clearConfigFixtureState()
@@ -98,11 +107,18 @@ private Q_SLOTS:
         // Its file is goodnext.so and its id is good: the module is found by
         // the id in its metadata.
         QTest::newRow("an id that is not its file name") << QStringLiteral("goodnext");
+        // A group, a collapsible page, an omitted page with a child, a domain
+        // attached to a page and a provider with a notifier. The group and the
+        // omitted pages are not registered, and the provider's entry on the
+        // omitted page passes.
+        QTest::newRow("composition calls") << QStringLiteral("composer");
     }
 
     void aWellBehavedModulePasses()
     {
         QFETCH(QString, variant);
+        clearCompositionFixtureState();
+        const auto cleanup = qScopeGuard(&clearCompositionFixtureState);
         ModuleTestHost host = hostFor(variant);
         const QStringList problems = host.run();
         QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
@@ -155,12 +171,20 @@ private Q_SLOTS:
                                          << QStringLiteral("registered a null search provider");
         QTest::newRow("a provider registered twice")
             << QStringLiteral("badproviders") << QStringLiteral("registered a search provider twice");
+        QTest::newRow("a group registered as a page")
+            << QStringLiteral("registersgroup") << QStringLiteral("registered page group, which is a group");
+        QTest::newRow("an omitted page registered")
+            << QStringLiteral("registersomitted") << QStringLiteral("registered page missing, which it omits");
+        QTest::newRow("a domain attached to a group")
+            << QStringLiteral("attachesgroup") << QStringLiteral("attached a domain to page group, which is a group");
     }
 
     void reportsAContractBreach()
     {
         QFETCH(QString, variant);
         QFETCH(QString, expected);
+        clearCompositionFixtureState();
+        const auto cleanup = qScopeGuard(&clearCompositionFixtureState);
         ModuleTestHost host = hostFor(variant);
         const QString problems = joined(host.run());
         QVERIFY2(problems.contains(expected), qPrintable(problems));
@@ -313,6 +337,22 @@ private Q_SLOTS:
         QCOMPARE(problems,
                  QStringList{QStringLiteral(
                      "its metadata says \"SearchProviders\": true, but it registered no search provider")});
+    }
+
+    void reportsASearchEntryOnAGroup()
+    {
+        // SearchController drops an entry on a group, since a group has no
+        // page to open, so the module's CI hears of it. The entry on the
+        // omitted page passes, since the host leaves it out.
+        clearCompositionFixtureState();
+        const auto cleanup = qScopeGuard(&clearCompositionFixtureState);
+        qApp->setProperty("fakeEntryOnGroup", true);
+        ModuleTestHost host = hostFor(QStringLiteral("composer"));
+        const QStringList problems = host.run();
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(problems.first().contains(QStringLiteral(
+                     "search entry Group entity (composer:group) is on page composer:group, which is a group")),
+                 qPrintable(problems.first()));
     }
 
     void checksExtensionsAgainstTheirTargets()

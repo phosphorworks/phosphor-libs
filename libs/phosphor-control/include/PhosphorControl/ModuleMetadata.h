@@ -44,6 +44,18 @@ struct PHOSPHORCONTROL_EXPORT ModulePageMetadata
     PageRegistry::PageVisibility visibility = PageRegistry::PageVisibility::Always;
     /// Draw a divider after the page's sidebar row.
     bool dividerAfter = false;
+    /// `"Group": true`: a sidebar node that only holds the module's pages
+    /// under it. A group has no QML and no controller of the module, so
+    /// ModuleContext::registerPage refuses one. The host gives it a
+    /// placeholder controller that is never dirty, as it does for a module
+    /// node. A group must have at least one local child page. It cannot have
+    /// `Anchors`, a `Counterpart`, an extension point or a search entry, and
+    /// no extension can target it.
+    bool group = false;
+    /// `"Collapsible": true`: the sidebar shows the page as an inline header
+    /// whose children expand under it (PageRegistry::Entry::isCollapsible),
+    /// before and after its module loads.
+    bool collapsible = false;
     /// The page's other-mode counterpart: a local page id or
     /// `<module>:<page>`. Empty for none. See PageRegistry::Entry.
     QString counterpart;
@@ -140,7 +152,9 @@ struct PHOSPHORCONTROL_EXPORT ModuleSearchEntryMetadata
 ///       "Pages": [{"Id": "colors", "Name": "Colors", "Icon": "...",
 ///                  "Parent": "", "Category": "", "Keywords": ["gamma"],
 ///                  "Visibility": "AdvancedOnly", "DividerAfter": false,
-///                  "Counterpart": "", "Anchors": ["gamma"]}],
+///                  "Counterpart": "", "Anchors": ["gamma"]},
+///                 {"Id": "tools", "Name": "Tools", "Group": true, "Collapsible": true},
+///                 {"Id": "tools/calibrate", "Name": "Calibrate", "Parent": "tools"}],
 ///       "ExtensionPoints": [{"Page": "colors", "Id": "profile", "Version": 1}],
 ///       "Extensions": [{"Id": "night-light", "Target": "input:pointer/behavior",
 ///                       "Slot": "after:acceleration", "TargetVersion": 1,
@@ -189,6 +203,8 @@ struct PHOSPHORCONTROL_EXPORT ModuleSearchEntryMetadata
 /// pair, and every `Keywords` entry must be a non-empty string.
 ///
 /// `Visibility` is `Always` (the default), `AdvancedOnly` or `SimpleOnly`.
+/// `DividerAfter`, `Group` and `Collapsible` are true or false, and false by
+/// default (ModulePageMetadata::group, ModulePageMetadata::collapsible).
 /// A module must declare at least one page, even one that only adds sections
 /// to other modules' pages: its own page is where the host says why it did not
 /// load and offers to load it again. Keys parse() does not know are reported
@@ -250,7 +266,8 @@ struct PHOSPHORCONTROL_EXPORT ModuleMetadata
     /// when the page has no such slot. `top` and `bottom` always exist,
     /// `before:<a>` and `after:<a>` exist for each of the page's anchors, and
     /// all of them carry the version of the page's `anchors` extension point
-    /// (1 when it declares none). A named slot carries its own version.
+    /// (1 when it declares none). A named slot carries its own version. A
+    /// group page has no slot, since it shows no page.
     /// PageHost places `top` and `bottom` around every page. The page's own
     /// QML places the anchor and named slots, each with a ExtensionSlot.
     [[nodiscard]] int slotVersion(const QString& pageId, const QString& slot) const;

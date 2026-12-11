@@ -214,6 +214,23 @@ void PageRegistry::setPageVisibility(const QString& id, PageVisibility visibilit
     Q_EMIT visibleSetChanged();
 }
 
+void PageRegistry::setPageHidden(const QString& id, bool hidden)
+{
+    const auto it = m_indexById.constFind(id);
+    if (it == m_indexById.constEnd()) {
+        qCWarning(lcPageRegistry) << "PageRegistry::setPageHidden: ignored for unknown page id" << id;
+        return;
+    }
+    // at(), not [], for the read, as in setPageVisibility.
+    if (m_pages.at(it.value()).isHidden == hidden) {
+        return;
+    }
+    m_pages[it.value()].isHidden = hidden;
+    // The same announcement as a restamp of the tier: the visible set
+    // changed, and the mode did not.
+    Q_EMIT visibleSetChanged();
+}
+
 bool PageRegistry::showAdvanced() const
 {
     return m_showAdvanced;
@@ -244,14 +261,14 @@ bool PageRegistry::modeAllowsIn(PageVisibility v, bool advanced)
     return true;
 }
 
-bool PageRegistry::modeAllows(PageVisibility v) const
+bool PageRegistry::modeAllows(const Entry& entry) const
 {
-    return modeAllowsIn(v, m_showAdvanced);
+    return !entry.isHidden && modeAllowsIn(entry.visibility, m_showAdvanced);
 }
 
 bool PageRegistry::isEntryVisible(const Entry& entry) const
 {
-    if (!modeAllows(entry.visibility)) {
+    if (!modeAllows(entry)) {
         return false;
     }
     // A navigable page (has its own QML) stands on its own tier. A virtual
@@ -310,7 +327,8 @@ bool PageRegistry::allowedInMode(const QString& id, bool advanced) const
     // hops.
     while (it != m_indexById.constEnd()) {
         const Entry& e = m_pages.at(it.value());
-        if (!modeAllowsIn(e.visibility, advanced)) {
+        // A hidden page is out in every mode, and so is what is under it.
+        if (e.isHidden || !modeAllowsIn(e.visibility, advanced)) {
             return false;
         }
         if (e.parentId.isEmpty()) {
@@ -433,10 +451,23 @@ bool PageRegistry::counterpartResolves(const Entry& e) const
     return ok;
 }
 
+bool PageRegistry::isUnderHiddenPage(const QString& id) const
+{
+    // The parent graph is a shallow forest (see allowedInMode), so the walk
+    // ends at a root.
+    for (auto it = m_indexById.constFind(id); it != m_indexById.constEnd();
+         it = m_indexById.constFind(m_pages.at(it.value()).parentId)) {
+        if (m_pages.at(it.value()).isHidden) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QString PageRegistry::firstVisibleLeafId(const QString& parentId) const
 {
     const auto it = m_childrenByParent.constFind(parentId);
-    if (it == m_childrenByParent.constEnd()) {
+    if (it == m_childrenByParent.constEnd() || isUnderHiddenPage(parentId)) {
         return {};
     }
     for (const qsizetype idx : it.value()) {
@@ -513,6 +544,10 @@ QList<PageRegistry::Entry> PageRegistry::visibleChildPages(const QString& parent
     QList<Entry> out;
     const auto it = m_childrenByParent.constFind(parentId);
     if (it == m_childrenByParent.constEnd()) {
+        return out;
+    }
+    // Under a hidden page nothing shows, whatever its own flags say.
+    if (isUnderHiddenPage(parentId)) {
         return out;
     }
     // Exact reserve for the same reason as childPages: this is called once per

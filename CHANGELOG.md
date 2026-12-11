@@ -12,6 +12,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-control: group pages in the metadata of a control module (`"Group": true`). A group is a node with no QML
+  and no controller. The host shows it while one of its children shows.
+- phosphor-control: collapsible pages in the metadata of a control module (`"Collapsible": true`). A page stays
+  collapsible when its module binds it.
+- phosphor-control: `ModuleHost::setPrimaryModule()`. The root pages of the primary module go to the top level of
+  the sidebar, with no module node.
+- phosphor-control: `ModuleContext::attachDomainToPage()`. A headless domain of a module counts toward the dirty mark
+  and the reset of one of its pages.
+- phosphor-control: `ModuleContext::omitPage()` and `ModuleHost::omittedPages()`. A module leaves out a declared page
+  and its descendants, which then leave the sidebar, search and keyboard navigation.
+- phosphor-control: `PageRegistry::setPageHidden()`. It takes a page and its descendants out of both modes.
+- phosphor-control: `SearchProviderNotifier` and the `ModuleContext::registerSearchProvider()` overload that takes
+  it. Its `entriesChanged` signal makes the host rebuild the search index.
+- phosphor-control: `ModuleContext::application()`, which gives a module the `ApplicationController` of its host.
+- phosphor-control: `ModuleTestHost` accepts groups, collapsible pages, omitted pages and attached domains, and
+  reports a search entry of a provider on a group.
+- phosphor-control: `phosphor-control-metadata` and `ModuleMetadata::parse()` know `Group` and `Collapsible`, and
+  refuse a value that is not a bool.
 - phosphor-control: the settings page kit in `org.phosphor.control`. It has `SettingsCard`, `SettingsRow`,
   `SettingsSwitch`, `SettingsSlider`, `SettingsSpinBox`, `SettingsButtonGroup`, `WideComboBox`, `ColorButton`,
   `SettingsSeparator`, `ExpandChevron` and `SettingsFlickable`. `SettingsFlickable` implements the `revealAnchor()`

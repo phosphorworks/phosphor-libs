@@ -22,9 +22,11 @@ class IBackend;
 
 namespace PhosphorControl {
 
+class ApplicationController;
 class ModuleHost;
 class ISearchProvider;
 class PageController;
+class SearchProviderNotifier;
 class StagingDomain;
 
 /// What the host hands a module while it loads (IControlModule::registerInto).
@@ -60,9 +62,21 @@ public:
     /// The scoped id of the module's page @p localPageId.
     [[nodiscard]] QString pageId(const QString& localPageId) const;
 
+    /// The application the module loads into, for reads (the page registry,
+    /// the mode, the current page), navigation and its signals. Null once the
+    /// application is gone. Do not register pages or domains through it
+    /// (ApplicationController::registerPage, registerDomain, bindPage,
+    /// attachDomainToPage): that skips every check this context makes, and
+    /// what it registers is kept even when the host refuses the module. It
+    /// is not allowed, and a module that does it breaks the contract.
+    [[nodiscard]] ApplicationController* application() const;
+
     /// Register the controller and QML page for the metadata page
-    /// @p localPageId. Refused, and recorded as a module error, for a page
-    /// the metadata does not declare, a page already registered, a null
+    /// @p localPageId. Every page the metadata declares must be registered,
+    /// except a group (ModulePageMetadata::group), which the host shows
+    /// itself, and a page the module omits (omitPage). Refused, and recorded
+    /// as a module error, for a page the metadata does not declare, a group,
+    /// a page already registered, a null
     /// controller, a controller whose id() is not pageId(localPageId), a
     /// controller that lives in another thread, a @p qmlSource that is
     /// empty, invalid or relative (use the module's `qrc:` URL), or a
@@ -76,6 +90,34 @@ public:
     /// one of the module's page controllers, which join through registerPage,
     /// or an extension's domain), or one that lives in another thread.
     bool registerDomain(StagingDomain* domain);
+
+    /// Count the headless domain @p domain as part of the page @p localPageId
+    /// too: while the domain is dirty, so is the page, and a reset of the page
+    /// resets the domain. For a domain that holds settings shown on more than
+    /// one page, attached to each of them. The host attaches it once the
+    /// registration is kept and the pages are bound
+    /// (ApplicationController::attachDomainToPage). Refused, and recorded as
+    /// a module error, unless @p domain was registered through this context
+    /// with registerDomain() and the page is one the metadata declares that
+    /// is not a group and is not omitted (omitPage). A domain attached to one
+    /// page twice is refused too. The host also refuses the whole
+    /// registration when a page that gets a domain is omitted later.
+    bool attachDomainToPage(StagingDomain* domain, const QString& localPageId);
+
+    /// Say that the page @p localPageId, with its local descendants, does
+    /// not exist in this host, for example for a feature the host lacks. The
+    /// module registers none of them, and the host keeps none of them on
+    /// screen once the registration is kept: they leave the sidebar and
+    /// search (PageRegistry::setPageHidden), keyboard next and previous skip
+    /// them, and an extension that targets one of them is refused as for a
+    /// page that does not exist. Until the module loads they show as its
+    /// other pages do, since only its code can tell. A page that is on screen
+    /// when its module omits it keeps its placeholder until the user leaves
+    /// it. Refused, and recorded as a module error, for a page the metadata
+    /// does not declare or one omitted twice. The host refuses the whole
+    /// registration when the module also registers an omitted page or
+    /// attaches a domain to one.
+    bool omitPage(const QString& localPageId);
 
     /// Register a dynamic search source, for content the metadata cannot
     /// list (rules, layouts, shaders). Once the registration is kept, the
@@ -101,6 +143,14 @@ public:
     /// a module whose metadata does not say `"SearchProviders": true`, which
     /// is what makes the host load it for a search.
     bool registerSearchProvider(ISearchProvider* provider);
+    /// registerSearchProvider(), with @p notifier to say when the provider's
+    /// entries change. Each time the notifier emits
+    /// SearchProviderNotifier::entriesChanged, once the registration is kept,
+    /// the host has its search controller rebuild the index, so a search
+    /// that stands shows the new entries. The notifier must live as long as
+    /// the provider. Refused, and recorded as a module error, for the reasons
+    /// above, a null notifier, and one that lives in another thread.
+    bool registerSearchProvider(ISearchProvider* provider, SearchProviderNotifier* notifier);
 
     /// Register the section for the extension @p localExtensionId the
     /// metadata declares: its staging domain and the QML the page's ExtensionSlot
@@ -193,7 +243,19 @@ private:
         /// The provider as a QObject, when it is one, so its deletion shows.
         QPointer<QObject> object;
         bool isObject = false;
+        /// The notifier registered with it (a SearchProviderNotifier), or
+        /// null, and whether one was registered, so its deletion shows.
+        QPointer<QObject> notifier;
+        bool hasNotifier = false;
     };
+
+    struct DomainAttachment
+    {
+        QPointer<StagingDomain> domain;
+        QString localPageId;
+    };
+
+    bool addSearchProvider(ISearchProvider* provider, SearchProviderNotifier* notifier, bool hasNotifier);
 
     /// How @p domain is already registered, for the refusal message, or empty
     /// when it is not.
@@ -207,6 +269,9 @@ private:
     QSet<QString> m_registeredExtensions;
     QList<SearchProviderRegistration> m_searchProviders;
     QList<QPointer<StagingDomain>> m_domains;
+    QList<DomainAttachment> m_attachments;
+    /// The pages omitPage() named, by local id, in the order it named them.
+    QStringList m_omittedPages;
     QStringList m_errors;
 };
 

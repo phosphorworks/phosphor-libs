@@ -190,7 +190,8 @@ struct FixtureState
         for (const char* name :
              {"moduleLoadRecord", "moduleSearchLoadRecord", "fakeConfigFactoryPaths", "fakeConfigBackendsDestroyed",
               "fakeConfigNestedBackend", "fakeConfigOuterBackend", "fakeForeignController", "fakeForeignDomain",
-              "fakeProviderObject", "fakeProvidersAsked"}) {
+              "fakeProviderObject", "fakeProvidersAsked", "fakeNotifier", "fakeApplication", "fakeDynamicTitle",
+              "fakeEntryOnGroup"}) {
             qApp->setProperty(name, QVariant());
         }
         qunsetenv("MODULE_TEST_LOAD_RECORD");
@@ -1202,6 +1203,22 @@ private Q_SLOTS:
             << QStringLiteral("foreignpage") << QStringLiteral("page general's controller is already another page's");
         QTest::newRow("domain the application tracks")
             << QStringLiteral("foreigndomain") << QStringLiteral("registered a domain the application already tracks");
+        QTest::newRow("registers a group")
+            << QStringLiteral("registersgroup") << QStringLiteral("registered page group, which is a group");
+        QTest::newRow("attaches a domain to a group")
+            << QStringLiteral("attachesgroup") << QStringLiteral("attached a domain to page group, which is a group");
+        QTest::newRow("attaches a domain to an omitted page")
+            << QStringLiteral("attachesomitted") << QStringLiteral("attached a domain to page missing, which it omits");
+        QTest::newRow("attaches a domain it did not register")
+            << QStringLiteral("attachesforeign")
+            << QStringLiteral("attached a domain to page general that it did not register as a headless domain");
+        QTest::newRow("registers an omitted page")
+            << QStringLiteral("registersomitted") << QStringLiteral("registered page missing, which it omits");
+        QTest::newRow("omits an undeclared page")
+            << QStringLiteral("omitsundeclared")
+            << QStringLiteral("omitted page nowhere, which the metadata does not declare");
+        QTest::newRow("omits a page it attached a domain to")
+            << QStringLiteral("omitsattached") << QStringLiteral("attached a domain to page general, which it omits");
     }
 
     void aModuleThatBreaksItsContractKeepsNothing()
@@ -4107,6 +4124,248 @@ private Q_SLOTS:
         }
         QCOMPARE(changed.count(), 0);
         h.controller.clearExtensionProvider(&other);
+    }
+
+    void aGroupIsANodeTheHostShows()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("composer")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        PageRegistry* const registry = h.registry();
+        const QString group = QStringLiteral("composer:group");
+        const QString inner = QStringLiteral("composer:group/inner");
+
+        // A group has no QML and a placeholder of the host's, which is never
+        // dirty. It shows while its child does.
+        QVERIFY(registry->hasPage(group));
+        QVERIFY(!registry->hasNavigablePage(group));
+        QVERIFY(registry->entry(group).qmlSource.isEmpty());
+        QVERIFY(!registry->entry(group).passesContext);
+        QCOMPARE(registry->parentIdOf(inner), group);
+        PageController* const placeholder = registry->controller(group);
+        QVERIFY(placeholder);
+        QVERIFY(!h.controller.isTrackedDomain(placeholder));
+        QStringList visible;
+        for (const PageRegistry::Entry& entry : registry->visibleChildPages(QStringLiteral("composer"))) {
+            visible.append(entry.id);
+        }
+        QVERIFY2(visible.contains(group), qPrintable(visible.join(QLatin1Char(' '))));
+
+        // The module registers every page but its group, and the host keeps
+        // the group's placeholder.
+        QString error;
+        QVERIFY2(h.host->loadModule(QStringLiteral("composer"), &error), qPrintable(error));
+        QVERIFY(!h.host->boundPages(QStringLiteral("composer")).contains(group));
+        QVERIFY(h.host->boundPages(QStringLiteral("composer")).contains(inner));
+        QCOMPARE(registry->controller(group), placeholder);
+        QVERIFY(registry->entry(group).qmlSource.isEmpty());
+        QVERIFY(!h.controller.isTrackedDomain(placeholder));
+        QVERIFY(registry->hasNavigablePage(inner));
+
+        // Navigating to a group loads nothing more and binds nothing to it.
+        h.controller.setCurrentPageId(group);
+        QCOMPARE(registry->controller(group), placeholder);
+    }
+
+    void aCollapsiblePageStaysCollapsibleOnceBound()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("composer")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        const QString general = QStringLiteral("composer:general");
+        QVERIFY(h.registry()->entry(general).isCollapsible);
+        QVERIFY(h.registry()->entry(QStringLiteral("composer:group")).isCollapsible);
+        QVERIFY(!h.registry()->entry(QStringLiteral("composer:group/inner")).isCollapsible);
+        PageController* const placeholder = h.registry()->controller(general);
+
+        QVERIFY(h.host->loadModule(QStringLiteral("composer")));
+        QVERIFY(h.registry()->controller(general) != placeholder);
+        QCOMPARE(h.registry()->entry(general).qmlSource, QUrl(QStringLiteral("qrc:/fake/Page.qml")));
+        QVERIFY(h.registry()->entry(general).isCollapsible);
+    }
+
+    void anOmittedPageLeavesTheSidebarSearchAndItsExtensions()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("composer"), QStringLiteral("composerext")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        PageRegistry* const registry = h.registry();
+        const QString missing = QStringLiteral("composer:missing");
+        const QString child = QStringLiteral("composer:missing/child");
+
+        // Until the module loads, only its code can tell, so the page shows.
+        QVERIFY(registry->pageAllowedInCurrentMode(missing));
+        QCOMPARE(h.host->extensionsOn(missing), QStringList{QStringLiteral("composerext:on-missing")});
+        // A group shows no page, so nothing can extend it.
+        QCOMPARE(reasonOf(h.host->refusedExtensions(), QStringLiteral("composerext:on-group")),
+                 QStringLiteral("its target page composer:group is a group, which shows no page"));
+
+        QSignalSpy refusedChanged(h.host.get(), &ModuleHost::refusedExtensionsChanged);
+        QVERIFY(h.host->loadModule(QStringLiteral("composer")));
+        QCOMPARE(h.host->omittedPages(QStringLiteral("composer")), (QStringList{missing, child}));
+
+        // Out of the sidebar, both modes, and keyboard next and previous.
+        for (const QString& id : {missing, child}) {
+            QVERIFY(registry->entry(id).isHidden);
+            QVERIFY(!registry->allowedInMode(id, true));
+            QVERIFY(!registry->allowedInMode(id, false));
+            QVERIFY(!h.host->boundPages(QStringLiteral("composer")).contains(id));
+        }
+        QStringList visible;
+        for (const PageRegistry::Entry& entry : registry->visibleChildPages(QStringLiteral("composer"))) {
+            visible.append(entry.id);
+        }
+        QVERIFY2(!visible.contains(missing), qPrintable(visible.join(QLatin1Char(' '))));
+        QVERIFY(visible.contains(QStringLiteral("composer:general")));
+        h.controller.setCurrentPageId(QStringLiteral("composer:general"));
+        for (int i = 0; i < 8; ++i) {
+            const QString landed = h.controller.gotoNextPage();
+            QVERIFY(landed != missing && landed != child);
+        }
+
+        // An extension that targets it is refused as for a page that does not
+        // exist, and is no longer on it.
+        QVERIFY(refusedChanged.count() >= 1);
+        QCOMPARE(reasonOf(h.host->refusedExtensions(), QStringLiteral("composerext:on-missing")),
+                 QStringLiteral("its target page composer:missing does not exist in this application, since its "
+                                "module omits it"));
+        QVERIFY(h.host->extensionsOn(missing).isEmpty());
+        QCOMPARE(h.host->extensionsOn(QStringLiteral("composer:general")),
+                 QStringList{QStringLiteral("composerext:on-general")});
+
+        // Search lists nothing on it: neither the page, nor its static entry,
+        // nor what the module's provider lists there.
+        search.setQuery(QStringLiteral("Omitted"));
+        for (const QVariant& result : search.results()) {
+            const QString pageId = result.toMap().value(QStringLiteral("pageId")).toString();
+            QVERIFY2(pageId != missing && pageId != child, qPrintable(pageId));
+        }
+        QVERIFY(!findResult(search, QStringLiteral("Composer speed"), QStringLiteral("composer:general"),
+                            QStringLiteral("speed"))
+                     .isEmpty());
+    }
+
+    void anAttachedDomainCountsTowardItsPage()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("composer")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QVERIFY(h.host->loadModule(QStringLiteral("composer")));
+        const QList<StagingDomain*> domains = h.host->moduleDomains(QStringLiteral("composer"));
+        QCOMPARE(domains.size(), 1);
+        StagingDomain* const domain = domains.first();
+        QVERIFY(domain);
+
+        // The headless domain marks the page it is attached to, and a reset
+        // of that page resets it.
+        QVERIFY(invokeSetDirty(domain, true));
+        QCOMPARE(h.controller.dirtyPageIds(), QStringList{QStringLiteral("composer:general")});
+        h.controller.setCurrentPageId(QStringLiteral("composer:general"));
+        h.controller.resetCurrentPage();
+        QVERIFY(!domain->isDirty());
+        QVERIFY(!h.controller.isDirty());
+    }
+
+    void aNotifierRebuildsTheSearch()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("composer")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        const auto hasTitle = [&search](const QString& title) {
+            const QVariantList results = search.results();
+            return std::any_of(results.cbegin(), results.cend(), [&title](const QVariant& result) {
+                return result.toMap().value(QStringLiteral("title")).toString() == title;
+            });
+        };
+
+        // The first query loads the module for its provider.
+        search.setQuery(QStringLiteral("Dynamic"));
+        QCOMPARE(h.host->state(QStringLiteral("composer")), std::optional<State>(State::Loaded));
+        QVERIFY(hasTitle(QStringLiteral("Dynamic entity")));
+
+        // What the provider lists changed, and nothing has said so yet: the
+        // index still holds the old entry.
+        qApp->setProperty("fakeDynamicTitle", QStringLiteral("Renamed entity"));
+        search.setQuery(QStringLiteral("Renamed"));
+        QVERIFY(!hasTitle(QStringLiteral("Renamed entity")));
+
+        // The notifier says so, and the standing query shows the new entry.
+        auto* const notifier = qobject_cast<SearchProviderNotifier*>(qApp->property("fakeNotifier").value<QObject*>());
+        QVERIFY(notifier);
+        Q_EMIT notifier->entriesChanged();
+        QVERIFY(hasTitle(QStringLiteral("Renamed entity")));
+    }
+
+    void aModuleReadsItsApplication()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("composer")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QVERIFY(h.host->loadModule(QStringLiteral("composer")));
+        QCOMPARE(qApp->property("fakeApplication").value<QObject*>(), static_cast<QObject*>(&h.controller));
+    }
+
+    void aPrimaryModuleTakesTheTopLevel()
+    {
+        Harness h({QStringLiteral("good"), QStringLiteral("early"), QStringLiteral("child")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        // A page the application registers itself before start() comes first.
+        h.controller.registerPage(new SimplePage(QStringLiteral("home"), &h.controller), QString(),
+                                  QStringLiteral("Home"), QUrl(QStringLiteral("qrc:/Home.qml")));
+        h.host->setPrimaryModule(QStringLiteral("good"));
+        h.host->start();
+
+        // good has no node and no category node. Its root pages come in
+        // metadata order, after the application's page and before the
+        // category nodes, and its other pages go where they ask.
+        QVERIFY(!h.registry()->hasPage(QStringLiteral("good")));
+        QCOMPARE(h.childIds(QString()),
+                 (QStringList{QStringLiteral("home"), QStringLiteral("good:general"), QStringLiteral("good:about"),
+                              ModuleHost::categoryNodeId(QStringLiteral("appearance")),
+                              ModuleHost::categoryNodeId(QStringLiteral("input")),
+                              ModuleHost::categoryNodeId(QStringLiteral("apps"))}));
+        QCOMPARE(h.childIds(QStringLiteral("good:general")),
+                 (QStringList{QStringLiteral("good:general/advanced"), QStringLiteral("child:extra")}));
+        // child names good as its parent, which has no node, so it goes under
+        // its category.
+        QCOMPARE(h.childIds(ModuleHost::categoryNodeId(QStringLiteral("apps"))), QStringList{QStringLiteral("child")});
+        QCOMPARE(h.childIds(ModuleHost::categoryNodeId(QStringLiteral("input"))), QStringList{QStringLiteral("early")});
+
+        // Opening one of its pages loads it, as for any module.
+        h.controller.setCurrentPageId(QStringLiteral("good:about"));
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Loaded));
+        QCOMPARE(h.registry()->entry(QStringLiteral("good:about")).qmlSource,
+                 QUrl(QStringLiteral("qrc:/fake/Page.qml")));
+        QCOMPARE(h.registry()->parentIdOf(QStringLiteral("good:about")), QString());
+
+        QTest::ignoreMessage(QtWarningMsg,
+                             exactly(QStringLiteral("ModuleHost: setPrimaryModule after start() is ignored")));
+        h.host->setPrimaryModule(QStringLiteral("early"));
+    }
+
+    void aPrimaryModuleThatFailsKeepsItsPlaceholders()
+    {
+        Harness h({QStringLiteral("missingpage")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->setPrimaryModule(QStringLiteral("missingpage"));
+        h.host->start();
+        QCOMPARE(h.childIds(QString()),
+                 (QStringList{QStringLiteral("missingpage:general"), QStringLiteral("missingpage:about")}));
+        QVERIFY(!h.host->loadModule(QStringLiteral("missingpage")));
+        QCOMPARE(h.host->state(QStringLiteral("missingpage")), std::optional<State>(State::Failed));
+        QCOMPARE(h.registry()->entry(QStringLiteral("missingpage:general")).qmlSource,
+                 ModuleHost::placeholderPageSource());
+        QCOMPARE(h.registry()->parentIdOf(QStringLiteral("missingpage:general")), QString());
     }
 
 private:

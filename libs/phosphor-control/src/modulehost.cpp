@@ -166,6 +166,9 @@ struct ModuleHost::Module
     /// Its extensions are then inactive, as if it were not installed.
     bool installed = true;
     QStringList boundPages;
+    /// The pages it omitted when it loaded (ModuleContext::omitPage), with
+    /// their local descendants, scoped, in its metadata's order.
+    QStringList omittedPages;
     /// Its headless domains, in the order it registered them. One deleted
     /// while it loaded, or refused by the application, is a null entry.
     QList<QPointer<StagingDomain>> domains;
@@ -236,9 +239,12 @@ public:
                 byPage[*at].append(std::move(entry));
             }
         };
+        // A page its module omitted is not in this host, so nothing on it is
+        // listed either.
         const auto shown = [this](const QString& pageId) {
             const std::shared_ptr<Module> owner = m_host.m_modules.value(m_host.owningModule(pageId));
-            return owner && (owner->state == ModuleState::Loaded || owner->state == ModuleState::Available);
+            return owner && (owner->state == ModuleState::Loaded || owner->state == ModuleState::Available)
+                && !owner->omittedPages.contains(pageId);
         };
 
         // The placed modules in sidebar order, by their node.
@@ -547,6 +553,15 @@ void ModuleHost::setSearchController(SearchController* search)
         return;
     }
     m_search = search;
+}
+
+void ModuleHost::setPrimaryModule(const QString& moduleId)
+{
+    if (m_started) {
+        qCWarning(lcModuleHost) << "ModuleHost: setPrimaryModule after start() is ignored";
+        return;
+    }
+    m_primaryModule = moduleId;
 }
 
 void ModuleHost::start()
@@ -1009,19 +1024,22 @@ void ModuleHost::ensureCategoryNode(const QString& categoryId)
 }
 
 bool ModuleHost::registerPlaceholder(const QString& id, const QString& parentId, const QString& title,
-                                     const QString& icon, const QUrl& qmlSource, bool isCollapsible,
-                                     const Module& module, const ModulePageMetadata* page, qsizetype pageSlot)
+                                     const QString& icon, const Module& module, const ModulePageMetadata* page,
+                                     qsizetype pageSlot)
 {
     PageRegistry::Entry entry;
     entry.id = id;
     entry.parentId = parentId;
     entry.title = title;
     entry.iconSource = icon;
-    entry.qmlSource = qmlSource;
+    // A module node and a group have no QML: each shows while one of its
+    // children does. Every other page shows ModulePage until its module loads.
+    entry.qmlSource = page && !page->group ? placeholderPageSource() : QUrl();
     // ModulePage, like the module page that replaces it, is created
     // with its context set (PageRegistry::Entry::passesContext).
-    entry.passesContext = !qmlSource.isEmpty();
-    entry.isCollapsible = isCollapsible;
+    entry.passesContext = !entry.qmlSource.isEmpty();
+    // Kept by bindPage, so the page the module binds stays collapsible too.
+    entry.isCollapsible = page ? page->collapsible : true;
     if (page) {
         entry.visibility = page->visibility;
         entry.hasDividerAfter = page->dividerAfter;
@@ -1031,7 +1049,8 @@ bool ModuleHost::registerPlaceholder(const QString& id, const QString& parentId,
                 : pageId(module.metadata.id, page->counterpart);
         }
     }
-    // Not tracked as a staging domain: it is never dirty.
+    // Not tracked as a staging domain: it is never dirty. A group keeps it for
+    // good, since no module page is ever bound to it.
     auto placeholder =
         std::make_unique<ModuleHostPlaceholderPage>(id, this, module.metadata.id, module.metadata.name, nullptr);
     entry.controller = placeholder.get();
@@ -1105,10 +1124,18 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
     // Nesting: a module goes under the module it names as its parent when
     // that module is placed already or is placed now; otherwise under its
     // category.
+    // The primary module has no node, so it nests under nothing and nothing
+    // nests under it.
     for (const auto& module : std::as_const(modules)) {
         const QString& parent = module->metadata.parent;
         module->nodeParent.clear();
-        if (parent.isEmpty()) {
+        if (parent.isEmpty() || isPrimary(*module)) {
+            continue;
+        }
+        if (parent == m_primaryModule) {
+            qCInfo(lcModuleHost).noquote() << "ModuleHost: module" << module->metadata.id << "nests under" << parent
+                                           << "which has no node, since it is the primary module; it goes under its "
+                                              "category";
             continue;
         }
         const std::shared_ptr<Module> target = m_modules.value(parent);
@@ -1167,7 +1194,7 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
     QSet<QString> usedCategories;
     for (const auto& module : std::as_const(modules)) {
         module->category.clear();
-        if (module->nodeParent.isEmpty()) {
+        if (module->nodeParent.isEmpty() && !isPrimary(*module)) {
             QString category = module->metadata.category.isEmpty() ? DefaultCategory : module->metadata.category;
             if (!m_categories.contains(category)) {
                 qCInfo(lcModuleHost).noquote()
@@ -1231,11 +1258,15 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
         }
     };
     const std::function<void(Module&)> placeTree = [&](Module& module) {
-        const QString parent = module.nodeParent.isEmpty() ? categoryNodeId(module.category) : module.nodeParent;
-        if (!registerPlaceholder(module.metadata.id, parent, module.metadata.name, module.metadata.icon, QUrl(), true,
-                                 module, nullptr)) {
-            failTree(module, QStringLiteral("its node could not take its place in the sidebar"));
-            return;
+        // The primary module has no node, and its root pages go to the top
+        // level. Placed counts as its node being up (nodeRegistered).
+        if (!isPrimary(module)) {
+            const QString parent = module.nodeParent.isEmpty() ? categoryNodeId(module.category) : module.nodeParent;
+            if (!registerPlaceholder(module.metadata.id, parent, module.metadata.name, module.metadata.icon, module,
+                                     nullptr)) {
+                failTree(module, QStringLiteral("its node could not take its place in the sidebar"));
+                return;
+            }
         }
         module.nodeRegistered = true;
         const QSet<QString>& foreign = foreignPages.value(&module);
@@ -1244,9 +1275,12 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
                 continue;
             }
             const QString pageParent =
-                page.parent.isEmpty() ? module.metadata.id : pageId(module.metadata.id, page.parent);
-            if (!registerPlaceholder(pageId(module.metadata.id, page.id), pageParent, page.name, page.icon,
-                                     placeholderPageSource(), false, module, &page)) {
+                page.parent.isEmpty() ? moduleRoot(module) : pageId(module.metadata.id, page.parent);
+            // The primary module's root pages go before the category nodes,
+            // each after the ones placed before it.
+            const qsizetype slot = pageParent.isEmpty() ? primaryPageSlot() : -1;
+            if (!registerPlaceholder(pageId(module.metadata.id, page.id), pageParent, page.name, page.icon, module,
+                                     &page, slot)) {
                 transition(module, ModuleState::Failed, PageNotPlaced, false);
             }
         }
@@ -1311,9 +1345,12 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
         const ModulePageMetadata& rootPage = pages.at(root.pageIndex);
         // A page that falls back under its own module goes after the
         // module's other pages and before the modules nested under it, like
-        // the module's own pages.
+        // the module's own pages. For the primary module that is the top
+        // level, before the category nodes.
         qsizetype slot = -1;
-        if (parent == module.metadata.id) {
+        if (isPrimary(module) && parent.isEmpty()) {
+            slot = primaryPageSlot();
+        } else if (parent == module.metadata.id) {
             slot = siblingSlot(parent, [this](const QString& siblingId) {
                 const std::shared_ptr<Module> other = m_modules.value(siblingId);
                 return other && other->nodeRegistered;
@@ -1338,7 +1375,7 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
         }
         attempted.insert(pageId(module.metadata.id, rootPage.id));
         bool placed = registerPlaceholder(pageId(module.metadata.id, rootPage.id), parent, rootPage.name, rootPage.icon,
-                                          placeholderPageSource(), false, module, &rootPage, slot);
+                                          module, &rootPage, slot);
         // The root's local descendants follow it in the pre-ordered list.
         QSet<QString> subtree{rootPage.id};
         for (qsizetype i = root.pageIndex + 1; i < pages.size(); ++i) {
@@ -1349,7 +1386,7 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
             subtree.insert(page.id);
             attempted.insert(pageId(module.metadata.id, page.id));
             placed = registerPlaceholder(pageId(module.metadata.id, page.id), pageId(module.metadata.id, page.parent),
-                                         page.name, page.icon, placeholderPageSource(), false, module, &page)
+                                         page.name, page.icon, module, &page)
                 && placed;
         }
         if (!placed) {
@@ -1389,7 +1426,7 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
             }
             qCInfo(lcModuleHost).noquote() << "ModuleHost: page" << scoped << "goes under" << page.parent
                                            << "which is not available; it stays under its module";
-            placeForeign(root, root.module->metadata.id);
+            placeForeign(root, moduleRoot(*root.module));
         }
         if (waiting.size() == pending.size()) {
             // Nothing was placed, so every page left waits on a page of
@@ -1404,7 +1441,7 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
             qCInfo(lcModuleHost).noquote()
                 << "ModuleHost: page" << pageId(root.module->metadata.id, page.id) << "goes under" << page.parent
                 << "in a cycle of pages placed under each other; it stays under its module";
-            placeForeign(root, root.module->metadata.id);
+            placeForeign(root, moduleRoot(*root.module));
         }
         pending = waiting;
     }
@@ -1791,9 +1828,31 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
     // Check the whole registration before anything takes effect. The load
     // record still names the module, for the search providers asked below.
     QStringList errors = context.m_errors;
+    // The pages it omitted, with their local descendants. The pages are in
+    // pre-order, so a page's local parent comes before it.
+    QSet<QString> omitted;
+    QStringList omittedPages;
     for (const ModulePageMetadata& page : std::as_const(module->metadata.pages)) {
-        if (!context.m_registeredPages.contains(page.id)) {
+        if (context.m_omittedPages.contains(page.id) || omitted.contains(page.parent)) {
+            omitted.insert(page.id);
+            omittedPages.append(pageId(moduleId, page.id));
+        }
+    }
+    for (const ModulePageMetadata& page : std::as_const(module->metadata.pages)) {
+        // A group has no page of the module's, and an omitted page is not
+        // in this host.
+        if (omitted.contains(page.id)) {
+            if (context.m_registeredPages.contains(page.id)) {
+                errors.append(QStringLiteral("registered page %1, which it omits").arg(page.id));
+            }
+        } else if (!page.group && !context.m_registeredPages.contains(page.id)) {
             errors.append(QStringLiteral("did not register page %1").arg(page.id));
+        }
+    }
+    // An attachment to a page omitted after it was made.
+    for (const ModuleContext::DomainAttachment& attachment : std::as_const(context.m_attachments)) {
+        if (omitted.contains(attachment.localPageId)) {
+            errors.append(QStringLiteral("attached a domain to page %1, which it omits").arg(attachment.localPageId));
         }
     }
     for (const ModuleExtensionMetadata& extension : std::as_const(module->metadata.extensions)) {
@@ -1824,6 +1883,9 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
     for (const ModuleContext::SearchProviderRegistration& provider : std::as_const(context.m_searchProviders)) {
         if (provider.isObject && !provider.object) {
             errors.append(QStringLiteral("a search provider was deleted during registration"));
+        }
+        if (provider.hasNotifier && !provider.notifier) {
+            errors.append(QStringLiteral("a search provider's notifier was deleted during registration"));
         }
     }
     if (!errors.isEmpty()) {
@@ -1916,9 +1978,36 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
                                                << "passed every check and was still refused by the registry";
         }
     }
+    // Its omitted pages leave the sidebar and search. They kept their
+    // placeholders, which stay unbound.
+    module->omittedPages = omittedPages;
+    for (const QString& omittedPage : std::as_const(omittedPages)) {
+        m_controller->registry()->setPageHidden(omittedPage, true);
+    }
+    // Its headless domains count toward the pages it attached them to, now
+    // that those pages are bound. One gone by now, or that the application
+    // refused, is not tracked and is skipped.
+    for (const ModuleContext::DomainAttachment& attachment : std::as_const(context.m_attachments)) {
+        if (attachment.domain && m_controller->isTrackedDomain(attachment.domain.data())) {
+            m_controller->attachDomainToPage(attachment.domain.data(), pageId(moduleId, attachment.localPageId));
+        }
+    }
     // Asked from now on (ModuleSearch), once the transition below has had the
-    // index rebuilt.
+    // index rebuilt. A notifier has the index rebuilt each time its
+    // provider's entries change.
     module->searchProviders = context.m_searchProviders;
+    for (const ModuleContext::SearchProviderRegistration& provider : std::as_const(module->searchProviders)) {
+        if (auto* const notifier = qobject_cast<SearchProviderNotifier*>(provider.notifier.data())) {
+            connect(notifier, &SearchProviderNotifier::entriesChanged, this, &ModuleHost::invalidateSearch,
+                    Qt::UniqueConnection);
+        }
+    }
+    // An extension aimed at an omitted page is refused from now on, as for a
+    // page that does not exist. Resolved while the module still counts as
+    // loading, so what extends the open page loads once the load is over.
+    if (!omittedPages.isEmpty()) {
+        updateExtensions();
+    }
     // Its sections shown on pages whose module is loaded join them: Apply,
     // dirty mark and reset. transition() then tells those pages' ExtensionSlots.
     attachExtensions(*module);
@@ -2099,7 +2188,8 @@ void ModuleHost::indexModule(const Module& module)
     }
     for (const ModulePageMetadata& page : module.metadata.pages) {
         const QString scoped = pageId(module.metadata.id, page.id);
-        if (registry->hasPage(scoped)) {
+        // A group is no search result, since it has no page to open.
+        if (!page.group && registry->hasPage(scoped)) {
             m_search->setPageKeywords(scoped, page.keywords + moduleWords);
         }
     }
@@ -2190,6 +2280,13 @@ void ModuleHost::resolveExtensions()
                              .arg(targetModuleId);
             } else if (!target->metadata.page(targetLocalPage)) {
                 reason = QStringLiteral("its target page %1 does not exist").arg(extension.target);
+            } else if (target->omittedPages.contains(extension.target)) {
+                reason = QStringLiteral(
+                             "its target page %1 does not exist in this application, since its module "
+                             "omits it")
+                             .arg(extension.target);
+            } else if (target->metadata.page(targetLocalPage)->group) {
+                reason = QStringLiteral("its target page %1 is a group, which shows no page").arg(extension.target);
             } else if (!m_controller->registry()->hasPage(extension.target)) {
                 reason = QStringLiteral("its target page %1 has no place in the sidebar").arg(extension.target);
             } else if (const int offered = target->metadata.slotVersion(targetLocalPage, extension.slot);
@@ -2502,6 +2599,29 @@ QStringList ModuleHost::boundPages(const QString& moduleId) const
 {
     const std::shared_ptr<Module> module = m_modules.value(moduleId);
     return module ? module->boundPages : QStringList();
+}
+
+QStringList ModuleHost::omittedPages(const QString& moduleId) const
+{
+    const std::shared_ptr<Module> module = m_modules.value(moduleId);
+    return module ? module->omittedPages : QStringList();
+}
+
+bool ModuleHost::isPrimary(const Module& module) const
+{
+    return !m_primaryModule.isEmpty() && module.metadata.id == m_primaryModule;
+}
+
+QString ModuleHost::moduleRoot(const Module& module) const
+{
+    return isPrimary(module) ? QString() : module.metadata.id;
+}
+
+qsizetype ModuleHost::primaryPageSlot() const
+{
+    return siblingSlot(QString(), [](const QString& siblingId) {
+        return siblingId.startsWith(CategoryPrefix);
+    });
 }
 
 } // namespace PhosphorControl

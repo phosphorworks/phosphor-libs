@@ -147,6 +147,21 @@ QString stringValue(const QJsonObject& json, QLatin1String key, const QString& w
     return it->toString();
 }
 
+// An optional true or false key: absent is false, anything other than a bool
+// is a problem.
+bool boolValue(const QJsonObject& json, QLatin1String key, const QString& where, QStringList* problems)
+{
+    const auto it = json.constFind(key);
+    if (it == json.constEnd()) {
+        return false;
+    }
+    if (!it->isBool()) {
+        problems->append(QStringLiteral("%1\"%2\" must be true or false").arg(where, key));
+        return false;
+    }
+    return it->toBool();
+}
+
 // An optional array key: absent is empty, anything other than an array is a
 // problem, so a malformed list is reported against this module rather than
 // surfacing later as an unexplained refusal of whatever relied on it.
@@ -490,13 +505,9 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
                 page.visibility = *parsed;
             }
         }
-        if (const auto divider = object.constFind(QLatin1String("DividerAfter")); divider != object.constEnd()) {
-            if (!divider->isBool()) {
-                problems.append(QStringLiteral("%1\"DividerAfter\" must be true or false").arg(where));
-            } else {
-                page.dividerAfter = divider->toBool();
-            }
-        }
+        page.dividerAfter = boolValue(object, QLatin1String("DividerAfter"), where, &problems);
+        page.group = boolValue(object, QLatin1String("Group"), where, &problems);
+        page.collapsible = boolValue(object, QLatin1String("Collapsible"), where, &problems);
         checkLocalizableText(object, ModuleMetadataKeys::Page, where, &problems);
         noteUnknownKeys(object, ModuleMetadataKeys::Page, where, &notes);
         if (!pageIdPattern().match(page.id).hasMatch()) {
@@ -523,6 +534,16 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         if (pageIds.contains(page.id)) {
             problems.append(QStringLiteral("page %1 is declared twice").arg(page.id));
             continue;
+        }
+        // A group has no QML. So nothing can reveal an anchor on it, and a
+        // mode flip has nothing to land on. Reported, and the page kept, so
+        // its children do not each add an error of their own.
+        if (page.group && !page.anchors.isEmpty()) {
+            problems.append(QStringLiteral("page %1 is a group, which has no QML to hold \"Anchors\"").arg(page.id));
+        }
+        if (page.group && !page.counterpart.isEmpty()) {
+            problems.append(
+                QStringLiteral("page %1 is a group, which has no page to be a \"Counterpart\" of").arg(page.id));
         }
         pageIds.insert(page.id);
         declared.append(page);
@@ -580,6 +601,23 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
     for (const ModulePageMetadata& page : std::as_const(declared)) {
         byId.insert(page.id, &page);
     }
+    for (const ModulePageMetadata& page : std::as_const(declared)) {
+        // A group shows nothing of its own, so the sidebar hides one with no
+        // child page. Only a local child counts: another module's page that
+        // asks for a place under the group may not be installed.
+        if (page.group && localChildren.value(page.id).isEmpty()) {
+            problems.append(QStringLiteral("page %1 is a group with no child page").arg(page.id));
+        }
+        // A mode flip to a counterpart lands on its page, and a group has
+        // none.
+        if (!page.counterpart.isEmpty() && !page.counterpart.contains(QLatin1Char(':'))) {
+            if (const ModulePageMetadata* const counterpart = byId.value(page.counterpart);
+                counterpart && counterpart->group) {
+                problems.append(
+                    QStringLiteral("page %1 has counterpart %2, which is a group").arg(page.id, page.counterpart));
+            }
+        }
+    }
     // Iterative, so a long parent chain in a plugin's JSON cannot overflow
     // the stack.
     QStringList stack;
@@ -620,6 +658,11 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         noteUnknownKeys(object, ModuleMetadataKeys::ExtensionPoint, where, &notes);
         if (!pageIds.contains(point.page)) {
             problems.append(QStringLiteral("extension point %1 is on page %2, which the module does not declare")
+                                .arg(point.id, point.page));
+            continue;
+        }
+        if (byId.value(point.page)->group) {
+            problems.append(QStringLiteral("extension point %1 is on page %2, which is a group and shows no page")
                                 .arg(point.id, point.page));
             continue;
         }
@@ -825,6 +868,10 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
             problems.append(
                 QStringLiteral("search entry %1 is on page %2, which the module does not declare").arg(at, entry.page));
             continue;
+        } else if (target->group) {
+            problems.append(QStringLiteral("search entry %1 is on page %2, which is a group and shows no page")
+                                .arg(at, entry.page));
+            continue;
         } else if (!target->anchors.contains(entry.anchor)) {
             problems.append(
                 QStringLiteral("search entry %1 names anchor %2, which page %3 does not list in \"Anchors\"")
@@ -884,7 +931,8 @@ const ModuleExtensionMetadata* ModuleMetadata::extension(const QString& id) cons
 int ModuleMetadata::slotVersion(const QString& pageId, const QString& slot) const
 {
     const ModulePageMetadata* const target = page(pageId);
-    if (!target) {
+    // A group shows no page, so it has no slot to show a section in.
+    if (!target || target->group) {
         return 0;
     }
     int anchorsVersion = 1;

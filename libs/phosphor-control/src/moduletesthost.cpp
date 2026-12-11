@@ -154,6 +154,12 @@ QStringList checkSearchProviders(const ModuleHost& host, const QString& moduleId
                                     .arg(entry.title, entry.address()));
                 continue;
             }
+            if (page && page->group) {
+                // SearchController drops it: a group has no page to open.
+                problems.append(QStringLiteral("search entry %1 (%2) is on page %3, which is a group and shows no page")
+                                    .arg(entry.title, entry.address(), entry.pageId));
+                continue;
+            }
             const bool anchored = entry.kind == SearchEntry::Kind::Setting || entry.kind == SearchEntry::Kind::Section;
             if (!anchored || entry.anchor.isEmpty()) {
                 continue;
@@ -426,8 +432,13 @@ QStringList ModuleTestHost::run()
         problems.append(checkAnchors(m_previousAnchorsPath, *metadata));
     }
     const QStringList bound = host.boundPages(moduleId);
+    const QStringList omitted = host.omittedPages(moduleId);
     for (const ModulePageMetadata& page : metadata->pages) {
         const QString scoped = ModuleHost::pageId(moduleId, page.id);
+        // The host shows a group itself, and an omitted page is not there.
+        if (page.group || omitted.contains(scoped)) {
+            continue;
+        }
         if (!bound.contains(scoped)) {
             // Its controller went while the module loaded, or the registry
             // refused it, and the host keeps the placeholder, which cannot load

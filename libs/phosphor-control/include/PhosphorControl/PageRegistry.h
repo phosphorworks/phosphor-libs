@@ -34,7 +34,8 @@ class PageController;
  * at runtime, but dynamic page registration (post-startup `registerPage`
  * calls) is supported and fires `pageRegistered`. An entry also changes in
  * place, keeping its place in the tree: setPageVisibility restamps its
- * simple/advanced tier (visibleSetChanged); bindPage replaces its controller
+ * simple/advanced tier and setPageHidden hides it in both modes
+ * (visibleSetChanged); bindPage replaces its controller
  * and QML source and sets its passesContext flag (pageBound, plus
  * visibleSetChanged when the entry gains or loses its QML); setPassesContext
  * sets that flag alone, and announces nothing. None of them fires
@@ -155,6 +156,12 @@ public:
         /// it other QML. Clearing it for a page whose QML declares the
         /// properties `required` (every module page) makes that creation fail.
         bool passesContext = false;
+        /// The page does not exist in this application (setPageHidden), for
+        /// a page that a host registered before it knew that. It is filtered
+        /// out in both modes, as a page whose tier hides it is, and its
+        /// descendants with it: no row in the sidebar, no search result, and
+        /// no stop for keyboard next and previous.
+        bool isHidden = false;
     };
 
     explicit PageRegistry(QObject* parent = nullptr);
@@ -219,6 +226,16 @@ public:
     /// the mode itself is untouched, only this one entry's tier.
     void setPageVisibility(const QString& id, PageVisibility visibility);
 
+    /// Hide page @p id, and its descendants with it, in both modes
+    /// (Entry::isHidden), or show it again. Since the catalog never removes a
+    /// page, this is how a page registered at startup is taken out once its
+    /// owner finds that it does not exist here (ModuleContext::omitPage). The
+    /// entry stays: entry(), controller() and allPagesData() still answer for
+    /// it. No-op (with a warning) for an unknown id, and a no-op when the flag
+    /// is already what you are setting. A real change emits
+    /// visibleSetChanged().
+    void setPageHidden(const QString& id, bool hidden);
+
     bool showAdvanced() const;
     void setShowAdvanced(bool showAdvanced);
 
@@ -241,6 +258,9 @@ public:
      *  does NOT apply the empty-category descendant rule the tree accessors
      *  use — that asks "is this category worth drawing", not "may the user
      *  navigate here".
+     *
+     *  A hidden page (setPageHidden), or one under a hidden ancestor, is not
+     *  reachable in any mode.
      *
      *  The walk always reaches a root: registerPage refuses an unknown parent
      *  and a page more than MaxParentChainHops levels down. */
@@ -318,8 +338,8 @@ public:
      *  sidebar draws; use pagesInTreeOrder() for anything the user sees in
      *  sequence. The reference stays valid until the next registry mutation
      *  that changes something (registerPage, bindPage, setPageVisibility,
-     *  setPassesContext), any of which may reallocate or detach the list —
-     *  do not hold it across one. */
+     *  setPageHidden, setPassesContext), any of which may reallocate or
+     *  detach the list. Do not hold it across one. */
     const QList<Entry>& allPagesRef() const;
     /** Every entry in the order the sidebar draws the tree: each page, then
      *  its children in their sibling order, depth first. This is the order
@@ -375,9 +395,10 @@ Q_SIGNALS:
     void visibleSetChanged();
 
 private:
-    /// True iff `v` should be shown under the current `m_showAdvanced` mode
+    /// True iff @p entry should be shown under the current `m_showAdvanced`
+    /// mode: it is not hidden (Entry::isHidden), and its tier allows it
     /// (Always always; AdvancedOnly iff advanced; SimpleOnly iff simple).
-    bool modeAllows(PageVisibility v) const;
+    bool modeAllows(const Entry& entry) const;
     /// modeAllows against an EXPLICIT mode rather than the current one, so
     /// validateCounterparts can ask "would this be reachable in the mode that
     /// hides its partner" without mutating m_showAdvanced.
@@ -390,6 +411,8 @@ private:
     /// (registerPage rejects a parentId that isn't already registered).
     /// Descends via m_childrenByParent, so the cost is the size of the
     /// subtree below @p entry rather than a full m_pages rescan per level.
+    /// Whether @p id or one of its ancestors is hidden (setPageHidden).
+    bool isUnderHiddenPage(const QString& id) const;
     bool isEntryVisible(const Entry& entry) const;
     /// True iff @p controller is the live controller of some entry. The
     /// m_controllerSet lookup first, then a scan only on a hit, because the

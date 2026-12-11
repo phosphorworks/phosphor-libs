@@ -3,6 +3,7 @@
 
 #include "PhosphorControl/ModuleContext.h"
 
+#include "PhosphorControl/ApplicationController.h"
 #include "PhosphorControl/ModuleHost.h"
 #include "PhosphorControl/ISearchProvider.h"
 #include "PhosphorControl/PageController.h"
@@ -39,6 +40,11 @@ QString ModuleContext::pageId(const QString& localPageId) const
     return ModuleHost::pageId(m_metadata.id, localPageId);
 }
 
+ApplicationController* ModuleContext::application() const
+{
+    return m_host->m_controller.data();
+}
+
 QString ModuleContext::registeredAs(const StagingDomain* domain) const
 {
     for (const PageRegistration& page : m_pages) {
@@ -63,6 +69,12 @@ bool ModuleContext::registerPage(const QString& localPageId, PageController* con
 {
     if (!m_metadata.page(localPageId)) {
         m_errors.append(QStringLiteral("registered page %1, which the metadata does not declare").arg(localPageId));
+        return false;
+    }
+    if (m_metadata.page(localPageId)->group) {
+        // The host shows a group itself, with no QML and a placeholder that
+        // is never dirty.
+        m_errors.append(QStringLiteral("registered page %1, which is a group").arg(localPageId));
         return false;
     }
     if (m_registeredPages.contains(localPageId)) {
@@ -123,6 +135,64 @@ bool ModuleContext::registerDomain(StagingDomain* domain)
     return true;
 }
 
+bool ModuleContext::attachDomainToPage(StagingDomain* domain, const QString& localPageId)
+{
+    // Only a headless domain of this registration: a page's controller counts
+    // toward its own page already, an extension's domain toward the page it
+    // extends, and any other domain is not this module's to give a page.
+    const bool extension =
+        std::any_of(m_extensions.cbegin(), m_extensions.cend(), [domain](const ExtensionRegistration& registration) {
+            return registration.domain.data() == domain;
+        });
+    const bool headless = domain && !extension && m_domains.contains(QPointer<StagingDomain>(domain));
+    if (!headless) {
+        m_errors.append(QStringLiteral("attached a domain to page %1 that it did not register as a headless domain")
+                            .arg(localPageId));
+        return false;
+    }
+    const ModulePageMetadata* const page = m_metadata.page(localPageId);
+    if (!page) {
+        m_errors.append(
+            QStringLiteral("attached a domain to page %1, which the metadata does not declare").arg(localPageId));
+        return false;
+    }
+    if (page->group) {
+        m_errors.append(QStringLiteral("attached a domain to page %1, which is a group").arg(localPageId));
+        return false;
+    }
+    if (m_omittedPages.contains(localPageId)) {
+        m_errors.append(QStringLiteral("attached a domain to page %1, which it omits").arg(localPageId));
+        return false;
+    }
+    const bool twice = std::any_of(
+        m_attachments.cbegin(), m_attachments.cend(), [domain, &localPageId](const DomainAttachment& attachment) {
+            return attachment.domain.data() == domain && attachment.localPageId == localPageId;
+        });
+    if (twice) {
+        m_errors.append(QStringLiteral("attached a domain to page %1 twice").arg(localPageId));
+        return false;
+    }
+    m_attachments.append(DomainAttachment{domain, localPageId});
+    return true;
+}
+
+bool ModuleContext::omitPage(const QString& localPageId)
+{
+    if (!m_metadata.page(localPageId)) {
+        m_errors.append(QStringLiteral("omitted page %1, which the metadata does not declare").arg(localPageId));
+        return false;
+    }
+    if (m_omittedPages.contains(localPageId)) {
+        m_errors.append(QStringLiteral("omitted page %1 twice").arg(localPageId));
+        return false;
+    }
+    // Its descendants, and what was registered or attached for any of them,
+    // are the host's to check once registerInto returns, since the module
+    // may omit a page after it registered one under it.
+    m_omittedPages.append(localPageId);
+    return true;
+}
+
 bool ModuleContext::registerExtension(const QString& localExtensionId, StagingDomain* domain, const QUrl& qmlSource)
 {
     if (!m_metadata.extension(localExtensionId)) {
@@ -169,6 +239,16 @@ bool ModuleContext::registerExtension(const QString& localExtensionId, StagingDo
 
 bool ModuleContext::registerSearchProvider(ISearchProvider* provider)
 {
+    return addSearchProvider(provider, nullptr, false);
+}
+
+bool ModuleContext::registerSearchProvider(ISearchProvider* provider, SearchProviderNotifier* notifier)
+{
+    return addSearchProvider(provider, notifier, true);
+}
+
+bool ModuleContext::addSearchProvider(ISearchProvider* provider, SearchProviderNotifier* notifier, bool hasNotifier)
+{
     if (!provider) {
         m_errors.append(QStringLiteral("registered a null search provider"));
         return false;
@@ -195,8 +275,19 @@ bool ModuleContext::registerSearchProvider(ISearchProvider* provider)
         m_errors.append(QStringLiteral("registered a search provider that lives in another thread"));
         return false;
     }
-    // The host asks it for its entries once the registration is kept.
-    m_searchProviders.append(SearchProviderRegistration{provider, object, object != nullptr});
+    if (hasNotifier && !notifier) {
+        m_errors.append(QStringLiteral("registered a search provider with a null notifier"));
+        return false;
+    }
+    if (notifier && notifier->thread() != QThread::currentThread()) {
+        // Its entriesChanged would reach the host on another thread.
+        m_errors.append(QStringLiteral("registered a search provider whose notifier lives in another thread"));
+        return false;
+    }
+    // The host asks it for its entries once the registration is kept, and
+    // listens to the notifier from then on.
+    m_searchProviders.append(
+        SearchProviderRegistration{provider, object, object != nullptr, QPointer<QObject>(notifier), hasNotifier});
     return true;
 }
 
