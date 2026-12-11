@@ -17,6 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `PHOSPHOR_REPOSITORY_VERSION`, and puts an ELF note with them in each shared library.
   `phosphor_stamp_seam_plugin()` in `cmake/PhosphorSuite.cmake` writes the list `"Abi"` into the metadata of a plugin:
   the major.minor version of each repository of Phosphor libraries in its link closure.
+- `phosphor_install_seam_plugin(<target> SEAM <name>)` in `cmake/PhosphorSuite.cmake`. It installs a seam plugin in
+  `<Qt plugin dir>/phosphor-works/<name>`, with a run path to the library directory of its app (with
+  `PHOSPHOR_EMBED_APP`) or to the libdir, and the ABI stamp. `tests/seam-plugin-install` checks the run path with
+  readelf and the stamp, for both installs.
 - phosphor-registry: `AbiStamp.h`. `loadedRepositories()` lists the repositories of the Phosphor libraries that the
   process has loaded, from their ELF notes. `parseAbiStamp()` and `abiMismatch()` read and compare a stamp.
 
