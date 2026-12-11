@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-rules: the `windowTag` window field (`Field::WindowTag`, `WindowQuery::windowTag`), the tag that an app gives
+  a toplevel through the xdg-toplevel-tag-v1 protocol. phosphor-protocol: the `windowTag` metadata key that carries it.
 - phosphor-control: group pages in the metadata of a control module (`"Group": true`). A group is a node with no QML
   and no controller. The host shows it while one of its children shows.
 - phosphor-control: collapsible pages in the metadata of a control module (`"Collapsible": true`). A page stays

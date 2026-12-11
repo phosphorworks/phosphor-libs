@@ -71,12 +71,14 @@ enum class Field : int {
     ScreenWidth = 34, ///< context: the resolving screen's width in device pixels
     ScreenHeight = 35, ///< context: the resolving screen's height in device pixels
     ScreenAspectRatio = 36, ///< context: the resolving screen's nearest common aspect ratio ("16:9", "32:9", …)
+    // ── Window tag field [37] ────────────────────────────────────────────
+    WindowTag = 37, ///< the tag the app gives a toplevel (xdg-toplevel-tag-v1); empty when it gives none
 };
 
 /// The number of built-in `Field` enumerators. The built-in fields are the
 /// contiguous range `[0, BuiltinFieldCount)`. Bump this whenever an enumerator
 /// is added. Registered fields are not counted: see @ref allFields.
-inline constexpr int BuiltinFieldCount = static_cast<int>(Field::ScreenAspectRatio) + 1;
+inline constexpr int BuiltinFieldCount = static_cast<int>(Field::WindowTag) + 1;
 
 /// The lowest id of a registered field. A consumer picks the ids of its fields
 /// at or above it, so that they cannot collide with a built-in field that a
@@ -279,6 +281,13 @@ inline constexpr FieldDescriptor kFieldTable[] = {
     {Field::ScreenWidth, QLatin1StringView("screenWidth"), FieldType::Int, FieldSource::Context},
     {Field::ScreenHeight, QLatin1StringView("screenHeight"), FieldType::Int, FieldSource::Context},
     {Field::ScreenAspectRatio, QLatin1StringView("screenAspectRatio"), FieldType::String, FieldSource::Context},
+    // [37] — The tag an app gives one of its toplevels (the xdg-toplevel-tag-v1
+    // protocol), an identifier that is not translated and stays the same for
+    // the same kind of window. It tells apart the windows of one app that
+    // share the app id, such as the region selector of a screenshot tool and
+    // its main window. Window-sourced. A compositor that does not report tags
+    // leaves it absent, and an app that gives no tag reads an empty string.
+    {Field::WindowTag, QLatin1StringView("windowTag"), FieldType::String, FieldSource::Window},
 };
 static_assert(sizeof(kFieldTable) / sizeof(kFieldTable[0]) == static_cast<unsigned>(BuiltinFieldCount),
               "kFieldTable must have one entry per built-in Field");
