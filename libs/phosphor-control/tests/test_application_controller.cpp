@@ -1564,6 +1564,28 @@ private Q_SLOTS:
         controller.forceResetAsyncState();
     }
 
+    /// While a discard of all pages waits for a domain, a reset of the
+    /// current page is refused too.
+    void resetCurrentPageIsRefusedDuringABatch()
+    {
+        ApplicationController controller;
+        auto* const page = new CleanPage(QStringLiteral("page"), &controller);
+        controller.registerPage(page, QString(), QStringLiteral("Page"), QUrl(QStringLiteral("qrc:/p.qml")));
+        auto* const slow = new SilentDiscardDomain(&controller);
+        auto* const resettable = new ResettableHeadlessDomain(&controller);
+        QVERIFY(controller.registerDomain(slow));
+        QVERIFY(controller.registerDomain(resettable));
+        controller.attachDomainToPage(resettable, QStringLiteral("page"));
+        slow->setDirty(true);
+        controller.setCurrentPageId(QStringLiteral("page"));
+        controller.discardAllAsync();
+
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("resetCurrentPage: refused")));
+        controller.resetCurrentPage();
+        QCOMPARE(resettable->resetCount, 0);
+        controller.forceResetAsyncState();
+    }
+
     /// A page registered with a controller that was tracked already answers
     /// through it at once, also after the dirty state was read.
     void aPageRegisteredWithATrackedDirtyControllerIsDirty()

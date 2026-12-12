@@ -565,6 +565,12 @@ void ApplicationController::resetCurrentPage()
     // for the first consumer that needs to observe completion;
     // current callers (chrome footer button) treat reset as best-effort
     // and rely on dirtyChanged to reflect the eventual outcome.
+    // A batch in flight owns the domains until it ends, as in discardAll().
+    if (m_discarding || m_applying) {
+        qWarning() << "ApplicationController::resetCurrentPage: refused, an apply or a discard of all pages is in "
+                      "flight";
+        return;
+    }
     // Read once: the page's reset emits dirtyChanged, and a handler of that
     // could navigate before the attached domains below are reached.
     const QString pageId = m_currentPageId;
