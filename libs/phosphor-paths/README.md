@@ -4,7 +4,8 @@
 # phosphor-paths
 
 phosphor-paths names the folders where every Phosphor app keeps its files. It also moves a tree that an app kept in an
-earlier place into its new place, one time. It loads the translation catalogs of an app from beside its program.
+earlier place into its new place, one time. It loads the translation catalogs of an app from beside its program. It also applies the settings of the Qt runtime that
+every app needs before its first QML engine.
 
 ## Responsibility
 
@@ -17,6 +18,9 @@ Each XDG root holds one folder for the whole suite, `phosphor-works`:
   Its state and cache are in their roots. The data that only it reads is in the data roots.
 
 This library names those places, so no app or library spells the suite folder itself.
+
+Every app calls it at the top of `main()`, so it also holds the settings of the Qt runtime that each app applies there
+(`applyQmlRuntimeFixes`).
 
 It depends on Qt6::Core only.
 
@@ -34,17 +38,21 @@ It depends on Qt6::Core only.
 | `appTranslationDirs()`, `commonTranslationDirs()` | `Translations.h` | The directories of the app's own Qt translation catalogs (installed in `share/phosphor-works/<app>/translations`, or in a build tree) and of the suite's shared ones (`share/phosphor-works/translations`), relative to the program's directory |
 | `installTranslationCatalog(app, name, dirs)` | `Translations.h` | Installs the catalog `<name>_<locale>.qm` of the current locale from the first directory that has it, as a child of the application object |
 | `loadTranslations(app, appCatalogs, commonCatalogs)` | `Translations.h` | Installs the app's catalogs, then the shared ones. Call it for each application object |
+| `applyQmlRuntimeFixes()` | `QmlRuntime.h` | Turns off the incremental garbage collector of the QML engine below Qt 6.12.2 (QTBUG-152364), unless the user set `QV4_GC_TIMELIMIT`. Call it in `main()` before the first QML engine |
 | `moveTreeContents(from, to)` | `TreeMove.h` | Moves the files of a tree into a new place, and keeps the files that are already there |
 
 ## Use
 
 ```cpp
+#include <PhosphorPaths/QmlRuntime.h>
 #include <PhosphorPaths/SuiteDirectories.h>
 #include <PhosphorPaths/TreeMove.h>
 
 int main(int argc, char** argv)
 {
     PhosphorPaths::setAppDirectoryName(QStringLiteral("myapp"));
+    // Before the first QML engine.
+    PhosphorPaths::applyQmlRuntimeFixes();
     QCoreApplication app(argc, argv);
 
     // ~/.config/phosphor-works/myapp/config.json
