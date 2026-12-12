@@ -163,6 +163,23 @@ public:
     int pageDiscardCount = 0;
 };
 
+/// A page that stands in for other pages, as a condensed page of a group does.
+class CoveringPage : public StubPage
+{
+    Q_OBJECT
+public:
+    using StubPage::StubPage;
+
+    /// The pages in covered, in simple mode only.
+    QStringList coveredPageIds() const override
+    {
+        return registry != nullptr && !registry->showAdvanced() ? covered : QStringList();
+    }
+
+    QStringList covered;
+    const PageRegistry* registry = nullptr;
+};
+
 /// A domain whose resetToDefaults() changes something.
 class ResettableDomain : public StubHeadlessDomain
 {
@@ -174,6 +191,12 @@ public:
     {
         return true;
     }
+    void resetToDefaults() override
+    {
+        ++resetCount;
+    }
+
+    int resetCount = 0;
 };
 
 /// A page whose resetToDefaults() changes something.
@@ -1525,6 +1548,58 @@ private Q_SLOTS:
         controller.discardAll();
         QCOMPARE(page->discardCount, 1);
         QCOMPARE(page->pageDiscardCount, 1);
+    }
+
+    /// A page that covers other pages takes in the domains attached to them:
+    /// their dirty mark, their Reset and their Discard.
+    void coveringPageTakesTheDomainsOfTheCoveredPages()
+    {
+        ApplicationController controller;
+        auto* const simple = new CoveringPage(QStringLiteral("simple"), &controller);
+        auto* const hidden = new StubPage(QStringLiteral("hidden"), &controller);
+        auto* const other = new StubPage(QStringLiteral("other"), &controller);
+        controller.registerPage(simple, QString(), QStringLiteral("Simple"), QUrl(QStringLiteral("qrc:/s.qml")));
+        controller.registerPage(hidden, QString(), QStringLiteral("Hidden"), QUrl(QStringLiteral("qrc:/h.qml")));
+        controller.registerPage(other, QString(), QStringLiteral("Other"), QUrl(QStringLiteral("qrc:/o.qml")));
+        auto* const section = new ResettableDomain(&controller);
+        auto* const elsewhere = new ResettableDomain(&controller);
+        QVERIFY(controller.registerDomain(section));
+        QVERIFY(controller.registerDomain(elsewhere));
+        controller.attachDomainToPage(section, QStringLiteral("hidden"));
+        controller.attachDomainToPage(elsewhere, QStringLiteral("other"));
+
+        simple->covered = {QStringLiteral("hidden"), QStringLiteral("simple")};
+        simple->registry = controller.registry();
+
+        section->setDirty(true);
+        elsewhere->setDirty(true);
+        QCoreApplication::processEvents();
+        // In the advanced mode the page covers nothing.
+        QVERIFY(!controller.isPageOwnDirty(QStringLiteral("simple")));
+        QVERIFY(!controller.canResetPage(QStringLiteral("simple")));
+        QVERIFY(!controller.isPageDirty(QStringLiteral("simple")));
+
+        // A mode flip refreshes the dirty mark.
+        QSignalSpy dirtyPages(&controller, &ApplicationController::dirtyPagesChanged);
+        controller.registry()->setShowAdvanced(false);
+        QTRY_VERIFY(dirtyPages.count() > 0);
+        QVERIFY(controller.isPageOwnDirty(QStringLiteral("simple")));
+        QVERIFY(controller.canResetPage(QStringLiteral("simple")));
+        QVERIFY(controller.isPageDirty(QStringLiteral("simple")));
+        QVERIFY(controller.dirtyPageIds().contains(QStringLiteral("simple")));
+
+        // Attached to the covering page as well, the section counts once.
+        controller.attachDomainToPage(section, QStringLiteral("simple"));
+        controller.setCurrentPageId(QStringLiteral("simple"));
+        controller.discardCurrentPage();
+        QCOMPARE(section->discardCount, 1);
+        QCOMPARE(elsewhere->discardCount, 0);
+        QVERIFY(!controller.isPageOwnDirty(QStringLiteral("simple")));
+        QTRY_VERIFY(!controller.isPageDirty(QStringLiteral("simple")));
+
+        controller.resetCurrentPage();
+        QCOMPARE(section->resetCount, 1);
+        QCOMPARE(elsewhere->resetCount, 0);
     }
 
     /// A page can be reset when its controller or a domain attached to it

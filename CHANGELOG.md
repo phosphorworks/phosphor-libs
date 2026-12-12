@@ -15,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-paths: `applyQmlRuntimeFixes()`. Below Qt 6.12.2 it sets `QV4_GC_TIMELIMIT` to 0, unless the user set it
   to a number. The incremental garbage collector of these Qt versions can destroy the JavaScript wrapper of a live
   object (QTBUG-152364). The functions and declared properties of the object then read as undefined.
+- phosphor-control: `PageController::coveredPageIds()`. A page that stands in for other pages, such as a condensed
+  page of a group, takes in the domains attached to them: their dirty mark, their Reset and their Discard.
 - phosphor-control: `ApplicationController::canResetPage()` and `StagingDomain::supportsReset()`. A host shows the
   Reset of a page only when the page or a domain attached to it supports a reset. `ConfigPageController` supports it.
 - phosphor-control: `PageController::discardPage()`, which `ApplicationController::discardCurrentPage()` calls. It

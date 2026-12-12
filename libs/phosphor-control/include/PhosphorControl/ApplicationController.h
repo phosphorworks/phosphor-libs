@@ -202,9 +202,11 @@ public:
 
     /// Count @p domain as part of page @p pageId: dirtyPageIds() lists the
     /// page while the domain is dirty. On the page, resetCurrentPage() resets
-    /// the domain, and discardCurrentPage() discards it when it is dirty. Used for a section another module adds to the
-    /// page (a module extension). Refused, with a warning, for a domain that is
-    /// not tracked (registerDomain) or a page that is not registered. The
+    /// the domain, and discardCurrentPage() discards it when it is dirty. A
+    /// page whose controller covers @p pageId (PageController::coveredPageIds)
+    /// counts the domain too. Used for a section another module adds to the
+    /// page (a module extension). Refused, with a warning, for a domain that
+    /// is not tracked (registerDomain) or a page that is not registered. The
     /// attachment lasts while the domain is tracked.
     void attachDomainToPage(StagingDomain* domain, const QString& pageId);
 
@@ -280,13 +282,15 @@ public:
     /// dirtyPagesChanged says when it can answer otherwise.
     Q_INVOKABLE bool isPageDirty(const QString& id) const;
     /// True when the page @p id itself is dirty: its controller is, or a
-    /// domain attached to it (attachDomainToPage). The pages under it do not
+    /// domain attached to it (attachDomainToPage) or to a page that its
+    /// controller covers (PageController::coveredPageIds). The pages under it do not
     /// count. It tells whether discardCurrentPage() on the page has anything
     /// to discard. False for an unknown id. dirtyPagesChanged says when it
     /// can answer otherwise.
     Q_INVOKABLE bool isPageOwnDirty(const QString& id) const;
     /// True when resetCurrentPage() on the page @p id changes something: its
-    /// controller, or a domain attached to it, supports a reset
+    /// controller, or a domain attached to it or to a page that its controller
+    /// covers (PageController::coveredPageIds), supports a reset
     /// (StagingDomain::supportsReset). A host shows its Reset of the page
     /// only then. False for an unknown id. dirtyPagesChanged says when it can
     /// answer otherwise.
@@ -422,9 +426,9 @@ Q_SIGNALS:
     /// The sections added to page @p pageId changed (notifyExtensionsChanged).
     void extensionsChanged(const QString& pageId);
     /// isPageDirty() and dirtyPageIds() can answer otherwise: a domain changed
-    /// its dirty state, or a domain or page was added, attached, bound or
-    /// destroyed. Emitted once in the event loop for each such run of changes,
-    /// so a batch that touches many domains costs one.
+    /// its dirty state, a domain or page was added, attached, bound or
+    /// destroyed, or the visible set changed (a mode flip). Emitted once in the event loop for each such run of
+    /// changes, so a batch that touches many domains costs one.
     void dirtyPagesChanged();
     /// notify() asked to show @p text.
     void notificationRequested(const QString& text);
@@ -461,6 +465,9 @@ private:
     /// Whether the controller of @p entry, or a domain attached to its page,
     /// is dirty.
     [[nodiscard]] bool isEntryDirty(const PageRegistry::Entry& entry) const;
+    /// The domains attached to the page @p pageId, and to each page that its
+    /// controller covers (PageController::coveredPageIds), each once.
+    [[nodiscard]] QList<QPointer<StagingDomain>> attachedDomains(const QString& pageId) const;
     /// Fill m_dirtyPageSet with each dirty page and its ancestors.
     void rebuildDirtyPageSet() const;
     /// Calculate unsavedChangesMessage() again, and emit
