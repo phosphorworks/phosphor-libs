@@ -347,6 +347,9 @@ public:
 public Q_SLOTS:
     void applyAll();
     void discardAll();
+    /// Reset the current page and the domains attached to it to their
+    /// defaults. Refused, with a warning, while applyAllAsync() or
+    /// discardAllAsync() is in flight.
     void resetCurrentPage();
     /// Discard the staged edits of the current page: its controller and each
     /// dirty domain attached to it (attachDomainToPage). The edits on the

@@ -106,6 +106,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-control: `ApplicationController::resetCurrentPage()` is refused, with a warning, while an async apply or
+  discard of all pages is in flight, as `discardAll()` is.
 - phosphor-control: `ConfigPageController::dirtyChanged` now fires only on an edge of the value that `isDirty()`
   reports.
 - phosphor-control: `PageRegistry::Entry` has the new member `isHidden`, and `ModulePageMetadata` has the new members
