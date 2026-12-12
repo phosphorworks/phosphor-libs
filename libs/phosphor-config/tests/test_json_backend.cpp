@@ -380,6 +380,91 @@ private Q_SLOTS:
         QCOMPARE(g2->readInt(QStringLiteral("n"), 0), 7);
     }
 
+    /// An edit that is undone in memory leaves the document as the file
+    /// holds it. Neither a sync nor the destructor then writes the file, so
+    /// its text (here with a layout of its own) stays as it is.
+    void undoneEdit_writesNothing()
+    {
+        const QByteArray text = "{ \"G\": { \"n\": 7 } }\n";
+        {
+            QFile f(m_path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+        }
+        {
+            JsonBackend b(m_path);
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("n"), 8);
+            g->writeInt(QStringLiteral("n"), 7);
+            g.reset();
+            QVERIFY(b.isDirty());
+            QVERIFY(b.sync());
+            QVERIFY(!b.isDirty());
+            auto again = b.group(QStringLiteral("G"));
+            again->writeInt(QStringLiteral("n"), 9);
+            again->writeInt(QStringLiteral("n"), 7);
+            again.reset();
+            QVERIFY(b.isDirty());
+            // The destructor flushes: it writes nothing either.
+        }
+        QFile f(m_path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), text);
+    }
+
+    /// A backend with a version stamp over a file that has no stamp writes
+    /// nothing for an undone edit either: the stamp alone is no change.
+    void undoneEdit_overAnUnstampedFile_writesNothing()
+    {
+        const QByteArray text = "{ \"G\": { \"n\": 7 } }\n";
+        {
+            QFile f(m_path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+        }
+        {
+            JsonBackend b(m_path);
+            b.setVersionStamp(QStringLiteral("_version"), 3);
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("n"), 8);
+            g->writeInt(QStringLiteral("n"), 7);
+            g.reset();
+            QVERIFY(b.sync());
+            QVERIFY(!b.isDirty());
+        }
+        QFile f(m_path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), text);
+    }
+
+    /// The same undone edit over a file that another process changed since
+    /// the load still writes, as before: the backend writes its whole
+    /// document when the file is not what it read.
+    void undoneEdit_overAChangedFile_writes()
+    {
+        {
+            QFile f(m_path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("{ \"G\": { \"n\": 7 } }\n");
+        }
+        JsonBackend b(m_path);
+        {
+            QFile f(m_path);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write("{ \"G\": { \"n\": 7, \"other\": 1 } }\n");
+        }
+        auto g = b.group(QStringLiteral("G"));
+        g->writeInt(QStringLiteral("n"), 8);
+        g->writeInt(QStringLiteral("n"), 7);
+        g.reset();
+        QVERIFY(b.sync());
+        QFile f(m_path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject group = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("G")).toObject();
+        QCOMPARE(group.value(QStringLiteral("n")).toInt(), 7);
+        QVERIFY(!group.contains(QStringLiteral("other")));
+    }
+
     // ── Deferred sync policy ──────────────────────────────────────────────
 
     void deferredSync_coalescesRepeatedSyncsIntoOneFlush()

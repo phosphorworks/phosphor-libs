@@ -919,13 +919,14 @@ bool JsonBackend::flushNow()
         qWarning("PhosphorConfig::JsonBackend: refusing to write %s — it was not loaded yet", qPrintable(d->filePath));
         return false;
     }
+    const DiskStamp diskStamp = stampOf(d->filePath);
     if (!d->overwriteUnreadable) {
         // A file broken since the last load is caught here, not only by a
         // reparse: most writers flush without reparsing first, and a hand
         // edit with a typo would otherwise be overwritten by the first save
         // after it. Checked only when the file changed since this backend
         // last read or wrote it, so a normal flush costs one stat.
-        if (!d->loadFailed && stampOf(d->filePath) != d->stamp) {
+        if (!d->loadFailed && diskStamp != d->stamp) {
             QJsonObject ignored;
             if (readDocument(d->filePath, ignored, "not overwriting it") == DiskRead::Unreadable) {
                 d->loadFailed = true;
@@ -944,6 +945,16 @@ bool JsonBackend::flushNow()
                      qPrintable(d->filePath));
             return false;
         }
+    }
+
+    // The document is the one that this backend last read or wrote, and the
+    // file is the same. An undone edit, such as a discarded staged edit, leaves
+    // this state. A write would only make the file watchers of other processes
+    // see a change. The check comes before the version stamp, so a file that
+    // has no stamp is not written for the stamp alone.
+    if (!d->loadFailed && d->root == d->lastGoodRoot && diskStamp == d->stamp) {
+        d->dirty = false;
+        return true;
     }
 
     applyVersionStamp(d->root);
