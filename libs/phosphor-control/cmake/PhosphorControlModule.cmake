@@ -66,6 +66,10 @@
 # modules in one directory cannot compile the same plugin source file: give
 # each its own path to it, for example a symbolic link.
 #
+# For a plugin, the function raises the constexpr limits of GCC and Clang on
+# <target>, because moc embeds the metadata with a constexpr copy, and the
+# translations of many catalogs make it larger than the default limits allow.
+#
 # RESOURCE is for a module that is built into an app, not a plugin. The
 # generated metadata then goes into <target> as the Qt resource at
 # <resource path> (absolute, such as /myapp/modules/general.json), which the
@@ -199,6 +203,20 @@ function(phosphor_add_control_module_metadata target)
     endif()
 
     target_include_directories(${target} BEFORE PRIVATE "${outDir}")
+
+    # Translations make the metadata large: a module with 7 catalogs has about
+    # 360 KB in the binary form that moc embeds. moc copies it with a constexpr
+    # copy of one step for each byte (Q_PLUGIN_METADATA, qplugin.h). By default
+    # GCC stops such a loop after 262144 iterations, and Clang stops after
+    # 1048576 evaluation steps. Both then fail the build. With the limits
+    # below, metadata of 3.8 MB builds with GCC 16 and Clang 23. GCC now stops
+    # above 4 MiB of metadata, with the same error. The limits apply to the
+    # target's own sources only.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(${target} PRIVATE -fconstexpr-loop-limit=4194304 -fconstexpr-ops-limit=536870912)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(${target} PRIVATE -fconstexpr-steps=67108864)
+    endif()
 
     # CMAKE_INCLUDE_CURRENT_DIR puts the target's own directories ahead of
     # even a BEFORE include directory, so a stray copy there would win.

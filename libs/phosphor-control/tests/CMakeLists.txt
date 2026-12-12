@@ -549,6 +549,15 @@ phosphorcontrol_add_fake_module(composerext MODE 0 METADATA [=[{
         { "Id": "on-missing", "Target": "composer:missing", "Slot": "top", "Name": "On missing" },
         { "Id": "on-group", "Target": "composer:group", "Slot": "top", "Name": "On group" } ] }]=])
 
+# Metadata of about 1 MB in the binary form that moc embeds, as a module that
+# ships many catalogs has. moc copies it with a constexpr copy of one step for
+# each byte, which the default constexpr limits of GCC and Clang refuse above
+# 256 KiB.
+string(REPEAT "\"filler keyword of the large module\", " 28000 _large_keywords)
+phosphorcontrol_add_fake_module(large MODE 0 METADATA
+    "{ \"Id\": \"large\", \"ApiVersion\": 1, \"Name\": \"Large\", \"Pages\": [ { \"Id\": \"main\", \"Name\": \"Main\", \"Keywords\": [ ${_large_keywords}\"needle\" ] } ] }")
+unset(_large_keywords)
+
 phosphorcontrol_add_test(test_module_host)
 # Its page controller stub is simple_page.h, which declares Q_OBJECT in a
 # header: AUTOMOC runs moc on it only when it is one of the target's sources.

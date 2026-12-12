@@ -3043,6 +3043,20 @@ private Q_SLOTS:
         QCOMPARE(fake.value(QStringLiteral("sharerb")).toString(), QStringLiteral("applied"));
     }
 
+    /// A module with about 1 MB of metadata builds and loads: the build
+    /// raises the constexpr limits of the compiler for the copy that moc
+    /// writes, and the last keyword of the page is still there.
+    void largeMetadata_buildsAndLoads()
+    {
+        Harness h({QStringLiteral("large")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        QVERIFY(h.host->metadata(QStringLiteral("large")));
+        QVERIFY(!findResult(search, QStringLiteral("needle"), QStringLiteral("large:main"), QString()).isEmpty());
+    }
+
     void searchFindsModulesBeforeTheyLoad()
     {
         Harness h({QStringLiteral("good"), QStringLiteral("early"), QStringLiteral("extender"),
