@@ -12,6 +12,11 @@ StagingDomain::StagingDomain(QObject* parent)
 
 StagingDomain::~StagingDomain() = default;
 
+bool StagingDomain::supportsReset() const
+{
+    return false;
+}
+
 void StagingDomain::resetToDefaults()
 {
     // Domains that do not expose factory defaults need not override this.

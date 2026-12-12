@@ -31,6 +31,13 @@ public:
 
     QString id() const;
 
+    /// Discards the staged edits of this page only, for
+    /// ApplicationController::discardCurrentPage(). It calls discard(). A
+    /// page whose discard() does nothing, because another domain reloads the
+    /// page in the same discardAll(), overrides discardPage() to discard its
+    /// own edits.
+    virtual void discardPage();
+
 private:
     QString m_id;
 };

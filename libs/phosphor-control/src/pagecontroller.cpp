@@ -27,4 +27,9 @@ QString PageController::id() const
     return m_id;
 }
 
+void PageController::discardPage()
+{
+    discard();
+}
+
 } // namespace PhosphorControl

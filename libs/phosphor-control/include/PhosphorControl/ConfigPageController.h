@@ -89,6 +89,8 @@ public:
     void apply() override;
     void discard() override;
     void resetToDefaults() override;
+    /// True: resetToDefaults() stages the default of each setting of the page.
+    bool supportsReset() const override;
 
 Q_SIGNALS:
     /// The value of a setting of the page moved, from any writer.

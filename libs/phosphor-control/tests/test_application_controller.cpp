@@ -141,6 +141,54 @@ private:
     bool m_dirty = false;
 };
 
+/// A page whose discard() leaves the work to another domain, as a page of a
+/// shared settings session does, and discards its own part in discardPage().
+class SessionPage : public StubPage
+{
+    Q_OBJECT
+public:
+    using StubPage::StubPage;
+
+    void discard() override
+    {
+        ++discardCount;
+        Q_EMIT discardResult(true, QString());
+    }
+    void discardPage() override
+    {
+        ++pageDiscardCount;
+        setDirty(false);
+    }
+
+    int pageDiscardCount = 0;
+};
+
+/// A domain whose resetToDefaults() changes something.
+class ResettableDomain : public StubHeadlessDomain
+{
+    Q_OBJECT
+public:
+    using StubHeadlessDomain::StubHeadlessDomain;
+
+    bool supportsReset() const override
+    {
+        return true;
+    }
+};
+
+/// A page whose resetToDefaults() changes something.
+class ResettablePage : public StubPage
+{
+    Q_OBJECT
+public:
+    using StubPage::StubPage;
+
+    bool supportsReset() const override
+    {
+        return true;
+    }
+};
+
 /// Subclass for the apply-leaves-dirty contract test below — the lib's
 /// documented best-effort apply semantics say domains that fail to
 /// persist must keep isDirty() true so the global flag survives.
@@ -1453,6 +1501,61 @@ private Q_SLOTS:
         controller.resetCurrentPage();
         QCOMPARE(domain->resetCount, 1);
         QVERIFY(controller.dirtyPageIds().isEmpty());
+    }
+
+    /// The Discard of the current page goes through discardPage() of its
+    /// controller, which a page of a shared session overrides. The Discard of
+    /// the application still calls discard().
+    void discardCurrentPageCallsDiscardPage()
+    {
+        ApplicationController controller;
+        auto* const page = new SessionPage(QStringLiteral("page"), &controller);
+        controller.registerPage(page, QString(), QStringLiteral("Page"), QUrl(QStringLiteral("qrc:/p.qml")));
+        controller.setCurrentPageId(QStringLiteral("page"));
+        page->setDirty(true);
+        controller.discardCurrentPage();
+        QCOMPARE(page->pageDiscardCount, 1);
+        QCOMPARE(page->discardCount, 0);
+        QVERIFY(!controller.isPageOwnDirty(QStringLiteral("page")));
+        // A clean page is not discarded.
+        controller.discardCurrentPage();
+        QCOMPARE(page->pageDiscardCount, 1);
+        // The Discard of the application calls discard().
+        page->setDirty(true);
+        controller.discardAll();
+        QCOMPARE(page->discardCount, 1);
+        QCOMPARE(page->pageDiscardCount, 1);
+    }
+
+    /// A page can be reset when its controller or a domain attached to it
+    /// supports a reset. A page with neither, an unknown page and an empty
+    /// id cannot.
+    void canResetPageFollowsThePageAndItsAttachedDomains()
+    {
+        ApplicationController controller;
+        auto* const plain = new StubPage(QStringLiteral("plain"), &controller);
+        auto* const resettable = new ResettablePage(QStringLiteral("resettable"), &controller);
+        auto* const host = new StubPage(QStringLiteral("host"), &controller);
+        controller.registerPage(plain, QString(), QStringLiteral("Plain"), QUrl(QStringLiteral("qrc:/a.qml")));
+        controller.registerPage(resettable, QString(), QStringLiteral("Resettable"),
+                                QUrl(QStringLiteral("qrc:/b.qml")));
+        controller.registerPage(host, QString(), QStringLiteral("Host"), QUrl(QStringLiteral("qrc:/c.qml")));
+        auto* const fixedSection = new StubHeadlessDomain(&controller);
+        QVERIFY(controller.registerDomain(fixedSection));
+        controller.attachDomainToPage(fixedSection, QStringLiteral("host"));
+
+        QVERIFY(!controller.canResetPage(QStringLiteral("plain")));
+        QVERIFY(controller.canResetPage(QStringLiteral("resettable")));
+        QVERIFY(!controller.canResetPage(QStringLiteral("host")));
+        QVERIFY(!controller.canResetPage(QStringLiteral("missing")));
+        QVERIFY(!controller.canResetPage(QString()));
+
+        auto* const section = new ResettableDomain(&controller);
+        QVERIFY(controller.registerDomain(section));
+        controller.attachDomainToPage(section, QStringLiteral("host"));
+        QVERIFY(controller.canResetPage(QStringLiteral("host")));
+        delete section;
+        QVERIFY(!controller.canResetPage(QStringLiteral("host")));
     }
 
     /// Discard of the current page discards its controller and the dirty
