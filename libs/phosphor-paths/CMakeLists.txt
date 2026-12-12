@@ -9,6 +9,8 @@
 # folder there (`phosphor-works/<app>`): its config, state and cache. This
 # library names those places, so no app or library spells the suite folder
 # itself, and moves a tree an app kept elsewhere before into its new place.
+# It also applies the settings of the Qt runtime that every app needs before
+# its first QML engine.
 #
 # Depends on Qt6::Core only.
 
@@ -45,11 +47,13 @@ endif()
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/PhosphorSuite.cmake")
 
 set(phosphorpaths_public_HDRS
+    include/PhosphorPaths/QmlRuntime.h
     include/PhosphorPaths/SuiteDirectories.h
     include/PhosphorPaths/TreeMove.h
 )
 
 set(phosphorpaths_SRCS
+    src/qmlruntime.cpp
     src/suitedirectories.cpp
     src/treemove.cpp
 )
