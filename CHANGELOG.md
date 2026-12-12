@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-control: `ApplicationController::discardCurrentPage()` and `isPageOwnDirty()`. A Discard of the current
+  page discards its controller and the dirty domains attached to it. It does not change the other pages or the pages
+  under it.
 - phosphor-rules: the `windowTag` window field (`Field::WindowTag`, `WindowQuery::windowTag`), the tag that an app gives
   a toplevel through the xdg-toplevel-tag-v1 protocol. phosphor-protocol: the `windowTag` metadata key that carries it.
 - phosphor-control: group pages in the metadata of a control module (`"Group": true`). A group is a node with no QML

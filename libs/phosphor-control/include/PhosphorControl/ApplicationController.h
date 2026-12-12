@@ -201,8 +201,8 @@ public:
     void clearNavigationHook(const QObject* owner);
 
     /// Count @p domain as part of page @p pageId: dirtyPageIds() lists the
-    /// page while the domain is dirty, and resetCurrentPage() on the page
-    /// resets the domain too. Used for a section another module adds to the
+    /// page while the domain is dirty. On the page, resetCurrentPage() resets
+    /// the domain, and discardCurrentPage() discards it when it is dirty. Used for a section another module adds to the
     /// page (a module extension). Refused, with a warning, for a domain that is
     /// not tracked (registerDomain) or a page that is not registered. The
     /// attachment lasts while the domain is tracked.
@@ -279,6 +279,12 @@ public:
     /// The sidebar shows it as the dirty badge of a row (Sidebar.dirtyBadges).
     /// dirtyPagesChanged says when it can answer otherwise.
     Q_INVOKABLE bool isPageDirty(const QString& id) const;
+    /// True when the page @p id itself is dirty: its controller is, or a
+    /// domain attached to it (attachDomainToPage). The pages under it do not
+    /// count. It tells whether discardCurrentPage() on the page has anything
+    /// to discard. False for an unknown id. dirtyPagesChanged says when it
+    /// can answer otherwise.
+    Q_INVOKABLE bool isPageOwnDirty(const QString& id) const;
 
     /// Show @p text, translated, for a short time in the window, for example
     /// to say that an action failed. Emits notificationRequested, which
@@ -342,6 +348,13 @@ public Q_SLOTS:
     void applyAll();
     void discardAll();
     void resetCurrentPage();
+    /// Discard the staged edits of the current page: its controller and each
+    /// dirty domain attached to it (attachDomainToPage). The edits on the
+    /// other pages, and on the pages under it, stay. It starts each discard
+    /// and returns, like resetCurrentPage(). It has no completion signal.
+    /// dirtyChanged and dirtyPagesChanged show the result. Refused, with a
+    /// warning, while applyAllAsync() or discardAllAsync() is in flight.
+    void discardCurrentPage();
     /// Async variant of applyAll — collects each dirty domain's
     /// applyResult signal and emits applyAllComplete(ok, errors) when
     /// all responses have landed. Chrome should prefer this over
