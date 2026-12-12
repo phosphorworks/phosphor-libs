@@ -583,6 +583,32 @@ void ApplicationController::resetCurrentPage()
     }
 }
 
+void ApplicationController::discardCurrentPage()
+{
+    // A batch in flight owns the domains until it ends, as in discardAll().
+    if (m_discarding || m_applying) {
+        qWarning() << "ApplicationController::discardCurrentPage: refused, an apply or a discard of all pages is in "
+                      "flight";
+        return;
+    }
+    // Read once: a discard emits dirtyChanged, and a handler of that could
+    // navigate before the attached domains below are reached.
+    const QString pageId = m_currentPageId;
+    if (pageId.isEmpty()) {
+        return;
+    }
+    if (auto* page = m_registry->controller(pageId); page != nullptr && page->isDirty()) {
+        page->discard();
+    }
+    // Sections other modules add to the page discard with it.
+    const QList<QPointer<StagingDomain>> attached = m_pageAttachments.value(pageId);
+    for (const QPointer<StagingDomain>& domain : attached) {
+        if (domain && domain->isDirty()) {
+            domain->discard();
+        }
+    }
+}
+
 namespace {
 // Collects the navigable (qmlSource set) page ids in the order the sidebar
 // draws the tree and locates the current page's index inside it. Tree order,
@@ -807,6 +833,14 @@ bool ApplicationController::isPageDirty(const QString& id) const
         rebuildDirtyPageSet();
     }
     return m_dirtyPageSet.contains(id);
+}
+
+bool ApplicationController::isPageOwnDirty(const QString& id) const
+{
+    if (id.isEmpty() || !m_registry->hasPage(id)) {
+        return false;
+    }
+    return isEntryDirty(m_registry->entry(id));
 }
 
 void ApplicationController::rebuildDirtyPageSet() const

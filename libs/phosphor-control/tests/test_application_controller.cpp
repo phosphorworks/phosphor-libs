@@ -1455,6 +1455,115 @@ private Q_SLOTS:
         QVERIFY(controller.dirtyPageIds().isEmpty());
     }
 
+    /// Discard of the current page discards its controller and the dirty
+    /// domains attached to it, and nothing on another page. The own dirty
+    /// state of a page leaves out the pages under it.
+    void discardCurrentPageHitsThePageAndItsAttachedDomains()
+    {
+        ApplicationController controller;
+        auto* const parent = new StubPage(QStringLiteral("parent"), &controller);
+        auto* const child = new StubPage(QStringLiteral("child"), &controller);
+        auto* const other = new StubPage(QStringLiteral("other"), &controller);
+        controller.registerPage(parent, QString(), QStringLiteral("Parent"), QUrl(QStringLiteral("qrc:/p.qml")));
+        controller.registerPage(child, QStringLiteral("parent"), QStringLiteral("Child"),
+                                QUrl(QStringLiteral("qrc:/c.qml")));
+        controller.registerPage(other, QString(), QStringLiteral("Other"), QUrl(QStringLiteral("qrc:/o.qml")));
+        auto* const attached = new StubHeadlessDomain(&controller);
+        auto* const cleanAttached = new StubHeadlessDomain(&controller);
+        QVERIFY(controller.registerDomain(attached));
+        QVERIFY(controller.registerDomain(cleanAttached));
+        controller.attachDomainToPage(attached, QStringLiteral("parent"));
+        controller.attachDomainToPage(cleanAttached, QStringLiteral("parent"));
+
+        child->setDirty(true);
+        other->setDirty(true);
+        QVERIFY(controller.isPageDirty(QStringLiteral("parent")));
+        QVERIFY(!controller.isPageOwnDirty(QStringLiteral("parent")));
+        attached->setDirty(true);
+        QVERIFY(controller.isPageOwnDirty(QStringLiteral("parent")));
+        QVERIFY(!controller.isPageOwnDirty(QStringLiteral("missing")));
+
+        controller.setCurrentPageId(QStringLiteral("parent"));
+        controller.discardCurrentPage();
+        QCOMPARE(attached->discardCount, 1);
+        QCOMPARE(cleanAttached->discardCount, 0);
+        QCOMPARE(parent->discardCount, 0);
+        QCOMPARE(child->discardCount, 0);
+        QCOMPARE(other->discardCount, 0);
+        QVERIFY(!controller.isPageOwnDirty(QStringLiteral("parent")));
+
+        parent->setDirty(true);
+        controller.discardCurrentPage();
+        QCOMPARE(parent->discardCount, 1);
+        QVERIFY(child->isDirty());
+        QVERIFY(other->isDirty());
+    }
+
+    /// With no current page, discardCurrentPage() discards nothing.
+    void discardCurrentPageOnEmptyIdIsNoOp()
+    {
+        ApplicationController app;
+        auto* page = new StubPage(QStringLiteral("p"));
+        app.registerPage(page, {}, QStringLiteral("P"), QUrl());
+        page->setDirty(true);
+        app.discardCurrentPage();
+        QCOMPARE(page->discardCount, 0);
+    }
+
+    /// A handler of the discard that navigates away and destroys an attached
+    /// domain neither moves the discard to the other page nor crashes it.
+    void discardCurrentPageSurvivesNavigationAndDeletion()
+    {
+        ApplicationController controller;
+        auto* const page = new StubPage(QStringLiteral("page"), &controller);
+        auto* const other = new StubPage(QStringLiteral("other"), &controller);
+        controller.registerPage(page, QString(), QStringLiteral("Page"), QUrl(QStringLiteral("qrc:/p.qml")));
+        controller.registerPage(other, QString(), QStringLiteral("Other"), QUrl(QStringLiteral("qrc:/o.qml")));
+        auto* const doomed = new StubHeadlessDomain(&controller);
+        auto* const kept = new StubHeadlessDomain(&controller);
+        QVERIFY(controller.registerDomain(doomed));
+        QVERIFY(controller.registerDomain(kept));
+        controller.attachDomainToPage(doomed, QStringLiteral("page"));
+        controller.attachDomainToPage(kept, QStringLiteral("page"));
+        page->setDirty(true);
+        doomed->setDirty(true);
+        kept->setDirty(true);
+        other->setDirty(true);
+        controller.setCurrentPageId(QStringLiteral("page"));
+        QPointer<StubHeadlessDomain> doomedRef(doomed);
+        connect(page, &StagingDomain::dirtyChanged, &controller, [&controller, doomed] {
+            controller.setCurrentPageId(QStringLiteral("other"));
+            delete doomed;
+        });
+
+        controller.discardCurrentPage();
+        QCOMPARE(page->discardCount, 1);
+        QVERIFY(doomedRef.isNull());
+        QCOMPARE(kept->discardCount, 1);
+        QCOMPARE(other->discardCount, 0);
+    }
+
+    /// While a discard of all pages waits for a domain, a Discard of the
+    /// current page is refused, so the domain gets no second discard.
+    void discardCurrentPageIsRefusedDuringABatch()
+    {
+        ApplicationController controller;
+        auto* const page = new StubPage(QStringLiteral("page"), &controller);
+        controller.registerPage(page, QString(), QStringLiteral("Page"), QUrl(QStringLiteral("qrc:/p.qml")));
+        auto* const slow = new SilentDiscardDomain(&controller);
+        QVERIFY(controller.registerDomain(slow));
+        controller.attachDomainToPage(slow, QStringLiteral("page"));
+        slow->setDirty(true);
+        controller.setCurrentPageId(QStringLiteral("page"));
+        controller.discardAllAsync();
+        QCOMPARE(slow->discardCount, 1);
+
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("discardCurrentPage: refused")));
+        controller.discardCurrentPage();
+        QCOMPARE(slow->discardCount, 1);
+        controller.forceResetAsyncState();
+    }
+
     /// A page registered with a controller that was tracked already answers
     /// through it at once, also after the dirty state was read.
     void aPageRegisteredWithATrackedDirtyControllerIsDirty()
