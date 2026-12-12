@@ -19,6 +19,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   a toplevel through the xdg-toplevel-tag-v1 protocol. It is a new constant in a header only, so the API grows and
   the ABI does not change.
 
+### Fixed
+
+- phosphor-config: `JsonBackend` does not write its file at a sync or at destruction when an undone edit leaves the
+  document as it was. A discarded staged edit is an example. The backend still writes when the document differs from
+  what it last read or wrote, or when the file changed since then.
+
 ## [0.3.1] - 2026-12-10
 
 ### Changed
