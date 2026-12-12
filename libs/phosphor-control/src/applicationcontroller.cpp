@@ -37,6 +37,9 @@ ApplicationController::ApplicationController(QObject* parent)
     // away, and the page host would keep showing a page the sidebar no longer
     // has.
     connect(m_registry, &PageRegistry::visibleSetChanged, this, &ApplicationController::leaveDisallowedPage);
+    // A mode flip can change the pages that a page covers
+    // (PageController::coveredPageIds), and with them its dirty mark.
+    connect(m_registry, &PageRegistry::visibleSetChanged, this, &ApplicationController::scheduleDirtyPagesChanged);
 }
 
 QString ApplicationController::allowedReplacementFor(const QString& id) const
@@ -581,7 +584,7 @@ void ApplicationController::resetCurrentPage()
         page->resetToDefaults();
     }
     // Sections other modules add to the page reset with it.
-    const QList<QPointer<StagingDomain>> attached = m_pageAttachments.value(pageId);
+    const QList<QPointer<StagingDomain>> attached = attachedDomains(pageId);
     for (const QPointer<StagingDomain>& domain : attached) {
         if (domain) {
             domain->resetToDefaults();
@@ -607,7 +610,7 @@ void ApplicationController::discardCurrentPage()
         page->discardPage();
     }
     // Sections other modules add to the page discard with it.
-    const QList<QPointer<StagingDomain>> attached = m_pageAttachments.value(pageId);
+    const QList<QPointer<StagingDomain>> attached = attachedDomains(pageId);
     for (const QPointer<StagingDomain>& domain : attached) {
         if (domain && domain->isDirty()) {
             domain->discard();
@@ -807,14 +810,45 @@ bool ApplicationController::isEntryDirty(const PageRegistry::Entry& entry) const
         return true;
     }
     // A section another module adds to the page makes it dirty too, and so
-    // does a headless domain attached to it.
-    const auto attached = m_pageAttachments.constFind(entry.id);
-    if (attached == m_pageAttachments.cend()) {
+    // does a headless domain attached to it or to a page that it covers.
+    // The walk needs no list and no dedupe: one dirty domain is enough.
+    const auto anyDirty = [this](const QString& pageId) {
+        const auto it = m_pageAttachments.constFind(pageId);
+        return it != m_pageAttachments.cend()
+            && std::any_of(it->cbegin(), it->cend(), [](const QPointer<StagingDomain>& d) {
+                   return d && d->isDirty();
+               });
+    };
+    if (anyDirty(entry.id)) {
+        return true;
+    }
+    if (ctrl == nullptr) {
         return false;
     }
-    return std::any_of(attached->cbegin(), attached->cend(), [](const QPointer<StagingDomain>& d) {
-        return d && d->isDirty();
+    const QStringList covered = ctrl->coveredPageIds();
+    return std::any_of(covered.cbegin(), covered.cend(), [&](const QString& id) {
+        return id != entry.id && anyDirty(id);
     });
+}
+
+QList<QPointer<StagingDomain>> ApplicationController::attachedDomains(const QString& pageId) const
+{
+    QList<QPointer<StagingDomain>> domains = m_pageAttachments.value(pageId);
+    const PageController* page = m_registry->controller(pageId);
+    if (page == nullptr) {
+        return domains;
+    }
+    for (const QString& covered : page->coveredPageIds()) {
+        if (covered == pageId) {
+            continue;
+        }
+        for (const QPointer<StagingDomain>& domain : m_pageAttachments.value(covered)) {
+            if (domain && !domains.contains(domain)) {
+                domains.append(domain);
+            }
+        }
+    }
+    return domains;
 }
 
 QStringList ApplicationController::dirtyPageIds() const
@@ -849,7 +883,7 @@ bool ApplicationController::canResetPage(const QString& id) const
     if (const PageController* page = m_registry->controller(id); page != nullptr && page->supportsReset()) {
         return true;
     }
-    const QList<QPointer<StagingDomain>> attached = m_pageAttachments.value(id);
+    const QList<QPointer<StagingDomain>> attached = attachedDomains(id);
     return std::any_of(attached.cbegin(), attached.cend(), [](const QPointer<StagingDomain>& domain) {
         return domain && domain->supportsReset();
     });

@@ -32,4 +32,9 @@ void PageController::discardPage()
     discard();
 }
 
+QStringList PageController::coveredPageIds() const
+{
+    return {};
+}
+
 } // namespace PhosphorControl

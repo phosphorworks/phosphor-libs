@@ -5,6 +5,7 @@
 #include "PhosphorControl/StagingDomain.h"
 
 #include <QString>
+#include <QStringList>
 
 namespace PhosphorControl {
 
@@ -37,6 +38,16 @@ public:
     /// page in the same discardAll(), overrides discardPage() to discard its
     /// own edits.
     virtual void discardPage();
+
+    /// The ids of the other pages that this page stands in for, such as the
+    /// hidden pages of a group that a condensed page shows. The domains
+    /// attached to those pages (ApplicationController::attachDomainToPage)
+    /// count toward the dirty mark, the Reset and the Discard of this page
+    /// too. Empty by default. Keep the answer the same while the mode of the
+    /// registry stays the same: ApplicationController reads it again after
+    /// each mode change. Keep the call cheap, because each rebuild of the
+    /// dirty set calls it for every page.
+    virtual QStringList coveredPageIds() const;
 
 private:
     QString m_id;
