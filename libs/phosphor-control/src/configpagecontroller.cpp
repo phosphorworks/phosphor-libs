@@ -285,6 +285,11 @@ void ConfigPageController::discard()
     Q_EMIT discardResult(true, QString());
 }
 
+bool ConfigPageController::supportsReset() const
+{
+    return true;
+}
+
 void ConfigPageController::resetToDefaults()
 {
     d->source->reset(keys());

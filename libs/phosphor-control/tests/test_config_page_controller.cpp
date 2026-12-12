@@ -234,6 +234,7 @@ private Q_SLOTS:
         QCOMPARE(source.commits, 1);
         QVERIFY(!page.isDirty());
 
+        QVERIFY(page.supportsReset());
         page.resetToDefaults();
         QCOMPARE(page.values()->value(QStringLiteral("snapInterval")).toDouble(), 0.1);
         QVERIFY(page.isDirty());

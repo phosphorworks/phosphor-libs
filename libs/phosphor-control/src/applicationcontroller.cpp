@@ -604,7 +604,7 @@ void ApplicationController::discardCurrentPage()
         return;
     }
     if (auto* page = m_registry->controller(pageId); page != nullptr && page->isDirty()) {
-        page->discard();
+        page->discardPage();
     }
     // Sections other modules add to the page discard with it.
     const QList<QPointer<StagingDomain>> attached = m_pageAttachments.value(pageId);
@@ -839,6 +839,20 @@ bool ApplicationController::isPageDirty(const QString& id) const
         rebuildDirtyPageSet();
     }
     return m_dirtyPageSet.contains(id);
+}
+
+bool ApplicationController::canResetPage(const QString& id) const
+{
+    if (id.isEmpty() || !m_registry->hasPage(id)) {
+        return false;
+    }
+    if (const PageController* page = m_registry->controller(id); page != nullptr && page->supportsReset()) {
+        return true;
+    }
+    const QList<QPointer<StagingDomain>> attached = m_pageAttachments.value(id);
+    return std::any_of(attached.cbegin(), attached.cend(), [](const QPointer<StagingDomain>& domain) {
+        return domain && domain->supportsReset();
+    });
 }
 
 bool ApplicationController::isPageOwnDirty(const QString& id) const

@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-control: `ApplicationController::canResetPage()` and `StagingDomain::supportsReset()`. A host shows the
+  Reset of a page only when the page or a domain attached to it supports a reset. `ConfigPageController` supports it.
+- phosphor-control: `PageController::discardPage()`, which `ApplicationController::discardCurrentPage()` calls. It
+  calls `discard()`. A page whose `discard()` does nothing, because another domain reloads the page in the same
+  `discardAll()`, overrides it to discard its own edits.
 - phosphor-control: `ApplicationController::discardCurrentPage()` and `isPageOwnDirty()`. A Discard of the current
   page discards its controller and the dirty domains attached to it. It does not change the other pages or the pages
   under it.
@@ -106,6 +111,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-control: `StagingDomain` and `PageController` have new virtual functions (`supportsReset()`,
+  `discardPage()`). This breaks the ABI: rebuild each subclass. `discardCurrentPage()` calls `discardPage()` of the
+  page, not `discard()`.
 - phosphor-control: `ApplicationController::resetCurrentPage()` is refused, with a warning, while an async apply or
   discard of all pages is in flight, as `discardAll()` is.
 - phosphor-control: `ConfigPageController::dirtyChanged` now fires only on an edge of the value that `isDirty()`

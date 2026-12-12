@@ -41,6 +41,14 @@ public:
     // generates one). Keep the signal/slot/invokable surface minimal.
     virtual bool isDirty() const = 0;
 
+    /// Whether resetToDefaults() changes anything. A host shows a Reset of a
+    /// page only when the page or a domain attached to it supports it
+    /// (ApplicationController::canResetPage). False by default, which fits a
+    /// domain that keeps the default no-op resetToDefaults(). The answer must
+    /// not change during the life of the domain, because no signal reports
+    /// a change.
+    virtual bool supportsReset() const;
+
 public Q_SLOTS:
     /** Persist staged changes to the backing store. ApplicationController
      *  only invokes apply() on domains whose isDirty() returns true, so
