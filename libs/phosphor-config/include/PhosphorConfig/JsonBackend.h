@@ -265,8 +265,9 @@ public:
     /// back the way they found it (see @c isDirty()).
     void clearDirty();
 
-    /// Whether the in-memory document carries changes that have not been
-    /// committed to disk. Pairs with @c clearDirty() for callers that
+    /// Whether the in-memory document was written since the last load or
+    /// flush. A dirty document can equal the file, after an undone edit, and
+    /// its flush then writes nothing (see @c flushPending). Pairs with @c clearDirty() for callers that
     /// snapshot/restore the root (see @c jsonRootSnapshot / @c replaceRoot)
     /// and need to put the flag back the way they found it.
     bool isDirty() const override;
@@ -312,11 +313,13 @@ public:
     SyncPolicy syncPolicy() const;
 
     /// Flush to disk now, canceling any pending deferred-sync timer first.
-    /// No-op only when the backend is not dirty — under @c Synchronous policy
+    /// No-op when the backend is not dirty — under @c Synchronous policy
     /// there is no timer to cancel, but a dirty root is still written, so this
     /// is a commit under every policy rather than a Deferred-only escape
-    /// hatch. Returns the commit result (or @c true when there was nothing to
-    /// flush). Safe to call from any context that could call @c sync().
+    /// hatch. A dirty document that equals what this backend last read or
+    /// wrote, over a file that did not change since then, is not written: the
+    /// flag is cleared and the call returns true. Returns the commit result (or
+    /// @c true when there was nothing to flush). Safe to call from any context that could call @c sync().
     bool flushPending();
 
 private:
@@ -328,7 +331,9 @@ private:
     void markDirty();
     /// Synchronous inner flush used by @c sync() (Synchronous policy),
     /// @c flushPending(), the deferred-sync timer callback, and the
-    /// destructor. No-op when not dirty; returns the @c writeJsonAtomically
+    /// destructor. No-op when not dirty, and when the document equals what
+    /// this backend last read or wrote over an unchanged file (it then clears
+    /// the dirty flag and returns true). Returns the @c writeJsonAtomically
     /// result otherwise.
     bool flushNow();
     void incActiveGroupCount();
