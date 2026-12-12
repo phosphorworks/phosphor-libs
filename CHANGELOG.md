@@ -150,6 +150,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-config: `JsonBackend` does not write its file at a sync or at destruction when an undone edit leaves the
+  document as it was. A discarded staged edit is an example. The backend still writes when the document differs from
+  what it last read or wrote, or when the file changed since then.
 - phosphor-control: a control module plugin with translated metadata larger than 256 KiB now builds with GCC and
   Clang. Before, the build stopped in qplugin.h. `phosphor_add_control_module_metadata()` raises the constexpr limits
   of the compilers on the plugin, so metadata of up to 4 MiB builds.
