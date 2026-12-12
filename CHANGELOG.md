@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-paths: `applyQmlRuntimeFixes()`. Below Qt 6.12.2 it sets `QV4_GC_TIMELIMIT` to 0, unless the user set it
+  to a number. The incremental garbage collector of these Qt versions can destroy the JavaScript wrapper of a live
+  object (QTBUG-152364). The functions and declared properties of the object then read as undefined.
 - phosphor-protocol: the window metadata key `WindowMetadataKey::WindowTag` (`windowTag`), the tag that an app gives
   a toplevel through the xdg-toplevel-tag-v1 protocol. It is a new constant in a header only, so the API grows and
   the ABI does not change.

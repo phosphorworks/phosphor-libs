@@ -4,7 +4,8 @@
 # phosphor-paths
 
 phosphor-paths names the folders where every Phosphor app keeps its files. It also moves a tree that an app kept in an
-earlier place into its new place, one time.
+earlier place into its new place, one time. It applies the settings of the Qt runtime that every app needs before its
+first QML engine.
 
 ## Responsibility
 
@@ -17,6 +18,9 @@ Each XDG root holds one folder for the whole suite, `phosphor-works`:
   Its state and cache are in their roots. The data that only it reads is in the data roots.
 
 This library names those places, so no app or library spells the suite folder itself.
+
+Every app calls it at the top of `main()`, so it also holds the settings of the Qt runtime that each app applies there
+(`applyQmlRuntimeFixes`).
 
 It depends on Qt6::Core only.
 
@@ -31,17 +35,21 @@ It depends on Qt6::Core only.
 | `appConfigDir()`, `appDataDir()`, `appStateDir()`, `appCacheDir()` | `SuiteDirectories.h` | The writable config, data, state and cache directories of the app |
 | `appPackagesSubdir()`, `appPackagesDir()` | `SuiteDirectories.h` | The package library of the app: `phosphor-works/<app>/packages` relative to the data roots, and its writable directory |
 | `appPackagesLockFile()` | `SuiteDirectories.h` | `packages.lock.json` beside the config of the app, which the package installer writes |
+| `applyQmlRuntimeFixes()` | `QmlRuntime.h` | Turns off the incremental garbage collector of the QML engine below Qt 6.12.2 (QTBUG-152364), unless the user set `QV4_GC_TIMELIMIT`. Call it in `main()` before the first QML engine |
 | `moveTreeContents(from, to)` | `TreeMove.h` | Moves the files of a tree into a new place, and keeps the files that are already there |
 
 ## Use
 
 ```cpp
+#include <PhosphorPaths/QmlRuntime.h>
 #include <PhosphorPaths/SuiteDirectories.h>
 #include <PhosphorPaths/TreeMove.h>
 
 int main(int argc, char** argv)
 {
     PhosphorPaths::setAppDirectoryName(QStringLiteral("myapp"));
+    // Before the first QML engine.
+    PhosphorPaths::applyQmlRuntimeFixes();
     QCoreApplication app(argc, argv);
 
     // ~/.config/phosphor-works/myapp/config.json
