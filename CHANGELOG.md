@@ -10,14 +10,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-13
+
 ### Added
 
 - phosphor-paths: `applyQmlRuntimeFixes()`. Below Qt 6.12.2 it sets `QV4_GC_TIMELIMIT` to 0, unless the user set it
   to a number. The incremental garbage collector of these Qt versions can destroy the JavaScript wrapper of a live
   object (QTBUG-152364). The functions and declared properties of the object then read as undefined.
+  It adds two exported functions, so the API and the ABI grow, and nothing breaks.
 - phosphor-protocol: the window metadata key `WindowMetadataKey::WindowTag` (`windowTag`), the tag that an app gives
   a toplevel through the xdg-toplevel-tag-v1 protocol. It is a new constant in a header only, so the API grows and
   the ABI does not change.
+
+### Changed
+
+- phosphor-config: a flush of `JsonBackend` measures the changes of the backend against the document of its last load
+  or flush. A caller that writes the document with `writeJsonAtomically()` after `replaceRoot()` must reload after it.
+  Before, such a caller called `clearDirty()`. A call of `clearDirty()` after `replaceRoot()` still puts the flag back
+  for a caller that restores a snapshot of the document.
 
 ### Fixed
 
@@ -25,7 +35,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   of the backend over the file as it is then. Before, it wrote its whole document, which put back the old value of each
   key that another process had changed since the backend read the file. This happened, for example, when a discarded
   edit left the backend dirty and the backend wrote at destruction. A flush over a file that another process migrated
-  to another schema version is refused, and `applyMigration()` starts from the file as it is when it runs.
+  to another schema version is refused. When the backend has no unsaved edit, `applyMigration()` starts from the file
+  as it is when it runs. It refuses to migrate while a `JsonGroup` view is open.
 - phosphor-config: `JsonBackend` does not write its file at a sync or at destruction when an undone edit leaves the
   document as it was. A discarded staged edit is an example. The backend still writes when the file does not hold
   every change of the backend yet.
@@ -292,7 +303,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 The first release. It has 32 libraries: `phosphor-animation`, `phosphor-audio`, `phosphor-channel`, `phosphor-compositor`, `phosphor-config`, `phosphor-control`, `phosphor-dbus`, `phosphor-fsloader`, `phosphor-geometry`, `phosphor-identity`, `phosphor-ipc`, `phosphor-layer`, `phosphor-layout-api`, `phosphor-mcp-ipc`, `phosphor-mcp`, `phosphor-overlay`, `phosphor-paths`, `phosphor-pointer`, `phosphor-protocol`, `phosphor-registry`, `phosphor-rendering`, `phosphor-rules`, `phosphor-screens`, `phosphor-scripting`, `phosphor-service-idle`, `phosphor-shaders`, `phosphor-shell-patterns`, `phosphor-shortcuts`, `phosphor-surface-quick`, `phosphor-surface`, `phosphor-surfaces`, `phosphor-wayland`. The tag `v0.1.0` is commit `5f7ce79f`, which PlasmaZones, Lambent and Afterglow pin.
 
-[Unreleased]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.0...v0.3.1
 [0.3.0]: https://git.phosphor-works.org/phosphor-works/phosphor-libs/compare/v0.2.0...v0.3.0
 [0.2.0]: https://git.phosphor-works.org/phosphor-works/phosphor-libs/compare/v0.1.0...v0.2.0
