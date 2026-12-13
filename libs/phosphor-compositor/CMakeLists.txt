@@ -64,6 +64,24 @@ add_library(PhosphorCompositor SHARED
     include/PhosphorCompositor/GeometryHelpers.h
     include/PhosphorCompositor/SnapAssistFilter.h
     include/PhosphorCompositor/TriggerParser.h
+    include/PhosphorCompositor/CentringDecisions.h
+    include/PhosphorCompositor/DesktopArrivalParks.h
+    include/PhosphorCompositor/DesktopMoveStash.h
+    include/PhosphorCompositor/DragPolicyTransition.h
+    include/PhosphorCompositor/GestureEndDecisions.h
+    include/PhosphorCompositor/MinimizeFloatMarks.h
+    include/PhosphorCompositor/PixelSizeDecisions.h
+    include/PhosphorCompositor/PlacementStatement.h
+    include/PhosphorCompositor/PreTileDecisions.h
+    include/PhosphorCompositor/RunningWindowsDecisions.h
+    include/PhosphorCompositor/ScrollDecisions.h
+    include/PhosphorCompositor/StackDecisions.h
+    include/PhosphorCompositor/StripKeys.h
+    include/PhosphorCompositor/UntileDecisions.h
+    include/PhosphorCompositor/WindowContextEdge.h
+    include/PhosphorCompositor/WindowContextHold.h
+    include/PhosphorCompositor/WindowFlagEdges.h
+    include/PhosphorCompositor/WindowScreenDecisions.h
     src/DaemonClient.cpp
     src/DecorationManager.cpp
     src/SnapAssistFilter.cpp

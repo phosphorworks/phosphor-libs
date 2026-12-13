@@ -38,3 +38,35 @@ phosphor_apply_test_isolation(pcomp_test_daemonclient)
 set_property(TEST pcomp_test_daemonclient APPEND PROPERTY LABELS "phosphorcompositor")
 # No QT_QPA_PLATFORM=offscreen: QTEST_GUILESS_MAIN runs on a QCoreApplication,
 # so no platform plugin is ever loaded.
+
+function(pcomp_add_decision_test name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name}
+        PRIVATE
+            PhosphorCompositor::PhosphorCompositor
+            Qt6::Core
+            Qt6::Test
+    )
+    add_test(NAME ${name} COMMAND ${name})
+    phosphor_apply_test_isolation(${name})
+    set_property(TEST ${name} APPEND PROPERTY LABELS "phosphorcompositor")
+endfunction()
+
+pcomp_add_decision_test(pcomp_test_centring_decisions test_centring_decisions.cpp)
+pcomp_add_decision_test(pcomp_test_desktop_arrival_parks test_desktop_arrival_parks.cpp)
+pcomp_add_decision_test(pcomp_test_desktop_move_stash test_desktop_move_stash.cpp)
+pcomp_add_decision_test(pcomp_test_drag_policy_transition test_drag_policy_transition.cpp)
+pcomp_add_decision_test(pcomp_test_gesture_end_decisions test_gesture_end_decisions.cpp)
+pcomp_add_decision_test(pcomp_test_minimize_float_marks test_minimize_float_marks.cpp)
+pcomp_add_decision_test(pcomp_test_pixel_size_decisions test_pixel_size_decisions.cpp)
+pcomp_add_decision_test(pcomp_test_placement_statement test_placement_statement.cpp)
+pcomp_add_decision_test(pcomp_test_pretile_decisions test_pretile_decisions.cpp)
+pcomp_add_decision_test(pcomp_test_running_windows_decisions test_running_windows_decisions.cpp)
+pcomp_add_decision_test(pcomp_test_scroll_decisions test_scroll_decisions.cpp)
+pcomp_add_decision_test(pcomp_test_stack_decisions test_stack_decisions.cpp)
+pcomp_add_decision_test(pcomp_test_strip_keys test_strip_keys.cpp)
+pcomp_add_decision_test(pcomp_test_untile_decisions test_untile_decisions.cpp)
+pcomp_add_decision_test(pcomp_test_window_context_edge test_window_context_edge.cpp)
+pcomp_add_decision_test(pcomp_test_window_context_hold test_window_context_hold.cpp)
+pcomp_add_decision_test(pcomp_test_window_flag_edges test_window_flag_edges.cpp)
+pcomp_add_decision_test(pcomp_test_window_screen_decisions test_window_screen_decisions.cpp)
