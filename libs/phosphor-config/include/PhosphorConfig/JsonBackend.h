@@ -96,6 +96,19 @@ private:
 /// @c sync() is called and then committed via @c QSaveFile (temp file +
 /// rename, safe against crashes and power loss).
 ///
+/// A flush (@c sync(), @c commit() or the write at destruction) writes only
+/// the changes of this backend. It reads the file again and lays over it each
+/// value that the document changed, added or removed since the last load or
+/// flush. A key that another process changed in the file since then keeps
+/// that change, unless this backend changed the same key, which then wins.
+/// Objects merge key by key at every depth. A removed group loses only the
+/// keys that this backend knew, so a key that another process added to it
+/// stays. A file that another process migrated to another schema version
+/// (see @c setVersionStamp) is refused. The backend then stays dirty until a
+/// reload (@c reload() or @c reparseConfiguration()), and an edit that is not
+/// written when the backend is destroyed is lost. The flush does not change
+/// the document. To read the changes of the other process, reload.
+///
 /// Group resolution order:
 ///   1. If an @c IGroupPathResolver is installed and returns a path, use it.
 ///   2. If the group name contains a dot, treat as a dot-path hierarchy.
@@ -125,8 +138,8 @@ public:
     /// accepts writes. An unreadable one (open failure, parse error, a
     /// non-object root) also starts empty but reports @c loadFailed() and
     /// refuses writes (unless @c setOverwriteUnreadable), with a warning
-    /// logged. A flush also refuses when the file has been rewritten since
-    /// this backend last read or wrote it and no longer reads.
+    /// logged. A flush also refuses when the file no longer reads, unless
+    /// @c setOverwriteUnreadable is set.
     explicit JsonBackend(QString filePath, Load load = Load::Now);
     ~JsonBackend() override;
 
@@ -188,7 +201,7 @@ public:
     /// group never carries the group's overlay values to disk with it.
     /// @c sync, @c commit, @c jsonRootSnapshot, @c replaceRoot and
     /// @c applyMigration work on the backend's own document alone (the file
-    /// as last read or written, or the last good stand-in while
+    /// as last read with this backend's changes, or the last good stand-in while
     /// @c loadFailed() is set), so the overlay must already be in the current
     /// schema's shape. It is not dirtying: setting it
     /// schedules no write. It survives @c reparseConfiguration and lasts until
@@ -234,7 +247,10 @@ public:
 
     /// Run @p schema's migration chain against the in-memory root, and
     /// if any step bumps the version stamp, atomically rewrite the backing
-    /// file and refresh the in-memory state. Returns @c true unless the
+    /// file and refresh the in-memory state. A backend with no unsaved edit
+    /// migrates the file as it is now, so a change that another process made
+    /// since the load is migrated too, and a file broken since then is
+    /// refused. When no step applies, the in-memory state does not change. Returns @c true unless the
     /// atomic disk rewrite fails or is refused because @c loadFailed() is
     /// set. In either case the backend stays at the unmigrated state, and the
     /// chain runs again from the next Store built over a fresh load.
@@ -250,8 +266,10 @@ public:
 
     /// Read-only access to the in-memory document. Implicitly shared (COW),
     /// so the copy is cheap and isolated from future mutations. This is the
-    /// backend's own document: the file as last read or written, or, while
-    /// @c loadFailed() is set, the last good document standing in for it. The
+    /// backend's own document: the file as last read, with the changes of
+    /// this backend, or, while @c loadFailed() is set, the last good document
+    /// standing in for it. A change that another process made to the file is
+    /// not in it until a reload, also after a commit kept that change. The
     /// overlay is not merged in.
     QJsonObject jsonRootSnapshot() const;
 
@@ -273,10 +291,13 @@ public:
     bool isDirty() const override;
 
     /// Replace the in-memory document with @p root. Marks the backend
-    /// dirty — callers who paired this with a successful
-    /// @c writeJsonAtomically may call @c clearDirty() immediately after
-    /// to restore the "in-memory matches disk" invariant. Must not be
-    /// called while any @c JsonGroup views are alive.
+    /// dirty. The next flush measures the changes of this backend against
+    /// the document of the last load or flush, not against @p root, so a
+    /// caller that wrote @p root to the file itself (@c writeJsonAtomically)
+    /// reloads after it instead of calling @c clearDirty(). A caller that
+    /// restores a snapshot of the document may call @c clearDirty() to put
+    /// the flag back. Must not be called while any @c JsonGroup views are
+    /// alive.
     void replaceRoot(QJsonObject root);
 
     /// Sync timing policy. See @c setSyncPolicy for the full contract.
@@ -331,10 +352,10 @@ private:
     void markDirty();
     /// Synchronous inner flush used by @c sync() (Synchronous policy),
     /// @c flushPending(), the deferred-sync timer callback, and the
-    /// destructor. No-op when not dirty, and when the document equals what
-    /// this backend last read or wrote over an unchanged file (it then clears
-    /// the dirty flag and returns true). Returns the @c writeJsonAtomically
-    /// result otherwise.
+    /// destructor. Writes the changes of the document since the last load or
+    /// commit over the file as it is now. No-op when not dirty, and when the
+    /// file holds every change already (it then clears the dirty flag and
+    /// returns true). Returns the @c writeJsonAtomically result otherwise.
     bool flushNow();
     void incActiveGroupCount();
     void decActiveGroupCount();

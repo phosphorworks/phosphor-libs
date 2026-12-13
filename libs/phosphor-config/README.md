@@ -109,6 +109,21 @@ settings.read<bool>(QStringLiteral("Audio"), QStringLiteral("enabled")); // fals
 The writes, resets and imports of `Store` compare against the file (`IBackend::persistedGroup()`). Thus a write of a
 value that is equal to the overlay value still goes into the file.
 
+## Files that other processes write
+
+A flush of `JsonBackend` (`sync()`, `commit()` or the write at destruction) writes only the changes of the backend. It
+reads the file again and lays over it each value that the backend changed, added or removed since its last load or
+flush. Thus a flush keeps a key that another process changed in the meantime, unless the backend changed the same key.
+
+| Value | Merge |
+| --- | --- |
+| Object | Key by key, at every depth. A removed group loses only the keys that the backend knew. |
+| Array, string, number, boolean | Replaced whole. |
+| Schema version (`setVersionStamp()`) | A file that another process migrated to another version is refused. The backend stays dirty until a reload. |
+
+The flush does not change the in-memory document. To read the change of the other process, reload. `applyMigration()`
+reads the file again before it migrates, when the backend has no unsaved edit.
+
 ## Unreadable files
 
 The backend never overwrites a file that exists but does not parse, or whose root is not an object. In that case:
@@ -118,8 +133,8 @@ The backend never overwrites a file that exists but does not parse, or whose roo
 - `sync()`, `commit()` and `applyMigration()` refuse to write over the file of the user.
 - The overlay stays on top of the fallback document.
 
-A flush also compares the size and mtime of the file with the last read or write of the backend. Thus the backend
-also refuses a file that a person broke by hand after the backend read it.
+A flush reads the file again first. Thus the backend also refuses a file that a person broke by hand after the
+backend read it.
 
 A later `reparseConfiguration()` or `reload()` that reads the file cleanly clears the flag. `reload()` does the same
 reload for a caller that reports problems itself. It logs nothing and returns the reason that the file was not
