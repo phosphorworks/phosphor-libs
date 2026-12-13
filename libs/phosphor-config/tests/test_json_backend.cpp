@@ -7,6 +7,7 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -438,31 +439,293 @@ private Q_SLOTS:
     }
 
     /// The same undone edit over a file that another process changed since
-    /// the load still writes, as before: the backend writes its whole
-    /// document when the file is not what it read.
-    void undoneEdit_overAChangedFile_writes()
+    /// the load writes nothing either. The file holds every change of the
+    /// backend already, and the change of the other process stays.
+    void undoneEdit_overAChangedFile_keepsTheOtherChange()
     {
-        {
-            QFile f(m_path);
-            QVERIFY(f.open(QIODevice::WriteOnly));
-            f.write("{ \"G\": { \"n\": 7 } }\n");
-        }
+        QVERIFY(writeFile(m_path, QByteArray("{ \"G\": { \"n\": 7 } }\n")));
         JsonBackend b(m_path);
-        {
-            QFile f(m_path);
-            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
-            f.write("{ \"G\": { \"n\": 7, \"other\": 1 } }\n");
-        }
+        const QByteArray changed("{ \"G\": { \"n\": 7, \"other\": 1 } }\n");
+        QVERIFY(writeFile(m_path, changed));
         auto g = b.group(QStringLiteral("G"));
         g->writeInt(QStringLiteral("n"), 8);
         g->writeInt(QStringLiteral("n"), 7);
         g.reset();
         QVERIFY(b.sync());
-        QFile f(m_path);
-        QVERIFY(f.open(QIODevice::ReadOnly));
-        const QJsonObject group = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("G")).toObject();
-        QCOMPARE(group.value(QStringLiteral("n")).toInt(), 7);
-        QVERIFY(!group.contains(QStringLiteral("other")));
+        QVERIFY(!b.isDirty());
+        QCOMPARE(readFile(m_path), changed);
+    }
+
+    // ── Commits over a file that another process changed ──────────────────
+
+    /// A commit writes the changes of the backend over the file as it is
+    /// then. A key that another process changed, added or removed since the
+    /// load keeps that change. A key that both changed takes the value of
+    /// the backend.
+    void commit_keepsTheChangesOfAnotherProcess()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":1,"both":1,"gone":1},"H":{"x":1,"y":1}})")));
+        JsonBackend b(m_path);
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":2,"both":2,"c":3},"H":{"x":1,"y":1},"New":{"z":1}})")));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("a"), 5);
+            g->writeInt(QStringLiteral("both"), 9);
+        }
+        {
+            auto h = b.group(QStringLiteral("H"));
+            h->deleteKey(QStringLiteral("x"));
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(),
+                 object(R"({"G":{"a":5,"b":2,"both":9,"c":3},"H":{"y":1},"New":{"z":1}})"));
+        // The in-memory document is what the backend read with its own
+        // changes. A reload reads the change of the other process.
+        QCOMPARE(b.jsonRootSnapshot(), object(R"({"G":{"a":5,"b":1,"both":9,"gone":1},"H":{"y":1}})"));
+    }
+
+    /// The backend destroyed with an edit that a Discard undid writes nothing
+    /// over the change of another process. Before, it wrote its whole
+    /// document, so the old value of the changed key came back.
+    void destructor_keepsTheChangeOfAnotherProcess()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"n":7},"Other":{"k":"old"}})")));
+        {
+            JsonBackend b(m_path);
+            {
+                auto g = b.group(QStringLiteral("G"));
+                g->writeInt(QStringLiteral("n"), 8);
+                g->writeInt(QStringLiteral("n"), 7);
+            }
+            QVERIFY(b.isDirty());
+            QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"n":7},"Other":{"k":"a newer value"}})")));
+        }
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(),
+                 object(R"({"G":{"n":7},"Other":{"k":"a newer value"}})"));
+    }
+
+    /// A rewrite of the same size within the same millisecond as the load
+    /// is a change too. A check of the size and the modification time alone
+    /// misses it.
+    void commit_seesARewriteOfTheSameSize()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"n":7},"Other":{"k":"aaa"}})")));
+        JsonBackend b(m_path);
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"n":7},"Other":{"k":"bbb"}})")));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("n"), 8);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"n":8},"Other":{"k":"bbb"}})"));
+    }
+
+    /// A second commit after one that kept a change of another process does
+    /// not write the old value of that key either: the old value in memory is
+    /// no change of the backend.
+    void secondCommit_keepsTheChangeOfAnotherProcess()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":1}})")));
+        JsonBackend b(m_path);
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":2}})")));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("a"), 3);
+        }
+        QVERIFY(b.commit());
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("a"), 4);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":4,"b":2}})"));
+    }
+
+    /// A group that another process removed stays removed, except for the
+    /// keys that the backend changed in it.
+    void commit_keepsAGroupThatAnotherProcessRemovedRemoved()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":1},"H":{"x":1},"K":{"k":1}})")));
+        JsonBackend b(m_path);
+        QVERIFY(writeFile(m_path, QByteArray(R"({"K":{"k":1}})")));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("a"), 2);
+        }
+        {
+            auto k = b.group(QStringLiteral("K"));
+            k->writeInt(QStringLiteral("k"), 2);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":2},"K":{"k":2}})"));
+    }
+
+    /// A file that another process emptied, as an editor that saves in place
+    /// does before it writes, does not remove the keys that the backend did
+    /// not change.
+    void commit_overABlankFileKeepsTheDocument()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":1}})")));
+        JsonBackend b(m_path);
+        QVERIFY(writeFile(m_path, QByteArray("\n")));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("a"), 2);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":2,"b":1}})"));
+    }
+
+    /// The last key of a group removed, as a write of a default does, prunes
+    /// the group in the document. A key that another process added to the
+    /// group stays in the file, also in a nested group.
+    void commit_keepsAKeyThatAnotherProcessAddedToAPrunedGroup()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1},"P":{"C":{"x":1}}})")));
+        JsonBackend b(m_path);
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":2},"P":{"C":{"x":1,"y":2}}})")));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->deleteKey(QStringLiteral("a"));
+        }
+        {
+            auto c = b.group(QStringLiteral("P.C"));
+            c->deleteKey(QStringLiteral("x"));
+        }
+        QVERIFY(!b.jsonRootSnapshot().contains(QStringLiteral("G")));
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"b":2},"P":{"C":{"y":2}}})"));
+    }
+
+    /// An empty object that this backend adds reaches the file.
+    void commit_writesAnAddedEmptyObject()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1}})")));
+        JsonBackend b(m_path);
+        QJsonObject root = b.jsonRootSnapshot();
+        root.insert(QStringLiteral("E"), QJsonObject());
+        b.replaceRoot(root);
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":1},"E":{}})"));
+    }
+
+    /// A backend with a version stamp over an unstamped file that another
+    /// process changed writes its edit, the change of the other process and
+    /// the stamp.
+    void commit_stampsAFileThatAnotherProcessChanged()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":1}})")));
+        JsonBackend b(m_path);
+        b.setVersionStamp(QStringLiteral("_version"), 3);
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":2}})")));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("a"), 5);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":5,"b":2},"_version":3})"));
+    }
+
+    /// A file that another process migrated to another schema version since
+    /// the load is refused. The keys of this backend have the shape of the
+    /// old version. The backend stays dirty.
+    void commit_refusesAFileOfAnotherSchemaVersion()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1},"_version":3})")));
+        JsonBackend b(m_path);
+        b.setVersionStamp(QStringLiteral("_version"), 3);
+        const QByteArray migrated(R"({"H":{"a":1},"_version":4})");
+        QVERIFY(writeFile(m_path, migrated));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("a"), 5);
+        }
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("changed its schema version")));
+        QVERIFY(!b.commit());
+        QVERIFY(b.isDirty());
+        QCOMPARE(readFile(m_path), migrated);
+    }
+
+    /// A backend that loaded an unstamped file refuses a file that another
+    /// process then migrated to a version other than its own.
+    void commit_refusesAMigratedFileOverAnUnstampedLoad()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1}})")));
+        JsonBackend b(m_path);
+        b.setVersionStamp(QStringLiteral("_version"), 3);
+        const QByteArray migrated(R"({"H":{"a":1},"_version":4})");
+        QVERIFY(writeFile(m_path, migrated));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("a"), 5);
+        }
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("changed its schema version")));
+        QVERIFY(!b.commit());
+        QCOMPARE(readFile(m_path), migrated);
+    }
+
+    /// A migration that applies no step leaves the document as it is, also
+    /// when another process changed the file since the load.
+    void migration_withNoStepChangesNothing()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1},"_version":2})")));
+        JsonBackend b(m_path);
+        const QByteArray changed(R"({"G":{"a":2},"_version":2})");
+        QVERIFY(writeFile(m_path, changed));
+        Schema schema;
+        schema.version = 2;
+        schema.migrations = {
+            {1,
+             [](QJsonObject& root) {
+                 root[QStringLiteral("_version")] = 2;
+             }},
+        };
+        QVERIFY(b.applyMigration(schema));
+        QCOMPARE(b.jsonRootSnapshot(), object(R"({"G":{"a":1},"_version":2})"));
+        QCOMPARE(readFile(m_path), changed);
+    }
+
+    /// With setOverwriteUnreadable, a file broken after a clean load is
+    /// replaced by the document whole.
+    void overwriteUnreadable_replacesAFileBrokenAfterTheLoad()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1}})")));
+        JsonBackend b(m_path);
+        b.setOverwriteUnreadable(true);
+        QVERIFY(writeFile(m_path, QByteArray("{broken")));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("b"), 2);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":1,"b":2}})"));
+    }
+
+    /// A migration starts from the file as it is when it runs, so it keeps a
+    /// change that another process made after the load, and a later commit
+    /// measures its changes from the migrated document.
+    void migration_keepsAChangeOfAnotherProcess()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1}})")));
+        JsonBackend b(m_path);
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":2}})")));
+        Schema schema;
+        schema.version = 2;
+        schema.migrations = {
+            {1,
+             [](QJsonObject& root) {
+                 root[QStringLiteral("_version")] = 2;
+             }},
+        };
+        QVERIFY(b.applyMigration(schema));
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":1,"b":2},"_version":2})"));
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":3},"_version":2})")));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("a"), 7);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":7,"b":3},"_version":2})"));
     }
 
     // ── Deferred sync policy ──────────────────────────────────────────────
@@ -709,13 +972,12 @@ private Q_SLOTS:
         QVERIFY(readFile(m_path).contains("saved"));
     }
 
-    /// reload() takes the file's stamp, so a file rewritten since an earlier
-    /// load but read cleanly now is not mistaken for one broken after this read.
-    void reload_takesTheStampOfItsRead()
+    /// A file rewritten since an earlier load but read cleanly by reload() is
+    /// not mistaken for one broken after this read.
+    void reload_takesTheFileOfItsRead()
     {
         QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"k":"one"}})")));
         JsonBackend b(m_path);
-        // Another size, so the stamp moves on a coarse-mtime filesystem too.
         QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"k":"a longer value"}})")));
         QCOMPARE(b.reload(), QString());
         {
@@ -779,8 +1041,6 @@ private Q_SLOTS:
         QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"k":"v"}})")));
         JsonBackend b(m_path);
         QVERIFY(!b.loadFailed());
-        // Make sure the rewrite moves the size, so the stamp check cannot
-        // miss it on a coarse-mtime filesystem.
         const QByteArray broken("{ \"G\": { \"k\": oops a hand edit with a typo");
         QVERIFY(writeFile(m_path, broken));
         {
