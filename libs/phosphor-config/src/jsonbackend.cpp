@@ -7,7 +7,6 @@
 #include <PhosphorConfig/Schema.h>
 
 #include <QColor>
-#include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -260,23 +259,58 @@ DiskRead readDocument(const QString& path, QJsonObject& out, const char* consequ
     return DiskRead::Ok;
 }
 
-/// Size and modification time of the backing file, to notice cheaply that
-/// someone else rewrote it since this backend last read or wrote it.
-struct DiskStamp
+/// The file as it should be after this process's changes: @p theirs, which
+/// the file holds now, with each change that @p ours makes to @p base laid
+/// over it. A key that @p ours holds as @p base did keeps the value of
+/// @p theirs, so a key that another process changed since this backend read
+/// the file keeps that change. An object that both sides hold merges key by
+/// key, at every depth. Any other value of @p ours that differs from
+/// @p base replaces the value of @p theirs, and a key that @p ours removed
+/// is removed. An object that @p ours removed loses only the keys that
+/// @p base held, so a key that another process added to it stays.
+QJsonObject mergeChanges(const QJsonObject& base, const QJsonObject& ours, const QJsonObject& theirs)
 {
-    bool exists = false;
-    qint64 size = -1;
-    QDateTime modified;
-    bool operator==(const DiskStamp&) const = default;
-};
-
-DiskStamp stampOf(const QString& path)
-{
-    const QFileInfo info(path);
-    if (!info.exists()) {
-        return {};
+    QJsonObject merged = theirs;
+    QStringList keys = base.keys();
+    for (auto it = ours.constBegin(); it != ours.constEnd(); ++it) {
+        if (!base.contains(it.key())) {
+            keys.append(it.key());
+        }
     }
-    return {true, info.size(), info.lastModified()};
+    for (const QString& key : std::as_const(keys)) {
+        const QJsonValue before = base.value(key);
+        const QJsonValue now = ours.value(key);
+        if (now == before) {
+            continue;
+        }
+        const QJsonValue current = theirs.value(key);
+        if (now.isUndefined()) {
+            // A removed object, such as a group that lost its last key.
+            if (before.isObject() && current.isObject()) {
+                const QJsonObject rest = mergeChanges(before.toObject(), QJsonObject(), current.toObject());
+                if (rest.isEmpty()) {
+                    merged.remove(key);
+                } else {
+                    merged.insert(key, rest);
+                }
+            } else {
+                merged.remove(key);
+            }
+            continue;
+        }
+        if (now.isObject() && (current.isObject() || current.isUndefined())) {
+            const QJsonObject inner = mergeChanges(before.toObject(), now.toObject(), current.toObject());
+            // An object that this process had and the other process removed
+            // stays removed when none of this process's changes is left in it.
+            if (before.isObject() && current.isUndefined() && inner.isEmpty()) {
+                continue;
+            }
+            merged.insert(key, inner);
+            continue;
+        }
+        merged.insert(key, now);
+    }
+    return merged;
 }
 
 } // namespace
@@ -287,9 +321,10 @@ struct JsonBackend::Data
 {
     QString filePath;
     QJsonObject root;
-    /// The document this backend last read or wrote successfully: refreshed
-    /// by every successful load, flush and migration commit (another
-    /// process's write is not seen until the next load). A reparse that finds
+    /// The document the file held when this backend last read or wrote it
+    /// successfully: refreshed by every successful load, flush and migration
+    /// commit. A flush that merged a change of another process into the file
+    /// leaves that change here, not in @c root. A reparse that finds
     /// the file unreadable falls back to it rather than to {}, so a
     /// hand-broken file reads as "unchanged" instead of "every key reset".
     /// The overlay is not part of it, being kept apart from root.
@@ -311,9 +346,12 @@ struct JsonBackend::Data
     bool blank = false;
     /// setOverwriteUnreadable: a failed load does not block writes.
     bool overwriteUnreadable = false;
-    /// The backing file as this backend last read or wrote it, so a flush can
-    /// tell whether someone else has rewritten it since.
-    DiskStamp stamp;
+    /// The document that the changes of this process are measured from:
+    /// @c root as of the last load, flush or migration commit. A flush writes
+    /// only what differs between it and @c root over the file as it is then
+    /// (see @c mergeChanges), so a change that another process made to the
+    /// file since is kept.
+    QJsonObject base;
     int activeGroupCount = 0;
     std::shared_ptr<IGroupPathResolver> resolver;
     QString rootGroupName = QStringLiteral("General");
@@ -762,7 +800,6 @@ void JsonBackend::loadFromDisk(QString* problem)
     // the load as failed; see Data::loadFailed for why writes are then
     // refused. A missing file is NOT a failure: it is a first run (or a
     // deliberate delete), and starting empty with writes allowed is correct.
-    d->stamp = stampOf(d->filePath);
     d->notLoaded = false;
     QJsonObject doc;
     const DiskRead read = readDocument(d->filePath, doc, "keeping the last readable state", problem);
@@ -772,18 +809,19 @@ void JsonBackend::loadFromDisk(QString* problem)
         d->root = QJsonObject();
         d->lastGoodRoot = QJsonObject();
         d->loadFailed = false;
-        return;
+        break;
     case DiskRead::Unreadable:
         d->root = d->lastGoodRoot;
         d->loadFailed = true;
-        return;
+        break;
     case DiskRead::Ok:
     case DiskRead::Blank:
         d->root = std::move(doc);
         d->lastGoodRoot = d->root;
         d->loadFailed = false;
-        return;
+        break;
     }
+    d->base = d->root;
 }
 
 void JsonBackend::setOverwriteUnreadable(bool overwrite)
@@ -919,55 +957,84 @@ bool JsonBackend::flushNow()
         qWarning("PhosphorConfig::JsonBackend: refusing to write %s — it was not loaded yet", qPrintable(d->filePath));
         return false;
     }
-    const DiskStamp diskStamp = stampOf(d->filePath);
-    if (!d->overwriteUnreadable) {
-        // A file broken since the last load is caught here, not only by a
-        // reparse: most writers flush without reparsing first, and a hand
-        // edit with a typo would otherwise be overwritten by the first save
-        // after it. Checked only when the file changed since this backend
-        // last read or wrote it, so a normal flush costs one stat.
-        if (!d->loadFailed && diskStamp != d->stamp) {
-            QJsonObject ignored;
-            if (readDocument(d->filePath, ignored, "not overwriting it") == DiskRead::Unreadable) {
-                d->loadFailed = true;
-            }
-        }
-        if (d->loadFailed) {
-            // The file holds something this backend could not read, so a
-            // whole-document write would replace it with this process's
-            // state. The backend stays dirty, which keeps the edit in memory
-            // and keeps a clean-backend refresh from reparsing over it; the
-            // reparse that clears the refusal once the file is repaired
-            // replaces the in-memory document, edits included, so a caller
-            // that wants to keep them re-applies them after (Settings does,
-            // through reloadPreservingLocalEdits).
-            qWarning("PhosphorConfig::JsonBackend: refusing to write %s — it could not be read",
+    if (d->loadFailed && !d->overwriteUnreadable) {
+        // The file holds something this backend could not read, so a write
+        // would replace it with this process's state. The backend stays
+        // dirty. This keeps the edit in memory, and it keeps a clean-backend
+        // refresh from reparsing over it. The reparse that clears the refusal
+        // once the file is repaired replaces the in-memory document, edits
+        // included. A caller that wants to keep them applies them again after
+        // the reparse, as Settings does through reloadPreservingLocalEdits.
+        qWarning("PhosphorConfig::JsonBackend: refusing to write %s — it could not be read", qPrintable(d->filePath));
+        return false;
+    }
+
+    // Another process can have written the file since this backend last read
+    // or wrote it, so the flush reads it again and writes only this
+    // process's changes over it (see mergeChanges). A whole-document write
+    // would put back the old value of every key that the other process
+    // changed. The read also catches a file broken since the last load, such
+    // as a hand edit with a typo, which most writers flush over without a
+    // reparse first.
+    QJsonObject theirs;
+    QString unreadable;
+    const DiskRead read =
+        readDocument(d->filePath, theirs, "not overwriting it", d->overwriteUnreadable ? &unreadable : nullptr);
+    if (read == DiskRead::Unreadable && !d->overwriteUnreadable) {
+        d->loadFailed = true;
+        qWarning("PhosphorConfig::JsonBackend: refusing to write %s — it could not be read", qPrintable(d->filePath));
+        return false;
+    }
+
+    QJsonObject merged;
+    if (read == DiskRead::Unreadable || d->loadFailed) {
+        // setOverwriteUnreadable over a file that does not read, now or at
+        // the last load. Nothing in the file is worth keeping, so the
+        // document replaces it whole.
+        merged = d->root;
+    } else {
+        if (read == DiskRead::Blank) {
+            // An editor that saves in place empties the file before it
+            // writes. Keys that this process did not change are not taken as
+            // removed.
+            theirs = d->lastGoodRoot;
+        } else if (!d->versionStampKey.isEmpty() && theirs.contains(d->versionStampKey)
+                   && theirs.value(d->versionStampKey)
+                       != d->base.value(d->versionStampKey).toInt(d->versionStampValue)) {
+            // Another process migrated the file to another schema version
+            // since this backend read it. The keys of this process have the
+            // shape of the old version, so they would not belong in it.
+            qWarning("PhosphorConfig::JsonBackend: refusing to write %s — another process changed its schema version",
                      qPrintable(d->filePath));
             return false;
         }
-    }
-
-    // The document is the one that this backend last read or wrote, and the
-    // file is the same. An undone edit, such as a discarded staged edit, leaves
-    // this state. A write would only make the file watchers of other processes
-    // see a change. The check comes before the version stamp, so a file that
-    // has no stamp is not written for the stamp alone.
-    if (!d->loadFailed && d->root == d->lastGoodRoot && diskStamp == d->stamp) {
-        d->dirty = false;
-        return true;
+        merged = mergeChanges(d->base, d->root, theirs);
+        // This process changed nothing that the file does not hold already,
+        // for example because an edit was undone in memory, such as a
+        // discarded staged edit. A write would only make the file watchers of
+        // other processes see a change. The check comes before the version
+        // stamp, so a file that has no stamp is not written for the stamp
+        // alone.
+        if (read != DiskRead::Blank && merged == theirs) {
+            d->base = d->root;
+            d->lastGoodRoot = theirs;
+            d->dirty = false;
+            return true;
+        }
     }
 
     applyVersionStamp(d->root);
+    applyVersionStamp(merged);
 
     // writeJsonAtomically already logs on failure; leave dirty=true so the
     // next sync() retries. Propagate the failure up so callers can surface
     // a user-visible error if the flush was interactive (save dialog, etc.).
-    if (!writeJsonAtomically(d->filePath, d->root)) {
+    if (!writeJsonAtomically(d->filePath, merged)) {
         return false;
     }
 
-    d->lastGoodRoot = d->root;
-    d->stamp = stampOf(d->filePath);
+    d->base = d->root;
+    d->lastGoodRoot = merged;
     d->dirty = false;
     return true;
 }
@@ -1322,10 +1389,9 @@ void JsonBackend::replaceRoot(QJsonObject root)
         return;
     }
     d->root = std::move(root);
-    // Callers that pair this with a successful writeJsonAtomically()
-    // know the on-disk and in-memory states match; they should call
-    // clearDirty() right after. We mark dirty here to cover the general
-    // case where disk state is unknown.
+    // Dirty, because the document is not what the file holds. The base of
+    // the next flush stays the document of the last load or flush (see the
+    // header).
     d->dirty = true;
 }
 
@@ -1346,11 +1412,35 @@ bool JsonBackend::applyMigration(const Schema& schema)
             qPrintable(d->filePath));
         return false;
     }
-    // Work against an in-memory snapshot so a partial migration (step 3 of 5
-    // fails) never leaves the backend's live root half-transformed. On
-    // success we swap the whole thing into place; on failure the live state
-    // keeps the pre-migration shape.
+    // A migration rewrites the whole document, so it starts from the file as
+    // it is now. Another process can have changed it since the load. A file
+    // broken since then is refused, as flushNow refuses it. With an unsaved
+    // edit in the document, the document stays, and the migration keeps it.
+    // The document changes only when a step applies, so a call that migrates
+    // nothing reloads nothing behind the readers of the document.
+    //
+    // Work against a snapshot so a partial migration (step 3 of 5 fails)
+    // never leaves the backend's live root half-transformed. On success the
+    // whole snapshot goes into place; on failure the live state keeps the
+    // pre-migration shape.
     QJsonObject snapshot = d->root;
+    if (!d->dirty && !d->loadFailed) {
+        QJsonObject current;
+        switch (readDocument(d->filePath, current, "not migrating it")) {
+        case DiskRead::Unreadable:
+            if (!d->overwriteUnreadable) {
+                d->loadFailed = true;
+                return false;
+            }
+            break;
+        case DiskRead::Missing:
+        case DiskRead::Ok:
+            snapshot = current;
+            break;
+        case DiskRead::Blank:
+            break;
+        }
+    }
     const int before = snapshot.value(schema.versionKey).toInt(1);
     MigrationRunner runner(schema);
     runner.runInMemory(snapshot);
@@ -1359,11 +1449,17 @@ bool JsonBackend::applyMigration(const Schema& schema)
         // No step applied (already at target) — nothing to commit.
         return true;
     }
-    // Atomic disk rewrite. If this fails the backend keeps its unmigrated
-    // in-memory state; the next successful sync() retries. Returning false
-    // tells the caller the migration didn't land this call, but since the
-    // live state matches disk they can continue to operate until the next
-    // startup retries.
+    // The swap below cannot run under a live group view, so nothing is
+    // written while one is open.
+    if (d->activeGroupCount != 0) {
+        qWarning("PhosphorConfig::JsonBackend::applyMigration: not migrating %s — %d group view(s) are open",
+                 qPrintable(d->filePath), d->activeGroupCount);
+        return false;
+    }
+    // Atomic disk rewrite. If this fails, the backend and the file stay as
+    // they were, and the chain runs again from the next Store built over a
+    // fresh load. Returning false tells the caller that the migration did not
+    // land this call.
     if (!writeJsonAtomically(d->filePath, snapshot)) {
         qWarning(
             "PhosphorConfig::JsonBackend::applyMigration: failed to commit migrated config to %s — backend "
@@ -1376,7 +1472,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
     replaceRoot(std::move(snapshot));
     clearDirty();
     d->lastGoodRoot = d->root;
-    d->stamp = stampOf(d->filePath);
+    d->base = d->root;
     return true;
 }
 
