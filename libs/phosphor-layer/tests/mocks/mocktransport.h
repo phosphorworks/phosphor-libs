@@ -105,6 +105,20 @@ public:
         return m_supported;
     }
 
+    using WindowFactory = std::function<QQuickWindow*(const WindowCreateArgs&)>;
+
+    QQuickWindow* createWindow(const WindowCreateArgs& args) override
+    {
+        ++m_createWindowCount;
+        m_lastWindowCreateArgs = args;
+        return m_windowFactory ? m_windowFactory(args) : nullptr;
+    }
+
+    bool providesWindows() const override
+    {
+        return m_providesWindows;
+    }
+
     std::unique_ptr<ITransportHandle> attach(QQuickWindow* win, const TransportAttachArgs& args) override
     {
         ++m_attachCount;
@@ -150,6 +164,14 @@ public:
     {
         m_supported = v;
     }
+    void setProvidesWindows(bool v)
+    {
+        m_providesWindows = v;
+    }
+    void setWindowFactory(WindowFactory factory)
+    {
+        m_windowFactory = std::move(factory);
+    }
     void rejectNextAttach()
     {
         m_rejectNextAttach = true;
@@ -183,6 +205,10 @@ public:
     QStringList m_capturePropertiesAtAttach;
 
     bool m_supported = true;
+    bool m_providesWindows = false;
+    WindowFactory m_windowFactory;
+    int m_createWindowCount = 0;
+    WindowCreateArgs m_lastWindowCreateArgs;
     bool m_rejectNextAttach = false;
     int m_attachCount = 0;
     TransportAttachArgs m_lastArgs;

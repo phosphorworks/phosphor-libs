@@ -41,6 +41,19 @@ struct TransportAttachArgs
 };
 
 /**
+ * @brief Value arguments passed to ILayerShellTransport::createWindow().
+ *
+ * Plain value snapshot describing the output, layer, and scope for a
+ * host-constructed offscreen or embedded QQuickWindow.
+ */
+struct WindowCreateArgs
+{
+    QScreen* screen = nullptr;
+    Layer layer = Layer::Overlay;
+    QString scope;
+};
+
+/**
  * @brief Handle returned by attach(); lets the caller mutate post-show
  * properties that the wlr-layer-shell protocol permits (margins, layer,
  * exclusive zone, keyboard interactivity) without re-attaching.
@@ -117,6 +130,35 @@ public:
     /// True if the compositor advertises wlr-layer-shell. Surfaces fail
     /// construction with a logged reason when this returns false.
     virtual bool isSupported() const = 0;
+
+    /**
+     * @brief Create the QQuickWindow that a Surface renders into (Item-rooted
+     * content only).
+     *
+     * Returning nullptr falls back to a plain QQuickWindow when
+     * @ref providesWindows() is false. The Surface owns the returned window;
+     * host objects tied to its lifetime (such as a QQuickRenderControl) must
+     * be QObject children of the window. The host emits frameSwapped (queued)
+     * after it presents a frame of the window.
+     */
+    virtual QQuickWindow* createWindow(const WindowCreateArgs& args)
+    {
+        Q_UNUSED(args)
+        return nullptr;
+    }
+
+    /**
+     * @brief True when this transport creates host-managed windows through
+     * @ref createWindow() (for example offscreen QQuickRenderControl windows
+     * in an in-process compositor).
+     *
+     * Window-rooted QML cannot adopt a host-created window and fails with a
+     * diagnostic when this returns true.
+     */
+    virtual bool providesWindows() const
+    {
+        return false;
+    }
 
     /**
      * @brief Mark @p win as a layer-shell surface with the given initial

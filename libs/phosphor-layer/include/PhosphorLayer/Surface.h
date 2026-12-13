@@ -12,6 +12,7 @@
 #include <memory>
 
 QT_BEGIN_NAMESPACE
+class QQuickItem;
 class QQuickWindow;
 QT_END_NAMESPACE
 
@@ -197,6 +198,9 @@ public:
     /// window-specific signals, etc.).
     /// @{
     QQuickWindow* window() const noexcept;
+    /// Root QQuickItem for Item-rooted content (contentItem or Item-rooted QML),
+    /// or nullptr for Window-rooted QML or before content is instantiated.
+    QQuickItem* rootItem() const noexcept;
     ITransportHandle* transport() const noexcept;
     /// @}
 

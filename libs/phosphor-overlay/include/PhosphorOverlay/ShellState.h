@@ -26,6 +26,7 @@
 #include <QMetaObject>
 #include <QString>
 
+class QQuickItem;
 class QQuickWindow;
 class QScreen;
 
@@ -75,6 +76,15 @@ public:
         return m_shellWindow;
     }
 
+    /// The root QQuickItem of an Item-rooted shell QML scene, or nullptr for
+    /// a Window-rooted shell. Cached from Surface::rootItem() alongside
+    /// shellWindow() so consumers read slot aliases and connect shell signals
+    /// on the Item root when running with a host-created QQuickWindow.
+    QQuickItem* shellRoot() const
+    {
+        return m_shellRoot;
+    }
+
     /// The physical QScreen the shell was constructed against. Used by
     /// hot-plug rekey logic to confirm the same monitor underlies the
     /// new key.
@@ -103,6 +113,7 @@ private:
     /// through destroyShell / removeState, and the fields can never be stale.
     PhosphorLayer::Surface* m_shellSurface = nullptr;
     QQuickWindow* m_shellWindow = nullptr;
+    QQuickItem* m_shellRoot = nullptr;
     QScreen* m_physScreen = nullptr;
     /// First-frame tracking for the keyboard grab (see
     /// ShellHost::syncSurfaceState). m_surfaceStateWatch arms
