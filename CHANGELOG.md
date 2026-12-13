@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-compositor: `HostTypes.h` (`WindowId`, `OutputId`, `TimerToken`, bitmask flag types, `WindowSnapshot`,
+  `OutputSnapshot`) and `IHost.h` (`IHost`, `IHostObserver`), a typed compositor host interface with generational
+  handles and flat value snapshots.
 - phosphor-paths: `applyQmlRuntimeFixes()`. Below Qt 6.12.2 it sets `QV4_GC_TIMELIMIT` to 0, unless the user set it
   to a number. The incremental garbage collector of these Qt versions can destroy the JavaScript wrapper of a live
   object (QTBUG-152364). The functions and declared properties of the object then read as undefined.
