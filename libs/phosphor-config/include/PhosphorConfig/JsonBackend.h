@@ -334,13 +334,14 @@ public:
     SyncPolicy syncPolicy() const;
 
     /// Flush to disk now, canceling any pending deferred-sync timer first.
-    /// No-op when the backend is not dirty — under @c Synchronous policy
-    /// there is no timer to cancel, but a dirty root is still written, so this
-    /// is a commit under every policy rather than a Deferred-only escape
-    /// hatch. A dirty document that equals what this backend last read or
-    /// wrote, over a file that did not change since then, is not written: the
-    /// flag is cleared and the call returns true. Returns the commit result (or
-    /// @c true when there was nothing to flush). Safe to call from any context that could call @c sync().
+    /// No-op when the backend is not dirty. Under @c Synchronous policy there
+    /// is no timer to cancel, but a dirty root is still written, so this is a
+    /// commit under every policy rather than a Deferred-only escape hatch.
+    /// When the file already holds every change of this backend, as after an
+    /// undone edit, nothing is written. The flag is cleared and the call
+    /// returns true. Returns the commit result (or @c true when there was
+    /// nothing to flush). Safe to call from any context that could call
+    /// @c sync().
     bool flushPending();
 
 private:
