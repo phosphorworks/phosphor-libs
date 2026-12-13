@@ -107,6 +107,7 @@ ShellState* ShellHost::ensureShell(const QString& screenId, QScreen* physScreen)
         // remap could land it elsewhere.
         it.value()->m_physScreen = physScreen;
         it.value()->m_shellWindow = it.value()->m_shellSurface->window();
+        it.value()->m_shellRoot = it.value()->m_shellSurface->rootItem();
         return it.value();
     }
 
@@ -140,6 +141,7 @@ ShellState* ShellHost::ensureShell(const QString& screenId, QScreen* physScreen)
     auto* state = ensureEntry(m_states, screenId);
     state->m_shellSurface = surface;
     state->m_shellWindow = surface->window();
+    state->m_shellRoot = surface->rootItem();
     state->m_physScreen = physScreen;
 
     // First-frame tracking for syncSurfaceState's keyboard grab. Installed
@@ -234,6 +236,7 @@ void ShellHost::destroyShell(const QString& screenId)
     }
     state->m_shellSurface = nullptr;
     state->m_shellWindow = nullptr;
+    state->m_shellRoot = nullptr;
     state->m_physScreen = nullptr;
     state->slots.clear();
 }

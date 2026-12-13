@@ -13,7 +13,9 @@
 #include <QPointer>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickRenderControl>
 #include <QQuickWindow>
+#include <QTemporaryFile>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -708,6 +710,105 @@ private Q_SLOTS:
         QCOMPARE(surface2->state(), Surface::State::Hidden);
         QCOMPARE(t.m_attachRecords.size(), 1);
         QCOMPARE(t.m_attachRecords.first().args.screen, primary);
+        delete surface2;
+    }
+
+    void hostWindowFactoryCreatesRenderControlWindow()
+    {
+        MockTransport t;
+        MockScreenProvider s;
+        t.setProvidesWindows(true);
+
+        QPointer<QQuickRenderControl> createdControl;
+        QPointer<QQuickWindow> createdWindow;
+        t.setWindowFactory([&](const WindowCreateArgs&) -> QQuickWindow* {
+            auto* rc = new QQuickRenderControl();
+            auto* win = new QQuickWindow(rc);
+            rc->setParent(win);
+            createdControl = rc;
+            createdWindow = win;
+            return win;
+        });
+
+        QTemporaryFile qmlFile;
+        qmlFile.setFileTemplate(QDir::tempPath() + QStringLiteral("/phosphor-layer-item-XXXXXX.qml"));
+        QVERIFY(qmlFile.open());
+        qmlFile.write("import QtQuick\nItem { property string tag: 'overlay-root' }\n");
+        qmlFile.close();
+
+        SurfaceFactory f(PhosphorLayer::Testing::makeDeps(&t, &s));
+        SurfaceConfig cfg;
+        cfg.role = Testing::makeModalRole();
+        cfg.screen = s.primary();
+        cfg.contentUrl = QUrl::fromLocalFile(qmlFile.fileName());
+
+        auto* surface = f.create(std::move(cfg));
+        QVERIFY(surface != nullptr);
+        surface->warmUp();
+
+        QCOMPARE(surface->state(), Surface::State::Hidden);
+        QCOMPARE(t.m_createWindowCount, 1);
+        QCOMPARE(t.m_lastWindowCreateArgs.screen, s.primary());
+        QCOMPARE(surface->window(), createdWindow.data());
+        QVERIFY(surface->rootItem() != nullptr);
+        QCOMPARE(surface->rootItem()->property("tag").toString(), QStringLiteral("overlay-root"));
+        QVERIFY(createdControl != nullptr);
+
+        delete surface;
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(createdWindow.isNull());
+        QVERIFY(createdControl.isNull());
+    }
+
+    void providesWindowsRefusesWindowRootQml()
+    {
+        MockTransport t;
+        MockScreenProvider s;
+        t.setProvidesWindows(true);
+
+        QTemporaryFile qmlFile;
+        qmlFile.setFileTemplate(QDir::tempPath() + QStringLiteral("/phosphor-layer-win-XXXXXX.qml"));
+        QVERIFY(qmlFile.open());
+        qmlFile.write("import QtQuick\nWindow { visible: false }\n");
+        qmlFile.close();
+
+        SurfaceFactory f(PhosphorLayer::Testing::makeDeps(&t, &s));
+        SurfaceConfig cfg;
+        cfg.role = Testing::makeModalRole();
+        cfg.screen = s.primary();
+        cfg.contentUrl = QUrl::fromLocalFile(qmlFile.fileName());
+
+        auto* surface = f.create(std::move(cfg));
+        QVERIFY(surface != nullptr);
+        QSignalSpy failedSpy(surface, &Surface::failed);
+        surface->warmUp();
+
+        QCOMPARE(surface->state(), Surface::State::Failed);
+        QVERIFY(surface->window() == nullptr);
+        QVERIFY(surface->rootItem() == nullptr);
+        QVERIFY(failedSpy.wait(1000));
+        QVERIFY(failedSpy.first().first().toString().contains(QStringLiteral("Item root")));
+        delete surface;
+    }
+
+    void providesWindowsFailsWhenFactoryReturnsNull()
+    {
+        MockTransport t;
+        MockScreenProvider s;
+        t.setProvidesWindows(true);
+        // No factory installed -> createWindow() returns nullptr.
+
+        SurfaceFactory f(PhosphorLayer::Testing::makeDeps(&t, &s));
+        auto* surface = f.create(buildConfig(s.primary()));
+        QVERIFY(surface != nullptr);
+        QSignalSpy failedSpy(surface, &Surface::failed);
+        surface->warmUp();
+
+        QCOMPARE(surface->state(), Surface::State::Failed);
+        QCOMPARE(t.m_createWindowCount, 1);
+        QVERIFY(failedSpy.wait(1000));
+        QVERIFY(failedSpy.first().first().toString().contains(QStringLiteral("createWindow()")));
+        delete surface;
     }
 };
 

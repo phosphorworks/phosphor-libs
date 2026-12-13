@@ -700,12 +700,27 @@ private:
      * Lazily create a wrapper QQuickWindow for Item-rooted content.
      * Not called for Window-rooted QML — that case adopts the QML root.
      */
-    void ensureWrapperWindow()
+    bool ensureWrapperWindow()
     {
         if (m_window) {
-            return;
+            return true;
         }
-        m_window = new QQuickWindow();
+        if (m_deps.transport) {
+            const WindowCreateArgs args{
+                .screen = m_config.screen,
+                .layer = m_config.effectiveLayer(),
+                .scope = m_config.role.scopePrefix,
+            };
+            m_window = m_deps.transport->createWindow(args);
+            if (!m_window && m_deps.transport->providesWindows()) {
+                failWith(QStringLiteral(
+                    "ILayerShellTransport::providesWindows() is true but createWindow() returned nullptr"));
+                return false;
+            }
+        }
+        if (!m_window) {
+            m_window = new QQuickWindow();
+        }
         // Layer-shell surfaces are frameless and transparent by default; the
         // consumer's QML can override via its own properties.
         m_window->setFlag(Qt::FramelessWindowHint);
@@ -736,6 +751,7 @@ private:
         if (!warmupGeo.isEmpty()) {
             m_window->setGeometry(warmupGeo);
         }
+        return true;
     }
 
     /// A dotted windowProperties key ("contentItem.opacity") names a nested
@@ -804,7 +820,9 @@ private:
     bool ensureContent()
     {
         if (m_config.contentItem) {
-            ensureWrapperWindow();
+            if (!ensureWrapperWindow()) {
+                return false;
+            }
             m_rootItem = m_config.contentItem.release();
             m_rootItem->setParentItem(m_window->contentItem());
             m_rootItem->setParent(m_window);
@@ -916,6 +934,14 @@ private:
         QQmlEngine::setObjectOwnership(root, QQmlEngine::CppOwnership);
 
         if (auto* win = qobject_cast<QQuickWindow*>(root)) {
+            if (m_deps.transport && m_deps.transport->providesWindows()) {
+                m_component->completeCreate();
+                delete win;
+                failWith(
+                    QStringLiteral("Window-rooted QML is not supported when ILayerShellTransport::providesWindows() is "
+                                   "true; use an Item root"));
+                return false;
+            }
             m_window = win;
 
             // Same QTBUG-118604 mitigation as the wrapper-window path
@@ -1002,7 +1028,11 @@ private:
         if (auto* item = qobject_cast<QQuickItem*>(root)) {
             // Item-rooted QML doesn't drive platform-window creation —
             // attach can happen after completeCreate without race risk.
-            ensureWrapperWindow();
+            if (!ensureWrapperWindow()) {
+                m_component->completeCreate();
+                delete item;
+                return false;
+            }
             m_rootItem = item;
             m_rootItem->setParentItem(m_window->contentItem());
             m_rootItem->setParent(m_window);
@@ -1163,6 +1193,11 @@ void Surface::setKeyboardInteractivity(KeyboardInteractivity keyboard)
 QQuickWindow* Surface::window() const noexcept
 {
     return m_impl->m_window.data();
+}
+
+QQuickItem* Surface::rootItem() const noexcept
+{
+    return m_impl->m_rootItem.data();
 }
 
 ITransportHandle* Surface::transport() const noexcept
