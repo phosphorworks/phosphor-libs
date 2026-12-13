@@ -1004,8 +1004,9 @@ bool JsonBackend::flushNow()
             // Another process migrated the file to another schema version
             // since this backend read it. The keys of this process have the
             // shape of the old version, so they would not belong in it.
-            qWarning("PhosphorConfig::JsonBackend: refusing to write %s — another process changed its schema version",
-                     qPrintable(d->filePath));
+            qWarning(
+                "PhosphorConfig::JsonBackend: refusing to write %s because another process changed its schema version",
+                qPrintable(d->filePath));
             return false;
         }
         merged = mergeChanges(d->base, d->root, theirs);
@@ -1421,7 +1422,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
     //
     // Work against a snapshot so a partial migration (step 3 of 5 fails)
     // never leaves the backend's live root half-transformed. On success the
-    // whole snapshot goes into place; on failure the live state keeps the
+    // whole snapshot goes into place. On failure the live state keeps the
     // pre-migration shape.
     QJsonObject snapshot = d->root;
     if (!d->dirty && !d->loadFailed) {
@@ -1452,7 +1453,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
     // The swap below cannot run under a live group view, so nothing is
     // written while one is open.
     if (d->activeGroupCount != 0) {
-        qWarning("PhosphorConfig::JsonBackend::applyMigration: not migrating %s — %d group view(s) are open",
+        qWarning("PhosphorConfig::JsonBackend::applyMigration: not migrating %s because %d group view(s) are open",
                  qPrintable(d->filePath), d->activeGroupCount);
         return false;
     }
