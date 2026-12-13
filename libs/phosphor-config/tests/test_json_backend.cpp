@@ -414,7 +414,7 @@ private Q_SLOTS:
     }
 
     /// A backend with a version stamp over a file that has no stamp writes
-    /// nothing for an undone edit either: the stamp alone is no change.
+    /// nothing for an undone edit either. The stamp alone is no change.
     void undoneEdit_overAnUnstampedFile_writesNothing()
     {
         const QByteArray text = "{ \"G\": { \"n\": 7 } }\n";
@@ -521,7 +521,7 @@ private Q_SLOTS:
     }
 
     /// A second commit after one that kept a change of another process does
-    /// not write the old value of that key either: the old value in memory is
+    /// not write the old value of that key either. The old value in memory is
     /// no change of the backend.
     void secondCommit_keepsTheChangeOfAnotherProcess()
     {
