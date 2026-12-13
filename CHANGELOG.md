@@ -21,9 +21,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-config: a flush of `JsonBackend` (`sync()`, `commit()` or the write at destruction) writes only the changes
+  of the backend over the file as it is then. Before, it wrote its whole document, which put back the old value of each
+  key that another process had changed since the backend read the file. This happened, for example, when a discarded
+  edit left the backend dirty and the backend wrote at destruction. A flush over a file that another process migrated
+  to another schema version is refused, and `applyMigration()` starts from the file as it is when it runs.
 - phosphor-config: `JsonBackend` does not write its file at a sync or at destruction when an undone edit leaves the
-  document as it was. A discarded staged edit is an example. The backend still writes when the document differs from
-  what it last read or wrote, or when the file changed since then.
+  document as it was. A discarded staged edit is an example. The backend still writes when the file does not hold
+  every change of the backend yet.
 
 ## [0.3.1] - 2026-12-10
 
