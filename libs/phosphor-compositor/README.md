@@ -9,9 +9,9 @@ the users of a plugin get zone-based window management.
 
 ## Responsibility
 
-Phosphor has two parts. The **daemon** owns the placement logic, zones, layouts and settings. The **compositor
-plugin** observes windows, applies geometry and renders overlays. This library is the plugin side of that split,
-for placement only.
+Phosphor has two parts. The **placement runtime** owns the placement logic, zones, layouts and settings (in a daemon
+process or embedded in-process). The **compositor host** observes windows, applies geometry and renders overlays. This
+library is the compositor side of that split, for placement only.
 
 The scope is what a plugin needs to place windows. `DaemonClient` speaks the `WindowTracking`, `WindowDrag`,
 `Tiling`, `LayoutRegistry`, `Screen`, `Settings` and `CompositorBridge` interfaces. The helpers cover title-bar
@@ -45,7 +45,11 @@ directly. The daemon decides *where*, and the plugin applies *how*.
 
 | Type | Purpose |
 |------|---------|
-| `ICompositorBridge` | Abstract interface that a plugin implements for window lookup, identity, properties, filtering and actions |
+| `IHost` / `IHostObserver` / `HostTypes` | Typed compositor host interface with generational `WindowId`/`OutputId` handles and flat window/output snapshots |
+| `IPlacementTransport` / `TransportReply` | Asynchronous transport boundary between a compositor host and the placement runtime (D-Bus or in-process) |
+| `DBusPlacementTransport` | Session-bus D-Bus implementation of `IPlacementTransport` for out-of-process compositor hosts |
+| `PlacementDragTracker` / `IPlacementDragObserver` | Host-agnostic interactive window drag tracker over `IHost` with monotonic-clock throttling and revert detection |
+| `ICompositorBridge` | Legacy abstract interface that a plugin implements for window lookup, identity, properties, filtering and actions |
 | `DaemonClient` | Typed D-Bus client. It handles registration, service watching, reconnection, method calls and signal dispatch |
 | `IDragHandler` | Callback interface for drag start, move, end and policy change |
 | `IGeometryHandler` | Callback interface for geometry apply, batch operations, raise and activate |

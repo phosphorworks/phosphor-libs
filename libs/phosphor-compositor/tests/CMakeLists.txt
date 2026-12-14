@@ -71,3 +71,18 @@ pcomp_add_decision_test(pcomp_test_window_context_edge test_window_context_edge.
 pcomp_add_decision_test(pcomp_test_window_context_hold test_window_context_hold.cpp)
 pcomp_add_decision_test(pcomp_test_window_flag_edges test_window_flag_edges.cpp)
 pcomp_add_decision_test(pcomp_test_window_screen_decisions test_window_screen_decisions.cpp)
+
+add_executable(pcomp_test_placement_transport
+    test_placement_transport.cpp
+)
+target_link_libraries(pcomp_test_placement_transport
+    PRIVATE
+        PhosphorCompositor::PhosphorCompositor
+        Qt6::DBus
+        Qt6::Test
+)
+add_test(NAME pcomp_test_placement_transport COMMAND pcomp_test_placement_transport)
+phosphor_apply_test_isolation(pcomp_test_placement_transport)
+set_property(TEST pcomp_test_placement_transport APPEND PROPERTY LABELS "phosphorcompositor")
+
+pcomp_add_decision_test(pcomp_test_placement_drag_tracker test_placement_drag_tracker.cpp)
