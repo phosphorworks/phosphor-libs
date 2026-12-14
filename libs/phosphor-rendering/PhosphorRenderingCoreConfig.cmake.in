@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Phosphor Works Team
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+# Public headers include <rhi/qrhi.h> (Qt6::GuiPrivate) and
+# <rhi/qshaderbaker.h> (Qt6::ShaderToolsPrivate). Guard private lookups for
+# cross-distro compatibility (standalone configs on Arch/openSUSE vs embedded
+# targets on Fedora).
+find_dependency(Qt6 @PHOSPHORRENDERING_QT_MIN@ COMPONENTS Core Gui ShaderTools)
+if(NOT TARGET Qt6::GuiPrivate)
+    find_dependency(Qt6GuiPrivate @PHOSPHORRENDERING_QT_MIN@)
+endif()
+if(NOT TARGET Qt6::ShaderToolsPrivate)
+    find_dependency(Qt6ShaderToolsPrivate @PHOSPHORRENDERING_QT_MIN@)
+endif()
+find_dependency(PhosphorShaders)
+
+include("${CMAKE_CURRENT_LIST_DIR}/PhosphorRenderingCoreTargets.cmake")
+
+check_required_components(PhosphorRenderingCore)

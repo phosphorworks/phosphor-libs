@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-#include "internal.h"
+#include "core_internal.h"
 
 namespace PhosphorRendering {
 
@@ -51,7 +51,7 @@ createFullscreenQuadPipeline(QRhi* rhi, QRhiRenderPassDescriptor* rpDesc, const 
 // ensureBufferTarget
 // ============================================================================
 
-void ShaderNodeRhi::requestDepthCreateRetry()
+void ShaderPass::requestDepthCreateRetry()
 {
     // Bounded, because the arm that calls this has just failed a GPU create and the
     // enclosing branch is re-entered from prepare() on every frame while it keeps failing:
@@ -79,19 +79,19 @@ void ShaderNodeRhi::requestDepthCreateRetry()
         requestAnotherFrame();
         return;
     }
-    qCWarning(lcShaderNode) << "Depth texture or sampler creation failed after 3 attempts; no longer requesting "
+    qCWarning(lcShaderPass) << "Depth texture or sampler creation failed after 3 attempts; no longer requesting "
                                "retry frames until the depth setting, the buffer size or the node's resources "
                                "change";
 }
 
-void ShaderNodeRhi::clearDepthCreateFailure()
+void ShaderPass::clearDepthCreateFailure()
 {
     m_depthCreateRetries = 0;
     m_depthCreateWarned = false;
     m_depthCreateFailedSize = QSize();
 }
 
-void ShaderNodeRhi::requestDummyCreateRetry()
+void ShaderPass::requestDummyCreateRetry()
 {
     // Same shape and same bound as requestDepthCreateRetry above, and placed beside it because
     // this is one apparatus with two clients. An ANIMATED node never needed it (ensurePipeline
@@ -106,17 +106,16 @@ void ShaderNodeRhi::requestDummyCreateRetry()
         requestAnotherFrame();
         return;
     }
-    qCWarning(lcShaderNode) << "Dummy channel texture or sampler creation failed after 3 attempts; no longer "
+    qCWarning(lcShaderPass) << "Dummy channel texture or sampler creation failed after 3 attempts; no longer "
                                "requesting retry frames until the node's resources change. Nothing will be drawn: "
                                "every unbound channel, user-texture, wallpaper and depth slot substitutes it";
 }
 
-bool ShaderNodeRhi::ensureBufferTarget()
+bool ShaderPass::ensureBufferTarget(QRhi* rhi)
 {
     if (m_width <= 0 || m_height <= 0) {
         return true;
     }
-    QRhi* rhi = safeRhi();
     if (!rhi) {
         return false;
     }
@@ -180,7 +179,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
             // one-shot treatment the buffer-target and buffer-sampler failures take.
             if (!m_depthCreateWarned) {
                 m_depthCreateWarned = true;
-                qCWarning(lcShaderNode) << "Failed to create depth texture (R32F render target)";
+                qCWarning(lcShaderPass) << "Failed to create depth texture (R32F render target)";
             }
             // Drop the failed object for the same reason the sampler below
             // does: this branch is gated on the texture's pixelSize(), which
@@ -224,7 +223,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
                 // Latched with its sibling above, and for the same reason.
                 if (!m_depthCreateWarned) {
                     m_depthCreateWarned = true;
-                    qCWarning(lcShaderNode) << "Failed to create depth sampler";
+                    qCWarning(lcShaderPass) << "Failed to create depth sampler";
                 }
                 // Drop the failed object (matching ensureDummyChannelResources
                 // and ensureBufferSampler): the enclosing branch is gated on
@@ -272,7 +271,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
 
     if (m_useDepthBuffer && multiBufferMode && !m_depthMultiBufferWarned) {
         m_depthMultiBufferWarned = true;
-        qCWarning(lcShaderNode)
+        qCWarning(lcShaderPass)
             << "Depth buffer with" << m_bufferPaths.size()
             << "buffer passes: only the last pass's depth output will be available in the image pass";
     }
@@ -289,7 +288,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
         }
         if (diverged) {
             m_depthScalesWarned = true;
-            qCWarning(lcShaderNode) << "Depth buffer with per-pass bufferScales: every pass is pinned to"
+            qCWarning(lcShaderPass) << "Depth buffer with per-pass bufferScales: every pass is pinned to"
                                     << m_bufferScale << "because the depth attachment is sized from bufferScale";
         }
     }
@@ -312,7 +311,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
         bufferFormat = QRhiTexture::RGBA8;
         if (!m_halfFloatUnsupportedWarned) {
             m_halfFloatUnsupportedWarned = true;
-            qCWarning(lcShaderNode) << "RGBA16F buffer textures are not supported as render targets on this backend"
+            qCWarning(lcShaderPass) << "RGBA16F buffer textures are not supported as render targets on this backend"
                                     << "— falling back to RGBA8; a pack storing HDR radiance, signed data or a slow"
                                     << "feedback decay will band or clamp";
         }
@@ -334,7 +333,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
             return;
         }
         m_bufferTargetCreateWarned = true;
-        qCWarning(lcShaderNode) << "Buffer" << what << "create failed at" << size
+        qCWarning(lcShaderPass) << "Buffer" << what << "create failed at" << size
                                 << "format=" << (bufferFormat == QRhiTexture::RGBA16F ? "RGBA16F" : "RGBA8")
                                 << "mipmapped=" << wantMips << "— multipass is disabled while this persists";
     };
@@ -363,7 +362,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
             // passSize(), and it was the file's one unlatched create-adjacent warning.
             if (!m_mipmapFallbackWarned) {
                 m_mipmapFallbackWarned = true;
-                qCWarning(lcShaderNode) << "Buffer texture with mipmaps unavailable at" << size
+                qCWarning(lcShaderPass) << "Buffer texture with mipmaps unavailable at" << size
                                         << "— falling back to a single level, 'mipmap' will sample as 'linear'."
                                         << "A create can also fail for size or memory reasons, so this names the"
                                         << "mip flags as the likeliest cause rather than the certain one";
@@ -488,12 +487,12 @@ bool ShaderNodeRhi::ensureBufferTarget()
                 }
                 if (!createTextureAndRT(m_multiBufferTextures[i], m_multiBufferRenderTargets[i],
                                         m_multiBufferRenderPassDescriptors[i], sz, wantsMips(i))) {
-                    qCDebug(lcShaderNode) << "Failed to create multi-buffer texture" << i << "at" << sz;
+                    qCDebug(lcShaderPass) << "Failed to create multi-buffer texture" << i << "at" << sz;
                     return false;
                 }
                 rebuilt.append(QStringLiteral("%1:%2x%3").arg(i).arg(sz.width()).arg(sz.height()));
             }
-            qCInfo(lcShaderNode) << "Rebuilt multi-buffer textures:"
+            qCInfo(lcShaderPass) << "Rebuilt multi-buffer textures:"
                                  << "m_width=" << m_width << "m_height=" << m_height << "bufferScale=" << m_bufferScale
                                  << "passes=" << n << "rebuilt=" << rebuilt.join(QLatin1Char(' '));
             for (int i = 0; i < kMaxBufferPasses; ++i) {
@@ -523,7 +522,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
     if (!m_bufferTexture) {
         if (!createTextureAndRT(m_bufferTexture, m_bufferRenderTarget, m_bufferRenderPassDescriptor, singleSize,
                                 wantsMips(0))) {
-            qCDebug(lcShaderNode) << "Failed to create buffer texture";
+            qCDebug(lcShaderPass) << "Failed to create buffer texture";
             return false;
         }
         if (!ensureBufferSampler(rhi, 0)) {
@@ -535,7 +534,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
         if (m_bufferFeedback
             && !createTextureAndRT(m_bufferTextureB, m_bufferRenderTargetB, m_bufferRenderPassDescriptorB, singleSize,
                                    wantsMips(0))) {
-            qCDebug(lcShaderNode) << "Failed to create buffer texture B (ping-pong)";
+            qCDebug(lcShaderPass) << "Failed to create buffer texture B (ping-pong)";
             return false;
         }
         m_srb.reset();
@@ -545,7 +544,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
     if (m_bufferTexture->pixelSize() != singleSize) {
         if (!createTextureAndRT(m_bufferTexture, m_bufferRenderTarget, m_bufferRenderPassDescriptor, singleSize,
                                 wantsMips(0))) {
-            qCDebug(lcShaderNode) << "Failed to resize buffer texture";
+            qCDebug(lcShaderPass) << "Failed to resize buffer texture";
             return false;
         }
         // Re-armed HERE, immediately after A is replaced, rather than at the
@@ -559,7 +558,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
         if (m_bufferFeedback
             && !createTextureAndRT(m_bufferTextureB, m_bufferRenderTargetB, m_bufferRenderPassDescriptorB, singleSize,
                                    wantsMips(0))) {
-            qCDebug(lcShaderNode) << "Failed to resize buffer texture B";
+            qCDebug(lcShaderPass) << "Failed to resize buffer texture B";
             return false;
         }
         m_bufferPipeline.reset();
@@ -570,7 +569,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
     } else if (m_bufferFeedback && !m_bufferTextureB) {
         if (!createTextureAndRT(m_bufferTextureB, m_bufferRenderTargetB, m_bufferRenderPassDescriptorB, singleSize,
                                 wantsMips(0))) {
-            qCDebug(lcShaderNode) << "Failed to create buffer texture B (ping-pong)";
+            qCDebug(lcShaderPass) << "Failed to create buffer texture B (ping-pong)";
             return false;
         }
         m_bufferPipeline.reset();
@@ -597,7 +596,7 @@ bool ShaderNodeRhi::ensureBufferTarget()
 // ensureDummyChannelResources
 // ============================================================================
 
-bool ShaderNodeRhi::ensureDummyChannelResources(QRhi* rhi)
+bool ShaderPass::ensureDummyChannelResources(QRhi* rhi)
 {
     // Both arms below log. This is the hardest failure in the file: ensurePipeline
     // treats a false here as fail-closed, prepare() then bails, and the node paints
@@ -612,7 +611,7 @@ bool ShaderNodeRhi::ensureDummyChannelResources(QRhi* rhi)
             m_dummyChannelTexture.reset();
             if (!m_dummyChannelWarned) {
                 m_dummyChannelWarned = true;
-                qCWarning(lcShaderNode) << "Failed to create the 1x1 dummy channel texture"
+                qCWarning(lcShaderPass) << "Failed to create the 1x1 dummy channel texture"
                                         << "— every unbound channel, user-texture, wallpaper and depth slot "
                                            "substitutes it, so nothing can be drawn";
             }
@@ -627,7 +626,7 @@ bool ShaderNodeRhi::ensureDummyChannelResources(QRhi* rhi)
             m_dummyChannelSampler.reset();
             if (!m_dummyChannelWarned) {
                 m_dummyChannelWarned = true;
-                qCWarning(lcShaderNode) << "Failed to create the dummy channel sampler"
+                qCWarning(lcShaderPass) << "Failed to create the dummy channel sampler"
                                         << "— every unbound channel, user-texture, wallpaper and depth slot "
                                            "substitutes it, so nothing can be drawn";
             }
@@ -656,7 +655,7 @@ bool ShaderNodeRhi::ensureDummyChannelResources(QRhi* rhi)
 // allocation instead of the documented transparent black. prepare() calls this
 // again after ensurePipeline for that reason; uploadDirtyTextures still calls it
 // first so the common case costs nothing.
-void ShaderNodeRhi::uploadDummyChannelTexture(QRhi* rhi, QRhiCommandBuffer* cb)
+void ShaderPass::uploadDummyChannelTexture(QRhi* rhi, QRhiCommandBuffer* cb)
 {
     if (!m_dummyChannelTextureNeedsUpload || !m_dummyChannelTexture) {
         return;
@@ -677,7 +676,7 @@ void ShaderNodeRhi::uploadDummyChannelTexture(QRhi* rhi, QRhiCommandBuffer* cb)
 // ensureBufferSampler
 // ============================================================================
 
-bool ShaderNodeRhi::ensureBufferSampler(QRhi* rhi, int index)
+bool ShaderPass::ensureBufferSampler(QRhi* rhi, int index)
 {
     if (index < 0 || index >= kMaxBufferPasses) {
         return false;
@@ -708,7 +707,7 @@ bool ShaderNodeRhi::ensureBufferSampler(QRhi* rhi, int index)
         // them at all.
         if (!m_bufferSamplerCreateWarned) {
             m_bufferSamplerCreateWarned = true;
-            qCWarning(lcShaderNode) << "Failed to create buffer sampler" << index;
+            qCWarning(lcShaderPass) << "Failed to create buffer sampler" << index;
         }
         m_bufferSamplers[index].reset();
         return false;
@@ -721,14 +720,13 @@ bool ShaderNodeRhi::ensureBufferSampler(QRhi* rhi, int index)
 // ensureBufferPipeline
 // ============================================================================
 
-bool ShaderNodeRhi::ensureBufferPipeline()
+bool ShaderPass::ensureBufferPipeline(QRhi* rhi)
 {
     const bool multiBufferMode = m_bufferPaths.size() > 1;
     if (multiBufferMode) {
         if (!m_multiBufferShadersReady || !m_multiBufferTextures[0] || !m_multiBufferRenderTargets[0]) {
             return false;
         }
-        QRhi* rhi = safeRhi();
         if (!rhi || !m_bufferSamplers[0]) {
             return false;
         }
@@ -788,7 +786,6 @@ bool ShaderNodeRhi::ensureBufferPipeline()
     if (m_bufferFeedback && (!m_bufferTextureB || !m_bufferRenderTargetB)) {
         return false;
     }
-    QRhi* rhi = safeRhi();
     if (!rhi) {
         return false;
     }
@@ -858,10 +855,8 @@ bool ShaderNodeRhi::ensureBufferPipeline()
 // ensurePipeline
 // ============================================================================
 
-bool ShaderNodeRhi::ensurePipeline()
+bool ShaderPass::ensurePipeline(QRhi* rhi, QRhiRenderTarget* rt)
 {
-    QRhi* rhi = safeRhi();
-    QRhiRenderTarget* rt = renderTarget();
     if (!rhi || !rt || !m_shaderReady) {
         return false;
     }
@@ -972,25 +967,21 @@ bool ShaderNodeRhi::ensurePipeline()
     return true;
 }
 
-void ShaderNodeRhi::appendUserTextureBindings(QVector<QRhiShaderResourceBinding>& bindings) const
+void ShaderPass::appendUserTextureBindings(QVector<QRhiShaderResourceBinding>& bindings) const
 {
-    // Slot 0 (binding kUserTextureBaseBinding) override: a
-    // `setSourceTextureProvider`-supplied live texture takes precedence over
-    // any QImage-uploaded user texture at the same slot. We read the
-    // pre-resolved m_lastSourceRhiTexture (snapshot taken under the same
-    // sampler/identity check in uploadDirtyTextures()) rather than querying
-    // the provider again — calling provider->texture()->rhiTexture() here
-    // would re-open the TOCTOU window between the change-detection step in
-    // uploadDirtyTextures and this SRB build, where an FBO recreation could
-    // hand back a different QRhiTexture* than the cache observed.
+    // Slot 0 (binding kUserTextureBaseBinding) override: an external texture
+    // supplied via setSourceTextureOverride()/setExternalSourceTexture() takes
+    // precedence over any QImage-uploaded user texture at the same slot. We
+    // read the pre-resolved m_lastSourceRhiTexture snapshot from
+    // uploadDirtyTextures().
     //
-    // When slot 0 is overridden but the resolved texture is null (provider
-    // not yet ready, foreign-RHI guard fired, or sampler create failed) we
-    // bind the dedicated 1×1 transparent fallback rather than fall through
-    // to the QImage path — the documented contract is that
-    // setSourceTextureProvider SUPERSEDES the QImage at slot 0, and a
-    // transient null must not unmask a stale snapshot.
-    if (m_sourceTextureProvider) {
+    // When slot 0 is overridden but the resolved texture is null (external
+    // texture not yet ready, foreign-RHI guard fired, or sampler create failed)
+    // we bind the dedicated 1x1 transparent fallback rather than fall through
+    // to the QImage path. The contract for setSourceTextureOverride() is that
+    // it supersedes the QImage at slot 0, so a transient null must not unmask a
+    // stale snapshot.
+    if (m_sourceTextureOverride) {
         QRhiTexture* slot0Tex = nullptr;
         QRhiSampler* slot0Sam = nullptr;
         if (m_lastSourceRhiTexture && m_sourceSampler) {
@@ -1050,7 +1041,7 @@ void ShaderNodeRhi::appendUserTextureBindings(QVector<QRhiShaderResourceBinding>
     }
 }
 
-void ShaderNodeRhi::appendAudioBinding(QVector<QRhiShaderResourceBinding>& bindings) const
+void ShaderPass::appendAudioBinding(QVector<QRhiShaderResourceBinding>& bindings) const
 {
     if (m_audioSpectrumTexture && m_audioSpectrumSampler) {
         bindings.append(QRhiShaderResourceBinding::sampledTexture(
@@ -1059,15 +1050,15 @@ void ShaderNodeRhi::appendAudioBinding(QVector<QRhiShaderResourceBinding>& bindi
     }
 }
 
-void ShaderNodeRhi::appendUboAndExtraBindings(QVector<QRhiShaderResourceBinding>& bindings) const
+void ShaderPass::appendUboAndExtraBindings(QVector<QRhiShaderResourceBinding>& bindings) const
 {
     bindings.append(QRhiShaderResourceBinding::uniformBuffer(
         0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage, m_ubo.get()));
     appendExtraBindings(bindings);
 }
 
-void ShaderNodeRhi::appendCommonTrailerBindings(QVector<QRhiShaderResourceBinding>& bindings,
-                                                DepthAccess depthAccess) const
+void ShaderPass::appendCommonTrailerBindings(QVector<QRhiShaderResourceBinding>& bindings,
+                                             DepthAccess depthAccess) const
 {
     appendAudioBinding(bindings);
     appendUserTextureBindings(bindings);
@@ -1075,7 +1066,7 @@ void ShaderNodeRhi::appendCommonTrailerBindings(QVector<QRhiShaderResourceBindin
     appendDepthBinding(bindings, depthAccess);
 }
 
-void ShaderNodeRhi::appendWallpaperBinding(QVector<QRhiShaderResourceBinding>& bindings) const
+void ShaderPass::appendWallpaperBinding(QVector<QRhiShaderResourceBinding>& bindings) const
 {
     // The wallpaper binding stays POPULATED whether or not a wallpaper is in play,
     // substituting the 1x1 dummy — the same discipline the user-texture slots
@@ -1103,7 +1094,7 @@ void ShaderNodeRhi::appendWallpaperBinding(QVector<QRhiShaderResourceBinding>& b
         // from a pipeline failure.
         if (!m_warnedWallpaperBindingOmitted) {
             m_warnedWallpaperBindingOmitted = true;
-            qCWarning(lcShaderNode) << "Wallpaper binding omitted: no wallpaper and no dummy substitute"
+            qCWarning(lcShaderPass) << "Wallpaper binding omitted: no wallpaper and no dummy substitute"
                                     << "(texture:" << static_cast<bool>(tex) << "sampler:" << static_cast<bool>(sam)
                                     << ") — a pack declaring uBackdrop will fail its pipeline";
         }
@@ -1113,7 +1104,7 @@ void ShaderNodeRhi::appendWallpaperBinding(QVector<QRhiShaderResourceBinding>& b
                                                               QRhiShaderResourceBinding::FragmentStage, tex, sam));
 }
 
-void ShaderNodeRhi::appendDepthBinding(QVector<QRhiShaderResourceBinding>& bindings, DepthAccess access) const
+void ShaderPass::appendDepthBinding(QVector<QRhiShaderResourceBinding>& bindings, DepthAccess access) const
 {
     // The depth binding stays POPULATED whether or not a depth buffer is in play,
     // the same discipline appendWallpaperBinding follows for the wallpaper binding and
@@ -1139,7 +1130,7 @@ void ShaderNodeRhi::appendDepthBinding(QVector<QRhiShaderResourceBinding>& bindi
         // to be diagnosed with nothing naming the cause.
         if (!m_warnedDepthBindingOmitted) {
             m_warnedDepthBindingOmitted = true;
-            qCWarning(lcShaderNode) << "Depth binding omitted: no depth resources and no dummy substitute"
+            qCWarning(lcShaderPass) << "Depth binding omitted: no depth resources and no dummy substitute"
                                     << "(texture:" << static_cast<bool>(tex) << "sampler:" << static_cast<bool>(sam)
                                     << ") — a pack including depth.glsl will fail its pipeline";
         }
@@ -1149,7 +1140,7 @@ void ShaderNodeRhi::appendDepthBinding(QVector<QRhiShaderResourceBinding>& bindi
                                                               QRhiShaderResourceBinding::FragmentStage, tex, sam));
 }
 
-void ShaderNodeRhi::appendExtraBindings(QVector<QRhiShaderResourceBinding>& bindings) const
+void ShaderPass::appendExtraBindings(QVector<QRhiShaderResourceBinding>& bindings) const
 {
     for (const auto& [binding, extra] : m_extraBindings) {
         if (!extra.texture || !extra.sampler)
@@ -1159,7 +1150,7 @@ void ShaderNodeRhi::appendExtraBindings(QVector<QRhiShaderResourceBinding>& bind
     }
 }
 
-void ShaderNodeRhi::resetAllBindingsAndPipelines()
+void ShaderPass::resetAllBindingsAndPipelines()
 {
     m_srb.reset();
     m_srbB.reset();

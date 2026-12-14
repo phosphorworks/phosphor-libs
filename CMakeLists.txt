@@ -208,6 +208,16 @@ add_subdirectory(libs/phosphor-service-idle)  # Wayland idle monitoring + inhibi
 add_subdirectory(libs/phosphor-geometry)    # pure geometry math (coordinate transforms, overlap, min-size) - needed by phosphor-screens (swapper directional selector)
 add_subdirectory(libs/phosphor-screens)     # screen-topology + virtual-screen subdivision
 add_subdirectory(libs/phosphor-scripting)   # generic embedded Luau host (engine, sandbox, watchdog, marshalling) — vendored extern/luau
+# phosphor-surface-quick and phosphor-animation both link PhosphorRendering::PhosphorRendering,
+# which is gated on PHOSPHOR_RENDERING_QUICK. Mirror the PHOSPHOR_ANIMATION_QUICK guard below.
+if(DEFINED CACHE{PHOSPHOR_RENDERING_QUICK} AND NOT PHOSPHOR_RENDERING_QUICK)
+    message(WARNING
+        "PHOSPHOR_RENDERING_QUICK=OFF was requested but phosphor-surface-quick and "
+        "phosphor-animation require PhosphorRendering::PhosphorRendering. "
+        "Forcing PHOSPHOR_RENDERING_QUICK=ON for this configure. "
+        "To build only PhosphorRendering::Core, configure libs/phosphor-rendering standalone.")
+endif()
+set(PHOSPHOR_RENDERING_QUICK ON CACHE BOOL "Build Qt Quick rendering integration (required by phosphor-surface-quick and phosphor-animation)" FORCE)
 add_subdirectory(libs/phosphor-rendering)   # GPU shader rendering via Qt RHI
 add_subdirectory(libs/phosphor-surface-quick) # Qt Quick consumer of surface packs (SurfaceShaderItem + the org.phosphor.surface module) - depends on phosphor-rendering/surface/shaders
 add_subdirectory(libs/phosphor-layer)       # wlr-layer-shell surface lifecycle management

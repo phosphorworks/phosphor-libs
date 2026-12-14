@@ -6,3 +6,4 @@
 #include <PhosphorRendering/ShaderCompiler.h>
 #include <PhosphorRendering/ShaderEffect.h>
 #include <PhosphorRendering/ShaderNodeRhi.h>
+#include <PhosphorRendering/ShaderPass.h>

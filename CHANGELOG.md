@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-rendering: `PhosphorRendering::Core` (`PhosphorRenderingCore`, `PhosphorRenderingCoreConfig.cmake`), a
+  Quick-free core target with `ShaderPass` and `ShaderCompiler` linking only `Qt6::Core`, `Qt6::Gui`,
+  `PhosphorShaders::PhosphorShaders` (plus private `Qt6::GuiPrivate` and `Qt6::ShaderToolsPrivate`). `ShaderNodeRhi`
+  adapts `ShaderPass` to `QSGRenderNode`, and `PhosphorRendering` links `PhosphorRendering::Core` publicly.
 - phosphor-animation: `PhosphorAnimation::Core` (`PhosphorAnimationCore`), a Quick-free shared library for the motion
   runtime (`AnimatedValue`, `Curve`, `Easing`, `Spring`, `MotionSpec`, `IMotionClock`, profiles, and loaders). It links
   only `QtCore`, `QtGui`, `PhosphorRegistry`, and `PhosphorFsLoader`. `PhosphorAnimation::PhosphorAnimation` links it
