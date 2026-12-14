@@ -9,6 +9,7 @@
 #include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <PhosphorAnimation/AnimatedValue.h>
+#include <PhosphorAnimation/AnimationController.h>
 #include <PhosphorAnimation/Curve.h>
 #include <PhosphorAnimation/CurveRegistry.h>
 #include <PhosphorAnimation/Easing.h>
@@ -21,3 +22,4 @@
 #include <PhosphorAnimation/SnapPolicy.h>
 #include <PhosphorAnimation/Spring.h>
 #include <PhosphorAnimation/StaggerTimer.h>
+#include <PhosphorAnimation/StripMotionSampler.h>

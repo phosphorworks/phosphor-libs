@@ -120,11 +120,13 @@ set(phosphoranimation_core_public_HDRS
     include/PhosphorAnimation/AnimatedValue.h
     include/PhosphorAnimation/AnimatedValue_geometric.h
     include/PhosphorAnimation/AnimatedValue_lifecycle_extras.h
+    include/PhosphorAnimation/AnimationController.h
     include/PhosphorAnimation/Profile.h
     include/PhosphorAnimation/ProfilePaths.h
     include/PhosphorAnimation/ProfileTree.h
     include/PhosphorAnimation/SnapPolicy.h
     include/PhosphorAnimation/StaggerTimer.h
+    include/PhosphorAnimation/StripMotionSampler.h
     include/PhosphorAnimation/PhosphorProfileRegistry.h
     include/PhosphorAnimation/CurveLoader.h
     include/PhosphorAnimation/ProfileLoader.h

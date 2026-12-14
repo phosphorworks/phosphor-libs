@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: 2026 Phosphor Works Team
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#include <PhosphorCompositor/PlacementSnapHandler.h>
+
+#include <PhosphorProtocol/ServiceConstants.h>
+
+#include <QtMath>
+
+#include <cmath>
+
+namespace PhosphorCompositor {
+
+PlacementSnapHandler::PlacementSnapHandler(IHost* host, IPlacementTransport* transport)
+    : m_host(host)
+    , m_transport(transport)
+{
+}
+
+bool PlacementSnapHandler::isReady() const
+{
+    if (!m_host || !m_transport) {
+        return false;
+    }
+    return !m_readyCheck || m_readyCheck();
+}
+
+bool PlacementSnapHandler::isVisibleOnOwnOutput(const WindowSnapshot& snap, const QString& activeActivity) const
+{
+    if (!snap.isValid() || hasState(snap.state, WindowStateFlags::Minimized)) {
+        return false;
+    }
+    const QString currentDesk = m_host->currentDesktop(snap.outputId);
+    if (!currentDesk.isEmpty() && !hasState(snap.state, WindowStateFlags::OnAllDesktops) && !snap.desktops.isEmpty()
+        && !snap.desktops.contains(currentDesk)) {
+        return false;
+    }
+    if (!activeActivity.isEmpty() && !hasState(snap.state, WindowStateFlags::OnAllActivities)
+        && !snap.activities.isEmpty() && !snap.activities.contains(activeActivity)) {
+        return false;
+    }
+    return true;
+}
+
+WindowId PlacementSnapHandler::handleCursorMoved(const QPointF& pos, const QString& screenId)
+{
+    if (!m_focusFollowsMouse || !m_host || !m_isWindowSnapped) {
+        return {};
+    }
+    if (m_isManagedScreen && m_isManagedScreen(screenId)) {
+        return {};
+    }
+    if (m_host->isShowingDesktop()) {
+        return {};
+    }
+
+    // Pause FFM while a non-snapped window is active on the cursor's screen.
+    const WindowId activeId = m_host->activeWindow();
+    if (activeId.isValid()) {
+        if (auto activeSnap = m_host->windowSnapshot(activeId); activeSnap.has_value()) {
+            const bool isOverlay = m_isPassthroughOverlay && m_isPassthroughOverlay(*activeSnap);
+            if (!isOverlay && activeSnap->screenId == screenId && !m_isWindowSnapped(activeSnap->stableId)) {
+                return {};
+            }
+        }
+    }
+
+    const QVector<WindowId> order = m_host->stackingOrder();
+    if (order.isEmpty()) {
+        return {};
+    }
+    QVector<WindowSnapshot> snapshots;
+    m_host->fillWindowSnapshots(order, snapshots);
+    const QString activeActivity = m_host->currentActivity();
+
+    for (qsizetype i = snapshots.size() - 1; i >= 0; --i) {
+        const WindowSnapshot& snap = snapshots.at(i);
+        if (!isVisibleOnOwnOutput(snap, activeActivity)) {
+            continue;
+        }
+        if (!snap.frameGeometry.contains(pos)) {
+            continue;
+        }
+        if (m_isPassthroughOverlay && m_isPassthroughOverlay(snap)) {
+            continue;
+        }
+        // Occlusion guard: do not look through an unsnapped window under the cursor.
+        if (!m_isWindowSnapped(snap.stableId)) {
+            return {};
+        }
+        if (snap.id == activeId) {
+            return {};
+        }
+        m_host->activateWindow(snap.id);
+        return snap.id;
+    }
+    return {};
+}
+
+bool PlacementSnapHandler::storePreSnapGeometry(WindowId windowId, const QRectF& preCapturedGeometry, bool overwrite)
+{
+    if (!windowId.isValid() || !isReady()) {
+        return false;
+    }
+    const auto snap = m_host->windowSnapshot(windowId);
+    if (!snap.has_value() || snap->stableId.isEmpty()) {
+        return false;
+    }
+    if (m_isTiledOwned && m_isTiledOwned(snap->stableId)) {
+        return false;
+    }
+
+    QRectF geom = preCapturedGeometry.isValid() ? preCapturedGeometry : snap->frameGeometry;
+    if (m_freeGeometryResolver) {
+        geom = m_freeGeometryResolver(*snap, geom);
+    }
+    if (!std::isfinite(geom.x()) || !std::isfinite(geom.y()) || !std::isfinite(geom.width())
+        || !std::isfinite(geom.height())) {
+        return false;
+    }
+    const int x = qRound(geom.x());
+    const int y = qRound(geom.y());
+    const int w = qRound(geom.width());
+    const int h = qRound(geom.height());
+    if (w <= 0 || h <= 0) {
+        return false;
+    }
+
+    m_transport->callFireAndForget(
+        &m_replyGuard, PhosphorProtocol::Service::Interface::WindowTracking, QStringLiteral("storePreTileGeometry"),
+        {snap->stableId, x, y, w, h, snap->screenId, overwrite}, QStringLiteral("storePreTileGeometry"));
+    return true;
+}
+
+void PlacementSnapHandler::cancelSnap()
+{
+    if (!m_transport || (m_readyCheck && !m_readyCheck())) {
+        return;
+    }
+    m_transport->sendOneWay(PhosphorProtocol::Service::Interface::WindowDrag, QStringLiteral("cancelSnap"));
+}
+
+void PlacementSnapHandler::onWindowClosed(const QString& stableId)
+{
+    if (stableId.isEmpty()) {
+        return;
+    }
+    m_desktopArrivalParks.cancel(stableId);
+    m_minimizeFloatedWindows.remove(stableId);
+}
+
+void PlacementSnapHandler::clear()
+{
+    m_desktopArrivalParks.clear();
+    m_minimizeFloatedWindows.clear();
+}
+
+} // namespace PhosphorCompositor

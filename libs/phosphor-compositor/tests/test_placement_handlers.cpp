@@ -1,0 +1,675 @@
+// SPDX-FileCopyrightText: 2026 Phosphor Works Team
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#include <PhosphorCompositor/DecorationManager.h>
+#include <PhosphorCompositor/IHost.h>
+#include <PhosphorCompositor/IPlacementTransport.h>
+#include <PhosphorCompositor/PlacementScreenChangeHandler.h>
+#include <PhosphorCompositor/PlacementSnapAssistHandler.h>
+#include <PhosphorCompositor/PlacementSnapHandler.h>
+#include <PhosphorCompositor/SnapAssistFilter.h>
+#include <PhosphorProtocol/ServiceConstants.h>
+#include <PhosphorProtocol/WindowTypes.h>
+#include <PhosphorProtocol/ZoneTypes.h>
+
+#include <QCoreApplication>
+#include <QHash>
+#include <QMetaObject>
+#include <QPointer>
+#include <QSignalSpy>
+#include <QTest>
+#include <QVector>
+
+#include <tuple>
+
+using namespace PhosphorCompositor;
+
+namespace {
+
+class MockHost final : public IHost
+{
+public:
+    QVector<OutputSnapshot> outputList;
+    QVector<WindowId> order;
+    QHash<WindowId, WindowSnapshot> windows;
+    WindowId active;
+    QPointF cursor;
+    QHash<OutputId, QString> desktops;
+    QString activity;
+    bool showingDesktop = false;
+    std::int64_t nowMs = 1000;
+
+    QVector<WindowId> activatedWindows;
+    QVector<QPair<WindowId, bool>> noBorderCalls;
+    QVector<QPair<WindowId, QRectF>> geometryCalls;
+
+    std::uint64_t nextTimerVal = 1;
+    QHash<TimerToken, OutputId> activeTimers;
+    QVector<IHostObserver*> observers;
+
+    void addObserver(IHostObserver* observer) override
+    {
+        if (observer && !observers.contains(observer)) {
+            observers.append(observer);
+        }
+    }
+
+    void removeObserver(IHostObserver* observer) override
+    {
+        observers.removeAll(observer);
+    }
+
+    bool isWindowAlive(WindowId id) const override
+    {
+        return windows.contains(id);
+    }
+
+    bool isOutputAlive(OutputId id) const override
+    {
+        for (const auto& o : outputList) {
+            if (o.id == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::optional<WindowSnapshot> windowSnapshot(WindowId id) const override
+    {
+        auto it = windows.constFind(id);
+        if (it == windows.constEnd()) {
+            return std::nullopt;
+        }
+        return it.value();
+    }
+
+    std::optional<OutputSnapshot> outputSnapshot(OutputId id) const override
+    {
+        for (const auto& o : outputList) {
+            if (o.id == id) {
+                return o;
+            }
+        }
+        return std::nullopt;
+    }
+
+    QVector<WindowId> stackingOrder() const override
+    {
+        return order;
+    }
+
+    WindowId activeWindow() const override
+    {
+        return active;
+    }
+
+    QPointF cursorPosition() const override
+    {
+        return cursor;
+    }
+
+    QVector<OutputSnapshot> outputs() const override
+    {
+        return outputList;
+    }
+
+    OutputId outputAt(const QPointF& point) const override
+    {
+        for (const auto& o : outputList) {
+            if (o.geometry.contains(point)) {
+                return o.id;
+            }
+        }
+        return {};
+    }
+
+    QString currentDesktop(OutputId outputId) const override
+    {
+        return desktops.value(outputId);
+    }
+
+    QString currentActivity() const override
+    {
+        return activity;
+    }
+
+    bool isShowingDesktop() const override
+    {
+        return showingDesktop;
+    }
+
+    void applyGeometry(WindowId id, const QRectF& geometry, GeometryApplyFlags /*flags*/) override
+    {
+        geometryCalls.append({id, geometry});
+        if (auto it = windows.find(id); it != windows.end()) {
+            it->frameGeometry = geometry;
+            it->pendingGeometry = geometry;
+        }
+    }
+
+    void moveToOutput(WindowId /*id*/, OutputId /*outputId*/) override
+    {
+    }
+
+    void moveToDesktop(WindowId /*id*/, const QString& /*desktopId*/) override
+    {
+    }
+
+    void setMaximized(WindowId /*id*/, bool /*horizontal*/, bool /*vertical*/) override
+    {
+    }
+
+    void setFullscreen(WindowId /*id*/, bool /*fullscreen*/) override
+    {
+    }
+
+    void setKeepAbove(WindowId /*id*/, bool /*keepAbove*/) override
+    {
+    }
+
+    void setKeepBelow(WindowId /*id*/, bool /*keepBelow*/) override
+    {
+    }
+
+    void setNoBorder(WindowId id, bool noBorder) override
+    {
+        noBorderCalls.append({id, noBorder});
+        if (auto it = windows.find(id); it != windows.end()) {
+            if (noBorder) {
+                it->state |= WindowStateFlags::NoBorder;
+            } else {
+                it->state &= ~WindowStateFlags::NoBorder;
+            }
+        }
+    }
+
+    void activateWindow(WindowId id) override
+    {
+        activatedWindows.append(id);
+        active = id;
+    }
+
+    void raiseWindow(WindowId /*id*/) override
+    {
+    }
+
+    std::int64_t monotonicMs() const override
+    {
+        return nowMs;
+    }
+
+    TimerToken scheduleOutputTimer(OutputId outputId, int /*delayMs*/) override
+    {
+        if (!isOutputAlive(outputId)) {
+            return {};
+        }
+        TimerToken tok{nextTimerVal++};
+        activeTimers.insert(tok, outputId);
+        return tok;
+    }
+
+    void cancelOutputTimer(TimerToken token) override
+    {
+        activeTimers.remove(token);
+    }
+
+    void requestRepaint(OutputId /*outputId*/) override
+    {
+    }
+
+    void fireAllTimers()
+    {
+        const auto copy = activeTimers;
+        activeTimers.clear();
+        for (auto it = copy.constBegin(); it != copy.constEnd(); ++it) {
+            const auto obsCopy = observers;
+            for (IHostObserver* obs : obsCopy) {
+                obs->onOutputTimerFired(it.value(), it.key());
+            }
+        }
+    }
+};
+
+struct RecordedCall
+{
+    QString interface;
+    QString method;
+    QVariantList args;
+    bool oneWay = false;
+};
+
+class MockTransport final : public IPlacementTransport
+{
+public:
+    QVector<RecordedCall> calls;
+    QHash<QString, TransportReply> repliesByMethod;
+
+    void callAsync(QObject* context, const QString& interface, const QString& method, const QVariantList& args,
+                   ReplyCallback onReply, int /*timeoutMs*/) override
+    {
+        calls.append({interface, method, args, false});
+        TransportReply reply = repliesByMethod.value(method);
+        QPointer<QObject> guard(context);
+        QMetaObject::invokeMethod(
+            QCoreApplication::instance(),
+            [guard, hasCtx = (context != nullptr), onReply = std::move(onReply), reply = std::move(reply)]() {
+                if (hasCtx && guard.isNull()) {
+                    return;
+                }
+                if (onReply) {
+                    onReply(reply);
+                }
+            },
+            Qt::QueuedConnection);
+    }
+
+    void callFireAndForget(QObject* /*context*/, const QString& interface, const QString& method,
+                           const QVariantList& args, const QString& /*logContext*/) override
+    {
+        calls.append({interface, method, args, false});
+    }
+
+    void sendOneWay(const QString& interface, const QString& method, const QVariantList& args) override
+    {
+        calls.append({interface, method, args, true});
+    }
+
+    bool connectSignal(const QString& /*interface*/, const QString& /*signalName*/, QObject* /*receiver*/,
+                       const char* /*slot*/) override
+    {
+        return true;
+    }
+
+    void disconnectSignal(const QString& /*interface*/, const QString& /*signalName*/, QObject* /*receiver*/,
+                          const char* /*slot*/) override
+    {
+        return;
+    }
+
+    void loadSettingAsync(QObject* /*context*/, const QString& /*name*/,
+                          std::function<void(const QVariant&)> /*onValue*/) override
+    {
+    }
+};
+
+WindowSnapshot makeWindow(std::uint32_t slot, const QString& stableId, const QString& appId, const QString& screenId,
+                          OutputId outId, const QRectF& frame)
+{
+    WindowSnapshot snap;
+    snap.id = WindowId::pack(slot, 1);
+    snap.outputId = outId;
+    snap.frameGeometry = frame;
+    snap.pendingGeometry = frame;
+    snap.role = WindowRoleFlags::Normal;
+    snap.state = WindowStateFlags::UserCanSetNoBorder;
+    snap.stableId = stableId;
+    snap.appId = appId;
+    snap.windowClass = appId;
+    snap.caption = appId;
+    snap.screenId = screenId;
+    snap.desktops = {QStringLiteral("d1")};
+    snap.activities = {QStringLiteral("a1")};
+    return snap;
+}
+
+class RecordingScreenObserver final : public IPlacementScreenChangeObserver
+{
+public:
+    QVector<std::tuple<WindowId, QString, QString>> replayedCrossings;
+    PhosphorProtocol::OutputSettleVerdictList receivedVerdicts;
+    int finishedCount = 0;
+
+    void onReplayCrossing(WindowId window, const QString& oldScreenId, const QString& newScreenId) override
+    {
+        replayedCrossings.append({window, oldScreenId, newScreenId});
+    }
+
+    void onSettleVerdicts(const PhosphorProtocol::OutputSettleVerdictList& verdicts,
+                          const QHash<QString, QString>& /*sources*/) override
+    {
+        receivedVerdicts = verdicts;
+    }
+
+    void onScreenChangeFinished() override
+    {
+        ++finishedCount;
+    }
+};
+
+} // namespace
+
+class TestPlacementHandlers : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void snapAssistFilterUsesHostSnapshots()
+    {
+        MockHost host;
+        const OutputId out1 = OutputId::pack(1, 1);
+        const OutputId out2 = OutputId::pack(2, 1);
+        host.desktops.insert(out1, QStringLiteral("d1"));
+        host.desktops.insert(out2, QStringLiteral("d1"));
+        host.activity = QStringLiteral("a1");
+
+        auto wExcluded = makeWindow(1, QStringLiteral("term|1"), QStringLiteral("term"), QStringLiteral("DP-1/vs:0"),
+                                    out1, QRectF(0, 0, 500, 500));
+        auto wSiblingVs = makeWindow(2, QStringLiteral("editor|2"), QStringLiteral("editor"),
+                                     QStringLiteral("DP-1/vs:1"), out1, QRectF(100, 0, 500, 500));
+        auto wOtherScreen = makeWindow(3, QStringLiteral("browser|3"), QStringLiteral("browser"),
+                                       QStringLiteral("HDMI-1"), out2, QRectF(1920, 0, 500, 500));
+        auto wMinimized = makeWindow(4, QStringLiteral("mail|4"), QStringLiteral("mail"), QStringLiteral("DP-1/vs:0"),
+                                     out1, QRectF(0, 0, 400, 400));
+        wMinimized.state |= WindowStateFlags::Minimized;
+
+        for (const auto& w : {wExcluded, wSiblingVs, wOtherScreen, wMinimized}) {
+            host.order.append(w.id);
+            host.windows.insert(w.id, w);
+        }
+
+        const auto candidates = SnapAssistFilter::buildCandidates(
+            &host, QStringLiteral("term|1"), QStringLiteral("DP-1/vs:0"), {QStringLiteral("term|1")});
+        QCOMPARE(candidates.size(), 1);
+        QCOMPARE(candidates.at(0).windowId, QStringLiteral("editor|2"));
+    }
+
+    void decorationManagerWorksOverIHost()
+    {
+        MockHost host;
+        const OutputId out1 = OutputId::pack(1, 1);
+        auto w1 = makeWindow(1, QStringLiteral("app|1"), QStringLiteral("app"), QStringLiteral("DP-1"), out1,
+                             QRectF(10, 20, 800, 600));
+        w1.pendingGeometry = QRectF(0, 0, 960, 1080);
+        host.order.append(w1.id);
+        host.windows.insert(w1.id, w1);
+
+        DecorationManager mgr(host);
+        QSignalSpy restoredSpy(&mgr, &DecorationManager::windowDecorationRestored);
+
+        mgr.setRuleOverride(QStringLiteral("app|1"), true);
+        QVERIFY(mgr.isBorderless(QStringLiteral("app|1")));
+        QCOMPARE(host.noBorderCalls.size(), 1);
+        QCOMPARE(host.noBorderCalls.at(0).second, true);
+        QCOMPARE(host.geometryCalls.size(), 1);
+        QCOMPARE(host.geometryCalls.at(0).second, QRectF(0, 0, 960, 1080));
+
+        // Simulate external reset of noBorder -> resyncWindow re-hides it.
+        host.windows[w1.id].state &= ~WindowStateFlags::NoBorder;
+        mgr.resyncWindow(QStringLiteral("app|1"));
+        QCOMPARE(host.noBorderCalls.size(), 2);
+        QCOMPARE(host.noBorderCalls.at(1).second, true);
+
+        // Rule force-show veto restores border and emits windowDecorationRestored.
+        mgr.setRuleOverride(QStringLiteral("app|1"), false);
+        QVERIFY(!mgr.isBorderless(QStringLiteral("app|1")));
+        QCOMPARE(restoredSpy.count(), 1);
+        QCOMPARE(host.noBorderCalls.last().second, false);
+    }
+
+    void placementSnapAssistHandlerFullChain()
+    {
+        MockHost host;
+        MockTransport transport;
+        const OutputId out1 = OutputId::pack(1, 1);
+        OutputSnapshot outSnap;
+        outSnap.id = out1;
+        outSnap.screenId = QStringLiteral("DP-1");
+        outSnap.scale = 2.0;
+        host.outputList.append(outSnap);
+        host.desktops.insert(out1, QStringLiteral("d1"));
+        host.activity = QStringLiteral("a1");
+
+        auto wSnapped = makeWindow(1, QStringLiteral("a|1"), QStringLiteral("a"), QStringLiteral("DP-1"), out1,
+                                   QRectF(0, 0, 500, 500));
+        auto wCand = makeWindow(2, QStringLiteral("b|2"), QStringLiteral("b"), QStringLiteral("DP-1"), out1,
+                                QRectF(500, 0, 500, 500));
+        host.order = {wSnapped.id, wCand.id};
+        host.windows.insert(wSnapped.id, wSnapped);
+        host.windows.insert(wCand.id, wCand);
+
+        PhosphorProtocol::EmptyZoneEntry ez;
+        ez.zoneId = QStringLiteral("z2");
+        ez.x = 500;
+        ez.y = 0;
+        ez.width = 500;
+        ez.height = 500;
+        transport.repliesByMethod.insert(
+            QStringLiteral("getEmptyZones"),
+            TransportReply{true, {QVariant::fromValue(PhosphorProtocol::EmptyZoneList{ez})}, {}, {}});
+        transport.repliesByMethod.insert(QStringLiteral("getSnappedWindows"),
+                                         TransportReply{true, {QStringList{QStringLiteral("a|1")}}, {}, {}});
+
+        PlacementSnapAssistHandler handler(&host, &transport);
+        handler.setEnabled(true);
+        handler.setHandleResolver([](const WindowSnapshot& snap) {
+            return QStringLiteral("handle-%1").arg(snap.id.slotIndex());
+        });
+
+        qreal observedScale = 0.0;
+        QString observedHandle;
+        handler.setBeforeShowHook([&](const QString&, const PhosphorProtocol::EmptyZoneList&,
+                                      const PhosphorProtocol::SnapAssistCandidateList& cands, qreal scale) {
+            observedScale = scale;
+            if (!cands.isEmpty()) {
+                observedHandle = cands.first().compositorHandle;
+            }
+        });
+
+        handler.showContinuationIfNeeded(QStringLiteral("DP-1"), QStringLiteral("a|1"));
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+
+        QCOMPARE(observedScale, 2.0);
+        QCOMPARE(observedHandle, QStringLiteral("handle-2"));
+        QCOMPARE(transport.calls.size(), 3);
+        QCOMPARE(transport.calls.at(2).method, QStringLiteral("showSnapAssist"));
+    }
+
+    void placementSnapHandlerFfmAndPreSnap()
+    {
+        MockHost host;
+        MockTransport transport;
+        const OutputId out1 = OutputId::pack(1, 1);
+        host.desktops.insert(out1, QStringLiteral("d1"));
+        host.activity = QStringLiteral("a1");
+
+        auto wSnapped1 = makeWindow(1, QStringLiteral("a|1"), QStringLiteral("a"), QStringLiteral("DP-1"), out1,
+                                    QRectF(0, 0, 500, 500));
+        auto wSnapped2 = makeWindow(2, QStringLiteral("b|2"), QStringLiteral("b"), QStringLiteral("DP-1"), out1,
+                                    QRectF(500, 0, 500, 500));
+        auto wFloatingPopup = makeWindow(3, QStringLiteral("c|3"), QStringLiteral("c"), QStringLiteral("DP-1"), out1,
+                                         QRectF(600, 100, 200, 200));
+        host.order = {wSnapped1.id, wSnapped2.id, wFloatingPopup.id};
+        host.windows.insert(wSnapped1.id, wSnapped1);
+        host.windows.insert(wSnapped2.id, wSnapped2);
+        host.windows.insert(wFloatingPopup.id, wFloatingPopup);
+        host.active = wSnapped1.id;
+
+        QSet<QString> snapped{QStringLiteral("a|1"), QStringLiteral("b|2")};
+        PlacementSnapHandler snap(&host, &transport);
+        snap.setFocusFollowsMouse(true);
+        snap.setSnappedWindowPredicate([&](const QString& id) {
+            return snapped.contains(id);
+        });
+
+        // Cursor over floating popup occluding wSnapped2 must not steal focus.
+        QCOMPARE(snap.handleCursorMoved(QPointF(650, 150), QStringLiteral("DP-1")), WindowId{});
+        QCOMPARE(host.active, wSnapped1.id);
+
+        // Cursor over unobstructed area of wSnapped2 activates it.
+        QCOMPARE(snap.handleCursorMoved(QPointF(520, 20), QStringLiteral("DP-1")), wSnapped2.id);
+        QCOMPARE(host.active, wSnapped2.id);
+
+        // Pre-snap store sends WindowTracking.storePreTileGeometry.
+        QVERIFY(snap.storePreSnapGeometry(wSnapped1.id, QRectF(10, 20, 300, 200), true));
+        QCOMPARE(transport.calls.size(), 1);
+        QCOMPARE(transport.calls.last().method, QStringLiteral("storePreTileGeometry"));
+
+        snap.cancelSnap();
+        QCOMPARE(transport.calls.size(), 2);
+        QCOMPARE(transport.calls.last().method, QStringLiteral("cancelSnap"));
+        QVERIFY(transport.calls.last().oneWay);
+    }
+
+    void placementScreenChangeHandlerDebounceEvacueesAndSettle()
+    {
+        MockHost host;
+        MockTransport transport;
+        RecordingScreenObserver obs;
+
+        const OutputId out1 = OutputId::pack(1, 1);
+        const OutputId out2 = OutputId::pack(2, 1);
+        OutputSnapshot o1;
+        o1.id = out1;
+        o1.screenId = QStringLiteral("DP-1");
+        o1.name = QStringLiteral("DP-1");
+        OutputSnapshot o2;
+        o2.id = out2;
+        o2.screenId = QStringLiteral("HDMI-1");
+        o2.name = QStringLiteral("HDMI-1");
+        host.outputList = {o1, o2};
+        host.desktops.insert(out1, QStringLiteral("d1"));
+        host.desktops.insert(out2, QStringLiteral("d1"));
+        host.activity = QStringLiteral("a1");
+
+        auto w1 = makeWindow(1, QStringLiteral("a|1"), QStringLiteral("a"), QStringLiteral("DP-1"), out1,
+                             QRectF(0, 0, 500, 500));
+        host.order = {w1.id};
+        host.windows.insert(w1.id, w1);
+
+        PlacementScreenChangeHandler handler(&host, &transport, &obs, 200);
+        host.addObserver(&handler);
+
+        // Capture evacuees before DP-1 disappears, then start a screen change.
+        handler.captureEvacuees(out1, QStringLiteral("DP-1"));
+        QVERIFY(handler.holdsUnclassifiedRecord(w1.id));
+
+        handler.onOutputsChanged();
+        QVERIFY(handler.isScreenChangeInProgress());
+
+        // Move window onto HDMI-1 and defer its crossing.
+        host.windows[w1.id].outputId = out2;
+        host.windows[w1.id].screenId = QStringLiteral("HDMI-1");
+        handler.deferCrossing(w1.id, QStringLiteral("DP-1"));
+        QVERIFY(handler.crossingAwaitsSettle(w1.id));
+
+        // Configure reportOutputSettle reply: UserMove -> replays crossing.
+        PhosphorProtocol::OutputSettleVerdict v;
+        v.windowId = QStringLiteral("a|1");
+        v.verdict = PhosphorProtocol::OutputSettleVerdict::UserMove;
+        v.screenId = QStringLiteral("HDMI-1");
+        transport.repliesByMethod.insert(
+            QStringLiteral("reportOutputSettle"),
+            TransportReply{true, {QVariant::fromValue(PhosphorProtocol::OutputSettleVerdictList{v})}, {}, {}});
+
+        host.fireAllTimers();
+        QCoreApplication::processEvents();
+
+        QVERIFY(!handler.isScreenChangeInProgress());
+        QCOMPARE(obs.receivedVerdicts.size(), 1);
+        QCOMPARE(obs.replayedCrossings.size(), 1);
+        QCOMPARE(std::get<1>(obs.replayedCrossings.first()), QStringLiteral("DP-1"));
+        QCOMPARE(std::get<2>(obs.replayedCrossings.first()), QStringLiteral("HDMI-1"));
+        QCOMPARE(obs.finishedCount, 1);
+
+        // Crossing reporting routes based on managed screen predicate.
+        handler.setManagedScreenPredicate([](const QString& s) {
+            return s == QLatin1String("HDMI-1");
+        });
+        handler.reportCrossing(w1.id, QStringLiteral("DP-1"), QStringLiteral("HDMI-1"));
+        QCOMPARE(transport.calls.size(), 2);
+        QCOMPARE(transport.calls.last().method, QStringLiteral("windowCrossedScreens"));
+
+        host.removeObserver(&handler);
+    }
+
+    void screenChangeHandlerStopVirtualScreensAndSecondUnplugCycle()
+    {
+        MockHost host;
+        MockTransport transport;
+        RecordingScreenObserver obs;
+
+        const OutputId out1 = OutputId::pack(1, 1);
+        const OutputId out2 = OutputId::pack(2, 1);
+        OutputSnapshot o1;
+        o1.id = out1;
+        o1.screenId = QStringLiteral("DP-1");
+        o1.name = QStringLiteral("DP-1");
+        OutputSnapshot o2;
+        o2.id = out2;
+        o2.screenId = QStringLiteral("HDMI-1");
+        o2.name = QStringLiteral("HDMI-1");
+        host.outputList = {o1, o2};
+        host.desktops.insert(out1, QStringLiteral("d1"));
+        host.desktops.insert(out2, QStringLiteral("d1"));
+        host.activity = QStringLiteral("a1");
+
+        // Window carries virtual screen ID while output carries physical ID.
+        auto w1 = makeWindow(1, QStringLiteral("a|1"), QStringLiteral("a"), QStringLiteral("DP-1/vs:0"), out1,
+                             QRectF(10, 20, 500, 500));
+        host.order = {w1.id};
+        host.windows.insert(w1.id, w1);
+
+        PlacementScreenChangeHandler handler(&host, &transport, &obs, 200);
+        host.addObserver(&handler);
+
+        // Unplug #1: capture evacuees, start settle, then stop() before reply arrives.
+        handler.captureEvacuees(out1, QStringLiteral("DP-1"));
+        QVERIFY(handler.holdsUnclassifiedRecord(w1.id));
+
+        handler.onOutputsChanged();
+        handler.onWindowMoveResizeStarted(w1.id, false, MoveResizeEdge::None);
+        host.windows[w1.id].outputId = out2;
+        host.windows[w1.id].screenId = QStringLiteral("HDMI-1/vs:0");
+        handler.deferCrossing(w1.id, QStringLiteral("DP-1/vs:0"));
+
+        const auto rowsBeforeStop = handler.buildSettleRows();
+        QCOMPARE(rowsBeforeStop.size(), 1);
+        QCOMPARE(rowsBeforeStop.first().sourceConnected, true);
+        QCOMPARE(rowsBeforeStop.first().kwinOnly, false);
+
+        PhosphorProtocol::OutputSettleVerdict readopt;
+        readopt.windowId = QStringLiteral("a|1");
+        readopt.verdict = PhosphorProtocol::OutputSettleVerdict::Readopt;
+        readopt.screenId = QStringLiteral("DP-1");
+        transport.repliesByMethod.insert(
+            QStringLiteral("reportOutputSettle"),
+            TransportReply{true, {QVariant::fromValue(PhosphorProtocol::OutputSettleVerdictList{readopt})}, {}, {}});
+
+        host.fireAllTimers();
+        // stop() before queued reply runs must discard the stale reply completely.
+        handler.stop();
+        QCoreApplication::processEvents();
+        QVERIFY(!handler.isScreenChangeInProgress());
+        QVERIFY(obs.receivedVerdicts.isEmpty());
+        QCOMPARE(obs.finishedCount, 0);
+
+        // Now complete replug #1 with Readopt verdict -> connected evacuee record is pruned.
+        host.windows[w1.id].outputId = out1;
+        host.windows[w1.id].screenId = QStringLiteral("DP-1/vs:0");
+        handler.onOutputsChanged();
+        host.fireAllTimers();
+        QCoreApplication::processEvents();
+        QCOMPARE(obs.receivedVerdicts.size(), 1);
+        QVERIFY(!handler.holdsUnclassifiedRecord(w1.id));
+
+        // Second unplug cycle captures fresh geometry and marks unclassified again.
+        host.windows[w1.id].frameGeometry = QRectF(50, 60, 700, 600);
+        handler.captureEvacuees(out1, QStringLiteral("DP-1"));
+        QVERIFY(handler.holdsUnclassifiedRecord(w1.id));
+        const auto rowsCycle2 = handler.buildSettleRows();
+        QCOMPARE(rowsCycle2.size(), 1);
+        QCOMPARE(rowsCycle2.first().s0X, 50);
+        QCOMPARE(rowsCycle2.first().s0Width, 700);
+
+        // When no outputs exist to schedule a timer, beginScreenChange does not wedge.
+        host.outputList.clear();
+        handler.onOutputsChanged();
+        QVERIFY(!handler.isScreenChangeInProgress());
+
+        host.removeObserver(&handler);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestPlacementHandlers)
+#include "test_placement_handlers.moc"

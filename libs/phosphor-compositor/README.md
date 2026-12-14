@@ -49,6 +49,9 @@ directly. The daemon decides *where*, and the plugin applies *how*.
 | `IPlacementTransport` / `TransportReply` | Asynchronous transport boundary between a compositor host and the placement runtime (D-Bus or in-process) |
 | `DBusPlacementTransport` | Session-bus D-Bus implementation of `IPlacementTransport` for out-of-process compositor hosts |
 | `PlacementDragTracker` / `IPlacementDragObserver` | Host-agnostic interactive window drag tracker over `IHost` with monotonic-clock throttling and revert detection |
+| `PlacementSnapAssistHandler` | Host-agnostic Snap Assist continuation orchestrator over `IHost` and `IPlacementTransport` |
+| `PlacementSnapHandler` | Host-agnostic snap-mode helper (focus-follows-mouse, pre-snap geometry, cancel, arrival parks, minimize-float) |
+| `PlacementScreenChangeHandler` / `IPlacementScreenChangeObserver` | Host-agnostic output-change debounce, evacuee capture, crossing deferral, and output-settle handler |
 | `ICompositorBridge` | Legacy abstract interface that a plugin implements for window lookup, identity, properties, filtering and actions |
 | `DaemonClient` | Typed D-Bus client. It handles registration, service watching, reconnection, method calls and signal dispatch |
 | `IDragHandler` | Callback interface for drag start, move, end and policy change |

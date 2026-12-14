@@ -1661,6 +1661,46 @@ private Q_SLOTS:
         column.parked = true;
         QCOMPARE(pillProbeStep(column), PillProbeStep::Skip);
     }
+
+    void hiddenLayoutStepRules()
+    {
+        HiddenLayoutEntryFacts base;
+        base.windowLive = true;
+        base.screenScrolls = true;
+        QCOMPARE(hiddenLayoutStep(base), HiddenLayoutStep::CommitDisarm);
+
+        HiddenLayoutEntryFacts parked = base;
+        parked.rectAtPark = true;
+        QCOMPARE(hiddenLayoutStep(parked), HiddenLayoutStep::CommitArmPark);
+
+        for (void (*mutate)(HiddenLayoutEntryFacts&) : {
+                 +[](HiddenLayoutEntryFacts& f) {
+                     f.floating = true;
+                 },
+                 +[](HiddenLayoutEntryFacts& f) {
+                     f.windowLive = false;
+                 },
+                 +[](HiddenLayoutEntryFacts& f) {
+                     f.userMoving = true;
+                 },
+                 +[](HiddenLayoutEntryFacts& f) {
+                     f.fullscreenBails = true;
+                 },
+                 +[](HiddenLayoutEntryFacts& f) {
+                     f.screenScrolls = false;
+                 },
+                 +[](HiddenLayoutEntryFacts& f) {
+                     f.onDesktopInView = true;
+                 },
+                 +[](HiddenLayoutEntryFacts& f) {
+                     f.maximizeHeld = true;
+                 },
+             }) {
+            HiddenLayoutEntryFacts f = parked;
+            mutate(f);
+            QCOMPARE(hiddenLayoutStep(f), HiddenLayoutStep::Skip);
+        }
+    }
 };
 
 QTEST_APPLESS_MAIN(TestScrollDecisions)
