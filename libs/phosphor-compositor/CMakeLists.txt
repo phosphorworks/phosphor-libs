@@ -50,12 +50,15 @@ include(GenerateExportHeader)
 set(CMAKE_AUTOMOC ON)
 
 add_library(PhosphorCompositor SHARED
+    include/PhosphorCompositor/DBusPlacementTransport.h
     include/PhosphorCompositor/HostTypes.h
     include/PhosphorCompositor/ICompositorBridge.h
     include/PhosphorCompositor/IDragHandler.h
     include/PhosphorCompositor/IGeometryHandler.h
     include/PhosphorCompositor/IHost.h
     include/PhosphorCompositor/ILifecycleHandler.h
+    include/PhosphorCompositor/IPlacementTransport.h
+    include/PhosphorCompositor/PlacementDragTracker.h
     include/PhosphorCompositor/DaemonClient.h
     include/PhosphorCompositor/TilingState.h
     include/PhosphorCompositor/DecorationDefaults.h
@@ -85,7 +88,9 @@ add_library(PhosphorCompositor SHARED
     include/PhosphorCompositor/WindowFlagEdges.h
     include/PhosphorCompositor/WindowScreenDecisions.h
     src/DaemonClient.cpp
+    src/DBusPlacementTransport.cpp
     src/DecorationManager.cpp
+    src/PlacementDragTracker.cpp
     src/SnapAssistFilter.cpp
     src/TriggerParser.cpp
 )
