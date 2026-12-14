@@ -106,8 +106,7 @@ set_property(DIRECTORY APPEND PROPERTY COMPILE_OPTIONS "-Wno-missing-include-dir
 # Public headers
 # ===============================================================================
 
-set(phosphoranimation_public_HDRS
-    # Core motion runtime
+set(phosphoranimation_core_public_HDRS
     include/PhosphorAnimation/AnimationLimits.h
     include/PhosphorAnimation/PhosphorAnimation.h
     include/PhosphorAnimation/Curve.h
@@ -129,7 +128,9 @@ set(phosphoranimation_public_HDRS
     include/PhosphorAnimation/PhosphorProfileRegistry.h
     include/PhosphorAnimation/CurveLoader.h
     include/PhosphorAnimation/ProfileLoader.h
+)
 
+set(phosphoranimation_public_HDRS
     # Shader pipeline (ex phosphor-animation-shaders)
     include/PhosphorAnimation/PhosphorAnimationShaders.h
     include/PhosphorAnimation/AnimationShaderContract.h
@@ -166,8 +167,7 @@ set(phosphoranimation_qml_HDRS
 # Sources
 # ===============================================================================
 
-set(phosphoranimation_SRCS
-    # Core motion runtime
+set(phosphoranimation_core_SRCS
     src/curve.cpp
     src/easing.cpp
     src/spring.cpp
@@ -182,7 +182,9 @@ set(phosphoranimation_SRCS
     src/phosphorprofileregistry.cpp
     src/curveloader.cpp
     src/profileloader.cpp
+)
 
+set(phosphoranimation_SRCS
     # Shader pipeline (ex phosphor-animation-shaders)
     src/animationshadereffect.cpp
     src/animationshaderregistry.cpp
@@ -226,35 +228,12 @@ set_source_files_properties(qml/PhosphorMotionAnimation.qml
     PROPERTIES QT_RESOURCE_ALIAS PhosphorMotionAnimation.qml)
 
 # ===============================================================================
-# PhosphorAnimation Library
+# PhosphorAnimationCore Library (motion runtime without Qt Quick / Qml / Layer)
 # ===============================================================================
 
 if(NOT COMMAND phosphor_install_targets)
     include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/PhosphorSuite.cmake")
 endif()
-add_library(PhosphorAnimation SHARED
-    ${phosphoranimation_public_HDRS}
-    ${phosphoranimation_SRCS}
-)
-
-add_library(PhosphorAnimation::PhosphorAnimation ALIAS PhosphorAnimation)
-
-# Embed the curve + animation-metadata JSON Schemas so CurveLoader and
-# AnimationShaderRegistry can validate on load without an installed data path.
-# The committed data/schemas/*.json are the single source of truth shared with
-# CI; read at :/phosphoranimation/schemas/<name>.schema.json.
-qt6_add_resources(PhosphorAnimation "phosphoranimation_schemas"
-    PREFIX "/phosphoranimation/schemas"
-    BASE "${CMAKE_CURRENT_SOURCE_DIR}/../../data/schemas"
-    FILES
-        "${CMAKE_CURRENT_SOURCE_DIR}/../../data/schemas/curve.schema.json"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../../data/schemas/animation-metadata.schema.json"
-)
-
-generate_export_header(PhosphorAnimation
-    EXPORT_FILE_NAME ${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimation/phosphoranimation_export.h
-    EXPORT_MACRO_NAME PHOSPHORANIMATION_EXPORT
-)
 
 if(NOT DEFINED KDE_INSTALL_INCLUDEDIR)
     include(GNUInstallDirs)
@@ -275,15 +254,84 @@ if(NOT DEFINED KDE_INSTALL_QMLDIR)
     set(KDE_INSTALL_QMLDIR ${CMAKE_INSTALL_LIBDIR}/qt6/qml)
 endif()
 
-target_include_directories(PhosphorAnimation
+add_library(PhosphorAnimationCore SHARED
+    ${phosphoranimation_core_public_HDRS}
+    ${phosphoranimation_core_SRCS}
+)
+
+add_library(PhosphorAnimation::Core ALIAS PhosphorAnimationCore)
+
+qt6_add_resources(PhosphorAnimationCore "phosphoranimation_core_schemas"
+    PREFIX "/phosphoranimation/schemas"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/../../data/schemas"
+    FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../data/schemas/curve.schema.json"
+)
+
+generate_export_header(PhosphorAnimationCore
+    EXPORT_FILE_NAME ${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimation/phosphoranimationcore_export.h
+    EXPORT_MACRO_NAME PHOSPHORANIMATIONCORE_EXPORT
+)
+
+target_include_directories(PhosphorAnimationCore
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_definitions(PhosphorAnimation PRIVATE
+target_compile_definitions(PhosphorAnimationCore PRIVATE
     "PHOSPHORANIMATION_INSTALL_DATADIR=\"${CMAKE_INSTALL_FULL_DATADIR}/phosphor-animation\""
+)
+
+target_compile_features(PhosphorAnimationCore PUBLIC cxx_std_20)
+
+target_link_libraries(PhosphorAnimationCore
+    PUBLIC
+        Qt6::Core
+        Qt6::Gui
+        PhosphorRegistry::PhosphorRegistry
+        PhosphorFsLoader::PhosphorFsLoader
+)
+
+set_target_properties(PhosphorAnimationCore PROPERTIES
+    EXPORT_NAME Core
+    VERSION ${PHOSPHORANIMATION_VERSION}
+    SOVERSION 0
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+)
+
+# ===============================================================================
+# PhosphorAnimation Library (shader transitions + layer animator + full umbrella)
+# ===============================================================================
+
+add_library(PhosphorAnimation SHARED
+    ${phosphoranimation_public_HDRS}
+    ${phosphoranimation_SRCS}
+)
+
+add_library(PhosphorAnimation::PhosphorAnimation ALIAS PhosphorAnimation)
+
+# Embed the animation-metadata JSON Schema so AnimationShaderRegistry can
+# validate on load without an installed data path.
+qt6_add_resources(PhosphorAnimation "phosphoranimation_shader_schemas"
+    PREFIX "/phosphoranimation/schemas"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/../../data/schemas"
+    FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../data/schemas/animation-metadata.schema.json"
+)
+
+generate_export_header(PhosphorAnimation
+    EXPORT_FILE_NAME ${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimation/phosphoranimation_export.h
+    EXPORT_MACRO_NAME PHOSPHORANIMATION_EXPORT
+)
+
+target_include_directories(PhosphorAnimation
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
+        $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
 target_compile_features(PhosphorAnimation PUBLIC cxx_std_20)
@@ -292,12 +340,9 @@ target_compile_features(PhosphorAnimation PUBLIC cxx_std_20)
 # includes <rhi/qrhi.h>, and Qt ships the rhi/ headers only as private headers.
 target_link_libraries(PhosphorAnimation
     PUBLIC
-        Qt6::Core
-        Qt6::Gui
+        PhosphorAnimation::Core
         Qt6::Quick
         Qt6::Qml
-        PhosphorRegistry::PhosphorRegistry
-        PhosphorFsLoader::PhosphorFsLoader
         PhosphorShaders::PhosphorShaders
         PhosphorLayer::PhosphorLayer
         PhosphorRendering::PhosphorRendering
@@ -445,15 +490,23 @@ if(NOT DEFINED KDE_INSTALL_BINDIR)
     set(KDE_INSTALL_BINDIR ${CMAKE_INSTALL_BINDIR})
 endif()
 
+phosphor_install_targets(TARGETS PhosphorAnimationCore EXPORT PhosphorAnimationCoreTargets)
 phosphor_install_targets(TARGETS PhosphorAnimation EXPORT PhosphorAnimationTargets)
 
-phosphor_install_devel(FILES ${phosphoranimation_public_HDRS} ${phosphoranimation_qml_HDRS}
+phosphor_install_devel(FILES ${phosphoranimation_core_public_HDRS} ${phosphoranimation_public_HDRS} ${phosphoranimation_qml_HDRS}
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/PhosphorAnimation
 )
-phosphor_install_devel(FILES ${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimation/phosphoranimation_export.h
+phosphor_install_devel(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimation/phosphoranimationcore_export.h
+    ${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimation/phosphoranimation_export.h
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/PhosphorAnimation
 )
 
+phosphor_install_devel(EXPORT PhosphorAnimationCoreTargets
+    FILE PhosphorAnimationCoreTargets.cmake
+    NAMESPACE PhosphorAnimation::
+    DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/PhosphorAnimationCore
+)
 phosphor_install_devel(EXPORT PhosphorAnimationTargets
     FILE PhosphorAnimationTargets.cmake
     NAMESPACE PhosphorAnimation::
@@ -461,6 +514,21 @@ phosphor_install_devel(EXPORT PhosphorAnimationTargets
 )
 
 include(CMakePackageConfigHelpers)
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/PhosphorAnimationCoreConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimationCoreConfig.cmake"
+    INSTALL_DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/PhosphorAnimationCore
+)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimationCoreConfigVersion.cmake"
+    VERSION ${PHOSPHORANIMATION_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+phosphor_install_devel(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimationCoreConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimationCoreConfigVersion.cmake"
+    DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/PhosphorAnimationCore
+)
 phosphor_static_qml_import_dir(PHOSPHOR_STATIC_QML_IMPORT_DIR)
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/PhosphorAnimationConfig.cmake.in"

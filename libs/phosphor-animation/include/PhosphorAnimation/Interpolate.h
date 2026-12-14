@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QColor>
 #include <QLineF>

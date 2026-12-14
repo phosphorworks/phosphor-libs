@@ -11,7 +11,7 @@
 #include <PhosphorAnimation/MotionSpec.h>
 #include <PhosphorAnimation/Profile.h>
 #include <PhosphorAnimation/RetargetPolicy.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QColor>
 #include <QLoggingCategory>
@@ -33,9 +33,9 @@ namespace PhosphorAnimation {
 
 // Export needed because the category is referenced from consumer TUs
 // but defined in phosphor-animation's animatedvalue.cpp.
-Q_DECLARE_EXPORTED_LOGGING_CATEGORY(lcAnimatedValue, PHOSPHORANIMATION_EXPORT)
+Q_DECLARE_EXPORTED_LOGGING_CATEGORY(lcAnimatedValue, PHOSPHORANIMATIONCORE_EXPORT)
 
-PHOSPHORANIMATION_EXPORT std::shared_ptr<const Curve> defaultFallbackCurve();
+PHOSPHORANIMATIONCORE_EXPORT std::shared_ptr<const Curve> defaultFallbackCurve();
 
 /// Unified motion primitive: one value of type T transitioning from start
 /// to target over time, driven by a curve and a clock. Move-only.

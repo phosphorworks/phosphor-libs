@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/Curve.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QJsonObject>
 #include <QString>
@@ -22,7 +22,7 @@ namespace PhosphorAnimation {
 /// composition root / loader thread; the only compound operation,
 /// registerFactory's "was replaced" bool return, is exact only for
 /// single-threaded registration. Per-process instance, owned by composition root.
-class PHOSPHORANIMATION_EXPORT CurveRegistry
+class PHOSPHORANIMATIONCORE_EXPORT CurveRegistry
 {
 public:
     /// String-form factory: receives typeId + parameter substring after the colon.

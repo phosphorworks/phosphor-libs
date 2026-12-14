@@ -7,7 +7,7 @@
 #include <PhosphorAnimation/MotionSpec.h>
 #include <PhosphorAnimation/Profile.h>
 #include <PhosphorAnimation/RetargetPolicy.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QRectF>
 
@@ -32,7 +32,7 @@ inline constexpr qreal kSnapSizeEpsilonPx = kRectSizeEpsilonPx;
 /// Returns nullopt when clock is null, newFrame is degenerate, or the move
 /// is below threshold with no size change. Otherwise returns a MotionSpec
 /// with no callbacks (caller wires those).
-PHOSPHORANIMATION_EXPORT std::optional<MotionSpec<QRectF>>
+PHOSPHORANIMATIONCORE_EXPORT std::optional<MotionSpec<QRectF>>
 createSnapSpec(const QRectF& oldFrame, const QRectF& newFrame, const SnapParams& params, IMotionClock* clock);
 
 } // namespace SnapPolicy

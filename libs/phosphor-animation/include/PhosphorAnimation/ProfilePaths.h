@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QString>
 #include <QStringList>
@@ -33,21 +33,21 @@ namespace PhosphorAnimation {
 namespace ProfilePaths {
 
 // Root
-PHOSPHORANIMATION_EXPORT extern const QString Global;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Global;
 
 // window.* — runtime window-lifecycle animations driven by the
 // kwin-effect's OffscreenEffect via tryBeginShaderForEvent. The
 // placement/layout-switch leaves are window events triggered by the
 // placement engines (the WINDOW animates when an engine places it,
 // releases it, or a layout switch repositions it).
-PHOSPHORANIMATION_EXPORT extern const QString Window;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Window;
 // window.appearance.* — a window surface materializing / dissolving (the
 // appearance shader contract). WindowAppearance is the cascade parent.
-PHOSPHORANIMATION_EXPORT extern const QString WindowAppearance;
-PHOSPHORANIMATION_EXPORT extern const QString WindowOpen;
-PHOSPHORANIMATION_EXPORT extern const QString WindowClose;
-PHOSPHORANIMATION_EXPORT extern const QString WindowMinimize;
-PHOSPHORANIMATION_EXPORT extern const QString WindowFocus;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WindowAppearance;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WindowOpen;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WindowClose;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WindowMinimize;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WindowFocus;
 // window.movement.* — a window changing geometry, old-rect → new-rect (the
 // geometry-morph shader contract). WindowMovement is the cascade parent.
 // WindowMove is the exception: the held interactive drag, its own opt-in
@@ -67,11 +67,11 @@ PHOSPHORANIMATION_EXPORT extern const QString WindowFocus;
 // KWin's maximize bit apart from a maximize the user pressed, has no reliable
 // answer on Wayland, where the press, the engine's write and each committed
 // echo are a client round trip apart.
-PHOSPHORANIMATION_EXPORT extern const QString WindowMovement;
-PHOSPHORANIMATION_EXPORT extern const QString WindowMove;
-PHOSPHORANIMATION_EXPORT extern const QString WindowPlaceIn;
-PHOSPHORANIMATION_EXPORT extern const QString WindowPlaceOut;
-PHOSPHORANIMATION_EXPORT extern const QString WindowLayoutSwitch;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WindowMovement;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WindowMove;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WindowPlaceIn;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WindowPlaceOut;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WindowLayoutSwitch;
 
 // desktop.* — full-screen two-texture transitions driven by the kwin-effect's
 // screen-level paint pass. Unlike the per-window window.* events, these blend
@@ -81,9 +81,9 @@ PHOSPHORANIMATION_EXPORT extern const QString WindowLayoutSwitch;
 // (show desktop) blends the windows scene against the bare desktop, and its
 // show-back leg reuses the same node, running the same blend with time
 // reversed so an asymmetric pack retraces its own motion.
-PHOSPHORANIMATION_EXPORT extern const QString Desktop;
-PHOSPHORANIMATION_EXPORT extern const QString DesktopSwitch;
-PHOSPHORANIMATION_EXPORT extern const QString DesktopPeek;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Desktop;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString DesktopSwitch;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString DesktopPeek;
 
 // editor.* — Layout-editor-only zone manipulation animations
 // (fill-preview, drag-resize-preview). NOT triggered by runtime
@@ -97,10 +97,10 @@ PHOSPHORANIMATION_EXPORT extern const QString DesktopPeek;
 // deleted zone, snapOut on the original half when a zone is split. They are
 // not two animators, so a caller that changes geometry gets the right leg by
 // direction rather than by naming one.
-PHOSPHORANIMATION_EXPORT extern const QString Editor;
-PHOSPHORANIMATION_EXPORT extern const QString EditorSnapIn;
-PHOSPHORANIMATION_EXPORT extern const QString EditorSnapOut;
-PHOSPHORANIMATION_EXPORT extern const QString EditorSnapResize;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Editor;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString EditorSnapIn;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString EditorSnapOut;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString EditorSnapResize;
 
 // scrolling.* — the scrolling strip's VIEW. `scrolling.view` is one leg for
 // the whole strip: the compositor springs it once per output and every column
@@ -111,9 +111,9 @@ PHOSPHORANIMATION_EXPORT extern const QString EditorSnapResize;
 // window (the tab arriving in the rect the outgoing one vacated), so it
 // carries its own opt-in `tab` class (see EventClassTab below), not the strip
 // class its siblings do.
-PHOSPHORANIMATION_EXPORT extern const QString Scrolling;
-PHOSPHORANIMATION_EXPORT extern const QString ScrollingView;
-PHOSPHORANIMATION_EXPORT extern const QString ScrollingTabSwitch;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Scrolling;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString ScrollingView;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString ScrollingTabSwitch;
 
 // shell.* — surfaces owned by the desktop shell rather than by an
 // application: today the Plasma applet popups (the launcher, the system tray
@@ -133,79 +133,79 @@ PHOSPHORANIMATION_EXPORT extern const QString ScrollingTabSwitch;
 // user who sets one duration for everything means it. Anything describing this
 // subtree to a user must scope the claim to the shader, or it is wrong about
 // timing.
-PHOSPHORANIMATION_EXPORT extern const QString Shell;
-PHOSPHORANIMATION_EXPORT extern const QString ShellAppletPopup;
-PHOSPHORANIMATION_EXPORT extern const QString ShellAppletPopupShow;
-PHOSPHORANIMATION_EXPORT extern const QString ShellAppletPopupHide;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Shell;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString ShellAppletPopup;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString ShellAppletPopupShow;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString ShellAppletPopupHide;
 
 // osd.*
-PHOSPHORANIMATION_EXPORT extern const QString Osd;
-PHOSPHORANIMATION_EXPORT extern const QString OsdShow;
-PHOSPHORANIMATION_EXPORT extern const QString OsdPop;
-PHOSPHORANIMATION_EXPORT extern const QString OsdHide;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Osd;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString OsdShow;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString OsdPop;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString OsdHide;
 
 // popup.* — transient overlays invoked by user action.
 // Per-leg .show/.hide leaves let show/hide shader effects diverge.
-PHOSPHORANIMATION_EXPORT extern const QString Popup;
-PHOSPHORANIMATION_EXPORT extern const QString PopupZoneSelector;
-PHOSPHORANIMATION_EXPORT extern const QString PopupZoneSelectorShow;
-PHOSPHORANIMATION_EXPORT extern const QString PopupZoneSelectorHide;
-PHOSPHORANIMATION_EXPORT extern const QString PopupLayoutPicker;
-PHOSPHORANIMATION_EXPORT extern const QString PopupLayoutPickerShow;
-PHOSPHORANIMATION_EXPORT extern const QString PopupLayoutPickerHide;
-PHOSPHORANIMATION_EXPORT extern const QString PopupSnapAssist;
-PHOSPHORANIMATION_EXPORT extern const QString PopupSnapAssistShow;
-PHOSPHORANIMATION_EXPORT extern const QString PopupSnapAssistHide;
-PHOSPHORANIMATION_EXPORT extern const QString PopupCheatsheet;
-PHOSPHORANIMATION_EXPORT extern const QString PopupCheatsheetShow;
-PHOSPHORANIMATION_EXPORT extern const QString PopupCheatsheetHide;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Popup;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupZoneSelector;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupZoneSelectorShow;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupZoneSelectorHide;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupLayoutPicker;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupLayoutPickerShow;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupLayoutPickerHide;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupSnapAssist;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupSnapAssistShow;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupSnapAssistHide;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupCheatsheet;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupCheatsheetShow;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PopupCheatsheetHide;
 
 // panel.* — persistent in-app side surfaces (settings nav rail, editor
 // property panel). Absorbs the former sidebar.* root — sidebars are panels.
-PHOSPHORANIMATION_EXPORT extern const QString Panel;
-PHOSPHORANIMATION_EXPORT extern const QString PanelSlideIn;
-PHOSPHORANIMATION_EXPORT extern const QString PanelSlideOut;
-PHOSPHORANIMATION_EXPORT extern const QString PanelFadeIn;
-PHOSPHORANIMATION_EXPORT extern const QString PanelFadeOut;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Panel;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PanelSlideIn;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PanelSlideOut;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PanelFadeIn;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString PanelFadeOut;
 
 // cursor.*
-PHOSPHORANIMATION_EXPORT extern const QString Cursor;
-PHOSPHORANIMATION_EXPORT extern const QString CursorHover;
-PHOSPHORANIMATION_EXPORT extern const QString CursorClick;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Cursor;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString CursorHover;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString CursorClick;
 
 // widget.* — per-archetype paths so library defaults preserve original motion.
-PHOSPHORANIMATION_EXPORT extern const QString Widget;
-PHOSPHORANIMATION_EXPORT extern const QString WidgetHover; ///< 150 ms OutCubic (family seed)
-PHOSPHORANIMATION_EXPORT extern const QString WidgetPress; ///< 100 ms OutCubic
-PHOSPHORANIMATION_EXPORT extern const QString WidgetDim; ///< 200 ms OutCubic
-PHOSPHORANIMATION_EXPORT extern const QString WidgetTint; ///< 300 ms widget-out (family root)
-PHOSPHORANIMATION_EXPORT extern const QString WidgetTintFast; ///< 120 ms (variant)
-PHOSPHORANIMATION_EXPORT extern const QString WidgetToggleOn; ///< 250 ms OutBack (spring feel)
-PHOSPHORANIMATION_EXPORT extern const QString WidgetToggleOff; ///< 250 ms OutBack
-PHOSPHORANIMATION_EXPORT extern const QString WidgetBadgeShow; ///< 200 ms OutBack
-PHOSPHORANIMATION_EXPORT extern const QString WidgetBadgeHide; ///< 150 ms InCubic
-PHOSPHORANIMATION_EXPORT extern const QString WidgetBadgePulse; ///< 400 ms count-change pulse
-PHOSPHORANIMATION_EXPORT extern const QString WidgetAccordionExpand; ///< 250 ms OutCubic
-PHOSPHORANIMATION_EXPORT extern const QString WidgetAccordionCollapse; ///< 180 ms InCubic
-PHOSPHORANIMATION_EXPORT extern const QString WidgetFadeIn; ///< 200 ms OutCubic
-PHOSPHORANIMATION_EXPORT extern const QString WidgetFadeOut; ///< 400 ms InCubic
-PHOSPHORANIMATION_EXPORT extern const QString WidgetReorder; ///< 150 ms OutCubic (family seed)
-PHOSPHORANIMATION_EXPORT extern const QString WidgetProgress; ///< 150 ms OutCubic (family seed)
-PHOSPHORANIMATION_EXPORT extern const QString WidgetPulse; ///< 1000 ms sinusoidal (family root)
-PHOSPHORANIMATION_EXPORT extern const QString WidgetPulseFast; ///< 500 ms
-PHOSPHORANIMATION_EXPORT extern const QString WidgetPulseSlow; ///< 1500 ms
+PHOSPHORANIMATIONCORE_EXPORT extern const QString Widget;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetHover; ///< 150 ms OutCubic (family seed)
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetPress; ///< 100 ms OutCubic
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetDim; ///< 200 ms OutCubic
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetTint; ///< 300 ms widget-out (family root)
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetTintFast; ///< 120 ms (variant)
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetToggleOn; ///< 250 ms OutBack (spring feel)
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetToggleOff; ///< 250 ms OutBack
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetBadgeShow; ///< 200 ms OutBack
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetBadgeHide; ///< 150 ms InCubic
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetBadgePulse; ///< 400 ms count-change pulse
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetAccordionExpand; ///< 250 ms OutCubic
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetAccordionCollapse; ///< 180 ms InCubic
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetFadeIn; ///< 200 ms OutCubic
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetFadeOut; ///< 400 ms InCubic
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetReorder; ///< 150 ms OutCubic (family seed)
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetProgress; ///< 150 ms OutCubic (family seed)
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetPulse; ///< 1000 ms sinusoidal (family root)
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetPulseFast; ///< 500 ms
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetPulseSlow; ///< 1500 ms
 // Zone-rect widget (used by ZoneItem.qml,
 // ZonePreview.qml — i.e. the reusable QML zone-rectangle that gets
 // embedded in the runtime overlay, settings dialogs, layout
 // thumbnails, etc.). The animation lives with the widget; the
 // surface it's hosted on is incidental.
-PHOSPHORANIMATION_EXPORT extern const QString WidgetZoneHighlight;
-PHOSPHORANIMATION_EXPORT extern const QString WidgetZoneHighlightPop;
-PHOSPHORANIMATION_EXPORT extern const QString WidgetZoneHighlightBorder;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetZoneHighlight;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetZoneHighlightPop;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetZoneHighlightBorder;
 // One-shot flash on the main zone-overlay surface when the active
 // layout changes mid-drag (ZoneOverlayContent.qml). A widget-level
 // content effect on the overlay, not a per-zone animation.
-PHOSPHORANIMATION_EXPORT extern const QString WidgetZoneOverlayFlash;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString WidgetZoneOverlayFlash;
 
 // ── Event classes ───────────────────────────────────────────────────────
 // A coarse capability axis layered over the path taxonomy. Two of the six
@@ -279,11 +279,11 @@ PHOSPHORANIMATION_EXPORT extern const QString WidgetZoneOverlayFlash;
 
 /// Geometry transitions: placeIn/placeOut, layoutSwitch — every leg
 /// that carries an old and new rect.
-PHOSPHORANIMATION_EXPORT extern const QString EventClassGeometry;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString EventClassGeometry;
 
 /// Appearance transitions: open, close, minimize, focus, and every OSD /
 /// popup show/hide — a single surface materializing or dissolving.
-PHOSPHORANIMATION_EXPORT extern const QString EventClassAppearance;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString EventClassAppearance;
 
 /// Desktop transitions: full-screen blends of two scene captures — the
 /// virtual-desktop switch (outgoing desktop against incoming one) and the
@@ -293,7 +293,7 @@ PHOSPHORANIMATION_EXPORT extern const QString EventClassAppearance;
 /// explicitly via `appliesTo: ["desktop"]`. A universal single-surface effect
 /// (empty `appliesTo`) does NOT apply to desktop paths, because its lone
 /// surface sampler would be unbound in the two-texture pass.
-PHOSPHORANIMATION_EXPORT extern const QString EventClassDesktop;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString EventClassDesktop;
 
 /// Interactive-drag transitions: the `window.movement.move` leaf only. A drag
 /// installs a HELD transition — no old→new crossfade plays (iFromRect stays
@@ -304,7 +304,7 @@ PHOSPHORANIMATION_EXPORT extern const QString EventClassDesktop;
 /// via `appliesTo: ["move"]` (wobble). Like `desktop`, this class is opt-in
 /// rather than universal-permissive, and the move leaf takes NO inherited
 /// shader from its ancestors (see ShaderProfileTree::resolve).
-PHOSPHORANIMATION_EXPORT extern const QString EventClassMove;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString EventClassMove;
 
 /// Strip transitions: the scrolling strip's view leg (`scrolling.view`). Like
 /// `move`, the motion is CONTINUOUS — wheel scrolling retargets the per-output
@@ -322,7 +322,7 @@ PHOSPHORANIMATION_EXPORT extern const QString EventClassMove;
 /// `shaderEffectIsCompositorOnly`'s appearance rule concludes. That is a
 /// property of the pack, not of the class: a hybrid `["strip", "appearance"]`
 /// pack is still daemon-routable through its appearance leg.
-PHOSPHORANIMATION_EXPORT extern const QString EventClassStrip;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString EventClassStrip;
 
 /// Tab transitions: the swap inside a tabbed scrolling column
 /// (`scrolling.tabSwitch`). TWO textures like `desktop`, but on a window quad
@@ -357,14 +357,14 @@ PHOSPHORANIMATION_EXPORT extern const QString EventClassStrip;
 /// both ABIs — it declares `uOldWindow` under `PHOSPHOR_KWIN` and aliases
 /// it onto `uTexture3` on the other branch — so a pack including it is not
 /// kept off the daemon by a compile failure.
-PHOSPHORANIMATION_EXPORT extern const QString EventClassTab;
+PHOSPHORANIMATIONCORE_EXPORT extern const QString EventClassTab;
 
 /// Every event-class token, in the order the classes are declared above.
 /// This is the vocabulary `AnimationShaderEffect::appliesTo` is validated
 /// against and the one the pack validator lints and names in its diagnostic.
 /// Consume it rather than re-spelling the tokens; a hand-maintained copy is
 /// how a new class ends up accepted by one consumer and rejected by another.
-PHOSPHORANIMATION_EXPORT QStringList allEventClassTokens();
+PHOSPHORANIMATIONCORE_EXPORT QStringList allEventClassTokens();
 
 /// Classify @p path into an event class, or empty string when the path has
 /// no single class (a mixed ancestor like `window`, or a path outside the
@@ -379,7 +379,7 @@ PHOSPHORANIMATION_EXPORT QStringList allEventClassTokens();
 /// are `strip` while the `scrolling.tabSwitch` leaf is `tab` (the same
 /// leaf-beats-subtree carve-out `window.movement.move` gets); the `window`
 /// root itself is mixed → empty.
-PHOSPHORANIMATION_EXPORT QString eventClassForPath(const QString& path);
+PHOSPHORANIMATIONCORE_EXPORT QString eventClassForPath(const QString& path);
 
 /// True when @p path is resolved AGAINST A PARTICULAR WINDOW, so per-window
 /// state can reach it.
@@ -421,14 +421,14 @@ PHOSPHORANIMATION_EXPORT QString eventClassForPath(const QString& path);
 /// The exact set is pinned by test_profiletree, in both directions, so a
 /// taxonomy addition has to make the call explicitly rather than default into
 /// either failure.
-PHOSPHORANIMATION_EXPORT bool eventPathResolvesPerWindow(const QString& path);
+PHOSPHORANIMATIONCORE_EXPORT bool eventPathResolvesPerWindow(const QString& path);
 
 /// Full list of built-in paths in taxonomy order.
-PHOSPHORANIMATION_EXPORT QStringList allBuiltInPaths();
+PHOSPHORANIMATIONCORE_EXPORT QStringList allBuiltInPaths();
 
 /// Walk @p path up one level
 /// ("window.appearance.open" -> "window.appearance" -> "window" -> "global" -> "").
-PHOSPHORANIMATION_EXPORT QString parentPath(const QString& path);
+PHOSPHORANIMATIONCORE_EXPORT QString parentPath(const QString& path);
 
 /// Built-in default shader effect id for an event @p path, or empty for none.
 ///
@@ -456,7 +456,7 @@ PHOSPHORANIMATION_EXPORT QString parentPath(const QString& path);
 /// ShaderProfileTree.h. Consumed by the kwin-effect resolution, the daemon
 /// overlay resolution (animation_config), and the settings UI so the default
 /// both plays at runtime and shows as the current value in settings.
-PHOSPHORANIMATION_EXPORT QString defaultShaderEffectIdForPath(const QString& path);
+PHOSPHORANIMATIONCORE_EXPORT QString defaultShaderEffectIdForPath(const QString& path);
 
 } // namespace ProfilePaths
 

@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/Curve.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QString>
 #include <QtGlobal>
@@ -16,7 +16,7 @@ namespace PhosphorAnimation {
 /// Parametric easing curve: cubic bezier, elastic, or bounce. All stateless.
 /// Default construction yields OutCubic bezier (0.33, 1.00, 0.68, 1.00).
 /// Value type with public fields — can be stack-allocated or stored inline.
-class PHOSPHORANIMATION_EXPORT Easing final : public Curve
+class PHOSPHORANIMATIONCORE_EXPORT Easing final : public Curve
 {
 public:
     enum class Type {

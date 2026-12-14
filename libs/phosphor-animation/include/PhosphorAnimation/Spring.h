@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/Curve.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QString>
 #include <QtGlobal>
@@ -17,7 +17,7 @@ namespace PhosphorAnimation {
 /// and zeta (damping ratio, [0,10]). Matches Framer Motion / SwiftUI conventions.
 /// evaluate() = analytical step-response; step() = semi-implicit Euler integration.
 /// Wire format: "spring:omega,zeta".
-class PHOSPHORANIMATION_EXPORT Spring final : public Curve
+class PHOSPHORANIMATIONCORE_EXPORT Spring final : public Curve
 {
 public:
     /// Hard ceiling on settleTime(), in seconds.

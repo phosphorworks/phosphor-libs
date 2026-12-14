@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/AnimationLimits.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QString>
 #include <QtGlobal>
@@ -16,7 +16,7 @@ namespace PhosphorAnimation {
 /// Mutable state for stateful curve progression (springs carry position+velocity
 /// across frames; stateless curves share the struct for uniform caller treatment).
 /// All time fields are in real seconds.
-struct PHOSPHORANIMATION_EXPORT CurveState
+struct PHOSPHORANIMATIONCORE_EXPORT CurveState
 {
     qreal value = 0.0;
     qreal velocity = 0.0;
@@ -41,7 +41,7 @@ struct PHOSPHORANIMATION_EXPORT CurveState
 ///
 /// Thread-safe: all const methods callable from any thread. step() mutates
 /// only the caller-owned CurveState.
-class PHOSPHORANIMATION_EXPORT Curve
+class PHOSPHORANIMATIONCORE_EXPORT Curve
 {
 public:
     virtual ~Curve() = default;

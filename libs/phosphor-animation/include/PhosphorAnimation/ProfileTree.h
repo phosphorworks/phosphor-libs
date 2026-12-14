@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/Profile.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <PhosphorRegistry/PathKeyedOverrides.h>
 
@@ -22,7 +22,7 @@ class CurveRegistry;
 /// a baseline. resolve() walks the chain and fills library defaults.
 /// Schema-less beyond the dot-path convention — plugins add paths freely.
 /// Not internally synchronized (value type).
-class PHOSPHORANIMATION_EXPORT ProfileTree
+class PHOSPHORANIMATIONCORE_EXPORT ProfileTree
 {
 public:
     ProfileTree() = default;
