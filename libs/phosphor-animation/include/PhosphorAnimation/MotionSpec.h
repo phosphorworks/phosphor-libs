@@ -5,7 +5,7 @@
 
 #include <PhosphorAnimation/Profile.h>
 #include <PhosphorAnimation/RetargetPolicy.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <functional>
 #include <optional>

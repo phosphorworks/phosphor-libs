@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/Profile.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QtCore/QHash>
 #include <QtCore/QObject>
@@ -19,7 +19,7 @@ namespace PhosphorAnimation {
 /// Registry mapping profile path strings to Profile values. Consumers
 /// register profiles here; settings reloads call registerProfile() to
 /// publish updates. Thread-safe (internal mutex).
-class PHOSPHORANIMATION_EXPORT PhosphorProfileRegistry : public QObject
+class PHOSPHORANIMATIONCORE_EXPORT PhosphorProfileRegistry : public QObject
 {
     Q_OBJECT
 

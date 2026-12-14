@@ -141,18 +141,18 @@ QVariantMap params  = sp.parameters.value_or(QVariantMap{});
   visual effect, or change the effect and keep the curve.
 - **`optional` means inherit.** `ProfileTree` and `ShaderProfileTree` both read a `nullopt` field from the parent.
   Engaged fields win. Thus an override can change one parameter and keep the rest of the bundle.
-- **`PHOSPHOR_ANIMATION_QUICK` controls the Qt Quick dependencies.** Headless tools and the KWin compositor adapter
-  do not build `QtQuickClock`, so they do not link `Qt6::Quick`. The core motion code needs only `QtCore` and
-  `QtGui`.
+- **`PhosphorAnimation::Core` splits the motion runtime from Qt Quick.** Consumers that need only `AnimatedValue`,
+  `Curve`, `Spring`, `MotionSpec`, `IMotionClock`, `Profile`, `ProfileTree`, `CurveLoader`, and `ProfileLoader` link
+  `PhosphorAnimation::Core` (`find_package(PhosphorAnimationCore)`). It links only `QtCore`, `QtGui`,
+  `PhosphorRegistry`, and `PhosphorFsLoader`. `PhosphorAnimation::PhosphorAnimation` adds the shader transitions,
+  `SurfaceAnimator`, and optional `QtQuickClock` (`PHOSPHOR_ANIMATION_QUICK`).
 
 ## Dependencies
 
-- `QtCore`, `QtGui`, `QtQuick`, `QtQml`
-- [`phosphor-registry`](../phosphor-registry/README.md): `Registry<T>` storage and `MetadataPackLoader<T>`, which back `AnimationShaderRegistry` and `CurveRegistry`
-- [`phosphor-fsloader`](../phosphor-fsloader/README.md): directory loaders for curves, profiles and shader packs
-- [`phosphor-shaders`](../phosphor-shaders/README.md): header-only use of `CustomParamsKey.h`
-- [`phosphor-layer`](../phosphor-layer/README.md): `ISurfaceAnimator`, which `SurfaceAnimator` implements
-- [`phosphor-rendering`](../phosphor-rendering/README.md)
+- `PhosphorAnimation::Core`: `QtCore`, `QtGui`, [`phosphor-registry`](../phosphor-registry/README.md), and
+  [`phosphor-fsloader`](../phosphor-fsloader/README.md)
+- `PhosphorAnimation::PhosphorAnimation`: adds `QtQuick`, `QtQml`, [`phosphor-shaders`](../phosphor-shaders/README.md),
+  [`phosphor-layer`](../phosphor-layer/README.md), and [`phosphor-rendering`](../phosphor-rendering/README.md)
 
 ## See also
 

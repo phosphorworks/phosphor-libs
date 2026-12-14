@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/Curve.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <PhosphorFsLoader/DirectoryLoader.h>
 #include <PhosphorFsLoader/IDirectoryLoaderSink.h>
@@ -26,7 +26,7 @@ using LiveReload = PhosphorFsLoader::LiveReload;
 /// Scans JSON curve-definition files and registers them with CurveRegistry.
 /// Consumer-agnostic: callers supply directories via their own XDG namespace.
 /// Directory walking / watching / collision resolution delegated to DirectoryLoader.
-class PHOSPHORANIMATION_EXPORT CurveLoader : public QObject
+class PHOSPHORANIMATIONCORE_EXPORT CurveLoader : public QObject
 {
     Q_OBJECT
 

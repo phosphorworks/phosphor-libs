@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QtGlobal>
 
@@ -14,7 +14,7 @@ namespace PhosphorAnimation {
 /// Abstract clock interface for the motion runtime. Pull-model: consumers
 /// read now() during their paint cycle. One clock per output/window to
 /// support mixed refresh rates.
-class PHOSPHORANIMATION_EXPORT IMotionClock
+class PHOSPHORANIMATIONCORE_EXPORT IMotionClock
 {
 public:
     virtual ~IMotionClock() = default;

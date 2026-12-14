@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-animation: `PhosphorAnimation::Core` (`PhosphorAnimationCore`), a Quick-free shared library for the motion
+  runtime (`AnimatedValue`, `Curve`, `Easing`, `Spring`, `MotionSpec`, `IMotionClock`, profiles, and loaders). It links
+  only `QtCore`, `QtGui`, `PhosphorRegistry`, and `PhosphorFsLoader`. `PhosphorAnimation::PhosphorAnimation` links it
+  publicly for backward compatibility.
 - phosphor-compositor: `HostTypes.h` (`WindowId`, `OutputId`, `TimerToken`, bitmask flag types, `WindowSnapshot`,
   `OutputSnapshot`) and `IHost.h` (`IHost`, `IHostObserver`), a typed compositor host interface with generational
   handles and flat value snapshots.

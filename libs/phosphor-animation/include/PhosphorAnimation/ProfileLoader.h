@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/CurveLoader.h> // LiveReload re-export
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <PhosphorFsLoader/DirectoryLoader.h>
 #include <PhosphorFsLoader/IDirectoryLoaderSink.h>
@@ -37,7 +37,7 @@ class PhosphorProfileRegistry;
 /// OWN tag wholesale. Ownership, not tracking, is what tells the two apart.
 /// User curves must already be registered (CurveLoader first).
 /// Profiles loaded here are preset templates — settings UIs deep-copy into active profiles.
-class PHOSPHORANIMATION_EXPORT ProfileLoader : public QObject
+class PHOSPHORANIMATIONCORE_EXPORT ProfileLoader : public QObject
 {
     Q_OBJECT
 

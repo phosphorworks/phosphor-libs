@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/Profile.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QObject>
 
@@ -58,8 +58,9 @@ namespace PhosphorAnimation {
  * In Phosphor today all callers satisfy (b): they capture
  * subsystems owned by the compositor effect which is itself @p parent.
  */
-PHOSPHORANIMATION_EXPORT void applyStaggeredOrImmediate(QObject* parent, int count, SequenceMode sequenceMode,
-                                                        int staggerInterval, const std::function<void(int)>& applyFn,
-                                                        const std::function<void()>& onComplete = nullptr);
+PHOSPHORANIMATIONCORE_EXPORT void applyStaggeredOrImmediate(QObject* parent, int count, SequenceMode sequenceMode,
+                                                            int staggerInterval,
+                                                            const std::function<void(int)>& applyFn,
+                                                            const std::function<void()>& onComplete = nullptr);
 
 } // namespace PhosphorAnimation

@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/Curve.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <QJsonObject>
 #include <QString>
@@ -29,7 +29,7 @@ enum class SequenceMode : int {
 /// "inherit from parent" (nullopt) from "explicitly set" (engaged).
 /// Use effective*() getters or withDefaults() for runtime values with
 /// library defaults filled in.
-class PHOSPHORANIMATION_EXPORT Profile
+class PHOSPHORANIMATIONCORE_EXPORT Profile
 {
 public:
     static constexpr qreal DefaultDuration = 150.0;

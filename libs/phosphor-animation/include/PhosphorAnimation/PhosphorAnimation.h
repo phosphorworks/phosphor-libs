@@ -6,7 +6,7 @@
 /// Umbrella header for PhosphorAnimation. Pulls in the full public API.
 /// For lean includes, include the individual headers instead.
 
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationcore_export.h>
 
 #include <PhosphorAnimation/AnimatedValue.h>
 #include <PhosphorAnimation/Curve.h>
