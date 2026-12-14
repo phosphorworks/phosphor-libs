@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <PhosphorRendering/phosphorrendering_export.h>
+#include <PhosphorRendering/phosphorrenderingcore_export.h>
 
 #include <QList>
 #include <QString>
@@ -34,7 +34,7 @@ namespace PhosphorRendering {
 /// QShaderBaker (glslang) is not reentrant, and concurrent bake() calls crash
 /// inside QSpirvCompiler::compileToSpirv(), so the mutex is load-bearing and
 /// must not be removed. loadAndExpand() is pure I/O and runs concurrently.
-class PHOSPHORRENDERING_EXPORT ShaderCompiler
+class PHOSPHORRENDERINGCORE_EXPORT ShaderCompiler
 {
 public:
     struct Result

@@ -20,7 +20,7 @@ Each library is in `libs/<name>/`, with its own `CMakeLists.txt`, headers, sourc
 | [`phosphor-screens`](libs/phosphor-screens/README.md) | Placement foundations | Tracks physical and virtual screen topology and panel reservations. |
 | [`phosphor-rules`](libs/phosphor-rules/README.md) | Placement foundations | Is the window and context rule engine for Phosphor. |
 | [`phosphor-identity`](libs/phosphor-identity/README.md) | Placement foundations | Defines the stable, cross-process string formats for window IDs, screen IDs and virtual-screen IDs. |
-| [`phosphor-rendering`](libs/phosphor-rendering/README.md) | Rendering and surfaces | Runs per-frame shader passes inside a Qt Quick scene graph. |
+| [`phosphor-rendering`](libs/phosphor-rendering/README.md) | Rendering and surfaces | Runs per-frame shader passes via Qt RHI, with a Quick-free `PhosphorRendering::Core` target and a Qt Quick integration target. |
 | [`phosphor-shaders`](libs/phosphor-shaders/README.md) | Rendering and surfaces | Holds the shared shader-domain parts for Phosphor shader effects. |
 | [`phosphor-animation`](libs/phosphor-animation/README.md) | Rendering and surfaces | Runs motion and shader transitions for Phosphor surfaces. |
 | [`phosphor-surface`](libs/phosphor-surface/README.md) | Rendering and surfaces | Holds the surface-shader pack contract, metadata, registry and pack location for per-window decorations. |

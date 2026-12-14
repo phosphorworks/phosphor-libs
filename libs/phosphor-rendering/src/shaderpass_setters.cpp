@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-#include "internal.h"
+#include "core_internal.h"
 
 #include <PhosphorRendering/ShaderCompiler.h>
 #include <PhosphorShaders/CustomParamsKey.h>
@@ -18,7 +18,7 @@ namespace PhosphorRendering {
 // Uniform Extension
 // ============================================================================
 
-void ShaderNodeRhi::setUniformExtension(std::shared_ptr<PhosphorShaders::IUniformExtension> extension)
+void ShaderPass::setUniformExtension(std::shared_ptr<PhosphorShaders::IUniformExtension> extension)
 {
     // Early-return only if the pointer AND the reported extension size match.
     // Comparing purely by pointer (as an earlier revision did) would skip the
@@ -62,7 +62,7 @@ void ShaderNodeRhi::setUniformExtension(std::shared_ptr<PhosphorShaders::IUnifor
 // Timing / Resolution / Mouse Setters
 // ============================================================================
 
-void ShaderNodeRhi::setTime(double time)
+void ShaderPass::setTime(double time)
 {
     if (m_time == time) {
         return;
@@ -78,7 +78,7 @@ void ShaderNodeRhi::setTime(double time)
     }
 }
 
-void ShaderNodeRhi::setTimeDelta(float delta)
+void ShaderPass::setTimeDelta(float delta)
 {
     if (m_timeDelta == delta) {
         return;
@@ -88,7 +88,7 @@ void ShaderNodeRhi::setTimeDelta(float delta)
     m_timeDirty = true;
 }
 
-void ShaderNodeRhi::setFrame(int frame)
+void ShaderPass::setFrame(int frame)
 {
     if (m_frame == frame) {
         return;
@@ -98,8 +98,9 @@ void ShaderNodeRhi::setFrame(int frame)
     m_timeDirty = true;
 }
 
-void ShaderNodeRhi::setResolution(float width, float height)
+void ShaderPass::setResolution(float width, float height)
 {
+    m_resolutionExplicit = true;
     if (m_width != width || m_height != height) {
         m_width = width;
         m_height = height;
@@ -108,7 +109,7 @@ void ShaderNodeRhi::setResolution(float width, float height)
     }
 }
 
-void ShaderNodeRhi::setMousePosition(const QPointF& pos)
+void ShaderPass::setMousePosition(const QPointF& pos)
 {
     if (m_mousePosition == pos) {
         return;
@@ -118,7 +119,7 @@ void ShaderNodeRhi::setMousePosition(const QPointF& pos)
     m_sceneDataDirty = true;
 }
 
-void ShaderNodeRhi::setIsReversed(bool reverse)
+void ShaderPass::setIsReversed(bool reverse)
 {
     if (m_isReversed == reverse) {
         return;
@@ -128,7 +129,7 @@ void ShaderNodeRhi::setIsReversed(bool reverse)
     m_sceneDataDirty = true;
 }
 
-void ShaderNodeRhi::setLegSeed(float seed)
+void ShaderPass::setLegSeed(float seed)
 {
     if (m_legSeed == seed) {
         return;
@@ -142,7 +143,7 @@ void ShaderNodeRhi::setLegSeed(float seed)
 // Custom Params (indexed API)
 // ============================================================================
 
-void ShaderNodeRhi::setCustomParams(int index, const QVector4D& params)
+void ShaderPass::setCustomParams(int index, const QVector4D& params)
 {
     if (index < 0 || index >= kMaxCustomParams) {
         return;
@@ -159,7 +160,7 @@ void ShaderNodeRhi::setCustomParams(int index, const QVector4D& params)
 // Custom Colors (indexed API)
 // ============================================================================
 
-void ShaderNodeRhi::setCustomColor(int index, const QColor& color)
+void ShaderPass::setCustomColor(int index, const QColor& color)
 {
     if (index < 0 || index >= kMaxCustomColors) {
         return;
@@ -180,7 +181,7 @@ void ShaderNodeRhi::setCustomColor(int index, const QColor& color)
 // reads them from UboFrameState; a BaseUniformProfile ignores them), so they
 // mark m_sceneDataDirty just like the custom params/colors above.
 
-void ShaderNodeRhi::setSurfaceOpacity(float opacity)
+void ShaderPass::setSurfaceOpacity(float opacity)
 {
     if (m_surfaceOpacity != opacity) {
         m_surfaceOpacity = opacity;
@@ -189,7 +190,7 @@ void ShaderNodeRhi::setSurfaceOpacity(float opacity)
     }
 }
 
-void ShaderNodeRhi::setSurfaceScale(float scale)
+void ShaderPass::setSurfaceScale(float scale)
 {
     if (m_surfaceScale != scale) {
         m_surfaceScale = scale;
@@ -198,7 +199,7 @@ void ShaderNodeRhi::setSurfaceScale(float scale)
     }
 }
 
-void ShaderNodeRhi::setSurfaceFocused(bool focused)
+void ShaderPass::setSurfaceFocused(bool focused)
 {
     if (m_surfaceFocused != focused) {
         m_surfaceFocused = focused;
@@ -207,7 +208,7 @@ void ShaderNodeRhi::setSurfaceFocused(bool focused)
     }
 }
 
-void ShaderNodeRhi::setSurfaceSize(float width, float height)
+void ShaderPass::setSurfaceSize(float width, float height)
 {
     if (m_surfaceSize[0] != width || m_surfaceSize[1] != height) {
         m_surfaceSize[0] = width;
@@ -217,7 +218,7 @@ void ShaderNodeRhi::setSurfaceSize(float width, float height)
     }
 }
 
-void ShaderNodeRhi::setBackdropRect(float x, float y, float w, float h)
+void ShaderPass::setBackdropRect(float x, float y, float w, float h)
 {
     if (m_backdropRect[0] == x && m_backdropRect[1] == y && m_backdropRect[2] == w && m_backdropRect[3] == h) {
         return;
@@ -230,7 +231,7 @@ void ShaderNodeRhi::setBackdropRect(float x, float y, float w, float h)
     m_sceneDataDirty = true;
 }
 
-void ShaderNodeRhi::setSurfaceFrameTopLeft(float x, float y)
+void ShaderPass::setSurfaceFrameTopLeft(float x, float y)
 {
     if (m_surfaceFrameTopLeft[0] != x || m_surfaceFrameTopLeft[1] != y) {
         m_surfaceFrameTopLeft[0] = x;
@@ -240,7 +241,7 @@ void ShaderNodeRhi::setSurfaceFrameTopLeft(float x, float y)
     }
 }
 
-void ShaderNodeRhi::setSurfaceFrameSize(float width, float height)
+void ShaderPass::setSurfaceFrameSize(float width, float height)
 {
     if (m_surfaceFrameSize[0] != width || m_surfaceFrameSize[1] != height) {
         m_surfaceFrameSize[0] = width;
@@ -254,7 +255,7 @@ void ShaderNodeRhi::setSurfaceFrameSize(float width, float height)
 // App Fields
 // ============================================================================
 
-void ShaderNodeRhi::setAppField0(int value)
+void ShaderPass::setAppField0(int value)
 {
     // A profile that doesn't expose the app-field slots must never see them
     // marked dirty: its dirtyRegions() could otherwise emit a K_APP_FIELDS
@@ -274,7 +275,7 @@ void ShaderNodeRhi::setAppField0(int value)
     m_appFieldsDirty = true;
 }
 
-void ShaderNodeRhi::setAppField1(int value)
+void ShaderPass::setAppField1(int value)
 {
     if (!m_uboProfile->hasAppFields()) {
         return;
@@ -292,13 +293,13 @@ void ShaderNodeRhi::setAppField1(int value)
 // Extra Bindings (consumer-managed)
 // ============================================================================
 
-bool ShaderNodeRhi::setExtraBinding(int binding, QRhiTexture* texture, QRhiSampler* sampler)
+bool ShaderPass::setExtraBinding(int binding, QRhiTexture* texture, QRhiSampler* sampler)
 {
     // The allowed range (binding 1 plus 17..kMaxConsumerBinding) is defined
-    // as a public helper in ShaderNodeRhi.h (isConsumerBinding) so consumers
+    // as a public helper in ShaderPass.h (isConsumerBinding) so consumers
     // can query the policy without duplicating the range table.
     if (!isConsumerBinding(binding)) {
-        qCWarning(lcShaderNode) << "setExtraBinding: binding" << binding << "out of allowed range ("
+        qCWarning(lcShaderPass) << "setExtraBinding: binding" << binding << "out of allowed range ("
                                 << kFirstFreeConsumerBinding << "or" << (kReservedBindingRangeEnd + 1) << "-"
                                 << kMaxConsumerBinding << ") — ignored";
         return false;
@@ -317,7 +318,7 @@ bool ShaderNodeRhi::setExtraBinding(int binding, QRhiTexture* texture, QRhiSampl
     return true;
 }
 
-bool ShaderNodeRhi::removeExtraBinding(int binding)
+bool ShaderPass::removeExtraBinding(int binding)
 {
     auto it = m_extraBindings.find(binding);
     if (it == m_extraBindings.end()) {
@@ -332,7 +333,7 @@ bool ShaderNodeRhi::removeExtraBinding(int binding)
 // Audio / User Texture / Wallpaper Setters
 // ============================================================================
 
-void ShaderNodeRhi::setGridSubdivisions(int subdivisions)
+void ShaderPass::setGridSubdivisions(int subdivisions)
 {
     const int clamped = qBound(0, subdivisions, kMaxGridSubdivisions);
     if (clamped == m_gridSubdivisions) {
@@ -353,7 +354,7 @@ void ShaderNodeRhi::setGridSubdivisions(int subdivisions)
     m_pipeline.reset();
 }
 
-void ShaderNodeRhi::setAudioSpectrum(const QVector<float>& spectrum)
+void ShaderPass::setAudioSpectrum(const QVector<float>& spectrum)
 {
     if (m_audioSpectrum == spectrum) {
         return;
@@ -364,7 +365,7 @@ void ShaderNodeRhi::setAudioSpectrum(const QVector<float>& spectrum)
     m_sceneDataDirty = true; // iAudioSpectrumSize lives in scene-header region
 }
 
-void ShaderNodeRhi::setUserTexture(int slot, const QImage& image)
+void ShaderPass::setUserTexture(int slot, const QImage& image)
 {
     if (slot < 0 || slot >= kMaxUserTextures) {
         return;
@@ -383,104 +384,50 @@ void ShaderNodeRhi::setUserTexture(int slot, const QImage& image)
     m_sceneDataDirty = true;
 }
 
-void ShaderNodeRhi::setUserTextureWrap(int slot, const QString& wrap)
+bool ShaderPass::setUserTextureWrap(int slot, const QString& wrap)
 {
     if (slot < 0 || slot >= kMaxUserTextures) {
-        return;
+        return false;
     }
     const QString use = normalizeWrapMode(wrap);
     if (m_userTextureWraps[slot] == use) {
-        return;
+        return false;
     }
     m_userTextureWraps[slot] = use;
     m_userTextureSamplers[slot].reset();
     resetAllBindingsAndPipelines();
-    // Schedule the frame that rebuilds them. Dropping the sampler and the
-    // bindings changes what the next paint would produce but does not by
-    // itself ask for a next paint.
-    //
-    // For every IN-TREE host this is a harmless duplicate, not a fix: all
-    // three updatePaintNode implementations (ShaderEffect, SurfaceShaderItem,
-    // ZoneShaderItem) end with an unconditional markDirty(DirtyMaterial), and
-    // ShaderNodeRhi's threading contract confines these setters to the sync
-    // phase, so every one of them already runs inside a sync that dirties at
-    // the end, and the item-side setters call update() besides. It is kept
-    // because this is an LGPL library and the only thing protecting an
-    // out-of-tree host that forgets that trailing markDirty. Exactly seven
-    // setters carry it — this one, setBufferWrap/Wraps, setBufferFilter/Filters,
-    // setUseWallpaper and setUseDepthBuffer — plus the textureChanged lambda.
-    // That set is HISTORICAL, not principled: no property distinguishes it.
-    // setUseWallpaper rebuilds no sampler at all (its own comment two hundred
-    // lines down says the wallpaper texture and sampler are deliberately NOT
-    // freed on the OFF flip), and setUniformExtension, setExtraBinding,
-    // setSourceTextureProvider, setGridSubdivisions, setBufferFeedback,
-    // setBufferScale(s) and setHalfFloatBuffers all drop pipelines or bindings
-    // and carry none. The lambda that fires from
-    // QSGTextureProvider::textureChanged is the genuine case, since that one
-    // arrives outside sync.
-    markDirty(QSGNode::DirtyMaterial);
+    return true;
 }
 
-void ShaderNodeRhi::setSourceTextureProvider(QSGTextureProvider* provider)
+void ShaderPass::setSourceTextureOverride(bool active)
 {
-    if (m_sourceTextureProvider.data() == provider) {
+    if (!m_sourceTextureOverride && !active) {
         return;
     }
-    // Re-wire the textureChanged → dirty bridge to the new provider. The
-    // scene graph cannot see a dependency held as a raw provider pointer:
-    // when the sampled ShaderEffectSource layer re-renders, nothing marks
-    // THIS node dirty, so an enclosing QSGLayer capturing this node's item
-    // (SurfaceAnimator's transition capture) never re-grabs and freezes on
-    // its creation-time — possibly empty — grab for a whole animation leg.
-    // The connection is context-less, so delivery is direct on the emitting
-    // (render) thread, where this node lives; markDirty from the render
-    // thread is the stock QSGRhiShaderEffectNode pattern. Disconnected here
-    // on swap and in the destructor; provider destruction auto-disconnects.
-    QObject::disconnect(m_sourceTextureChangedConn);
-    const bool providerCleared = m_sourceTextureProvider != nullptr && provider == nullptr;
-    m_sourceTextureProvider = provider;
-    if (provider) {
-        m_sourceTextureChangedConn = QObject::connect(provider, &QSGTextureProvider::textureChanged, [this]() {
-            markDirty(QSGNode::DirtyMaterial);
-        });
-    }
-    // Clear the cached binding-11 texture pointer so the SRB build sees
-    // a "different texture" on the next prepare() and rebuilds bindings.
-    // The asymmetric "only on provider→null" reset that lived here briefly
-    // missed the null→provider-A→null→provider-B sequence: B's m_sourceSampler
-    // is inherited from A (never reset on provider→null), so the
-    // sampler-create branch in uploadDirtyTextures doesn't fire either, and
-    // the SRB ends up bound to the post-A null fallback. Always reset is
-    // correct; the double-rebuild concern is one frame of extra pipeline work.
+    const bool overrideCleared = m_sourceTextureOverride && !active;
+    m_sourceTextureOverride = active;
+    m_pendingSourceTexture = nullptr;
     m_lastSourceRhiTexture = nullptr;
     resetAllBindingsAndPipelines();
-    // NO DIRTY FLAGS ON THE WAY IN, deliberately, and it is worth saying why because
-    // raising them for every call looks like the obvious fix and is worse than doing
-    // nothing. iTextureResolution[0] comes from m_lastSourceRhiTexture->pixelSize(),
-    // which the line above just nulled, and uploadDirtyTextures runs syncBaseUniforms
-    // BEFORE it resolves the new provider's texture. So flags raised for a
-    // null->provider or provider->provider call make the next upload publish the
-    // (1, 1) fallback rather than the new size, where leaving them alone keeps the
-    // previous size until the real one is known. That re-arm belongs where the value
-    // becomes knowable, and it is there, in uploadDirtyTextures' identity-change
-    // branch.
-    //
-    // ON THE WAY OUT is the opposite case and does belong here. That identity-change
-    // branch sits inside `if (m_sourceTextureProvider)`, so it never runs once the
-    // provider is gone: appendUserTextureBindings falls back to the QImage slot while
-    // iTextureResolution[0] goes on reporting the departed provider's size, which is
-    // the same trailing-size defect in the other direction and is permanent on a
-    // non-animated stage. Here the correct value IS knowable, because it is whatever
-    // the QImage loop writes. Both shadereffect.cpp and surfaceshaderitem.cpp push a
-    // null provider every paint once sourceItem is gone, so this is a real path.
-    if (providerCleared) {
+    if (overrideCleared) {
         m_uniformsDirty = true;
         m_sceneDataDirty = true;
         requestAnotherFrame();
     }
 }
 
-void ShaderNodeRhi::setWallpaperTexture(const QImage& image)
+void ShaderPass::setExternalSourceTexture(QRhiTexture* texture)
+{
+    m_pendingSourceTexture = texture;
+    if (m_sourceTextureOverride && texture != m_lastSourceRhiTexture && m_lastSourceRhiTexture != nullptr) {
+        m_lastSourceRhiTexture = nullptr;
+        resetAllBindingsAndPipelines();
+        m_uniformsDirty = true;
+        m_sceneDataDirty = true;
+    }
+}
+
+void ShaderPass::setWallpaperTexture(const QImage& image)
 {
     if (m_wallpaperImage.cacheKey() == image.cacheKey()) {
         return;
@@ -495,63 +442,36 @@ void ShaderNodeRhi::setWallpaperTexture(const QImage& image)
     m_sceneDataDirty = true;
 }
 
-void ShaderNodeRhi::setUseWallpaper(bool use)
+bool ShaderPass::setUseWallpaper(bool use)
 {
     if (m_useWallpaper == use) {
-        return;
+        return false;
     }
     m_useWallpaper = use;
-    // The wallpaper texture + sampler are deliberately NOT freed on the OFF
-    // flip: their only creation site is the !m_initialized block in prepare(),
-    // so a free here would leave a later ON flip with no binding-11 resources
-    // for the node's whole life (the upload path is gated on the objects
-    // existing and never creates them). The retention is bounded — the idle
-    // release path (releaseRhiResources) frees them and clears m_initialized,
-    // which is the one recreate trigger that exists. Freeing eagerly needs a
-    // lazy ensureWallpaperResources() first.
-    // The UBO must follow the binding: the surface profile derives
-    // uHasBackdrop from wallpaperBindingLive(), so a flip that reset the
-    // bindings without re-uploading would leave a pack believing it still had
-    // the previous backdrop state. A time-animated pack self-heals on its next
-    // tick; a static one (a plain border, a non-animated glass config) never
-    // would.
     m_uniformsDirty = true;
     m_sceneDataDirty = true;
     resetAllBindingsAndPipelines();
-    markDirty(QSGNode::DirtyMaterial);
+    return true;
 }
 
-void ShaderNodeRhi::setUseDepthBuffer(bool use)
+bool ShaderPass::setUseDepthBuffer(bool use)
 {
     if (m_useDepthBuffer == use) {
-        return;
+        return false;
     }
     m_useDepthBuffer = use;
     m_depthTexture.reset();
     m_depthSampler.reset();
-    // The depth setting itself changed, so an earlier create failure says nothing about
-    // the objects this flip will ask for. Without the clear, a pack that failed three
-    // times and then had depth toggled off and on would start already out of budget.
     clearDepthCreateFailure();
-    // The buffer render targets were created WITH the depth texture as their
-    // second color attachment (createTextureAndRT), and the buffer pipelines'
-    // target-blend count is keyed on m_useDepthBuffer. A bare
-    // resetAllBindingsAndPipelines() left the RTs alive holding a raw pointer
-    // to the just-destroyed depth texture AND let the rebuilt pipeline's
-    // attachment count disagree with the stale pass descriptor — a depth-only
-    // metadata flip on a reused item (animation attach hot-reload) never
-    // changes buffer size or paths, so nothing else recreated them.
-    // resetBufferTargets() drops the full dependent set; ensureBufferTarget
-    // rebuilds lazily next frame, exactly as setHalfFloatBuffers relies on.
     resetBufferTargets();
-    markDirty(QSGNode::DirtyMaterial);
+    return true;
 }
 
 // ============================================================================
 // Buffer Shader Path / Feedback / Scale / Wrap / Filter
 // ============================================================================
 
-void ShaderNodeRhi::invalidateBufferShaders()
+void ShaderPass::invalidateBufferShaders()
 {
     m_bufferShaderDirty = true;
     m_bufferShaderReady = false;
@@ -568,12 +488,12 @@ void ShaderNodeRhi::invalidateBufferShaders()
     // budget back, or the reload it was the point of cannot recover it.
 }
 
-void ShaderNodeRhi::setBufferShaderPath(const QString& path)
+void ShaderPass::setBufferShaderPath(const QString& path)
 {
     setBufferShaderPaths(path.isEmpty() ? QStringList() : QStringList{path});
 }
 
-void ShaderNodeRhi::setBufferShaderPaths(const QStringList& paths)
+void ShaderPass::setBufferShaderPaths(const QStringList& paths)
 {
     QStringList trimmed;
     for (int i = 0; i < qMin(paths.size(), static_cast<qsizetype>(kMaxBufferPasses)); ++i) {
@@ -598,7 +518,7 @@ void ShaderNodeRhi::setBufferShaderPaths(const QStringList& paths)
     m_bufferPaths = trimmed;
     m_bufferPath = trimmed.isEmpty() ? QString() : trimmed.constFirst();
 
-    qCDebug(lcShaderNode) << "ShaderNodeRhi setBufferShaderPaths count=" << m_bufferPaths.size()
+    qCDebug(lcShaderPass) << "ShaderPass setBufferShaderPaths count=" << m_bufferPaths.size()
                           << "multiBufferMode=" << (m_bufferPaths.size() > 1);
 
     m_bufferShaderDirty = true;
@@ -652,7 +572,7 @@ void ShaderNodeRhi::setBufferShaderPaths(const QStringList& paths)
     resetBufferTargets();
 }
 
-void ShaderNodeRhi::setBufferFeedback(bool enable)
+void ShaderPass::setBufferFeedback(bool enable)
 {
     if (m_bufferFeedback == enable) {
         return;
@@ -681,7 +601,7 @@ void ShaderNodeRhi::setBufferFeedback(bool enable)
     m_uniformsDirty = true;
 }
 
-void ShaderNodeRhi::setBufferScale(qreal scale)
+void ShaderPass::setBufferScale(qreal scale)
 {
     const qreal clamped = qBound(PhosphorShaders::kMinBufferScale, scale, PhosphorShaders::kMaxBufferScale);
     // Compare the SINGLE value only, never the per-pass slots. This runs before
@@ -706,7 +626,7 @@ void ShaderNodeRhi::setBufferScale(qreal scale)
 // library is NOT unity-built today: the root CMakeLists turns CMAKE_UNITY_BUILD
 // on globally and phosphor-rendering opts out on its own target.
 template<typename Accessor>
-static bool assignBufferPassScales(std::array<qreal, kMaxBufferPasses>& slots, qreal fallback, qsizetype count,
+static bool assignBufferPassScales(std::array<qreal, kMaxBufferPasses>& scaleSlots, qreal fallback, qsizetype count,
                                    Accessor valueAt)
 {
     bool changed = false;
@@ -714,15 +634,15 @@ static bool assignBufferPassScales(std::array<qreal, kMaxBufferPasses>& slots, q
         const qreal use = i < count
             ? qBound(PhosphorShaders::kMinBufferScale, valueAt(i), PhosphorShaders::kMaxBufferScale)
             : fallback;
-        if (!qFuzzyCompare(slots[static_cast<size_t>(i)], use)) {
-            slots[static_cast<size_t>(i)] = use;
+        if (!qFuzzyCompare(scaleSlots[static_cast<size_t>(i)], use)) {
+            scaleSlots[static_cast<size_t>(i)] = use;
             changed = true;
         }
     }
     return changed;
 }
 
-void ShaderNodeRhi::setBufferScales(const QList<qreal>& scales)
+void ShaderPass::setBufferScales(const QList<qreal>& scales)
 {
     if (assignBufferPassScales(m_bufferScales, m_bufferScale, scales.size(), [&scales](qsizetype i) {
             return scales.at(i);
@@ -731,7 +651,7 @@ void ShaderNodeRhi::setBufferScales(const QList<qreal>& scales)
     }
 }
 
-void ShaderNodeRhi::setBufferScales(const QVariantList& scales)
+void ShaderPass::setBufferScales(const QVariantList& scales)
 {
     // The item holds its per-pass scales as a QVariantList and pushes them on
     // EVERY sync. Converting to QList<qreal> at the call site allocated a fresh
@@ -744,7 +664,7 @@ void ShaderNodeRhi::setBufferScales(const QVariantList& scales)
     }
 }
 
-void ShaderNodeRhi::setHalfFloatBuffers(bool enable)
+void ShaderPass::setHalfFloatBuffers(bool enable)
 {
     if (m_halfFloatBuffers == enable) {
         return;
@@ -765,7 +685,7 @@ void ShaderNodeRhi::setHalfFloatBuffers(bool enable)
 // textures, render targets, pass descriptors, the pipelines compiled against
 // them, and every SRB that references a buffer texture. ensureBufferTarget
 // rebuilds lazily on the next frame.
-void ShaderNodeRhi::resetBufferTargets()
+void ShaderPass::resetBufferTargets()
 {
     m_bufferTexture.reset();
     m_bufferTextureB.reset();
@@ -800,11 +720,11 @@ void ShaderNodeRhi::resetBufferTargets()
     m_sceneDataDirty = true;
 }
 
-void ShaderNodeRhi::setBufferWrap(const QString& wrap)
+bool ShaderPass::setBufferWrap(const QString& wrap)
 {
     const QString use = normalizeWrapMode(wrap);
     if (m_bufferWrapDefault == use) {
-        return;
+        return false;
     }
     m_bufferWrapDefault = use;
     for (int i = 0; i < kMaxBufferPasses; ++i) {
@@ -812,11 +732,10 @@ void ShaderNodeRhi::setBufferWrap(const QString& wrap)
         m_bufferSamplers[i].reset();
     }
     resetAllBindingsAndPipelines();
-    // Ask for the frame that rebuilds them — see setUserTextureWrap.
-    markDirty(QSGNode::DirtyMaterial);
+    return true;
 }
 
-void ShaderNodeRhi::setBufferWraps(const QStringList& wraps)
+bool ShaderPass::setBufferWraps(const QStringList& wraps)
 {
     bool changed = false;
     for (int i = 0; i < kMaxBufferPasses; ++i) {
@@ -829,8 +748,8 @@ void ShaderNodeRhi::setBufferWraps(const QStringList& wraps)
     }
     if (changed) {
         resetAllBindingsAndPipelines();
-        markDirty(QSGNode::DirtyMaterial);
     }
+    return changed;
 }
 
 // A FILTER FLIP INTO OR OUT OF "mipmap" HAS TO DROP THE TEXTURES, not just the
@@ -849,11 +768,11 @@ static bool wantsMipmapFilter(const QString& filter)
     return filter == QLatin1String("mipmap");
 }
 
-void ShaderNodeRhi::setBufferFilter(const QString& filter)
+bool ShaderPass::setBufferFilter(const QString& filter)
 {
     const QString use = normalizeFilterMode(filter);
     if (m_bufferFilterDefault == use) {
-        return;
+        return false;
     }
     bool mipChanged = false;
     m_bufferFilterDefault = use;
@@ -867,10 +786,10 @@ void ShaderNodeRhi::setBufferFilter(const QString& filter)
     } else {
         resetAllBindingsAndPipelines();
     }
-    markDirty(QSGNode::DirtyMaterial);
+    return true;
 }
 
-void ShaderNodeRhi::setBufferFilters(const QStringList& filters)
+bool ShaderPass::setBufferFilters(const QStringList& filters)
 {
     bool changed = false;
     bool mipChanged = false;
@@ -888,16 +807,14 @@ void ShaderNodeRhi::setBufferFilters(const QStringList& filters)
     } else if (changed) {
         resetAllBindingsAndPipelines();
     }
-    if (changed) {
-        markDirty(QSGNode::DirtyMaterial);
-    }
+    return changed;
 }
 
 // ============================================================================
 // Shader Loading (Vertex / Fragment)
 // ============================================================================
 
-bool ShaderNodeRhi::loadVertexShader(const QString& path)
+bool ShaderPass::loadVertexShader(const QString& path)
 {
     // Capture mtime BEFORE the read so the cache key reflects the file
     // version we actually loaded — reading mtime after loadAndExpand opens
@@ -928,7 +845,7 @@ bool ShaderNodeRhi::loadVertexShader(const QString& path)
     return true;
 }
 
-bool ShaderNodeRhi::loadFragmentShader(const QString& path)
+bool ShaderPass::loadFragmentShader(const QString& path)
 {
     // Capture mtime BEFORE the read (TOCTOU-safe cache key); see loadVertexShader.
     const qint64 mtime = QFileInfo(path).lastModified().toMSecsSinceEpoch();
@@ -970,7 +887,7 @@ bool ShaderNodeRhi::loadFragmentShader(const QString& path)
     return true;
 }
 
-void ShaderNodeRhi::setEntryScaffold(const QString& prologue, const QList<PhosphorShaders::EntryCandidate>& candidates)
+void ShaderPass::setEntryScaffold(const QString& prologue, const QList<PhosphorShaders::EntryCandidate>& candidates)
 {
     if (m_entryPrologue == prologue && m_entryCandidates == candidates) {
         return;
@@ -985,7 +902,7 @@ void ShaderNodeRhi::setEntryScaffold(const QString& prologue, const QList<Phosph
     m_shaderDirty = true;
 }
 
-void ShaderNodeRhi::setVertexShaderSource(const QString& source)
+void ShaderPass::setVertexShaderSource(const QString& source)
 {
     if (m_vertexShaderSource != source) {
         m_vertexShaderSource = source;
@@ -1002,7 +919,7 @@ void ShaderNodeRhi::setVertexShaderSource(const QString& source)
     }
 }
 
-void ShaderNodeRhi::setFragmentShaderSource(const QString& source)
+void ShaderPass::setFragmentShaderSource(const QString& source)
 {
     if (m_fragmentShaderSource != source) {
         m_fragmentShaderSource = source;
@@ -1015,22 +932,22 @@ void ShaderNodeRhi::setFragmentShaderSource(const QString& source)
     }
 }
 
-bool ShaderNodeRhi::isShaderReady() const
+bool ShaderPass::isShaderReady() const
 {
     return m_shaderReady;
 }
 
-QString ShaderNodeRhi::shaderError() const
+QString ShaderPass::shaderError() const
 {
     return m_shaderError;
 }
 
-void ShaderNodeRhi::invalidateShader()
+void ShaderPass::invalidateShader()
 {
     m_shaderDirty = true;
 }
 
-void ShaderNodeRhi::clearBakedShader()
+void ShaderPass::clearBakedShader()
 {
     m_shaderReady = false;
     m_shaderError.clear();
@@ -1041,7 +958,7 @@ void ShaderNodeRhi::clearBakedShader()
     m_shaderDirty = false;
 }
 
-void ShaderNodeRhi::invalidateUniforms()
+void ShaderPass::invalidateUniforms()
 {
     m_uniformsDirty = true;
     m_timeDirty = true;
@@ -1063,7 +980,7 @@ void ShaderNodeRhi::invalidateUniforms()
 // Shader Include Paths
 // ============================================================================
 
-void ShaderNodeRhi::setShaderIncludePaths(const QStringList& paths)
+void ShaderPass::setShaderIncludePaths(const QStringList& paths)
 {
     if (m_shaderIncludePaths == paths) {
         return;
@@ -1081,7 +998,7 @@ void ShaderNodeRhi::setShaderIncludePaths(const QStringList& paths)
     m_shaderDirty = true;
 }
 
-void ShaderNodeRhi::setParamPreamble(const QString& preamble)
+void ShaderPass::setParamPreamble(const QString& preamble)
 {
     if (m_paramPreamble == preamble) {
         return;
@@ -1103,7 +1020,7 @@ void ShaderNodeRhi::setParamPreamble(const QString& preamble)
 // Normalize helpers (static)
 // ============================================================================
 
-QString ShaderNodeRhi::normalizeWrapMode(const QString& wrap)
+QString ShaderPass::normalizeWrapMode(const QString& wrap)
 {
     if (wrap == QLatin1String("repeat")) {
         return QStringLiteral("repeat");
@@ -1114,7 +1031,7 @@ QString ShaderNodeRhi::normalizeWrapMode(const QString& wrap)
     return QStringLiteral("clamp");
 }
 
-QString ShaderNodeRhi::normalizeFilterMode(const QString& filter)
+QString ShaderPass::normalizeFilterMode(const QString& filter)
 {
     if (filter == QLatin1String("nearest"))
         return QStringLiteral("nearest");
@@ -1123,7 +1040,7 @@ QString ShaderNodeRhi::normalizeFilterMode(const QString& filter)
     return QStringLiteral("linear");
 }
 
-QRhiSampler::AddressMode ShaderNodeRhi::wrapModeToRhiAddress(const QString& wrap)
+QRhiSampler::AddressMode ShaderPass::wrapModeToRhiAddress(const QString& wrap)
 {
     if (wrap == QLatin1String("repeat")) {
         return QRhiSampler::Repeat;

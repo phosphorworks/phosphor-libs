@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-#include "internal.h"
+#include "core_internal.h"
 
 #include <PhosphorRendering/ShaderCompiler.h>
 
@@ -17,7 +17,7 @@ namespace PhosphorRendering {
 // and supplies the NDC Y-orientation.
 // ============================================================================
 
-void ShaderNodeRhi::syncBaseUniforms(QRhi* rhi)
+void ShaderPass::syncBaseUniforms(QRhi* rhi, QRhiRenderTarget* rt)
 {
     PhosphorShaders::UboFrameState state;
 
@@ -67,11 +67,11 @@ void ShaderNodeRhi::syncBaseUniforms(QRhi* rhi)
     // convention Qt keeps backend-uniform, so a flipped write inverts the
     // sampled result (surface decorations rendered upside down on OpenGL for
     // every chain of two or more packs, and during show/hide transitions).
-    // Mirrors the multipass buffer-pass identity pin in shadernoderhicore.cpp,
+    // Mirrors the multipass buffer-pass identity pin in shaderpass_core.cpp,
     // which corrects the same FBO round-trip for our OWN offscreen targets.
     // renderingIntoTexture() is the same predicate prepare()'s retarget
     // detection uses, so the flip and the forced re-upload cannot disagree.
-    state.yUpInNDC = rhi->isYUpInNDC() && !renderingIntoTexture();
+    state.yUpInNDC = rhi->isYUpInNDC() && !renderingIntoTexture(rt);
 
     // Backdrop gate. Derived from whether the binding is actually live, NOT
     // from a host flag: a pack branches on uHasBackdrop to decide whether to
@@ -207,7 +207,7 @@ void ShaderNodeRhi::syncBaseUniforms(QRhi* rhi)
     // parameter at slot N to uTexture<N>, so [0] was the fallback on every frame.
     // Read the size off the bound texture instead, and keep the fallback only
     // for the transient where the provider has nothing resolved yet.
-    if (m_sourceTextureProvider && m_lastSourceRhiTexture) {
+    if (m_sourceTextureOverride && m_lastSourceRhiTexture) {
         const QSize sourceSize = m_lastSourceRhiTexture->pixelSize();
         if (!sourceSize.isEmpty()) {
             state.textureResolution[0][0] = static_cast<float>(sourceSize.width());
@@ -232,7 +232,7 @@ void ShaderNodeRhi::syncBaseUniforms(QRhi* rhi)
 //     the two then re-arms the flag and the missed value uploads next frame.
 //     The old write-then-clear order silently dropped that setter's dirty
 //     bit, freezing its value until the next unrelated set.
-void ShaderNodeRhi::uploadExtensionToUbo(QRhiResourceUpdateBatch* batch)
+void ShaderPass::uploadExtensionToUbo(QRhiResourceUpdateBatch* batch)
 {
     const int extSize = m_uniformExtension->extensionSize();
     if (m_extensionStaging.size() != extSize) {
@@ -271,21 +271,21 @@ void ShaderNodeRhi::uploadExtensionToUbo(QRhiResourceUpdateBatch* batch)
 // itself, releaseRhiResources(), the source-provider identity-change branch inside
 // uploadDirtyTextures, and invalidateUniforms(), each of which publishes
 // iChannelResolution or iAudioSpectrumSize from live textures; and prepare()'s
-// inherited-opacity arm, which republishes qt_Opacity when
-// QSGRenderNode::inheritedOpacity() moves, for a profile whose readsQtOpacity()
-// is true (it raises m_uniformsDirty too):
-//   m_timeDirty       ← setTime, setTimeDelta, setFrame, setBufferFeedback
+// inherited-opacity arm, which republishes qt_Opacity when the host opacity
+// moves, for a profile whose readsQtOpacity() is true (it raises
+// m_uniformsDirty too):
+//   m_timeDirty       <- setTime, setTimeDelta, setFrame, setBufferFeedback
 //                        (toggle), prepare() on feedback-buffer clear,
 //                        invalidateUniforms, releaseRhiResources
-//   m_timeHiDirty     ← setTime (wrap-offset crossing), invalidateUniforms,
+//   m_timeHiDirty     <- setTime (wrap-offset crossing), invalidateUniforms,
 //                        releaseRhiResources
-//   m_sceneDataDirty  ← setResolution, setMousePosition, setCustomParams,
+//   m_sceneDataDirty  <- setResolution, setMousePosition, setCustomParams,
 //                        setCustomColor, setAudioSpectrum, setUserTexture,
 //                        setIsReversed, setLegSeed, setWallpaperTexture, setUseWallpaper,
-//                        setBackdropRect, setSourceTextureProvider (the
-//                        provider-cleared arm), and the surface-contract setters
-//                        (setSurfaceOpacity, setSurfaceScale, setSurfaceFocused,
-//                        setSurfaceSize, setSurfaceFrameTopLeft,
+//                        setBackdropRect, setSourceTextureOverride (the
+//                        override-cleared arm), setExternalSourceTexture, and the
+//                        surface-contract setters (setSurfaceOpacity, setSurfaceScale,
+//                        setSurfaceFocused, setSurfaceSize, setSurfaceFrameTopLeft,
 //                        setSurfaceFrameSize)
 //   m_appFieldsDirty  ← setAppField0, setAppField1, invalidateUniforms,
 //                        releaseRhiResources. EVERY writer gates on
@@ -303,9 +303,72 @@ void ShaderNodeRhi::uploadExtensionToUbo(QRhiResourceUpdateBatch* batch)
 //                        a coupling the code deliberately does not have.
 // A setter that forgets to update m_uniformsDirty will correctly dirty its
 // region but skip the upload pass entirely — keep the mirror in sync.
-void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
+void ShaderPass::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRenderTarget* rt)
 {
     using namespace PhosphorShaders::UboRegions;
+
+    // Resolve the external source texture override FIRST, before
+    // syncBaseUniforms() below reads m_lastSourceRhiTexture->pixelSize().
+    // Doing this up front prevents a use-after-free when the previous external
+    // texture was destroyed between frames and publishes the live texture's
+    // iTextureResolution[0] in the same frame with zero lag.
+    if (m_sourceTextureOverride) {
+        if (!m_sourceSampler && !m_sourceSamplerFailed) {
+            m_sourceSampler.reset(rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
+                                                  QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+            if (!m_sourceSampler->create()) {
+                qCWarning(lcShaderPass) << "Failed to create source-override sampler. Slot 0 will use the "
+                                           "transparent fallback until the next device reset";
+                m_sourceSampler.reset();
+                m_sourceSamplerFailed = true;
+            } else {
+                resetAllBindingsAndPipelines();
+            }
+        }
+        QRhiTexture* resolved = m_pendingSourceTexture;
+        if (resolved && resolved->rhi() != rhi) {
+            if (!m_warnedForeignRhi) {
+                m_warnedForeignRhi = true;
+                qCWarning(lcShaderPass) << "External source QRhiTexture belongs to a foreign QRhi. Slot 0 will use the "
+                                           "transparent fallback. (Logged once per pass.)";
+            }
+            resolved = nullptr;
+        }
+        if (resolved != m_lastSourceRhiTexture) {
+            m_lastSourceRhiTexture = resolved;
+            resetAllBindingsAndPipelines();
+            m_uniformsDirty = true;
+            m_sceneDataDirty = true;
+        }
+    }
+
+    // Lazy 1x1 transparent fallback texture for slot 0 when the override is
+    // active but its external QRhiTexture is not yet ready (or rejected by the
+    // foreign-rhi guard above).
+    if (m_sourceTextureOverride && !m_lastSourceRhiTexture && !m_transparentFallbackTexture) {
+        m_transparentFallbackTexture.reset(rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
+        if (m_transparentFallbackTexture->create()) {
+            m_transparentFallbackTextureNeedsUpload = true;
+            m_transparentFallbackWarned = false;
+        } else {
+            if (!m_transparentFallbackWarned) {
+                m_transparentFallbackWarned = true;
+                qCWarning(lcShaderPass) << "transparent fallback texture create() failed. The source-override "
+                                           "slot will sample unit 0 until it succeeds (reported once)";
+            }
+            m_transparentFallbackTexture.reset();
+        }
+    }
+    if (m_transparentFallbackTextureNeedsUpload && m_transparentFallbackTexture) {
+        QRhiResourceUpdateBatch* fbatch = rhi->nextResourceUpdateBatch();
+        if (fbatch) {
+            fbatch->uploadTexture(m_transparentFallbackTexture.get(), m_transparentFallbackImage);
+            cb->resourceUpdate(fbatch);
+            m_transparentFallbackTextureNeedsUpload = false;
+        } else {
+            requestAnotherFrame();
+        }
+    }
 
     const bool extensionHasData = m_uniformExtension && m_uniformExtension->extensionSize() > 0;
 
@@ -327,9 +390,9 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
         // intentionally ignore qt_Matrix — Qt's layer composite already
         // corrects them, so this matrix is harmlessly unread on that path.
         // (The buffer/multipass passes pin qt_Matrix back to identity — see the
-        // multipass block in shadernoderhicore.cpp — because their FBO
+        // multipass block in shaderpass_core.cpp — because their FBO
         // round-trip is already backend-consistent and must not be flipped.)
-        syncBaseUniforms(rhi);
+        syncBaseUniforms(rhi, rt);
         const void* uboData = m_uboProfile->data();
         QRhiResourceUpdateBatch* batch = rhi->nextResourceUpdateBatch();
         if (batch) {
@@ -479,7 +542,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
             // oversized vector stays oversized — without the latch it floods
             // the journal. Same shape as m_warnedForeignRhi.
             m_warnedAudioTruncated = true;
-            qCWarning(lcShaderNode) << "audio spectrum has" << rawBars << "bars, exceeding device TextureSizeMax"
+            qCWarning(lcShaderPass) << "audio spectrum has" << rawBars << "bars, exceeding device TextureSizeMax"
                                     << deviceMax << "— truncating";
         }
         const int bars = uploadBars;
@@ -497,7 +560,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
                     // Latched for the same reason: the retry is per-frame by
                     // design, so an unrecoverable size would log every frame.
                     m_warnedAudioCreateFailed = true;
-                    qCWarning(lcShaderNode) << "audio spectrum texture create() failed for size" << targetSize
+                    qCWarning(lcShaderPass) << "audio spectrum texture create() failed for size" << targetSize
                                             << ", keeping previous texture; will retry next frame";
                 }
                 // Fall THROUGH rather than return: this block sits above the
@@ -542,7 +605,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
                 // return bought nothing and cost the upload. Falling through also keeps the
                 // promise the resize-failure arm above makes, that a bad spectrum must not
                 // starve the user-texture, source-provider and wallpaper uploads below.
-                ensurePipeline();
+                ensurePipeline(rhi, rt);
             }
         }
         // Clear dirty only once a batch is in hand: nextResourceUpdateBatch()
@@ -597,7 +660,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
                 // repeats at vsync for as long as the backend refuses.
                 if (!m_userTextureSamplerWarned[static_cast<size_t>(i)]) {
                     m_userTextureSamplerWarned[static_cast<size_t>(i)] = true;
-                    qCWarning(lcShaderNode) << "user texture slot" << i
+                    qCWarning(lcShaderPass) << "user texture slot" << i
                                             << "sampler create() failed; retrying every frame, reported once per slot";
                 }
                 m_userTextureSamplers[i].reset();
@@ -608,7 +671,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
         }
         // Sampler is the only hard prerequisite, and the texture deliberately
         // is not. Initialization pre-allocates all four slots with a 1x1 dummy
-        // (shadernoderhicore.cpp), so m_userTextures[i] is normally non-null
+        // (shaderpass_core.cpp), so m_userTextures[i] is normally non-null
         // well before a real image arrives; the size-mismatch branch below is
         // what REPLACES that dummy with a correctly-sized texture. The slot is
         // null only after releaseRhiResources, or after a failed create in the
@@ -635,7 +698,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
             // a create keeps failing; this line sat above that latch and survived it.
             if (!m_userTextureClampWarned[static_cast<size_t>(i)]) {
                 m_userTextureClampWarned[static_cast<size_t>(i)] = true;
-                qCWarning(lcShaderNode) << "user texture slot" << i << "size" << targetSize
+                qCWarning(lcShaderPass) << "user texture slot" << i << "size" << targetSize
                                         << "exceeds device TextureSizeMax" << textureSizeMax
                                         << ", clamping (reported once per slot)";
             }
@@ -670,7 +733,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
                 // keeps failing and logged on every one of them.
                 if (!m_userTextureCreateWarned[static_cast<size_t>(i)]) {
                     m_userTextureCreateWarned[static_cast<size_t>(i)] = true;
-                    qCWarning(lcShaderNode) << "user texture slot" << i << "create() failed for size" << targetSize
+                    qCWarning(lcShaderPass) << "user texture slot" << i << "create() failed for size" << targetSize
                                             << ", slot will retry next frame (reported once per slot)";
                 }
                 continue;
@@ -678,7 +741,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
             m_userTextureCreateWarned[static_cast<size_t>(i)] = false;
             m_userTextures[i] = std::move(resized);
             resetAllBindingsAndPipelines();
-            ensurePipeline(); // result ignored: see the audio-spectrum arm above
+            ensurePipeline(rhi, rt); // result ignored: see the audio-spectrum arm above
         }
         QRhiResourceUpdateBatch* ubatch = rhi->nextResourceUpdateBatch();
         if (ubatch) {
@@ -694,113 +757,6 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
             cb->resourceUpdate(ubatch);
         } else {
             // Pool exhausted: the slot stays dirty, so ask for the frame that retries it.
-            requestAnotherFrame();
-        }
-    }
-
-    // Source-texture-provider plumbing for slot 0 / binding 11. When a
-    // provider is set we own a dedicated sampler (separate from the
-    // user-texture-0 sampler so callers that mix the two paths don't
-    // step on each other) and detect QRhiTexture identity changes —
-    // the underlying FBO can be re-allocated on resize / device-loss
-    // and the SRB must be rebuilt against the fresh pointer or
-    // sampling crashes inside the RHI.
-    //
-    // The resolved QRhiTexture* is cached into m_lastSourceRhiTexture and
-    // becomes the SINGLE source of truth: appendUserTextureBindings() reads
-    // m_lastSourceRhiTexture directly rather than re-querying the provider.
-    // That closes the second TOCTOU window where the cached identity check
-    // here picked one pointer but the SRB build below picked another after
-    // an in-between FBO recreation.
-    if (m_sourceTextureProvider) {
-        if (!m_sourceSampler && !m_sourceSamplerFailed) {
-            m_sourceSampler.reset(rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
-                                                  QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
-            if (!m_sourceSampler->create()) {
-                // Don't churn: log once, latch the failure, and stop
-                // re-attempting per-frame. releaseRhiResources() clears
-                // the latch so a device reset can retry.
-                qCWarning(lcShaderNode) << "Failed to create source-provider sampler — slot 0 will use the "
-                                           "transparent fallback until the next device reset";
-                m_sourceSampler.reset();
-                m_sourceSamplerFailed = true;
-            } else {
-                resetAllBindingsAndPipelines();
-            }
-        }
-        QRhiTexture* resolved = nullptr;
-        if (QSGTexture* sgTex = m_sourceTextureProvider->texture()) {
-            resolved = sgTex->rhiTexture();
-            // Cross-window/cross-context guard: the provider may belong to a
-            // QQuickItem in a different render context. Binding a QRhiTexture
-            // from a foreign QRhi will crash inside the backend at draw time.
-            if (resolved && resolved->rhi() != rhi) {
-                if (!m_warnedForeignRhi) {
-                    m_warnedForeignRhi = true;
-                    qCWarning(lcShaderNode)
-                        << "Source provider's QRhiTexture belongs to a foreign QRhi — slot 0 will use the "
-                           "transparent fallback. (Logged once per node.)";
-                }
-                resolved = nullptr;
-            }
-        }
-        if (resolved != m_lastSourceRhiTexture) {
-            m_lastSourceRhiTexture = resolved;
-            resetAllBindingsAndPipelines();
-            // REPUBLISH iTextureResolution[0], which is derived from this texture's
-            // pixelSize and which syncBaseUniforms already read THIS frame, above,
-            // while the pointer still held the old value (or null, on a provider
-            // swap). Without this the published size trails the binding by one
-            // provider, and on a pack that marks nothing per frame it never catches
-            // up: setSourceTextureProvider cannot do it, because at that point the
-            // new size is not knowable yet.
-            //
-            // requestAnotherFrame() as well, not just the flags, for the same reason
-            // the buffer-target create path gives: this runs inside prepare() on the
-            // render thread, where setting a dirty flag schedules nothing by itself.
-            m_uniformsDirty = true;
-            m_sceneDataDirty = true;
-            requestAnotherFrame();
-        }
-    }
-
-    // Lazy 1×1 transparent fallback texture for slot 0 when a provider is
-    // set but its underlying QRhiTexture is not yet ready (or rejected by
-    // the foreign-rhi guard above). The contract for setSourceTextureProvider
-    // is that it SUPERSEDES whatever QImage was uploaded at slot 0 — falling
-    // back to m_userTextures[0] would unmask a stale snapshot. Instead, bind
-    // a dedicated all-zero texture so the shader samples transparent and the
-    // QImage path stays inert.
-    if (m_sourceTextureProvider && !m_lastSourceRhiTexture && !m_transparentFallbackTexture) {
-        m_transparentFallbackTexture.reset(rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
-        if (m_transparentFallbackTexture->create()) {
-            m_transparentFallbackTextureNeedsUpload = true;
-            m_transparentFallbackWarned = false;
-        } else {
-            // This whole block is retried on EVERY prepare() while a source
-            // provider is set and unresolved, because the reset below restores
-            // the gate above. A backend that cannot give us a 1x1 RGBA8 is in
-            // serious trouble, and it used to say nothing at all.
-            if (!m_transparentFallbackWarned) {
-                m_transparentFallbackWarned = true;
-                qCWarning(lcShaderNode) << "transparent fallback texture create() failed; the source-provider "
-                                           "slot will sample unit 0 until it succeeds (reported once)";
-            }
-            m_transparentFallbackTexture.reset();
-        }
-    }
-    if (m_transparentFallbackTextureNeedsUpload && m_transparentFallbackTexture) {
-        QRhiResourceUpdateBatch* fbatch = rhi->nextResourceUpdateBatch();
-        if (fbatch) {
-            fbatch->uploadTexture(m_transparentFallbackTexture.get(), m_transparentFallbackImage);
-            cb->resourceUpdate(fbatch);
-            m_transparentFallbackTextureNeedsUpload = false;
-        } else {
-            // Same batch-in-hand rule, same missing half: the flag stays set and nothing
-            // else schedules the retry. This one matters more than its size suggests —
-            // until it lands, the source-provider slot samples an uninitialized 1x1 rather
-            // than transparent black, which is the defect uploadDummyChannelTexture's
-            // comment describes for its own texture.
             requestAnotherFrame();
         }
     }
@@ -833,7 +789,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
                 // mechanism than a wallpaper that changes on a user event warrants.
                 if (!m_warnedWallpaperCreateFailed) {
                     m_warnedWallpaperCreateFailed = true;
-                    qCWarning(lcShaderNode) << "wallpaper texture create() failed for size" << targetSize
+                    qCWarning(lcShaderPass) << "wallpaper texture create() failed for size" << targetSize
                                             << ", keeping previous texture; will retry next frame (reported once)";
                 }
                 return;
@@ -841,7 +797,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
             m_warnedWallpaperCreateFailed = false;
             m_wallpaperTexture = std::move(resized);
             resetAllBindingsAndPipelines();
-            ensurePipeline(); // result ignored: see the audio-spectrum arm above
+            ensurePipeline(rhi, rt); // result ignored: see the audio-spectrum arm above
         }
         QRhiResourceUpdateBatch* ubatch = rhi->nextResourceUpdateBatch();
         if (ubatch) {
@@ -868,7 +824,7 @@ void ShaderNodeRhi::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb)
 // releaseRhiResources
 // ============================================================================
 
-void ShaderNodeRhi::releaseRhiResources()
+void ShaderPass::releaseRhiResources()
 {
     m_bufferPipeline.reset();
     m_bufferSrb.reset();
@@ -904,12 +860,11 @@ void ShaderNodeRhi::releaseRhiResources()
         m_userTextureSamplers[i].reset();
         m_userTextureDirty[i] = true;
     }
-    // Source-texture sampler is RHI-owned and must be reset on
-    // device-loss. The QPointer<QSGTextureProvider> survives — its
-    // QRhiTexture pointer will simply differ on the next prepare()
-    // (because Qt's layer system rebuilt the FBO too) and the SRB
-    // rebuild detection in uploadDirtyTextures will pick it up.
+    // Source-texture sampler is RHI-owned and must be reset on device loss.
+    // The override flag survives so the next prepare() re-binds the updated
+    // external texture.
     m_sourceSampler.reset();
+    m_pendingSourceTexture = nullptr;
     m_lastSourceRhiTexture = nullptr;
     m_sourceSamplerFailed = false; // re-attempt sampler creation on next prepare()
     m_warnedForeignRhi = false; // re-warn (once) after device reset
@@ -1000,7 +955,7 @@ void ShaderNodeRhi::releaseRhiResources()
 // packvalidator_animation.cpp's buffer-pass block, which documents why
 // splicing here without updating them would invert the gate). Changing one
 // side without the other makes the validator pass sources that fail live.
-void ShaderNodeRhi::bakeBufferShaders()
+void ShaderPass::bakeBufferShaders()
 {
     // The LIST, not its first entry. setBufferShaderPaths strips only TRAILING
     // empties (an interior one keeps its slot so bufferWraps / bufferFilters stay
@@ -1033,7 +988,7 @@ void ShaderNodeRhi::bakeBufferShaders()
                 // to discard, leaving the pass that failed and the reason it
                 // failed nowhere at all — the only survivor was a later message
                 // blaming compilation for what was a load.
-                qCWarning(lcShaderNode) << "Buffer pass" << i << "load failed, path=" << path
+                qCWarning(lcShaderPass) << "Buffer pass" << i << "load failed, path=" << path
                                         << "error=" << (err.isEmpty() ? QStringLiteral("(no detail)") : err);
                 allOk = false;
                 break;
@@ -1046,7 +1001,7 @@ void ShaderNodeRhi::bakeBufferShaders()
             auto result = ShaderCompiler::compile(src.toUtf8(), QShader::FragmentStage);
             m_multiBufferFragmentShaders[i] = result.shader;
             if (!m_multiBufferFragmentShaders[i].isValid()) {
-                qCWarning(lcShaderNode) << "Multi-buffer shader" << i << "compile failed, path=" << path
+                qCWarning(lcShaderPass) << "Multi-buffer shader" << i << "compile failed, path=" << path
                                         << "error=" << result.error;
                 allOk = false;
                 break;
@@ -1070,7 +1025,7 @@ void ShaderNodeRhi::bakeBufferShaders()
                 // repainted it.
                 requestAnotherFrame();
             } else {
-                qCWarning(lcShaderNode) << "Multi-buffer shader load or compilation failed after 3 attempts; "
+                qCWarning(lcShaderPass) << "Multi-buffer shader load or compilation failed after 3 attempts; "
                                            "giving up until shader path changes";
             }
         }
@@ -1089,13 +1044,13 @@ void ShaderNodeRhi::bakeBufferShaders()
                 // The eager load in setBufferShaderPaths used to surface
                 // load errors at setter time; deferring the load to here
                 // means a silent empty-source loop unless we log + retry.
-                qCWarning(lcShaderNode) << "Buffer shader load failed:" << m_bufferPath
+                qCWarning(lcShaderPass) << "Buffer shader load failed:" << m_bufferPath
                                         << "error=" << (err.isEmpty() ? QStringLiteral("(no detail)") : err);
                 if (++m_bufferShaderRetries < 3) {
                     m_bufferShaderDirty = true;
                     requestAnotherFrame(); // see the multi-buffer arm above
                 } else {
-                    qCWarning(lcShaderNode)
+                    qCWarning(lcShaderPass)
                         << "Buffer shader load failed after 3 attempts; giving up until shader path changes";
                 }
                 return;
@@ -1110,7 +1065,7 @@ void ShaderNodeRhi::bakeBufferShaders()
                 m_bufferSrb.reset();
                 m_bufferSrbB.reset();
             } else {
-                qCWarning(lcShaderNode) << "Buffer shader: compile failed, path=" << m_bufferPath
+                qCWarning(lcShaderPass) << "Buffer shader: compile failed, path=" << m_bufferPath
                                         << "error=" << result.error;
                 if (++m_bufferShaderRetries < 3) {
                     // Drop the cached source so the retry RE-READS the file. Left
@@ -1122,7 +1077,7 @@ void ShaderNodeRhi::bakeBufferShaders()
                     m_bufferShaderDirty = true;
                     requestAnotherFrame(); // see the multi-buffer arm above
                 } else {
-                    qCWarning(lcShaderNode)
+                    qCWarning(lcShaderPass)
                         << "Buffer shader compilation failed after 3 attempts; giving up until shader path changes";
                 }
             }

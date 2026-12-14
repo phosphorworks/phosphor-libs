@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-#include "internal.h"
+#include "core_internal.h"
 
 #include <PhosphorRendering/ShaderCompiler.h>
 #include <PhosphorShaders/BaseUniformProfile.h>
@@ -12,13 +12,12 @@
 #include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QQuickWindow>
 #include <QTextStream>
 #include <QtMath>
 
 namespace PhosphorRendering {
 
-Q_LOGGING_CATEGORY(lcShaderNode, "phosphorrendering.shadernode")
+Q_LOGGING_CATEGORY(lcShaderPass, "phosphorrendering.shadernode")
 
 namespace {
 
@@ -80,7 +79,7 @@ static constexpr char kShaderCacheKeyDelim = '\0';
 /// to `data/overlays/shared/common.glsl` (e.g. a UBO layout change) be
 /// silently masked by a per-`.frag`/`.vert` cache hit because the
 /// top-level shader file's mtime didn't change. Call at expansion time
-/// (see the declaration in internal.h for the TOCTOU rationale).
+/// (see the declaration in core_internal.h for the TOCTOU rationale).
 ///
 /// Sort the input first so the order in which the resolver walked
 /// nested `#include` directives doesn't affect the fingerprint —
@@ -142,7 +141,7 @@ QByteArray shaderCacheKey(const QString& vertPath, qint64 vertMtime, const QByte
 } // anonymous namespace
 
 // Fan-out hook called from ShaderCompiler::clearCache(). Defined in this TU
-// because the filename cache is private here; declared in internal.h so the
+// because the filename cache is private here; declared in core_internal.h so the
 // compiler TU can see it without cross-cpp forward references.
 void clearFilenameShaderCache()
 {
@@ -150,265 +149,87 @@ void clearFilenameShaderCache()
     filenameShaderCache().clear();
 }
 
-QString ShaderNodeRhi::loadAndExpandShader(const QString& path, QString* outError)
+QString ShaderPass::loadAndExpandShader(const QString& path, QString* outError)
 {
     return ShaderCompiler::loadAndExpand(path, m_shaderIncludePaths, outError);
 }
 
-QString ShaderNodeRhi::loadAndExpandShaderTracked(const QString& path, QStringList* outIncludedPaths, QString* outError)
+QString ShaderPass::loadAndExpandShaderTracked(const QString& path, QStringList* outIncludedPaths, QString* outError)
 {
     return ShaderCompiler::loadAndExpand(path, m_shaderIncludePaths, outError, outIncludedPaths);
 }
 
-void ShaderNodeRhi::requestAnotherFrame() const
+void ShaderPass::setRequestFrameCallback(std::function<void()> callback)
 {
-    // Same liveness locking as safeRhi(): hold m_itemMutex across the
-    // dereference so a concurrent invalidateItem() cannot free m_item
-    // between the check and QQuickItem::window(). QQuickWindow::update()
-    // itself is thread-safe and merely schedules, so no GUI-thread block
-    // happens under the mutex (the lock-ordering invariant holds).
-    std::lock_guard<std::mutex> guard(m_itemMutex);
-    if (m_itemValid.load(std::memory_order_acquire) && m_item && m_item->window()) {
-        m_item->window()->update();
+    m_requestFrameCallback = std::move(callback);
+}
+
+void ShaderPass::requestAnotherFrame() const
+{
+    if (m_requestFrameCallback) {
+        m_requestFrameCallback();
     }
 }
 
-QRhi* ShaderNodeRhi::safeRhi() const
+ShaderPass::ShaderPass(std::unique_ptr<PhosphorShaders::IUboProfile> profile)
+    : m_uboProfile(profile ? std::move(profile) : std::make_unique<PhosphorShaders::BaseUniformProfile>())
 {
-    // Hold m_itemMutex across the dereference so a concurrent invalidateItem()
-    // can't slip in between the m_item->window() call and m_item being
-    // destroyed. Without the lock, a TOCTOU window between the m_itemValid
-    // check and the deref crashes inside QQuickItem::window().
-    std::lock_guard<std::mutex> guard(m_itemMutex);
-    return (m_itemValid.load(std::memory_order_acquire) && m_item && m_item->window()) ? m_item->window()->rhi()
-                                                                                       : nullptr;
-}
-
-ShaderNodeRhi::ShaderNodeRhi(QQuickItem* item, std::unique_ptr<PhosphorShaders::IUboProfile> profile)
-    : m_item(item)
-    , m_uboProfile(profile ? std::move(profile) : std::make_unique<PhosphorShaders::BaseUniformProfile>())
-{
-    Q_ASSERT(item != nullptr);
-    // Release-build pair for the assert. Without it a null item compiles the
-    // assert out and every dereference site bails through its own
-    // `m_itemValid && m_item` guard, so prepare() returns at qCDebug level and
-    // the node silently never paints — fail-safe, but voiceless at default log
-    // levels, which is the hardest shape to diagnose from a bug report.
-    if (item == nullptr) {
-        qCWarning(lcShaderNode) << "ShaderNodeRhi constructed with a null item; this node will never paint";
-    }
-    // Arm the liveness block the tracking ShaderEffect reads. No lock needed
-    // here: nothing else can hold a reference to the block until
-    // registerRenderNode() publishes it, which happens after construction.
-    m_liveness->node = this;
-    // The UBO profile's ctor seeds an identity qt_Matrix + qt_Opacity=1.0 (the init
-    // that used to live here, moved into BaseUniformProfile; SurfaceUniformProfile
-    // seeds it too, the two being siblings under IUboProfile rather than one
-    // inheriting from the other, so they agree by duplication).
-    // customParams and customColors are seeded at their declarations, beside
-    // m_userTextureWraps, so this constructor is not the only thing standing
-    // between them and a default-constructed value.
-
     // 1x1 transparent fallback for when textures are disabled
     m_transparentFallbackImage = QImage(1, 1, QImage::Format_RGBA8888);
     m_transparentFallbackImage.fill(Qt::transparent);
-
-    // preprocess() pulls the source provider's layer current before this
-    // node renders (see the override's doc in the header). Without the
-    // flag the scene graph never calls it.
-    setFlag(QSGNode::UsePreprocess, true);
 }
 
-void ShaderNodeRhi::retractLiveness() noexcept
+ShaderPass::~ShaderPass()
 {
-    // A GUI-thread teardown that is already inside the block's mutex finishes
-    // its call before this lock is granted, so it can never touch a node whose
-    // destructor has begun; one that arrives afterwards reads null and knows
-    // the scene graph has taken the node. This is the half of the contract
-    // that lets ~ShaderEffect sever the item back-pointer unconditionally.
-    const std::lock_guard<std::mutex> livenessLock(m_liveness->mutex);
-    m_liveness->node = nullptr;
-}
-
-ShaderNodeRhi::~ShaderNodeRhi()
-{
-    // FIRST statement, before any member teardown. Usually a no-op repeat: a
-    // subclass destructor has already retracted (that is the contract this
-    // hierarchy holds — see retractLiveness), and this covers the plain
-    // ShaderNodeRhi case where there is no subclass to have done it.
-    retractLiveness();
-    QObject::disconnect(m_sourceTextureChangedConn);
     releaseRhiResources();
 }
 
-void ShaderNodeRhi::preprocess()
+bool ShaderPass::isReadyToRender() const
 {
-    // Stock-parity dependency pull (QSGRhiShaderEffectNode does the same
-    // for its sampled sources): if the source is a dynamic texture (a
-    // ShaderEffectSource layer), bring it current NOW — during the
-    // preprocess phase of WHICHEVER renderer owns this node, main pass or
-    // an enclosing QSGLayer. This gives deterministic same-frame
-    // convergence through nested capture chains (card snapshot → stage →
-    // tap → stage → transition capture): each consumer pulls its upstream
-    // layer before rendering, instead of racing undefined layer-grab
-    // ordering. updateTexture() is a cheap no-op on a clean layer.
-    if (QSGTextureProvider* provider = m_sourceTextureProvider.data()) {
-        if (auto* dynamicTex = qobject_cast<QSGDynamicTexture*>(provider->texture())) {
-            dynamicTex->updateTexture();
-        }
-    }
-}
-
-void ShaderNodeRhi::invalidateItem()
-{
-    // Acquire m_itemMutex first — this blocks until any in-flight
-    // prepare()/render()/rect()/safeRhi() call on the render thread releases
-    // it. Only THEN do we set the flag and null the pointer. After
-    // invalidateItem() returns the GUI-thread caller can safely destroy the
-    // QQuickItem, knowing no dereference can race against the destruction.
-    // We also null m_item itself so any future dereference (against a missed
-    // flag check) is a clean nullptr crash rather than a dangling-pointer
-    // UB read.
-    std::lock_guard<std::mutex> guard(m_itemMutex);
-    m_itemValid.store(false, std::memory_order_release);
-    m_item = nullptr;
-}
-
-QSGRenderNode::StateFlags ShaderNodeRhi::changedStates() const
-{
-    return QSGRenderNode::ViewportState | QSGRenderNode::ScissorState;
-}
-
-QSGRenderNode::RenderingFlags ShaderNodeRhi::flags() const
-{
-    // Declare ONLY what's actually true. Earlier code returned
-    // `OpaqueRendering | DepthAwareRendering`; both are lies given the
-    // pipeline this node builds:
-    //
-    //   - `OpaqueRendering` claims this node fully covers its rect()
-    //     with opaque pixels, letting Qt's batched renderer skip
-    //     primitives behind it. Our pipeline blends with premultiplied
-    //     alpha (`shadernoderhipipeline.cpp` createFullscreenQuadPipeline
-    //     sets srcColor=One/dstColor=OneMinusSrcAlpha and enable=true),
-    //     and the shader's fragColor.a is content-dependent. Most
-    //     animation shaders output transparent pixels along their crop
-    //     mask. Claiming opacity makes Qt assume the rect is fully
-    //     covered, which permits batch reordering and depth-based
-    //     culling that does NOT preserve sibling-node state restoration
-    //     across two concurrent ShaderEffect instances.
-    //
-    //   - `DepthAwareRendering` claims the node writes depth and
-    //     respects scene-graph Z via depth-buffer occlusion. Our
-    //     pipeline has no depth attachment in its render-pass
-    //     descriptor, no depth-write/test in setDepthOp/setDepthTest,
-    //     and the fragment shader writes only fragColor. With this
-    //     flag set, Qt's renderer may pre-write a depth value at the
-    //     node's bounds that culls siblings behind, again reordering
-    //     batches in a way that breaks state isolation.
-    //
-    // Symptom traced to these lies: when two ShaderEffect siblings
-    // render concurrently (an OSD aura-glow hide leg + a snap-assist
-    // morph show leg), the second-rendered node observes corrupted
-    // per-fragment output (visibly: crop-mask shape goes wrong with
-    // verified-clean UBO/VBO/customParams inputs). With both flags
-    // dropped Qt treats each ShaderEffect as a translucent overlay
-    // and isolates batch state correctly across siblings.
-    //
-    // Keep `BoundedRectRendering` (we DO render only within rect()) and
-    // `NoExternalRendering` (we don't render via an external API
-    // outside Qt's command buffer).
-    return QSGRenderNode::BoundedRectRendering | QSGRenderNode::NoExternalRendering;
-}
-
-QRectF ShaderNodeRhi::rect() const
-{
-    // Lock-free fast path: serve cached geometry written by prepare() under
-    // m_itemMutex. The cull pass calls rect() on every node every frame; if
-    // we locked here we'd contend with prepare()/render() (which do real
-    // work) for the same mutex. The atomics drift by at most one frame, which
-    // the cull pass tolerates — and once the item is invalidated both fall
-    // back to 0 because invalidateItem() callers stop submitting frames.
-    if (!m_itemValid.load(std::memory_order_acquire)) {
-        return QRectF();
-    }
-    const float w = m_cachedWidth.load(std::memory_order_acquire);
-    const float h = m_cachedHeight.load(std::memory_order_acquire);
-    return QRectF(0, 0, w, h);
+    return m_shaderReady && m_pipeline && m_srb;
 }
 
 // ============================================================================
 // prepare() — resource initialization + shader baking + texture/uniform upload
 // ============================================================================
 
-bool ShaderNodeRhi::renderingIntoTexture() const
+bool ShaderPass::renderingIntoTexture(QRhiRenderTarget* rt)
 {
-    QRhiRenderTarget* rt = renderTarget();
     return rt && rt->resourceType() == QRhiResource::TextureRenderTarget;
 }
 
-void ShaderNodeRhi::prepare()
+void ShaderPass::prepare(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRenderTarget* rt, const QRectF& rect, float opacity)
 {
-    // Snapshot every m_item-derived value we need under the lock, then drop
-    // the lock for the long resource-creation/upload body below. Holding the
-    // lock for the entire prepare() would needlessly block GUI-thread item
-    // destruction; holding it only across the deref window is enough — once
-    // we have local copies of the window/size/dpr, the item can disappear
-    // safely (we never touch m_item again in this call).
-    QRhi* rhi = nullptr;
-    qreal itemWidth = 0.0;
-    qreal itemHeight = 0.0;
-    qreal itemDpr = -1.0;
-    {
-        std::lock_guard<std::mutex> guard(m_itemMutex);
-        if (!m_itemValid.load(std::memory_order_acquire) || !m_item || !m_item->window()) {
-            qCDebug(lcShaderNode) << "prepare(): bail — itemValid:" << m_itemValid.load()
-                                  << "item:" << (m_item != nullptr) << "window:" << (m_item && m_item->window());
-            return;
-        }
-        QQuickWindow* win = m_item->window();
-        rhi = win->rhi();
-        itemWidth = m_item->width();
-        itemHeight = m_item->height();
-        itemDpr = win->devicePixelRatio();
+    if (!rhi || !cb || !rt) {
+        qCDebug(lcShaderPass) << "prepare(): bail — rhi:" << (rhi != nullptr) << "cb:" << (cb != nullptr)
+                              << "rt:" << (rt != nullptr);
+        return;
     }
-    // Publish the latest geometry to the lock-free rect() reader. Writing
-    // outside the lock is safe — these atomics are independent of the
-    // m_item pointer and rect() never touches m_item.
-    m_cachedWidth.store(static_cast<float>(itemWidth), std::memory_order_release);
-    m_cachedHeight.store(static_cast<float>(itemHeight), std::memory_order_release);
-    // The batch renderer writes the inherited opacity before calling
-    // prepare(), and a render node applies it itself. See setSurfaceOpacity.
-    // Only a profile that writes qt_Opacity needs the upload: one that pins
-    // it (BaseUniformProfile) would otherwise re-upload the scene region on
-    // every frame of an ancestor fade for no visible change.
-    const float inherited = static_cast<float>(inheritedOpacity());
-    if (m_inheritedOpacity != inherited) {
-        m_inheritedOpacity = inherited;
+
+    if (!m_resolutionExplicit && rect.width() > 0.0 && rect.height() > 0.0) {
+        const float w = static_cast<float>(rect.width());
+        const float h = static_cast<float>(rect.height());
+        if (m_width != w || m_height != h) {
+            m_width = w;
+            m_height = h;
+            m_uniformsDirty = true;
+            m_sceneDataDirty = true;
+        }
+    }
+
+    if (m_inheritedOpacity != opacity) {
+        m_inheritedOpacity = opacity;
         if (m_uboProfile->readsQtOpacity()) {
             m_uniformsDirty = true;
             m_sceneDataDirty = true;
         }
     }
-    if (!rhi) {
-        qCDebug(lcShaderNode) << "prepare(): bail — rhi is null";
-        return;
-    }
-    QRhiCommandBuffer* cb = commandBuffer();
-    QRhiRenderTarget* rt = renderTarget();
-    if (!cb || !rt) {
-        qCDebug(lcShaderNode) << "prepare(): bail — cb:" << (cb != nullptr) << "rt:" << (rt != nullptr);
-        return;
-    }
 
     // Window-vs-texture retarget detection. The qt_Matrix NDC Y-flip is
-    // per-render-target (see syncBaseUniforms): toggling a ShaderEffectSource's
-    // hideSource (SurfaceAnimator attaching to / detaching from a decoration
-    // stage) retargets this SAME node between the window and a layer texture
-    // with no property edit, so nothing else would mark the matrix region
-    // dirty. Force a full re-upload on the transition — qt_Matrix sits before
-    // every granular dirty region, so only the full path re-covers it. Rare
-    // (capture attach/detach), so the full upload costs nothing steady-state.
-    const bool intoTextureTarget = renderingIntoTexture();
+    // per-render-target (see syncBaseUniforms): retargeting this pass between a
+    // swapchain/window and an offscreen texture target requires a full UBO
+    // re-upload so offset 0 (qt_Matrix) updates.
+    const bool intoTextureTarget = renderingIntoTexture(rt);
     if (m_lastTargetWasTexture.has_value() && *m_lastTargetWasTexture != intoTextureTarget) {
         m_uniformsDirty = true;
         m_didFullUploadOnce = false;
@@ -419,15 +240,12 @@ void ShaderNodeRhi::prepare()
 
     if (!m_initialized) {
         // Do NOT set m_initialized = true until every resource below has been
-        // created successfully. Flipping the flag up front would leave the node
-        // in a half-initialized state forever if any create() below fails
-        // (device lost, OOM): subsequent prepare() calls would skip this block
-        // and later draw with nullptr m_ubo / m_vbo.
-        qCInfo(lcShaderNode) << "ShaderNodeRhi INIT — backend:" << rhi->backendName()
+        // created successfully.
+        qCInfo(lcShaderPass) << "ShaderPass INIT — backend:" << rhi->backendName()
                              << "driver:" << rhi->driverInfo().deviceName
                              << "Y-up framebuffer:" << rhi->isYUpInFramebuffer() << "RT pixelSize:" << rt->pixelSize()
-                             << "item size:" << itemWidth << "x" << itemHeight << "DPR:" << itemDpr
-                             << "iResolution:" << m_width << "x" << m_height << "UBO size:" << uboSize;
+                             << "rect size:" << rect.width() << "x" << rect.height() << "iResolution:" << m_width << "x"
+                             << m_height << "UBO size:" << uboSize;
         // Create VBO (fullscreen quad)
         m_vbo.reset(
             rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, sizeof(RhiConstants::QuadVertices)));
@@ -522,7 +340,7 @@ void ShaderNodeRhi::prepare()
             // (lines further down). Without this, a fragment-only consumer
             // that lands here loops at "render(): bail — shaderReady: false"
             // forever with no diagnostic indicating which stage is missing.
-            qCWarning(lcShaderNode) << "Shader bake aborted:" << m_shaderError
+            qCWarning(lcShaderPass) << "Shader bake aborted:" << m_shaderError
                                     << "vertSrcEmpty=" << m_vertexShaderSource.isEmpty()
                                     << "fragSrcEmpty=" << m_fragmentShaderSource.isEmpty();
             return;
@@ -569,7 +387,7 @@ void ShaderNodeRhi::prepare()
                 // the only sign of a broken shader is the per-frame
                 // "render(): bail — shaderReady: false" debug message,
                 // which buries the actual GLSL diagnostic.
-                qCWarning(lcShaderNode) << "Shader compile failed for" << m_vertexPath << ":" << m_shaderError;
+                qCWarning(lcShaderPass) << "Shader compile failed for" << m_vertexPath << ":" << m_shaderError;
                 return;
             }
             auto fragResult = ShaderCompiler::compile(m_fragmentShaderSource.toUtf8(), QShader::FragmentStage);
@@ -578,7 +396,7 @@ void ShaderNodeRhi::prepare()
                 m_shaderError = QStringLiteral("Fragment shader: ")
                     + (fragResult.error.isEmpty() ? QStringLiteral("compilation failed (no details)")
                                                   : fragResult.error);
-                qCWarning(lcShaderNode) << "Shader compile failed for" << m_fragmentPath << ":" << m_shaderError;
+                qCWarning(lcShaderPass) << "Shader compile failed for" << m_fragmentPath << ":" << m_shaderError;
                 return;
             }
             m_shaderReady = true;
@@ -626,7 +444,7 @@ void ShaderNodeRhi::prepare()
             // here would be undone by setGridSubdivisions next frame and
             // this create() (and its warning) would retry at frame rate.
             // The latch clears on a density change or device loss.
-            qCWarning(lcShaderNode) << "Failed to create grid mesh buffers — falling back to the quad";
+            qCWarning(lcShaderPass) << "Failed to create grid mesh buffers — falling back to the quad";
             m_gridVbo.reset();
             m_gridIbo.reset();
             m_gridIndexCount = 0;
@@ -687,7 +505,7 @@ void ShaderNodeRhi::prepare()
     }
 
     // Upload textures FIRST — before any SRB or pipeline creation.
-    uploadDirtyTextures(rhi, cb);
+    uploadDirtyTextures(rhi, cb, rt);
 
     // Create buffer targets before the image pass SRB
     const bool multiBufferMode = m_bufferPaths.size() > 1;
@@ -723,28 +541,11 @@ void ShaderNodeRhi::prepare()
             m_bufferTextureB.reset();
             m_srbB.reset();
         }
-        if (!ensureBufferTarget() || !ensureBufferPipeline()) {
+        if (!ensureBufferTarget(rhi) || !ensureBufferPipeline(rhi)) {
             return;
         }
     }
-    // ONE unconditional call, no guarded one in front of it, and ensureBufferTarget above is the
-    // same shape for the same reason. Two guarded `ensurePipeline()` calls used to sit here, one in
-    // the buffer branch above and one just below it, nothing in between — so neither could
-    // achieve anything this line does not. ensurePipeline creates only what is null and has no
-    // early return on the success path, so a second call rebuilt nothing while still paying
-    // rpDesc->serializedFormat() (a QVector allocation), the m_renderPassFormat assignment and an
-    // ensureDummyChannelResources walk, on the render thread, in prepare().
-    //
-    // Their conditions were also wrong, in a way that outlived being narrowed once. Each tested
-    // `m_bufferFeedback && !m_srbB` while ensurePipeline's own test is `!multiBufferMode &&
-    // m_bufferFeedback && m_bufferTextureB && !m_srbB`. A round that added the !multiBufferMode
-    // term closed one route to a condition that can never become false and left a second: with
-    // m_bufferPaths non-empty, bufferReady false (bakeBufferShaders gave up after three attempts)
-    // and single-pass feedback, ensureBufferTarget never runs, m_bufferTextureB stays null,
-    // ensurePipeline therefore never builds m_srbB, and the guard fired on every prepare() for the
-    // node's life. Matching a condition to a callee's internals is how that happens twice; not
-    // duplicating the condition at all is why it cannot happen again. Do not re-add a guard here.
-    if (!ensurePipeline()) {
+    if (!ensurePipeline(rhi, rt)) {
         return;
     }
 
@@ -768,7 +569,7 @@ void ShaderNodeRhi::prepare()
         const QColor clearColor(0, 0, 0, 0);
         // Pin qt_Matrix to identity for the buffer passes. The image pass
         // carries an NDC Y-flip in qt_Matrix on Y-up-in-NDC backends (see
-        // shadernoderhiuniforms.cpp), but the buffer/multipass FBOs are our
+        // shaderpass_uniforms.cpp), but the buffer/multipass FBOs are our
         // own offscreen targets whose texels the image pass later samples via
         // channelUv()/iFlipBufferY — that round-trip is already
         // backend-consistent. Flipping the buffer-write geometry would invert
@@ -923,155 +724,51 @@ void ShaderNodeRhi::prepare()
 // render() — image pass draw
 // ============================================================================
 
-void ShaderNodeRhi::render(const RenderState* state)
+void ShaderPass::render(QRhiCommandBuffer* cb, QRhiRenderTarget* rt, const QRectF& rect)
 {
-    Q_UNUSED(state)
-    // Single authoritative gating point lives inside the locked viewport
-    // block below — see the m_itemMutex guard around the m_item dereference.
-    // The previous unlocked early-return here was redundant and gave a
-    // false sense of safety: a stale `true` could still slip through to the
-    // locked block, which (correctly) re-checks. One obvious gate, no two.
+    if (!cb || !rt || rect.width() <= 0.0 || rect.height() <= 0.0) {
+        return;
+    }
+    const QSize outputSize = rt->pixelSize();
+    const int sceneLeftPx = qRound(rect.left());
+    const int sceneRightPx = qRound(rect.right());
+    const int sceneTopPx = qRound(rect.top());
+    const int sceneBottomPx = qRound(rect.bottom());
+    const int drawPxW = sceneRightPx - sceneLeftPx;
+    const int drawPxH = sceneBottomPx - sceneTopPx;
+    if (drawPxW <= 0 || drawPxH <= 0) {
+        return;
+    }
+    const int rawVpX = sceneLeftPx;
+    const int rawVpY = outputSize.height() - sceneBottomPx;
+    const int leftPx = qMax(0, rawVpX);
+    const int bottomPx = qMax(0, rawVpY);
+    const int rightPx = qMin(outputSize.width(), rawVpX + drawPxW);
+    const int topPx = qMin(outputSize.height(), rawVpY + drawPxH);
+    if (leftPx >= rightPx || bottomPx >= topPx) {
+        return;
+    }
+    render(cb, rt,
+           DrawViewport{QRect(rawVpX, rawVpY, drawPxW, drawPxH),
+                        QRect(leftPx, bottomPx, rightPx - leftPx, topPx - bottomPx)});
+}
+
+void ShaderPass::render(QRhiCommandBuffer* cb, QRhiRenderTarget* rt, const DrawViewport& vp)
+{
     if (!m_shaderReady || !m_pipeline || !m_srb) {
-        qCDebug(lcShaderNode) << "render(): bail — shaderReady:" << m_shaderReady
+        qCDebug(lcShaderPass) << "render(): bail — shaderReady:" << m_shaderReady
                               << "pipeline:" << (m_pipeline != nullptr) << "srb:" << (m_srb != nullptr);
         return;
     }
-    QRhiCommandBuffer* cb = commandBuffer();
-    QRhiRenderTarget* rt = renderTarget();
-    if (!cb || !rt) {
+    if (!cb || !rt || vp.viewport.width() <= 0 || vp.viewport.height() <= 0 || vp.scissor.width() <= 0
+        || vp.scissor.height() <= 0) {
         return;
     }
-
-    QSize outputSize = rt->pixelSize();
-    int vpX = 0;
-    int vpY = 0;
-    int vpW = outputSize.width();
-    int vpH = outputSize.height();
-    // The scissor is the viewport clipped to the render target. They differ
-    // only for a direct-to-window item partly off the framebuffer.
-    int scX = 0;
-    int scY = 0;
-    int scW = vpW;
-    int scH = vpH;
-    bool offScreen = false;
-    // Compute viewport/scissor from item geometry under the lock — every
-    // m_item dereference (width, height, mapToItem, window) needs to happen
-    // atomically with respect to invalidateItem(). After this block we use
-    // only the local viewport ints, which are immune to item destruction.
-    //
-    // CRITICAL: an invalidated or zero-sized item must skip the draw
-    // entirely. The previous logic fell through to the default
-    // outputSize-sized viewport and issued a full-framebuffer draw with
-    // the last-bound shader — visible as a stray full-screen paint
-    // covering the window after the QML item was destroyed but before
-    // the next sync removes the QSGRenderNode. Force offScreen on any
-    // bail condition so the early-return below skips the draw.
-    {
-        std::lock_guard<std::mutex> guard(m_itemMutex);
-        if (!m_itemValid.load(std::memory_order_acquire) || !m_item || !m_item->window() || m_item->width() <= 0
-            || m_item->height() <= 0) {
-            offScreen = true;
-        } else {
-            QQuickWindow* win = m_item->window();
-            const qreal dpr = win->devicePixelRatio();
-            const int itemPxW = qRound(m_item->width() * dpr);
-            const int itemPxH = qRound(m_item->height() * dpr);
-            // Tolerance is `qCeil(dpr) + 1` so 3× DPR + sub-pixel item
-            // sizes don't push qRound noise past the heuristic and
-            // misclassify a layer FBO as a direct-to-window draw (which
-            // would route through the Y-flip path and mount the viewport
-            // at the wrong framebuffer offset). The original `<= 1` was
-            // tight enough to break at DPR≥2 with item sizes that
-            // happen to round near framebuffer edges.
-            const int isLayerTolerance = qCeil(dpr) + 1;
-            const bool isLayerFbo = qAbs(outputSize.width() - itemPxW) <= isLayerTolerance
-                && qAbs(outputSize.height() - itemPxH) <= isLayerTolerance;
-            if (!isLayerFbo) {
-                // Convert Qt scene-graph coords (top-left origin, Y-down) to
-                // QRhiViewport coords (bottom-left origin, Y-up). Without this
-                // flip, an item at scene-graph y=10 (near top of window)
-                // would mount its viewport at y=10 from the BOTTOM of the
-                // framebuffer — the shader would render at the bottom of the
-                // screen even though its item is anchored at the top. The bug
-                // is invisible for `isLayerFbo` consumers (zone-shader items
-                // with layer.enabled=true render to a per-item FBO whose size
-                // matches the item, so vp{X,Y}=0 is always correct) but
-                // visible for direct-to-window shader items — which is
-                // exactly the SurfaceAnimator's animation-shader case
-                // (attachShaderToAnchor doesn't enable layer on shaderItem).
-                //
-                // Compute the unclamped item rect in framebuffer pixels (Y-up).
-                // That rect IS the viewport: the fullscreen quad maps onto the
-                // viewport, so clamping the viewport to the framebuffer would
-                // squash the whole item into its visible part (a padded glow
-                // stage near a screen edge drawn compressed) instead of
-                // clipping it. QRhi takes an out-of-bounds viewport as is, and
-                // only the SCISSOR is clamped: here, and again by QRhi's
-                // Bounded conversion on the top-left-origin backends. An
-                // empty intersection means the item is fully off-screen and we
-                // skip the draw.
-                //
-                // Each EDGE is rounded and the size taken as the difference,
-                // so at a fractional dpr an animating rect moves its edges
-                // without its size flickering by a pixel from frame to frame.
-                //
-                // The rect is the item's MAPPED rect, so an ancestor scale
-                // (a SurfaceAnimator scale leg on a slot) shrinks the drawn
-                // quad with it. Sizing from width() * dpr alone moved a scaled
-                // item without resizing it. The layer-FBO test above stays on
-                // the unscaled size: a layer FBO is sized to the item itself.
-                // A known limit of that heuristic: a DIRECT-to-window item
-                // whose unscaled size matches the window within the tolerance
-                // is classified as a layer, so under an ancestor scale it is
-                // drawn full size. No known in-tree host has one.
-                const QRectF mapped =
-                    m_item->mapRectToItem(win->contentItem(), QRectF(0, 0, m_item->width(), m_item->height()));
-                const int sceneLeftPx = qRound(mapped.left() * dpr);
-                const int sceneRightPx = qRound(mapped.right() * dpr);
-                const int sceneTopPx = qRound(mapped.top() * dpr);
-                const int sceneBottomPx = qRound(mapped.bottom() * dpr);
-                const int drawPxW = sceneRightPx - sceneLeftPx;
-                const int drawPxH = sceneBottomPx - sceneTopPx;
-                const int rawVpX = sceneLeftPx;
-                const int rawVpY = outputSize.height() - sceneBottomPx;
-                const int leftPx = qMax(0, rawVpX);
-                const int bottomPx = qMax(0, rawVpY);
-                const int rightPx = qMin(outputSize.width(), rawVpX + drawPxW);
-                const int topPx = qMin(outputSize.height(), rawVpY + drawPxH);
-                if (leftPx >= rightPx || bottomPx >= topPx) {
-                    offScreen = true;
-                } else {
-                    vpX = rawVpX;
-                    vpY = rawVpY;
-                    vpW = drawPxW;
-                    vpH = drawPxH;
-                    scX = leftPx;
-                    scY = bottomPx;
-                    scW = rightPx - leftPx;
-                    scH = topPx - bottomPx;
-                }
-            } else {
-                vpW = itemPxW;
-                vpH = itemPxH;
-                scW = itemPxW;
-                scH = itemPxH;
-            }
-        }
-    }
-    if (offScreen) {
-        // Item is fully outside the framebuffer — issuing a draw with a
-        // 1×1 sliver clamped to the nearest edge would still cost a draw
-        // call AND paint a stray pixel (Vulkan accepts but waste and
-        // potential visual glitch). Skip rendering entirely; the next
-        // sync that brings the item back on-screen will re-issue.
-        return;
-    }
-    // Bind the pipeline first: setScissor is only valid with a bound
-    // pipeline that has UsesScissor, and until this bind the bound one is
-    // whatever the batch renderer drew last.
+    // Bind the pipeline first: setScissor is only valid with a bound pipeline
+    // that has UsesScissor.
     cb->setGraphicsPipeline(m_pipeline.get());
-    cb->setViewport(QRhiViewport(vpX, vpY, vpW, vpH));
-    cb->setScissor(QRhiScissor(scX, scY, scW, scH));
+    cb->setViewport(QRhiViewport(vp.viewport.x(), vp.viewport.y(), vp.viewport.width(), vp.viewport.height()));
+    cb->setScissor(QRhiScissor(vp.scissor.x(), vp.scissor.y(), vp.scissor.width(), vp.scissor.height()));
 
     const bool multiBufferMode = m_bufferPaths.size() > 1;
     const bool multipassSingle = !multiBufferMode && !m_bufferPaths.isEmpty() && m_bufferShaderReady && m_bufferPipeline
@@ -1082,15 +779,8 @@ void ShaderNodeRhi::render(const RenderState* state)
     cb->setShaderResources(imageSrb);
     if (gridActive()) {
         if (!m_gridVbo || !m_gridIbo || !m_gridUploaded) {
-            // Grid pending (e.g. prepare() got no resource-update batch this
-            // frame): the pipeline was created with Triangles topology, so
-            // falling back to the 4-vertex strip quad would draw one wrong
-            // triangle and drop a vertex. Skip the frame; the next prepare()
-            // uploads and draws correctly.
             return;
         }
-        // Tessellated image pass for vertex-displacing packs; the pipeline
-        // was created with Triangles topology for exactly this branch.
         QRhiCommandBuffer::VertexInput gridBinding(m_gridVbo.get(), 0);
         cb->setVertexInput(0, 1, &gridBinding, m_gridIbo.get(), 0, QRhiCommandBuffer::IndexUInt16);
         cb->drawIndexed(m_gridIndexCount);
@@ -1101,9 +791,9 @@ void ShaderNodeRhi::render(const RenderState* state)
     }
 }
 
-void ShaderNodeRhi::releaseResources()
+void ShaderPass::releaseResources()
 {
-    qCInfo(lcShaderNode) << "ShaderNodeRhi::releaseResources() called — releasing all RHI resources";
+    qCDebug(lcShaderPass) << "ShaderPass::releaseResources() called, releasing all RHI resources";
     releaseRhiResources();
 }
 

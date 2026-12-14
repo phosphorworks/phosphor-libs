@@ -4,7 +4,7 @@
 #include <PhosphorRendering/ShaderCompiler.h>
 #include <PhosphorShaders/ShaderIncludeResolver.h>
 
-#include "internal.h"
+#include "core_internal.h"
 
 #include <QByteArray>
 #include <QCache>
@@ -123,7 +123,7 @@ QString diskCacheDir()
         const QString d =
             base + QLatin1String("/phosphor-shadercache/qt") + QLatin1String(QT_VERSION_STR) + QLatin1String("-v1");
         if (!QDir().mkpath(d)) {
-            qCWarning(lcShaderNode) << "shader disk cache: cannot create directory" << d << "— disk cache disabled";
+            qCWarning(lcShaderPass) << "shader disk cache: cannot create directory" << d << "— disk cache disabled";
             return QString();
         }
         return d;
@@ -176,7 +176,7 @@ void pruneDiskCacheOnce()
                 ++removed;
             }
         }
-        qCInfo(lcShaderNode) << "shader disk cache: pruned" << removed << "stale entries";
+        qCInfo(lcShaderPass) << "shader disk cache: pruned" << removed << "stale entries";
     });
 }
 
@@ -214,7 +214,7 @@ void writeDiskCache(const QString& path, const QShader& shader)
     // to a re-bake) but a corrupt entry needlessly occupies a cache slot. Abandon
     // the temp file on a short write so no truncated blob is ever published.
     if (f.write(blob) != blob.size()) {
-        qCWarning(lcShaderNode) << "shader disk cache: short write for" << path;
+        qCWarning(lcShaderPass) << "shader disk cache: short write for" << path;
         f.cancelWriting();
         return;
     }
@@ -223,7 +223,7 @@ void writeDiskCache(const QString& path, const QShader& shader)
     // diagnostic) so a persistent "re-bakes every launch" condition is visible
     // at default log levels rather than silent.
     if (!f.commit()) {
-        qCWarning(lcShaderNode) << "shader disk cache: write failed for" << path;
+        qCWarning(lcShaderPass) << "shader disk cache: write failed for" << path;
     }
 }
 
@@ -385,7 +385,7 @@ void ShaderCompiler::clearCache()
         QMutexLocker lock(&cache.mutex);
         cache.entries.clear();
     }
-    // Also flush the filename+mtime cache in shadernoderhicore.cpp so a
+    // Also flush the filename+mtime cache in shaderpass_core.cpp so a
     // single clearCache() call fully invalidates all baked-shader state.
     clearFilenameShaderCache();
 }
