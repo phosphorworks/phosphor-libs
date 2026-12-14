@@ -59,6 +59,9 @@ add_library(PhosphorCompositor SHARED
     include/PhosphorCompositor/ILifecycleHandler.h
     include/PhosphorCompositor/IPlacementTransport.h
     include/PhosphorCompositor/PlacementDragTracker.h
+    include/PhosphorCompositor/PlacementScreenChangeHandler.h
+    include/PhosphorCompositor/PlacementSnapAssistHandler.h
+    include/PhosphorCompositor/PlacementSnapHandler.h
     include/PhosphorCompositor/DaemonClient.h
     include/PhosphorCompositor/TilingState.h
     include/PhosphorCompositor/DecorationDefaults.h
@@ -91,6 +94,9 @@ add_library(PhosphorCompositor SHARED
     src/DBusPlacementTransport.cpp
     src/DecorationManager.cpp
     src/PlacementDragTracker.cpp
+    src/PlacementScreenChangeHandler.cpp
+    src/PlacementSnapAssistHandler.cpp
+    src/PlacementSnapHandler.cpp
     src/SnapAssistFilter.cpp
     src/TriggerParser.cpp
 )

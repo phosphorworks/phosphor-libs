@@ -345,6 +345,36 @@ inline constexpr bool holdsHiddenPark(bool armedParkEntry, bool commandCurrent, 
     return armedParkEntry && commandCurrent && parkStillOff && !stripInView && !frameAtPark && !userMoving;
 }
 
+/// What the compositor does with one entry of a hidden-context batch.
+enum class HiddenLayoutStep : quint8 {
+    Skip, ///< commit nothing and keep existing records unchanged
+    CommitDisarm, ///< commit the rectangle and drop the commanded rectangle
+    CommitArmPark, ///< commit the rectangle and record it as a commanded park
+};
+
+/// Facts about one entry of a hidden-context batch.
+struct HiddenLayoutEntryFacts
+{
+    bool floating = false; ///< entry is floating
+    bool windowLive = false; ///< exact instance resolves to a live window
+    bool userMoving = false; ///< user is moving or resizing the window
+    bool fullscreenBails = false; ///< fullscreen guard blocks geometry apply
+    bool rectAtPark = false; ///< committed rectangle lies off every output
+    bool screenScrolls = true; ///< entry screen runs scrolling mode
+    bool onDesktopInView = false; ///< window is on a desktop currently in view
+    bool maximizeHeld = false; ///< compositor holds a maximize request for the window
+};
+
+/// Decide how to apply one entry of a hidden-context layout batch.
+inline constexpr HiddenLayoutStep hiddenLayoutStep(const HiddenLayoutEntryFacts& facts)
+{
+    if (facts.floating || !facts.windowLive || facts.userMoving || facts.fullscreenBails || !facts.screenScrolls
+        || facts.onDesktopInView || facts.maximizeHeld) {
+        return HiddenLayoutStep::Skip;
+    }
+    return facts.rectAtPark ? HiddenLayoutStep::CommitArmPark : HiddenLayoutStep::CommitDisarm;
+}
+
 /// Whether an entry of a staggered strip batch, voided before its apply, asks
 /// the daemon to emit its rect again (reapplyWindowGeometry).
 ///

@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-animation: add `AnimationController<Handle>` and `StripMotionSampler` to `PhosphorAnimation::Core`
+  for shared window and strip motion handling.
+- phosphor-compositor: add `PlacementSnapAssistHandler`, `PlacementSnapHandler`, and `PlacementScreenChangeHandler` on
+  `IHost` and `IPlacementTransport`, add `IHost` support to `SnapAssistFilter` and `DecorationManager`, and add
+  `ScrollDecisions::hiddenLayoutStep()`.
 - phosphor-rendering: `PhosphorRendering::Core` (`PhosphorRenderingCore`, `PhosphorRenderingCoreConfig.cmake`), a
   Quick-free core target with `ShaderPass` and `ShaderCompiler` linking only `Qt6::Core`, `Qt6::Gui`,
   `PhosphorShaders::PhosphorShaders` (plus private `Qt6::GuiPrivate` and `Qt6::ShaderToolsPrivate`). `ShaderNodeRhi`
@@ -131,6 +136,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-compositor: `DecorationManager` changed layout (`m_bridge` became a pointer and `m_host` was added). Rebuild
+  code that uses it.
 - phosphor-control: `StagingDomain` and `PageController` have new virtual functions (`supportsReset()`,
   `discardPage()`). This breaks the ABI: rebuild each subclass. `discardCurrentPage()` calls `discardPage()` of the
   page, not `discard()`.

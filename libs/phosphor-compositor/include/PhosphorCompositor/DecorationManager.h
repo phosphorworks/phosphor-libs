@@ -6,6 +6,7 @@
 #include "phosphorcompositor_export.h"
 
 #include <PhosphorCompositor/ICompositorBridge.h>
+#include <PhosphorCompositor/IHost.h>
 
 #include <QHash>
 #include <QObject>
@@ -73,10 +74,13 @@ public:
         AlreadyPlaced,
     };
 
-    /// @p bridge must outlive the manager (the KWin effect owns both, with
-    /// the bridge destroyed after the manager). Taken by reference so a null
-    /// bridge is unrepresentable — no runtime guard needed on any call path.
+    /// @p bridge must outlive the manager. Exactly one of m_bridge or m_host
+    /// is non-null for the lifetime of the manager.
     explicit DecorationManager(ICompositorBridge& bridge, QObject* parent = nullptr);
+
+    /// Construct a DecorationManager backed by a typed IHost instead of the
+    /// legacy ICompositorBridge. @p host must outlive the manager.
+    explicit DecorationManager(IHost& host, QObject* parent = nullptr);
 
     // ── Ownership ──────────────────────────────────────────────────────
     /// Low-level primitive: take ownership of @p windowId's decoration and hide
@@ -153,7 +157,9 @@ private:
     /// a same-app sibling for a dead id — physical decoration toggles must
     /// never act on a window other than the one the entry tracks.
     WindowHandle resolveExact(const QString& windowId) const;
+    std::optional<WindowSnapshot> resolveExactHost(const QString& windowId) const;
     void hideNow(WindowHandle w, Placement placement);
+    void hideNowHost(const WindowSnapshot& snap, Placement placement);
     /// @return true when a physical restore happened (and
     /// windowDecorationRestored was emitted); false when the window is gone
     /// or was never physically hidden (priorNoBorder).
@@ -162,7 +168,8 @@ private:
     void pruneIfEmpty(const QString& windowId);
 
     QHash<QString, Entry> m_windows;
-    ICompositorBridge& m_bridge;
+    ICompositorBridge* m_bridge = nullptr;
+    IHost* m_host = nullptr;
 };
 
 } // namespace PhosphorCompositor

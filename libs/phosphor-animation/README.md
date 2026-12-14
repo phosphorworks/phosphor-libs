@@ -52,6 +52,8 @@ User-edited curves and profiles reload live from the user data directory through
 | `PhosphorAnimation::RetargetPolicy`           | Behavior when the target changes during an animation: PreserveVelocity, ResetVelocity or PreservePosition |
 | `PhosphorAnimation::SnapPolicy`               | Free helpers that decide if a transition gets an animation |
 | `PhosphorAnimation::StaggerTimer`             | Schedules animation starts across a group of windows |
+| `PhosphorAnimation::AnimationController<Handle>` | Generic per-window animation controller template with velocity-preserving retargeting and re-entrancy guards |
+| `PhosphorAnimation::StripMotionSampler`       | Velocity, batch-jump compensation, gap filtering, and settle-fade arithmetic for strip motion passes |
 | `PhosphorAnimationLayer::SurfaceAnimator`     | `ISurfaceAnimator` implementation that connects both runtimes to [`phosphor-layer`](../phosphor-layer/README.md) |
 
 ### QML module

@@ -86,3 +86,4 @@ phosphor_apply_test_isolation(pcomp_test_placement_transport)
 set_property(TEST pcomp_test_placement_transport APPEND PROPERTY LABELS "phosphorcompositor")
 
 pcomp_add_decision_test(pcomp_test_placement_drag_tracker test_placement_drag_tracker.cpp)
+pcomp_add_decision_test(pcomp_test_placement_handlers test_placement_handlers.cpp)
