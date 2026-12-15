@@ -179,6 +179,26 @@ public:
         }
     }
 
+    /**
+     * @brief Find the live window with exact stable identifier @p stableId.
+     *
+     * Returns an invalid WindowId{} when no live window matches. Hosts with a
+     * reverse lookup table may override this to avoid walking stackingOrder().
+     */
+    [[nodiscard]] virtual WindowId findWindowByStableId(const QString& stableId) const
+    {
+        if (stableId.isEmpty()) {
+            return {};
+        }
+        const QVector<WindowId> order = stackingOrder();
+        for (const WindowId id : order) {
+            if (auto snap = windowSnapshot(id); snap.has_value() && snap->stableId == stableId) {
+                return id;
+            }
+        }
+        return {};
+    }
+
     // ═══════════════════════════════════════════════════════════════════
     // Window Commands
     // ═══════════════════════════════════════════════════════════════════

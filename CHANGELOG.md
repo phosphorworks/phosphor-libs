@@ -12,11 +12,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
-- phosphor-animation: add `AnimationController<Handle>` and `StripMotionSampler` to `PhosphorAnimation::Core`
-  for shared window and strip motion handling.
+- phosphor-animation: add `AnimationController<Handle>` (with per-call `profileOverride`, `resolveMaxLifetimeMs()`,
+  `reapAllAnimations()`, `hasAnimationsIntersecting()`, and `hasAnimationMatching()`) and `StripMotionSampler` to
+  `PhosphorAnimation::Core` for shared window and strip motion handling.
 - phosphor-compositor: add `PlacementSnapAssistHandler`, `PlacementSnapHandler`, and `PlacementScreenChangeHandler` on
   `IHost` and `IPlacementTransport`, add `IHost` support to `SnapAssistFilter` and `DecorationManager`, and add
-  `ScrollDecisions::hiddenLayoutStep()`.
+  `ScrollDecisions::hiddenLayoutStep()`. Add `IHost::findWindowByStableId()` and `GeometryApplyFlags::Raw`, and
+  update `DecorationManager` to use them.
 - phosphor-rendering: `PhosphorRendering::Core` (`PhosphorRenderingCore`, `PhosphorRenderingCoreConfig.cmake`), a
   Quick-free core target with `ShaderPass` and `ShaderCompiler` linking only `Qt6::Core`, `Qt6::Gui`,
   `PhosphorShaders::PhosphorShaders` (plus private `Qt6::GuiPrivate` and `Qt6::ShaderToolsPrivate`). `ShaderNodeRhi`

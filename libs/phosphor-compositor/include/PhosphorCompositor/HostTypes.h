@@ -285,6 +285,9 @@ enum class GeometryApplyFlags : std::uint8_t {
     None = 0,
     SkipAnimation = 1u << 0,
     Interactive = 1u << 1,
+    /// Re-assert the frame rectangle directly without placement side effects
+    /// (animations, command stamps, placement locks, or drag deferral).
+    Raw = 1u << 2,
 };
 
 template<>
