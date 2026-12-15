@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-geometry: add `std::span` overloads for `enforceMinSizes()`, `clampZonesToScreen()`, `removeRectOverlaps()`,
+  `directionalNeighbor()`, and `edgeMostRect()`. `enforceMinSizes()` uses a 4 KiB stack arena for zero heap allocations
+  up to 64 zones, and spills to heap allocation past 64 zones. `rectToJson()` formats directly with `std::to_chars`
+  instead of building a JSON DOM.
 - phosphor-config: add `CompiledSchema`, `KeyHandle`, and `GroupHandle` in `CompiledSchema.h` for O(1) schema lookup
   and precomputed defaults. Add `Store::keyHandle()`, `Store::read<T>(KeyHandle)`, `Store::compiledSchema()`, and
   direct single-key read hooks on `IBackend` and `JsonBackend` with a bounded group-object cache.

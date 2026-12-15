@@ -4,12 +4,16 @@
 #include <PhosphorGeometry/GeometryUtils.h>
 #include <PhosphorGeometry/JsonKeys.h>
 
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <memory_resource>
+#include <vector>
 
 namespace PhosphorGeometry {
 
@@ -32,166 +36,182 @@ QRect snapToRect(const QRectF& rf)
 // Boundary-based constraint solver for enforceMinSizes
 // ═══════════════════════════════════════════════════════════════════════════════
 
-static bool solveAxisBoundaries(QVector<QRect>& zones, const QVector<int>& minDims, bool horizontal, int gapThreshold)
+namespace {
+
+// Stack arena size for solveAxisBoundaries(). Fits up to 64 zones (128 axis
+// boundaries) with zero heap allocations. Larger inputs spill to
+// std::pmr::new_delete_resource() automatically.
+constexpr size_t kAxisSolverStackBytes = 4096;
+
+[[nodiscard]] inline int minDimAt(std::span<const QSize> minSizes, size_t index, bool horizontal) noexcept
 {
-    const int n = zones.size();
+    if (index >= minSizes.size()) {
+        return 0;
+    }
+    const int dim = horizontal ? minSizes[index].width() : minSizes[index].height();
+    return dim > 0 ? dim : 0;
+}
+
+bool solveAxisBoundaries(std::span<QRect> zones, std::span<const QSize> minSizes, bool horizontal, int gapThreshold)
+{
+    const size_t n = zones.size();
     if (n == 0) {
         return true;
     }
 
-    QVector<int> boundaries;
-    for (int i = 0; i < n; ++i) {
-        int lo = horizontal ? zones[i].left() : zones[i].top();
-        int hi = horizontal ? (zones[i].left() + zones[i].width()) : (zones[i].top() + zones[i].height());
-        if (!boundaries.contains(lo)) {
-            boundaries.append(lo);
-        }
-        if (!boundaries.contains(hi)) {
-            boundaries.append(hi);
-        }
+    alignas(std::max_align_t) std::array<std::byte, kAxisSolverStackBytes> stackBuf;
+    std::pmr::monotonic_buffer_resource arena(stackBuf.data(), stackBuf.size(), std::pmr::new_delete_resource());
+
+    std::pmr::vector<int> boundaries(&arena);
+    boundaries.reserve(n * 2U);
+    for (size_t i = 0; i < n; ++i) {
+        const int lo = horizontal ? zones[i].left() : zones[i].top();
+        const int hi = horizontal ? (zones[i].left() + zones[i].width()) : (zones[i].top() + zones[i].height());
+        boundaries.push_back(lo);
+        boundaries.push_back(hi);
     }
     std::sort(boundaries.begin(), boundaries.end());
+    boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
 
-    const int numBoundaries = boundaries.size();
-    if (numBoundaries < 2) {
+    const size_t numBoundaries = boundaries.size();
+    if (numBoundaries < 2U) {
         return true;
     }
 
-    const int numColumns = numBoundaries - 1;
+    const size_t numColumns = numBoundaries - 1U;
 
-    QVector<int> zoneColumn(n, -1);
-    QVector<bool> colOccupied(numColumns, false);
-    for (int i = 0; i < n; ++i) {
-        int lo = horizontal ? zones[i].left() : zones[i].top();
-        int hi = horizontal ? (zones[i].left() + zones[i].width()) : (zones[i].top() + zones[i].height());
-        int colStart = boundaries.indexOf(lo);
-        int colEnd = boundaries.indexOf(hi);
-        if (colStart < 0 || colEnd < 0 || colEnd != colStart + 1) {
+    std::pmr::vector<size_t> zoneColumn(n, size_t{0}, &arena);
+    std::pmr::vector<uint8_t> colOccupied(numColumns, uint8_t{0}, &arena);
+
+    for (size_t i = 0; i < n; ++i) {
+        const int lo = horizontal ? zones[i].left() : zones[i].top();
+        const int hi = horizontal ? (zones[i].left() + zones[i].width()) : (zones[i].top() + zones[i].height());
+        const auto it = std::lower_bound(boundaries.cbegin(), boundaries.cend(), lo);
+        const size_t colStart = static_cast<size_t>(it - boundaries.cbegin());
+        if (it == boundaries.cend() || *it != lo || colStart + 1U >= numBoundaries || boundaries[colStart + 1U] != hi) {
             return false;
         }
         zoneColumn[i] = colStart;
-        colOccupied[colStart] = true;
+        colOccupied[colStart] = 1U;
     }
 
-    QVector<int> colMinDim(numColumns, 0);
-    QVector<bool> colHasConstraint(numColumns, false);
-    for (int i = 0; i < n; ++i) {
-        int col = zoneColumn[i];
-        colMinDim[col] = qMax(colMinDim[col], minDims[i]);
-        if (minDims[i] > 0) {
-            colHasConstraint[col] = true;
-        }
-    }
-    for (int c = 0; c < numColumns; ++c) {
-        if (!colOccupied[c]) {
-            int gapWidth = boundaries[c + 1] - boundaries[c];
-            if (gapWidth > gapThreshold) {
-                return false;
-            }
-            colMinDim[c] = gapWidth;
-        } else if (colHasConstraint[c]) {
-            colMinDim[c] = qMax(colMinDim[c], GeometryDefaults::MinRectSizePx);
-        } else {
-            colMinDim[c] = qMax(colMinDim[c], 1);
-        }
-    }
+    std::pmr::vector<int> colMinDim(numColumns, 0, &arena);
+    std::pmr::vector<uint8_t> colHasConstraint(numColumns, uint8_t{0}, &arena);
 
-    const int totalSpace = boundaries.last() - boundaries.first();
+    for (size_t i = 0; i < n; ++i) {
+        const size_t col = zoneColumn[i];
+        const int md = minDimAt(minSizes, i, horizontal);
+        if (md > colMinDim[col]) {
+            colMinDim[col] = md;
+        }
+        if (md > 0) {
+            colHasConstraint[col] = 1U;
+        }
+    }
 
     bool needsAdjustment = false;
-    for (int c = 0; c < numColumns; ++c) {
-        int currentDim = boundaries[c + 1] - boundaries[c];
+    int totalMinDim = 0;
+    for (size_t c = 0; c < numColumns; ++c) {
+        const int currentDim = boundaries[c + 1U] - boundaries[c];
+        if (colOccupied[c] == 0U) {
+            if (currentDim > gapThreshold) {
+                return false;
+            }
+            colMinDim[c] = currentDim;
+        } else if (colHasConstraint[c] != 0U) {
+            colMinDim[c] = std::max(colMinDim[c], GeometryDefaults::MinRectSizePx);
+        } else {
+            colMinDim[c] = std::max(colMinDim[c], 1);
+        }
         if (currentDim < colMinDim[c]) {
             needsAdjustment = true;
-            break;
         }
+        totalMinDim += colMinDim[c];
     }
     if (!needsAdjustment) {
         return true;
     }
 
-    int totalMinDim = 0;
-    for (int c = 0; c < numColumns; ++c) {
-        totalMinDim += colMinDim[c];
-    }
+    const int totalSpace = boundaries.back() - boundaries.front();
 
-    QVector<int> newBoundaries = boundaries;
+    std::pmr::vector<int> newBoundaries(boundaries.cbegin(), boundaries.cend(), &arena);
 
     if (totalMinDim > totalSpace) {
         int constrainedTotal = 0;
         int unconstrainedCount = 0;
-        for (int c = 0; c < numColumns; ++c) {
-            if (colHasConstraint[c]) {
+        for (size_t c = 0; c < numColumns; ++c) {
+            if (colHasConstraint[c] != 0U) {
                 constrainedTotal += colMinDim[c];
             } else {
                 ++unconstrainedCount;
             }
         }
 
-        newBoundaries[0] = boundaries.first();
+        newBoundaries[0] = boundaries.front();
         if (constrainedTotal <= totalSpace) {
             int remainder = totalSpace - constrainedTotal;
             int unconstrainedAllocated = 0;
-            for (int c = 0; c < numColumns; ++c) {
+            for (size_t c = 0; c < numColumns; ++c) {
                 int allocated;
-                if (colHasConstraint[c]) {
+                if (colHasConstraint[c] != 0U) {
                     allocated = colMinDim[c];
                 } else {
-                    int share = (unconstrainedCount > 0) ? qMax(1, remainder / unconstrainedCount) : qMax(1, remainder);
-                    allocated = qMin(share, remainder - unconstrainedAllocated);
-                    allocated = qMax(1, allocated);
+                    const int share =
+                        (unconstrainedCount > 0) ? std::max(1, remainder / unconstrainedCount) : std::max(1, remainder);
+                    allocated = std::min(share, remainder - unconstrainedAllocated);
+                    allocated = std::max(1, allocated);
                     unconstrainedAllocated += allocated;
                     --unconstrainedCount;
                     remainder -= allocated;
-                    unconstrainedCount = qMax(unconstrainedCount, 0);
+                    unconstrainedCount = std::max(unconstrainedCount, 0);
                 }
-                newBoundaries[c + 1] = newBoundaries[c] + allocated;
+                newBoundaries[c + 1U] = newBoundaries[c] + allocated;
             }
         } else {
             int remaining = totalSpace;
             int remainingMin = totalMinDim;
-            for (int c = 0; c < numColumns; ++c) {
+            for (size_t c = 0; c < numColumns; ++c) {
                 int allocated;
                 if (remainingMin > 0) {
                     allocated = static_cast<int>(static_cast<qint64>(remaining) * colMinDim[c] / remainingMin);
                 } else {
                     allocated = remaining;
                 }
-                allocated = qMax(1, qMin(allocated, remaining));
+                allocated = std::max(1, std::min(allocated, remaining));
                 remainingMin -= colMinDim[c];
                 remaining -= allocated;
-                newBoundaries[c + 1] = newBoundaries[c] + allocated;
+                newBoundaries[c + 1U] = newBoundaries[c] + allocated;
             }
         }
-        newBoundaries[numColumns] = boundaries.last();
+        newBoundaries[numColumns] = boundaries.back();
     } else {
-        for (int c = 0; c < numColumns; ++c) {
-            int minPos = newBoundaries[c] + colMinDim[c];
-            if (newBoundaries[c + 1] < minPos) {
-                newBoundaries[c + 1] = minPos;
+        for (size_t c = 0; c < numColumns; ++c) {
+            const int minPos = newBoundaries[c] + colMinDim[c];
+            if (newBoundaries[c + 1U] < minPos) {
+                newBoundaries[c + 1U] = minPos;
             }
         }
 
-        if (newBoundaries[numColumns] > boundaries.last()) {
-            newBoundaries[numColumns] = boundaries.last();
+        if (newBoundaries[numColumns] > boundaries.back()) {
+            newBoundaries[numColumns] = boundaries.back();
         }
 
-        for (int c = numColumns - 1; c >= 0; --c) {
-            int maxPos = newBoundaries[c + 1] - colMinDim[c];
+        for (size_t c = numColumns; c-- > 0;) {
+            const int maxPos = newBoundaries[c + 1U] - colMinDim[c];
             if (newBoundaries[c] > maxPos) {
                 newBoundaries[c] = maxPos;
             }
         }
 
-        if (newBoundaries[0] < boundaries.first()) {
-            newBoundaries[0] = boundaries.first();
+        if (newBoundaries[0] < boundaries.front()) {
+            newBoundaries[0] = boundaries.front();
         }
     }
 
-    for (int i = 0; i < n; ++i) {
-        int col = zoneColumn[i];
-        int newLo = newBoundaries[col];
-        int newHi = newBoundaries[col + 1];
+    for (size_t i = 0; i < n; ++i) {
+        const size_t col = zoneColumn[i];
+        const int newLo = newBoundaries[col];
+        const int newHi = newBoundaries[col + 1U];
         if (horizontal) {
             zones[i].setLeft(newLo);
             zones[i].setWidth(newHi - newLo);
@@ -204,33 +224,32 @@ static bool solveAxisBoundaries(QVector<QRect>& zones, const QVector<int>& minDi
     return true;
 }
 
-static void pairwiseFallback(QVector<QRect>& zones, const QVector<int>& minDims, int gapThreshold, bool horizontal)
+void pairwiseFallback(std::span<QRect> zones, std::span<const QSize> minSizes, int gapThreshold, bool horizontal)
 {
-    const int n = zones.size();
+    const size_t n = zones.size();
 
-    auto perpendicularOverlap = [&](int a, int b) -> bool {
+    auto perpendicularOverlap = [&](size_t a, size_t b) -> bool {
         if (horizontal) {
             return zones[a].bottom() >= zones[b].top() && zones[b].bottom() >= zones[a].top();
-        } else {
-            return zones[a].right() >= zones[b].left() && zones[b].right() >= zones[a].left();
         }
+        return zones[a].right() >= zones[b].left() && zones[b].right() >= zones[a].left();
     };
 
-    auto getDim = [&](int i) -> int {
+    auto getDim = [&](size_t i) -> int {
         return horizontal ? zones[i].width() : zones[i].height();
     };
 
-    auto getMinDim = [&](int i) -> int {
-        return qMax(minDims[i], GeometryDefaults::MinRectSizePx);
+    auto getMinDim = [&](size_t i) -> int {
+        return std::max(minDimAt(minSizes, i, horizontal), GeometryDefaults::MinRectSizePx);
     };
 
-    auto applySteal = [&](int reqIdx, int donIdx, int delta, bool donorOnHighSide) {
+    auto applySteal = [&](size_t reqIdx, size_t donIdx, int delta, bool donorOnHighSide) {
         if (horizontal) {
             const int reqLeft = zones[reqIdx].left();
             const int reqRight = zones[reqIdx].right();
             const int donLeft = zones[donIdx].left();
             const int donRight = zones[donIdx].right();
-            for (int k = 0; k < n; ++k) {
+            for (size_t k = 0; k < n; ++k) {
                 if (donorOnHighSide) {
                     if (zones[k].right() == reqRight) {
                         zones[k].setRight(zones[k].right() + delta);
@@ -252,7 +271,7 @@ static void pairwiseFallback(QVector<QRect>& zones, const QVector<int>& minDims,
             const int reqBottom = zones[reqIdx].bottom();
             const int donTop = zones[donIdx].top();
             const int donBottom = zones[donIdx].bottom();
-            for (int k = 0; k < n; ++k) {
+            for (size_t k = 0; k < n; ++k) {
                 if (donorOnHighSide) {
                     if (zones[k].bottom() == reqBottom) {
                         zones[k].setBottom(zones[k].bottom() + delta);
@@ -276,21 +295,18 @@ static void pairwiseFallback(QVector<QRect>& zones, const QVector<int>& minDims,
     for (int round = 0; round < maxRounds; ++round) {
         bool anyStolen = false;
 
-        for (int i = 0; i < n; ++i) {
-            int deficit = qMax(0, getMinDim(i) - getDim(i));
+        for (size_t i = 0; i < n; ++i) {
+            int deficit = std::max(0, getMinDim(i) - getDim(i));
             if (deficit <= 0) {
                 continue;
             }
 
-            for (int j = 0; j < n && deficit > 0; ++j) {
-                if (i == j) {
-                    continue;
-                }
-                if (!perpendicularOverlap(i, j)) {
+            for (size_t j = 0; j < n && deficit > 0; ++j) {
+                if (i == j || !perpendicularOverlap(i, j)) {
                     continue;
                 }
 
-                int surplus = qMax(0, getDim(j) - getMinDim(j));
+                const int surplus = std::max(0, getDim(j) - getMinDim(j));
                 if (surplus <= 0) {
                     continue;
                 }
@@ -320,57 +336,44 @@ static void pairwiseFallback(QVector<QRect>& zones, const QVector<int>& minDims,
                     continue;
                 }
 
-                int steal = qMin(deficit, surplus);
+                int steal = std::min(deficit, surplus);
 
-                for (int k = 0; k < n && steal > 0; ++k) {
-                    if (k == i || k == j) {
-                        continue;
-                    }
-                    if (!perpendicularOverlap(i, k)) {
+                for (size_t k = 0; k < n && steal > 0; ++k) {
+                    if (k == i || k == j || !perpendicularOverlap(i, k)) {
                         continue;
                     }
                     if (horizontal) {
                         if (donorOnHighSide) {
-                            if (zones[k].right() == zones[i].right())
+                            if (zones[k].right() == zones[i].right() || zones[k].left() == zones[j].left()) {
                                 continue;
-                            if (zones[k].left() == zones[j].left())
-                                continue;
-                        } else {
-                            if (zones[k].left() == zones[i].left())
-                                continue;
-                            if (zones[k].right() == zones[j].right())
-                                continue;
-                        }
-                        if (donorOnHighSide) {
-                            int clearance = zones[k].left() - (zones[i].left() + zones[i].width());
+                            }
+                            const int clearance = zones[k].left() - (zones[i].left() + zones[i].width());
                             if (clearance >= 0 && clearance < steal) {
                                 steal = clearance;
                             }
                         } else {
-                            int clearance = zones[i].left() - (zones[k].left() + zones[k].width());
+                            if (zones[k].left() == zones[i].left() || zones[k].right() == zones[j].right()) {
+                                continue;
+                            }
+                            const int clearance = zones[i].left() - (zones[k].left() + zones[k].width());
                             if (clearance >= 0 && clearance < steal) {
                                 steal = clearance;
                             }
                         }
                     } else {
                         if (donorOnHighSide) {
-                            if (zones[k].bottom() == zones[i].bottom())
+                            if (zones[k].bottom() == zones[i].bottom() || zones[k].top() == zones[j].top()) {
                                 continue;
-                            if (zones[k].top() == zones[j].top())
-                                continue;
-                        } else {
-                            if (zones[k].top() == zones[i].top())
-                                continue;
-                            if (zones[k].bottom() == zones[j].bottom())
-                                continue;
-                        }
-                        if (donorOnHighSide) {
-                            int clearance = zones[k].top() - (zones[i].top() + zones[i].height());
+                            }
+                            const int clearance = zones[k].top() - (zones[i].top() + zones[i].height());
                             if (clearance >= 0 && clearance < steal) {
                                 steal = clearance;
                             }
                         } else {
-                            int clearance = zones[i].top() - (zones[k].top() + zones[k].height());
+                            if (zones[k].top() == zones[i].top() || zones[k].bottom() == zones[j].bottom()) {
+                                continue;
+                            }
+                            const int clearance = zones[i].top() - (zones[k].top() + zones[k].height());
                             if (clearance >= 0 && clearance < steal) {
                                 steal = clearance;
                             }
@@ -392,137 +395,170 @@ static void pairwiseFallback(QVector<QRect>& zones, const QVector<int>& minDims,
     }
 }
 
-void enforceMinSizes(QVector<QRect>& zones, const QVector<QSize>& minSizes, int gapThreshold, int innerGap)
+inline char* appendLiteral(char* dst, QLatin1String s) noexcept
 {
-    if (zones.isEmpty() || minSizes.isEmpty()) {
+    std::memcpy(dst, s.data(), static_cast<size_t>(s.size()));
+    return dst + s.size();
+}
+
+inline char* appendJsonIntField(char* dst, char* bufEnd, bool leadingComma, QLatin1String key, int value) noexcept
+{
+    if (leadingComma) {
+        *dst++ = ',';
+    }
+    *dst++ = '"';
+    dst = appendLiteral(dst, key);
+    *dst++ = '"';
+    *dst++ = ':';
+    const auto [end, ec] = std::to_chars(dst, bufEnd, value);
+    Q_ASSERT(ec == std::errc{});
+    return end;
+}
+
+} // namespace
+
+void enforceMinSizes(std::span<QRect> zones, std::span<const QSize> minSizes, int gapThreshold, int innerGap)
+{
+    if (zones.empty() || minSizes.empty()) {
         return;
     }
 
-    const int n = zones.size();
-
-    QVector<int> minWidths(n, 0);
-    QVector<int> minHeights(n, 0);
+    const size_t n = zones.size();
+    const size_t checkCount = std::min(n, minSizes.size());
     bool anyConstrained = false;
-    for (int i = 0; i < n; ++i) {
-        const QSize ms = (i < minSizes.size()) ? minSizes[i] : QSize();
-        if (ms.width() > 0) {
-            minWidths[i] = ms.width();
-        }
-        if (ms.height() > 0) {
-            minHeights[i] = ms.height();
-        }
-        if (minWidths[i] > 0 || minHeights[i] > 0) {
+    for (size_t i = 0; i < checkCount; ++i) {
+        if (minSizes[i].width() > 0 || minSizes[i].height() > 0) {
             anyConstrained = true;
+            break;
         }
     }
     if (!anyConstrained) {
         return;
     }
 
-    bool widthSolved = solveAxisBoundaries(zones, minWidths, true, gapThreshold);
+    const bool widthSolved = solveAxisBoundaries(zones, minSizes, true, gapThreshold);
     if (!widthSolved) {
-        pairwiseFallback(zones, minWidths, gapThreshold, true);
+        pairwiseFallback(zones, minSizes, gapThreshold, true);
     } else {
         bool widthDeficit = false;
-        for (int i = 0; i < n; ++i) {
-            if (minWidths[i] > 0 && zones[i].width() < qMax(minWidths[i], GeometryDefaults::MinRectSizePx)) {
+        for (size_t i = 0; i < checkCount; ++i) {
+            const int mw = minSizes[i].width();
+            if (mw > 0 && zones[i].width() < std::max(mw, GeometryDefaults::MinRectSizePx)) {
                 widthDeficit = true;
                 break;
             }
         }
         if (widthDeficit) {
-            pairwiseFallback(zones, minWidths, gapThreshold, true);
+            pairwiseFallback(zones, minSizes, gapThreshold, true);
         }
     }
 
-    bool heightSolved = solveAxisBoundaries(zones, minHeights, false, gapThreshold);
+    const bool heightSolved = solveAxisBoundaries(zones, minSizes, false, gapThreshold);
     if (!heightSolved) {
-        pairwiseFallback(zones, minHeights, gapThreshold, false);
+        pairwiseFallback(zones, minSizes, gapThreshold, false);
     } else {
         bool heightDeficit = false;
-        for (int i = 0; i < n; ++i) {
-            if (minHeights[i] > 0 && zones[i].height() < qMax(minHeights[i], GeometryDefaults::MinRectSizePx)) {
+        for (size_t i = 0; i < checkCount; ++i) {
+            const int mh = minSizes[i].height();
+            if (mh > 0 && zones[i].height() < std::max(mh, GeometryDefaults::MinRectSizePx)) {
                 heightDeficit = true;
                 break;
             }
         }
         if (heightDeficit) {
-            pairwiseFallback(zones, minHeights, gapThreshold, false);
+            pairwiseFallback(zones, minSizes, gapThreshold, false);
         }
     }
 
     removeRectOverlaps(zones, minSizes, innerGap);
 }
 
+void enforceMinSizes(QVector<QRect>& zones, const QVector<QSize>& minSizes, int gapThreshold, int innerGap)
+{
+    if (zones.isEmpty() || minSizes.isEmpty()) {
+        return;
+    }
+    enforceMinSizes(std::span<QRect>(zones.data(), static_cast<size_t>(zones.size())),
+                    std::span<const QSize>(minSizes.constData(), static_cast<size_t>(minSizes.size())), gapThreshold,
+                    innerGap);
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // Min-size-aware overlap removal (multi-pass convergence)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-void removeRectOverlaps(QVector<QRect>& zones, const QVector<QSize>& minSizes, int innerGap)
+void removeRectOverlaps(std::span<QRect> zones, std::span<const QSize> minSizes, int innerGap)
 {
-    if (zones.size() < 2) {
+    if (zones.size() < 2U) {
         return;
     }
 
-    const int n = zones.size();
+    const size_t n = zones.size();
     const bool hasMinSizes = (minSizes.size() == n);
 
     constexpr int maxPasses = 5;
     for (int pass = 0; pass < maxPasses; ++pass) {
         bool changed = false;
 
-        for (int i = 0; i < n; ++i) {
-            for (int j = i + 1; j < n; ++j) {
-                if (zones[i].bottom() < zones[j].top() || zones[j].bottom() < zones[i].top()) {
+        for (size_t i = 0; i < n; ++i) {
+            int iTop = zones[i].top();
+            int iBottom = zones[i].bottom();
+            int iLeft = zones[i].left();
+            int iRight = iLeft + zones[i].width();
+
+            for (size_t j = i + 1U; j < n; ++j) {
+                const int jTop = zones[j].top();
+                const int jBottom = zones[j].bottom();
+                if (iBottom < jTop || jBottom < iTop) {
                     continue;
                 }
-                int iRight = zones[i].left() + zones[i].width();
-                int jRight = zones[j].left() + zones[j].width();
-                int overlapLeft = qMax(zones[i].left(), zones[j].left());
-                int overlapRight = qMin(iRight, jRight);
+                const int jLeft = zones[j].left();
+                const int jRight = jLeft + zones[j].width();
+                const int overlapLeft = std::max(iLeft, jLeft);
+                const int overlapRight = std::min(iRight, jRight);
                 if (overlapLeft >= overlapRight) {
                     continue;
                 }
 
-                int leftIdx = (zones[i].left() <= zones[j].left()) ? i : j;
-                int rightIdx = (leftIdx == i) ? j : i;
+                const size_t leftIdx = (iLeft <= jLeft) ? i : j;
+                const size_t rightIdx = (leftIdx == i) ? j : i;
 
                 int leftMinW = GeometryDefaults::MinRectSizePx;
                 int rightMinW = GeometryDefaults::MinRectSizePx;
                 if (hasMinSizes) {
                     if (minSizes[leftIdx].width() > 0) {
-                        leftMinW = qMax(leftMinW, minSizes[leftIdx].width());
+                        leftMinW = std::max(leftMinW, minSizes[leftIdx].width());
                     }
                     if (minSizes[rightIdx].width() > 0) {
-                        rightMinW = qMax(rightMinW, minSizes[rightIdx].width());
+                        rightMinW = std::max(rightMinW, minSizes[rightIdx].width());
                     }
                 }
 
-                int leftSurplus = qMax(0, zones[leftIdx].width() - leftMinW);
-                int rightSurplus = qMax(0, zones[rightIdx].width() - rightMinW);
+                const int leftSurplus = std::max(0, zones[leftIdx].width() - leftMinW);
+                const int rightSurplus = std::max(0, zones[rightIdx].width() - rightMinW);
 
                 int boundary;
-                int overlapAmount = overlapRight - overlapLeft;
+                const int overlapAmount = overlapRight - overlapLeft;
 
                 if (leftSurplus + rightSurplus <= 0) {
                     boundary = (overlapLeft + overlapRight) / 2;
                 } else {
-                    int leftShare = static_cast<int>(static_cast<qint64>(overlapAmount) * rightSurplus
-                                                     / (leftSurplus + rightSurplus));
+                    const int leftShare = static_cast<int>(static_cast<qint64>(overlapAmount) * rightSurplus
+                                                           / (leftSurplus + rightSurplus));
                     boundary = overlapLeft + leftShare;
                 }
 
-                int leftExclusiveRight = zones[leftIdx].left() + leftMinW;
-                boundary = qMax(boundary, leftExclusiveRight);
-                int rightMaxLeft = (zones[rightIdx].left() + zones[rightIdx].width()) - rightMinW;
-                boundary = qMin(boundary, rightMaxLeft);
+                const int leftExclusiveRight = zones[leftIdx].left() + leftMinW;
+                boundary = std::max(boundary, leftExclusiveRight);
+                const int rightMaxLeft = (zones[rightIdx].left() + zones[rightIdx].width()) - rightMinW;
+                boundary = std::min(boundary, rightMaxLeft);
 
                 int leftBound = boundary;
                 int rightBound = boundary;
                 if (innerGap > 0) {
-                    int halfGap = innerGap / 2;
-                    int candidateLeft = boundary - halfGap;
-                    int candidateRight = boundary + (innerGap - halfGap);
+                    const int halfGap = innerGap / 2;
+                    const int candidateLeft = boundary - halfGap;
+                    const int candidateRight = boundary + (innerGap - halfGap);
                     if ((candidateLeft - zones[leftIdx].left()) >= leftMinW
                         && ((zones[rightIdx].left() + zones[rightIdx].width()) - candidateRight) >= rightMinW) {
                         leftBound = candidateLeft;
@@ -530,70 +566,79 @@ void removeRectOverlaps(QVector<QRect>& zones, const QVector<QSize>& minSizes, i
                     }
                 }
 
-                int newLeftWidth = leftBound - zones[leftIdx].left();
-                int newRightWidth = (zones[rightIdx].left() + zones[rightIdx].width()) - rightBound;
+                const int newLeftWidth = leftBound - zones[leftIdx].left();
+                const int newRightWidth = (zones[rightIdx].left() + zones[rightIdx].width()) - rightBound;
 
                 if (newLeftWidth > 0 && newRightWidth > 0) {
                     zones[leftIdx].setWidth(newLeftWidth);
                     zones[rightIdx].setLeft(rightBound);
                     zones[rightIdx].setWidth(newRightWidth);
+                    iLeft = zones[i].left();
+                    iRight = iLeft + zones[i].width();
                     changed = true;
                 }
             }
         }
 
-        for (int i = 0; i < n; ++i) {
-            for (int j = i + 1; j < n; ++j) {
-                if (zones[i].right() < zones[j].left() || zones[j].right() < zones[i].left()) {
+        for (size_t i = 0; i < n; ++i) {
+            int iLeft = zones[i].left();
+            int iRight = zones[i].right();
+            int iTop = zones[i].top();
+            int iBottom = iTop + zones[i].height();
+
+            for (size_t j = i + 1U; j < n; ++j) {
+                const int jLeft = zones[j].left();
+                const int jRight = zones[j].right();
+                if (iRight < jLeft || jRight < iLeft) {
                     continue;
                 }
-                int iBottom = zones[i].top() + zones[i].height();
-                int jBottom = zones[j].top() + zones[j].height();
-                int overlapTop = qMax(zones[i].top(), zones[j].top());
-                int overlapBottom = qMin(iBottom, jBottom);
+                const int jTop = zones[j].top();
+                const int jBottom = jTop + zones[j].height();
+                const int overlapTop = std::max(iTop, jTop);
+                const int overlapBottom = std::min(iBottom, jBottom);
                 if (overlapTop >= overlapBottom) {
                     continue;
                 }
 
-                int topIdx = (zones[i].top() <= zones[j].top()) ? i : j;
-                int bottomIdx = (topIdx == i) ? j : i;
+                const size_t topIdx = (iTop <= jTop) ? i : j;
+                const size_t bottomIdx = (topIdx == i) ? j : i;
 
                 int topMinH = GeometryDefaults::MinRectSizePx;
                 int bottomMinH = GeometryDefaults::MinRectSizePx;
                 if (hasMinSizes) {
                     if (minSizes[topIdx].height() > 0) {
-                        topMinH = qMax(topMinH, minSizes[topIdx].height());
+                        topMinH = std::max(topMinH, minSizes[topIdx].height());
                     }
                     if (minSizes[bottomIdx].height() > 0) {
-                        bottomMinH = qMax(bottomMinH, minSizes[bottomIdx].height());
+                        bottomMinH = std::max(bottomMinH, minSizes[bottomIdx].height());
                     }
                 }
 
-                int topSurplus = qMax(0, zones[topIdx].height() - topMinH);
-                int bottomSurplus = qMax(0, zones[bottomIdx].height() - bottomMinH);
+                const int topSurplus = std::max(0, zones[topIdx].height() - topMinH);
+                const int bottomSurplus = std::max(0, zones[bottomIdx].height() - bottomMinH);
 
                 int boundary;
-                int overlapAmount = overlapBottom - overlapTop;
+                const int overlapAmount = overlapBottom - overlapTop;
 
                 if (topSurplus + bottomSurplus <= 0) {
                     boundary = (overlapTop + overlapBottom) / 2;
                 } else {
-                    int topShare = static_cast<int>(static_cast<qint64>(overlapAmount) * bottomSurplus
-                                                    / (topSurplus + bottomSurplus));
+                    const int topShare = static_cast<int>(static_cast<qint64>(overlapAmount) * bottomSurplus
+                                                          / (topSurplus + bottomSurplus));
                     boundary = overlapTop + topShare;
                 }
 
-                int topExclusiveBottom = zones[topIdx].top() + topMinH;
-                boundary = qMax(boundary, topExclusiveBottom);
-                int bottomMaxTop = (zones[bottomIdx].top() + zones[bottomIdx].height()) - bottomMinH;
-                boundary = qMin(boundary, bottomMaxTop);
+                const int topExclusiveBottom = zones[topIdx].top() + topMinH;
+                boundary = std::max(boundary, topExclusiveBottom);
+                const int bottomMaxTop = (zones[bottomIdx].top() + zones[bottomIdx].height()) - bottomMinH;
+                boundary = std::min(boundary, bottomMaxTop);
 
                 int topBound = boundary;
                 int bottomBound = boundary;
                 if (innerGap > 0) {
-                    int halfGap = innerGap / 2;
-                    int candidateTop = boundary - halfGap;
-                    int candidateBottom = boundary + (innerGap - halfGap);
+                    const int halfGap = innerGap / 2;
+                    const int candidateTop = boundary - halfGap;
+                    const int candidateBottom = boundary + (innerGap - halfGap);
                     if ((candidateTop - zones[topIdx].top()) >= topMinH
                         && ((zones[bottomIdx].top() + zones[bottomIdx].height()) - candidateBottom) >= bottomMinH) {
                         topBound = candidateTop;
@@ -601,13 +646,15 @@ void removeRectOverlaps(QVector<QRect>& zones, const QVector<QSize>& minSizes, i
                     }
                 }
 
-                int newTopHeight = topBound - zones[topIdx].top();
-                int newBottomHeight = (zones[bottomIdx].top() + zones[bottomIdx].height()) - bottomBound;
+                const int newTopHeight = topBound - zones[topIdx].top();
+                const int newBottomHeight = (zones[bottomIdx].top() + zones[bottomIdx].height()) - bottomBound;
 
                 if (newTopHeight > 0 && newBottomHeight > 0) {
                     zones[topIdx].setHeight(newTopHeight);
                     zones[bottomIdx].setTop(bottomBound);
                     zones[bottomIdx].setHeight(newBottomHeight);
+                    iTop = zones[i].top();
+                    iBottom = iTop + zones[i].height();
                     changed = true;
                 }
             }
@@ -619,13 +666,22 @@ void removeRectOverlaps(QVector<QRect>& zones, const QVector<QSize>& minSizes, i
     }
 }
 
+void removeRectOverlaps(QVector<QRect>& zones, const QVector<QSize>& minSizes, int innerGap)
+{
+    if (zones.size() < 2) {
+        return;
+    }
+    removeRectOverlaps(std::span<QRect>(zones.data(), static_cast<size_t>(zones.size())),
+                       std::span<const QSize>(minSizes.constData(), static_cast<size_t>(minSizes.size())), innerGap);
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // Position-only bounds clamp
 // ═══════════════════════════════════════════════════════════════════════════════
 
-void clampZonesToScreen(QVector<QRect>& zones, const QVector<QSize>& minSizes, const QRect& screen)
+void clampZonesToScreen(std::span<QRect> zones, std::span<const QSize> minSizes, const QRect& screen)
 {
-    if (!screen.isValid() || zones.isEmpty()) {
+    if (!screen.isValid() || zones.empty()) {
         return;
     }
     const int screenLeft = screen.x();
@@ -633,7 +689,7 @@ void clampZonesToScreen(QVector<QRect>& zones, const QVector<QSize>& minSizes, c
     const int screenRight = screen.x() + screen.width();
     const int screenBottom = screen.y() + screen.height();
 
-    for (int i = 0; i < zones.size(); ++i) {
+    for (size_t i = 0; i < zones.size(); ++i) {
         QRect& zone = zones[i];
         const QSize ms = (i < minSizes.size()) ? minSizes[i] : QSize(0, 0);
         const int effW = std::max(zone.width(), std::max(0, ms.width()));
@@ -654,18 +710,40 @@ void clampZonesToScreen(QVector<QRect>& zones, const QVector<QSize>& minSizes, c
     }
 }
 
+void clampZonesToScreen(QVector<QRect>& zones, const QVector<QSize>& minSizes, const QRect& screen)
+{
+    if (!screen.isValid() || zones.isEmpty()) {
+        return;
+    }
+    clampZonesToScreen(std::span<QRect>(zones.data(), static_cast<size_t>(zones.size())),
+                       std::span<const QSize>(minSizes.constData(), static_cast<size_t>(minSizes.size())), screen);
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // Utilities
 // ═══════════════════════════════════════════════════════════════════════════════
 
 QString rectToJson(const QRect& rect)
 {
-    QJsonObject obj;
-    obj[JsonKeys::X] = rect.x();
-    obj[JsonKeys::Y] = rect.y();
-    obj[JsonKeys::Width] = rect.width();
-    obj[JsonKeys::Height] = rect.height();
-    return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    // Format compact JSON directly on the stack in QJsonObject's sorted key
+    // order (height, width, x, y).
+    constexpr size_t kMaxIntChars = static_cast<size_t>(std::numeric_limits<int>::digits10) + 2U;
+    constexpr size_t kKeysBytes =
+        static_cast<size_t>(JsonKeys::Height.size() + JsonKeys::Width.size() + JsonKeys::X.size() + JsonKeys::Y.size());
+    // Braces (2) + 4 * (`"` + `"` + `:`) (12) + 3 commas (3) = 17 delimiter bytes.
+    constexpr size_t kMaxEncodedBytes = 17U + kKeysBytes + 4U * kMaxIntChars;
+    std::array<char, 96> buf;
+    static_assert(kMaxEncodedBytes <= sizeof(buf), "rectToJson stack buffer too small");
+
+    char* p = buf.data();
+    char* const fieldEnd = buf.data() + buf.size() - 1U;
+    *p++ = '{';
+    p = appendJsonIntField(p, fieldEnd, false, JsonKeys::Height, rect.height());
+    p = appendJsonIntField(p, fieldEnd, true, JsonKeys::Width, rect.width());
+    p = appendJsonIntField(p, fieldEnd, true, JsonKeys::X, rect.x());
+    p = appendJsonIntField(p, fieldEnd, true, JsonKeys::Y, rect.y());
+    *p++ = '}';
+    return QString::fromLatin1(buf.data(), static_cast<qsizetype>(p - buf.data()));
 }
 
 QRect insetRect(const QRect& rect, int inset)

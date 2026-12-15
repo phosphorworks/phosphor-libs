@@ -47,3 +47,6 @@ function(pg_add_test _name)
 endfunction()
 
 pg_add_test(pg_test_directional_neighbor test_directional_neighbor.cpp)
+pg_add_test(pg_test_geometry_utils test_geometry_utils.cpp)
+pg_add_test(pg_test_geometry_benchmark test_geometry_benchmark.cpp)
+set_property(TEST pg_test_geometry_benchmark APPEND PROPERTY LABELS "bench")
