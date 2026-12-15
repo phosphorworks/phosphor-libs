@@ -77,3 +77,34 @@ target_link_libraries(test_phosphordbus_singleinstance
 add_test(NAME test_phosphordbus_singleinstance COMMAND test_phosphordbus_singleinstance)
 phosphor_apply_test_isolation(test_phosphordbus_singleinstance)
 set_property(TEST test_phosphordbus_singleinstance APPEND PROPERTY LABELS "phosphordbus")
+
+add_executable(test_phosphordbus_dod
+    test_phosphordbus_dod.cpp
+)
+
+target_link_libraries(test_phosphordbus_dod
+    PRIVATE
+        PhosphorDBus::PhosphorDBus
+        Qt6::DBus
+        Qt6::Test
+        ${CMAKE_DL_LIBS}
+)
+
+add_test(NAME test_phosphordbus_dod COMMAND test_phosphordbus_dod)
+phosphor_apply_test_isolation(test_phosphordbus_dod)
+set_property(TEST test_phosphordbus_dod APPEND PROPERTY LABELS "phosphordbus")
+
+add_executable(test_phosphordbus_benchmark
+    test_phosphordbus_benchmark.cpp
+)
+
+target_link_libraries(test_phosphordbus_benchmark
+    PRIVATE
+        PhosphorDBus::PhosphorDBus
+        Qt6::DBus
+        Qt6::Test
+)
+
+add_test(NAME test_phosphordbus_benchmark COMMAND test_phosphordbus_benchmark)
+phosphor_apply_test_isolation(test_phosphordbus_benchmark)
+set_property(TEST test_phosphordbus_benchmark APPEND PROPERTY LABELS "phosphordbus" "bench")

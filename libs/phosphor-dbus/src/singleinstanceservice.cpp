@@ -8,14 +8,28 @@
 #include <QDBusMessage>
 #include <QObject>
 
+#include <utility>
+
 namespace PhosphorDBus {
 
 SingleInstanceIds SingleInstanceIds::forAppId(const QString& appId)
 {
-    QString path = QLatin1Char('/') + appId;
-    path.replace(QLatin1Char('.'), QLatin1Char('/'));
-    path.replace(QLatin1Char('-'), QLatin1Char('_'));
-    return SingleInstanceIds{appId, path, appId};
+    const qsizetype len = appId.size();
+    QString path(1 + len, Qt::Uninitialized);
+    QChar* const dst = path.data();
+    dst[0] = QLatin1Char('/');
+    const QChar* const src = appId.constData();
+    for (qsizetype i = 0; i < len; ++i) {
+        const QChar c = src[i];
+        if (c == QLatin1Char('.')) {
+            dst[i + 1] = QLatin1Char('/');
+        } else if (c == QLatin1Char('-')) {
+            dst[i + 1] = QLatin1Char('_');
+        } else {
+            dst[i + 1] = c;
+        }
+    }
+    return SingleInstanceIds{appId, std::move(path), appId};
 }
 
 SingleInstanceService::SingleInstanceService(SingleInstanceIds ids, QObject* exportObject,
@@ -97,7 +111,9 @@ bool SingleInstanceService::forward(const SingleInstanceIds& ids, const QString&
         return false;
     }
     QDBusMessage call = QDBusMessage::createMethodCall(ids.serviceName, ids.objectPath, ids.interfaceName, method);
-    call.setArguments(args);
+    if (!args.isEmpty()) {
+        call.setArguments(args);
+    }
     // Do not let the call start a program either, in case the owner went
     // away after the check.
     call.setAutoStartService(false);

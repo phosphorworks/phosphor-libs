@@ -8,6 +8,8 @@
 #include <QDBusPendingCallWatcher>
 #include <QObject>
 
+#include <utility>
+
 namespace PhosphorDBus {
 
 Client::Client(QDBusConnection connection, QString service, QString objectPath, const QLoggingCategory* log)
@@ -21,14 +23,16 @@ Client::Client(QDBusConnection connection, QString service, QString objectPath, 
 QDBusMessage Client::createCall(const QString& interface, const QString& method, const QVariantList& args) const
 {
     QDBusMessage msg = QDBusMessage::createMethodCall(m_service, m_objectPath, interface, method);
-    msg.setArguments(args);
+    if (!args.isEmpty()) {
+        msg.setArguments(args);
+    }
     return msg;
 }
 
 void Client::fireAndForget(QObject* parent, const QString& interface, const QString& method, const QVariantList& args,
                            const QString& logContext) const
 {
-    const QString ctx = logContext.isEmpty() ? method : logContext;
+    const QString& ctx = logContext.isEmpty() ? method : logContext;
     if (!parent) {
         qCWarning(*m_log) << ctx << "fireAndForget called with null parent, ignoring";
         return;
