@@ -22,6 +22,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -46,6 +47,108 @@ constexpr qint64 MaxReplyLineBytesLimit = std::numeric_limits<qint64>::max() - 1
 // The most characters of a text of the server that the client keeps for
 // the reason of a close.
 constexpr qsizetype MaxPeerTextLength = 256;
+
+// Maximum JSON container nesting depth that Qt's JSON parser accepts.
+constexpr int MaxJsonNestingDepth = 1024;
+constexpr qint64 MaxExactJsonInteger = qint64(1) << 53;
+
+// Returns true when all bytes in @p line are ASCII whitespace, without
+// allocating a trimmed copy.
+bool isBlankLine(const QByteArray& line) noexcept
+{
+    for (const char ch : line) {
+        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\f' && ch != '\v') {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Single-pass zero-allocation check that compact UTF-8 JSON does not exceed
+// @p maxDepth nested objects or arrays.
+bool exceedsJsonNestingDepth(const QByteArray& line, int maxDepth) noexcept
+{
+    int depth = 0;
+    bool inString = false;
+    bool escaped = false;
+    for (const char ch : line) {
+        if (inString) {
+            if (escaped) {
+                escaped = false;
+            } else if (ch == '\\') {
+                escaped = true;
+            } else if (ch == '"') {
+                inString = false;
+            }
+            continue;
+        }
+        if (ch == '"') {
+            inString = true;
+        } else if (ch == '{' || ch == '[') {
+            if (++depth > maxDepth) {
+                return true;
+            }
+        } else if (ch == '}' || ch == ']') {
+            --depth;
+        }
+    }
+    return false;
+}
+
+// Validates a client-built request object and its serialized line without
+// re-parsing the JSON document into a Request and QVariantList.
+bool validateOutboundRequest(const QJsonObject& obj, const QByteArray& line, qint64 id, QString* problem)
+{
+    if (id < -MaxExactJsonInteger || id > MaxExactJsonInteger) {
+        *problem = QStringLiteral("'id' must be an integer from -2^53 to 2^53");
+        return false;
+    }
+    const QString type = obj.value(QLatin1String(Field::Type)).toString();
+    if (type == QLatin1String(RequestType::Call)) {
+        if (obj.value(QLatin1String(Field::Target)).toString().isEmpty()) {
+            *problem = QStringLiteral("'call' requires a non-empty 'target'");
+            return false;
+        }
+        if (obj.value(QLatin1String(Field::Fn)).toString().isEmpty()) {
+            *problem = QStringLiteral("'call' requires a non-empty 'fn'");
+            return false;
+        }
+        const QJsonArray args = obj.value(QLatin1String(Field::Args)).toArray();
+        if (args.size() > MaxRequestArgs) {
+            *problem = QStringLiteral("'args' length %1 exceeds limit of %2").arg(args.size()).arg(MaxRequestArgs);
+            return false;
+        }
+    } else if (type == QLatin1String(RequestType::Schema)) {
+        if (obj.value(QLatin1String(Field::Target)).toString().isEmpty()) {
+            *problem = QStringLiteral("'schema' requires a non-empty 'target'");
+            return false;
+        }
+    } else if (type == QLatin1String(RequestType::Subscribe)) {
+        if (obj.value(QLatin1String(Field::Target)).toString().isEmpty()) {
+            *problem = QStringLiteral("'subscribe' requires a non-empty 'target'");
+            return false;
+        }
+        if (obj.value(QLatin1String(Field::Signal)).toString().isEmpty()) {
+            *problem = QStringLiteral("'subscribe' requires a non-empty 'signal'");
+            return false;
+        }
+    } else if (type == QLatin1String(RequestType::Unsubscribe)) {
+        const auto subId = integerId(obj.value(QLatin1String(Field::SubscriptionId)));
+        if (!subId) {
+            *problem = QStringLiteral("'subscriptionId' must be an integer from -2^53 to 2^53");
+            return false;
+        }
+        if (*subId == 0) {
+            *problem = QStringLiteral("'unsubscribe' requires a non-zero 'subscriptionId'");
+            return false;
+        }
+    }
+    if (!line.startsWith('{') || exceedsJsonNestingDepth(line, MaxJsonNestingDepth)) {
+        *problem = QStringLiteral("request JSON exceeds nesting limit of %1").arg(MaxJsonNestingDepth);
+        return false;
+    }
+    return true;
+}
 
 QJsonObject request(const char* type)
 {
@@ -121,12 +224,43 @@ struct IpcClient::Private
     // ended. The events of such a connection that still wait in the queue
     // look here.
     using EndedLater = std::shared_ptr<QSet<qint64>>;
+
+    // Flat tagged delivery record returned by interpret(). Executes directly
+    // in readLines() without type-erased std::function heap allocations, and
+    // moves into queued invocations in endConnection().
+    struct Delivery
+    {
+        enum class Kind : uint8_t {
+            None,
+            ReplyCallback,
+            SubscribedEvent,
+            DirectEvent,
+            SubscriptionEnded,
+        };
+
+        Kind kind = Kind::None;
+        qint64 id = 0;
+        QString target;
+        QString signalName;
+        QJsonArray args;
+        IpcReply reply;
+        Callback callback;
+        EndedLater endedLater;
+
+        explicit operator bool() const noexcept
+        {
+            return kind != Kind::None;
+        }
+    };
+
+    void deliver(const Delivery& item) const;
+
     // What one line of the server means. It changes the client's own
     // books immediately, and returns what the caller sees of the line (a
     // callback, a signal), to run now or from the event loop. `problem`
     // gets a text for a line that the client cannot read. `endedLater` is
     // given for a call that goes into the queue.
-    std::function<void()> interpret(const QByteArray& line, QString* problem, const EndedLater& endedLater = {});
+    Delivery interpret(const QByteArray& line, QString* problem, const EndedLater& endedLater = {});
     // What becomes of the lines that the client has not handled yet.
     enum class Rest {
         Deliver,
@@ -387,11 +521,10 @@ qint64 IpcClient::Private::send(const char* function, QJsonObject request, Pendi
                  .arg(MaxRequestLineBytes));
         return id;
     }
-    // The router answers a line that it cannot read with an error that
-    // names no request, so the callback of such a request would never
-    // run. The router's own check tells which lines those are.
+    // Validate required fields and nesting depth without re-parsing the line
+    // through QJsonDocument::fromJson() and toVariantList().
     QString problem;
-    if (!parseRequest(line, &problem)) {
+    if (!validateOutboundRequest(request, line, id, &problem)) {
         fail(std::move(waiting.callback), ClientErrorCode::InvalidRequest, problem);
         return id;
     }
@@ -521,23 +654,24 @@ void IpcClient::Private::readLines()
             input.append(bytes);
             continue;
         }
-        const QByteArray line = input.mid(lineStart, newline - lineStart);
+        const qsizetype lineLen = newline - lineStart;
+        const QByteArray line = QByteArray::fromRawData(input.constData() + lineStart, lineLen);
         lineStart = newline + 1;
         scanned = lineStart;
-        if (line.size() > maxReplyLineBytes) {
+        if (lineLen > maxReplyLineBytes) {
             problem = QStringLiteral("the server sent a line longer than %1 bytes").arg(maxReplyLineBytes);
             break;
         }
-        std::function<void()> delivery = interpret(line, &problem);
+        Delivery delivery = interpret(line, &problem);
         if (!problem.isEmpty()) {
             break;
         }
         if (delivery) {
-            delivery();
+            deliver(delivery);
             // The callback goes here, before the checks below. An object
             // that it holds can close the client in its destructor, and
             // the loop must see that before it reads the socket again.
-            delivery = nullptr;
+            delivery = {};
             if (!self) {
                 return;
             }
@@ -588,10 +722,38 @@ void IpcClient::Private::readLinesLater()
         Qt::QueuedConnection);
 }
 
-std::function<void()> IpcClient::Private::interpret(const QByteArray& line, QString* problem,
-                                                    const EndedLater& endedLater)
+void IpcClient::Private::deliver(const Delivery& item) const
 {
-    if (line.trimmed().isEmpty()) {
+    switch (item.kind) {
+    case Delivery::Kind::None:
+        return;
+    case Delivery::Kind::ReplyCallback:
+        if (item.callback) {
+            item.callback(item.reply);
+        }
+        return;
+    case Delivery::Kind::SubscribedEvent:
+        if (item.endedLater && item.endedLater->contains(item.id)) {
+            return;
+        }
+        Q_EMIT q->eventReceived(item.id, item.target, item.signalName, item.args);
+        return;
+    case Delivery::Kind::DirectEvent:
+        Q_EMIT q->eventReceived(0, item.target, item.signalName, item.args);
+        return;
+    case Delivery::Kind::SubscriptionEnded:
+        if (item.endedLater && item.endedLater->contains(item.id)) {
+            return;
+        }
+        Q_EMIT q->subscriptionEnded(item.id, item.reply);
+        return;
+    }
+}
+
+IpcClient::Private::Delivery IpcClient::Private::interpret(const QByteArray& line, QString* problem,
+                                                           const EndedLater& endedLater)
+{
+    if (isBlankLine(line)) {
         return {};
     }
     QJsonParseError parseError{};
@@ -617,12 +779,14 @@ std::function<void()> IpcClient::Private::interpret(const QByteArray& line, QStr
             if (subscription == subscriptions.cend()) {
                 return {};
             }
-            return [client = q, id = *id, names = *subscription, args, endedLater] {
-                if (endedLater && endedLater->contains(id)) {
-                    return;
-                }
-                Q_EMIT client->eventReceived(id, names.target, names.signalName, args);
-            };
+            Delivery out;
+            out.kind = Delivery::Kind::SubscribedEvent;
+            out.id = *id;
+            out.target = subscription->target;
+            out.signalName = subscription->signalName;
+            out.args = args;
+            out.endedLater = endedLater;
+            return out;
         }
         const QString target = object.value(QLatin1String(Field::Target)).toString();
         const QString signalName = object.value(QLatin1String(Field::Signal)).toString();
@@ -631,9 +795,12 @@ std::function<void()> IpcClient::Private::interpret(const QByteArray& line, QStr
         if (target.isEmpty() || signalName.isEmpty()) {
             return {};
         }
-        return [client = q, target, signalName, args] {
-            Q_EMIT client->eventReceived(0, target, signalName, args);
-        };
+        Delivery out;
+        out.kind = Delivery::Kind::DirectEvent;
+        out.target = target;
+        out.signalName = signalName;
+        out.args = args;
+        return out;
     }
 
     const bool isError = type == QLatin1String(ResponseType::Error);
@@ -672,12 +839,12 @@ std::function<void()> IpcClient::Private::interpret(const QByteArray& line, QStr
         if (!pending.contains(*id)) {
             // The server ends a subscription with an error under its id.
             if (subscriptions.remove(*id)) {
-                return [client = q, id = *id, reply, endedLater] {
-                    if (endedLater && endedLater->contains(id)) {
-                        return;
-                    }
-                    Q_EMIT client->subscriptionEnded(id, reply);
-                };
+                Delivery out;
+                out.kind = Delivery::Kind::SubscriptionEnded;
+                out.id = *id;
+                out.reply = std::move(reply);
+                out.endedLater = endedLater;
+                return out;
             }
             return {};
         }
@@ -700,9 +867,11 @@ std::function<void()> IpcClient::Private::interpret(const QByteArray& line, QStr
     if (!answered.callback) {
         return {};
     }
-    return [callback = std::move(answered.callback), reply] {
-        callback(reply);
-    };
+    Delivery out;
+    out.kind = Delivery::Kind::ReplyCallback;
+    out.reply = std::move(reply);
+    out.callback = std::move(answered.callback);
+    return out;
 }
 
 void IpcClient::Private::endConnection(const QString& reason, Rest rest)
@@ -749,19 +918,20 @@ void IpcClient::Private::endConnection(const QString& reason, Rest rest)
         return entry.expired();
     });
     endedSets.append(later);
-    QList<std::function<void()>> deliveries;
+    QList<Delivery> deliveries;
     for (;;) {
         const qsizetype newline = input.indexOf('\n', lineStart);
         if (newline < 0) {
             break;
         }
-        const QByteArray line = input.mid(lineStart, newline - lineStart);
+        const qsizetype lineLen = newline - lineStart;
+        const QByteArray line = QByteArray::fromRawData(input.constData() + lineStart, lineLen);
         lineStart = newline + 1;
-        if (line.size() > maxReplyLineBytes) {
+        if (lineLen > maxReplyLineBytes) {
             break;
         }
         QString problem;
-        std::function<void()> delivery = interpret(line, &problem, later);
+        Delivery delivery = interpret(line, &problem, later);
         if (!problem.isEmpty()) {
             break;
         }
@@ -776,8 +946,13 @@ void IpcClient::Private::endConnection(const QString& reason, Rest rest)
     const QString text = serverError.isEmpty() ? reason : QStringLiteral("%1: %2").arg(reason, serverError);
     serverError.clear();
 
-    for (std::function<void()>& delivery : deliveries) {
-        QMetaObject::invokeMethod(q, std::move(delivery), Qt::QueuedConnection);
+    for (Delivery& delivery : deliveries) {
+        QMetaObject::invokeMethod(
+            q,
+            [this, item = std::move(delivery)]() {
+                deliver(item);
+            },
+            Qt::QueuedConnection);
     }
     // In the order the requests were made.
     QHash<qint64, Pending> waiting = std::exchange(pending, {});

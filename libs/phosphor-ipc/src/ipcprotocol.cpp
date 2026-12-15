@@ -264,72 +264,87 @@ QJsonValue variantToJson(const QVariant& v)
     }
     // An untyped QML function returns a JavaScript value, and an object or
     // array from it would otherwise go out as its toString(), "".
-    if (v.metaType() == QMetaType::fromType<QJSValue>()) {
+    static const QMetaType jsValueType = QMetaType::fromType<QJSValue>();
+    if (v.metaType() == jsValueType) {
         const QVariant converted = v.value<QJSValue>().toVariant(QJSValue::ConvertJSObjects);
         // The conversion gives a function back as it is. JSON has no form
         // for one, and converting it again would never end.
-        if (converted.metaType() == QMetaType::fromType<QJSValue>()) {
+        if (converted.metaType() == jsValueType) {
             return QJsonValue::Null;
         }
         return variantToJson(converted);
     }
+    const void* raw = v.constData();
     switch (v.typeId()) {
     case QMetaType::Nullptr:
         // A JSON null that came in as an argument, or a JavaScript null.
         return QJsonValue::Null;
     case QMetaType::Bool:
-        return v.toBool();
+        return raw ? *static_cast<const bool*>(raw) : v.toBool();
     case QMetaType::Int:
+        return static_cast<double>(raw ? *static_cast<const int*>(raw) : v.toInt());
+    case QMetaType::LongLong:
+        return static_cast<double>(raw ? *static_cast<const qlonglong*>(raw) : v.toLongLong());
     case QMetaType::Short:
     case QMetaType::Long:
-    case QMetaType::LongLong:
     case QMetaType::SChar:
     case QMetaType::Char:
-        // Signed integer metatypes (≤64-bit). JSON numbers are IEEE
-        // 754 doubles with 53 bits of integer precision; values
-        // above 2^53 lose precision on the wire, but values that
-        // fit in 53 bits round-trip exactly. A char is a number here,
-        // as the router takes a number for a char parameter.
         return static_cast<double>(v.toLongLong());
     case QMetaType::UInt:
+        return static_cast<double>(raw ? *static_cast<const uint*>(raw) : v.toUInt());
+    case QMetaType::ULongLong:
+        return static_cast<double>(raw ? *static_cast<const qulonglong*>(raw) : v.toULongLong());
     case QMetaType::UShort:
     case QMetaType::ULong:
-    case QMetaType::ULongLong:
     case QMetaType::UChar:
-        // Unsigned variants must NOT route through toLongLong: on
-        // LP64 systems ULong is 64-bit unsigned, and values above
-        // LLONG_MAX wrap to negative when cast to qint64. Route
-        // through the unsigned converter so the magnitude survives
-        // (subject to the same 2^53 JSON precision ceiling).
         return static_cast<double>(v.toULongLong());
     case QMetaType::Double:
+        return raw ? *static_cast<const double*>(raw) : v.toDouble();
     case QMetaType::Float:
     case QMetaType::Float16:
         return v.toDouble();
     case QMetaType::QString:
-        return v.toString();
+        return raw ? QJsonValue(*static_cast<const QString*>(raw)) : QJsonValue(v.toString());
     case QMetaType::QDateTime: {
         // QVariant::toString() gives local time with no offset, which a
         // reader in another time zone cannot place.
+        if (raw) {
+            const auto& dateTime = *static_cast<const QDateTime*>(raw);
+            return dateTime.isValid() ? QJsonValue(dateTime.toUTC().toString(Qt::ISODateWithMs))
+                                      : QJsonValue(QJsonValue::Null);
+        }
         const QDateTime dateTime = v.toDateTime();
         return dateTime.isValid() ? QJsonValue(dateTime.toUTC().toString(Qt::ISODateWithMs))
                                   : QJsonValue(QJsonValue::Null);
     }
     case QMetaType::QStringList: {
         QJsonArray arr;
-        // toStringList() returns an owned copy, so range-for is safe
-        // (no detach risk on a temporary).
-        for (const QString& s : v.toStringList()) {
+        if (raw) {
+            const auto& list = *static_cast<const QStringList*>(raw);
+            for (const QString& s : list) {
+                arr.append(s);
+            }
+            return arr;
+        }
+        const QStringList list = v.toStringList();
+        for (const QString& s : list) {
             arr.append(s);
         }
         return arr;
     }
     case QMetaType::QVariantList:
-        return listToJson(v.toList());
+        return raw ? listToJson(*static_cast<const QVariantList*>(raw)) : listToJson(v.toList());
     case QMetaType::QVariantMap:
-        return mapToJson(v.toMap());
+        return raw ? mapToJson(*static_cast<const QVariantMap*>(raw)) : mapToJson(v.toMap());
     case QMetaType::QVariantHash: {
         QJsonObject obj;
+        if (raw) {
+            const auto& hash = *static_cast<const QVariantHash*>(raw);
+            for (auto it = hash.cbegin(); it != hash.cend(); ++it) {
+                obj.insert(it.key(), variantToJson(it.value()));
+            }
+            return obj;
+        }
         const QVariantHash hash = v.toHash();
         for (auto it = hash.cbegin(); it != hash.cend(); ++it) {
             obj.insert(it.key(), variantToJson(it.value()));
@@ -337,12 +352,19 @@ QJsonValue variantToJson(const QVariant& v)
         return obj;
     }
     case QMetaType::QJsonValue:
-        return v.toJsonValue();
+        return raw ? *static_cast<const QJsonValue*>(raw) : v.toJsonValue();
     case QMetaType::QJsonObject:
-        return v.toJsonObject();
+        return raw ? QJsonValue(*static_cast<const QJsonObject*>(raw)) : QJsonValue(v.toJsonObject());
     case QMetaType::QJsonArray:
-        return v.toJsonArray();
+        return raw ? QJsonValue(*static_cast<const QJsonArray*>(raw)) : QJsonValue(v.toJsonArray());
     case QMetaType::QJsonDocument: {
+        if (raw) {
+            const auto& document = *static_cast<const QJsonDocument*>(raw);
+            if (document.isObject()) {
+                return document.object();
+            }
+            return document.isArray() ? QJsonValue(document.array()) : QJsonValue(QJsonValue::Null);
+        }
         const QJsonDocument document = v.toJsonDocument();
         if (document.isObject()) {
             return document.object();

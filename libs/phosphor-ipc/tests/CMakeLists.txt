@@ -90,3 +90,9 @@ target_compile_definitions(test_phosphor_ipc_cli
 )
 add_dependencies(test_phosphor_ipc_cli phosphor_ipc_cli_fixture)
 target_link_libraries(test_phosphor_ipc_cli PRIVATE PhosphorIpc::PhosphorIpcCli)
+
+phosphoripc_add_test(test_phosphor_ipc_benchmark)
+set_property(TEST test_phosphor_ipc_benchmark APPEND PROPERTY LABELS "bench")
+
+phosphoripc_add_test(test_phosphor_ipc_dod)
+target_link_libraries(test_phosphor_ipc_dod PRIVATE ${CMAKE_DL_LIBS})

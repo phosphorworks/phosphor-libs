@@ -25,8 +25,10 @@
 #include <QMetaType>
 #include <QScopeGuard>
 #include <QString>
+#include <QStringView>
 #include <QThread>
 #include <QTimer>
+#include <QUtf8StringView>
 #include <QVariant>
 
 #include <algorithm>
@@ -530,8 +532,8 @@ bool IpcRouter::registerTarget(const QString& name, QObject* object)
         qWarning("PhosphorIpc::IpcRouter::registerTarget: null object for '%s' ignored", qPrintable(name));
         return false;
     }
-    if (m_targets.contains(name)) {
-        QObject* existing = m_targets.value(name).data();
+    if (const auto existingIt = m_targets.find(name); existingIt != m_targets.end()) {
+        QObject* existing = existingIt.value().object.data();
         if (existing == object) {
             // Same name + same object is idempotent; treat as success
             // so a caller calling registerTarget twice (or two
@@ -544,30 +546,20 @@ bool IpcRouter::registerTarget(const QString& name, QObject* object)
         }
         // Prior QObject was destroyed out from under us; the
         // QPointer auto-cleared without emitting targetUnregistered
-        // (QPointer clearing is silent by design). We DON'T emit a
-        // synthetic unregister here either, it would create an
-        // observable empty-then-filled gap for any Qt::DirectConnection
-        // slot reading listTargets() during the emission. Instead,
-        // overwrite the slot in place and emit a single
-        // targetRegistered. Observers that cared about the prior
-        // QObject can connect to its destroyed() signal directly. The
-        // prior object's subscriptions end, as unregisterTarget ends
-        // them, so they do not stream the new object's events.
-        m_targets.remove(name);
+        // (QPointer clearing is silent by design). Overwrite the slot
+        // in place and end the prior object's subscriptions.
+        m_targets.erase(existingIt);
         endSubscriptionsTo(name);
     }
-    m_targets.insert(name, QPointer<QObject>(object));
+    TargetEntry entry;
+    entry.object = QPointer<QObject>(object);
+    ensureTargetCache(entry, object);
+    m_targets.insert(name, std::move(entry));
     // Auto-remove the registry entry if the target QObject is
-    // destroyed without an explicit unregisterTarget call (the
-    // documented contract is "unregister first, then destroy", but
-    // a contract violation shouldn't leak null-QPointer entries
-    // forever). Context bound to `this` so the connection is torn
-    // down when the router dies; lambda captures `name` by value
-    // because the target QObject is being destroyed, so any
-    // pointer-derived key would be stale by the time we ran.
+    // destroyed without an explicit unregisterTarget call.
     QObject::connect(object, &QObject::destroyed, this, [this, name]() {
         const auto it = m_targets.constFind(name);
-        if (it != m_targets.constEnd() && !it.value()) {
+        if (it != m_targets.constEnd() && !it.value().object) {
             m_targets.erase(it);
             endSubscriptionsTo(name);
             Q_EMIT targetUnregistered(name);
@@ -575,6 +567,73 @@ bool IpcRouter::registerTarget(const QString& name, QObject* object)
     });
     Q_EMIT targetRegistered(name);
     return true;
+}
+
+void IpcRouter::ensureTargetCache(TargetEntry& entry, const QObject* obj)
+{
+    if (!obj) {
+        return;
+    }
+    const QMetaObject* meta = obj->metaObject();
+    if (!meta) {
+        return;
+    }
+    const int count = meta->methodCount();
+    if (entry.cachedMeta == meta && entry.cachedMethodCount == count) {
+        return;
+    }
+    entry.methods.clear();
+    entry.signals_.clear();
+    const int first = detail::firstUserMethodIndex(obj);
+    for (int i = first; i < count; ++i) {
+        const QMetaMethod m = meta->method(i);
+        if (m.access() != QMetaMethod::Public) {
+            continue;
+        }
+        if (m.methodType() == QMetaMethod::Signal) {
+            entry.signals_.append(m.name());
+            continue;
+        }
+        if (detail::isHiddenMethod(meta, m)) {
+            continue;
+        }
+        entry.methods.append(CachedMethod{m.name(), i, m.parameterCount()});
+    }
+    entry.cachedMeta = meta;
+    entry.cachedMethodCount = count;
+}
+
+QMetaMethod IpcRouter::findCachedMethod(const TargetEntry& entry, const QMetaObject* meta, const QString& fnName,
+                                        int expectedArity)
+{
+    if (!meta) {
+        return {};
+    }
+    const QStringView fnView(fnName);
+    int fallbackIndex = -1;
+    for (const CachedMethod& cm : entry.methods) {
+        if (QUtf8StringView(cm.name.constData(), cm.name.size()) != fnView) {
+            continue;
+        }
+        if (cm.parameterCount == expectedArity) {
+            return meta->method(cm.methodIndex);
+        }
+        if (fallbackIndex < 0) {
+            fallbackIndex = cm.methodIndex;
+        }
+    }
+    return fallbackIndex >= 0 ? meta->method(fallbackIndex) : QMetaMethod{};
+}
+
+bool IpcRouter::hasCachedSignal(const TargetEntry& entry, const QString& signalName)
+{
+    const QStringView sigView(signalName);
+    for (const QByteArray& sig : entry.signals_) {
+        if (QUtf8StringView(sig.constData(), sig.size()) == sigView) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void IpcRouter::unregisterTarget(const QString& name, QObject* object)
@@ -590,7 +649,7 @@ void IpcRouter::unregisterTarget(const QString& name, QObject* object)
     // name) MUST NOT be able to tear down the legitimate owner's
     // binding when it gets destroyed. Passing nullptr opts out of
     // the check (administrative unregister path).
-    if (object && it.value().data() != object) {
+    if (object && it.value().object.data() != object) {
         return;
     }
     m_targets.erase(it);
@@ -600,26 +659,26 @@ void IpcRouter::unregisterTarget(const QString& name, QObject* object)
 
 void IpcRouter::endSubscriptionsTo(const QString& name)
 {
-    // Subscriptions go with their target. Kept, they would stream again
-    // when the name is registered later, perhaps by another object, to a
-    // client that subscribed to the old one. Each subscriber hears that its
-    // stream ended: an error frame whose id is the subscription id. The
-    // writes are buffered and cannot close a socket here, so the hash is
-    // not changed under the loop.
+    // Subscriptions go with their target. Each subscriber receives a
+    // NO_SUCH_TARGET error under its subscription id.
     for (auto subs = m_subscriptionsBySocket.begin(); subs != m_subscriptionsBySocket.end(); ++subs) {
         QLocalSocket* socket = subs.key();
         QList<Subscription>& list = subs.value();
-        for (auto sub = list.begin(); sub != list.end();) {
-            if (sub->target != name) {
-                ++sub;
+        for (qsizetype i = list.size() - 1; i >= 0; --i) {
+            if (list.at(i).target != name) {
                 continue;
             }
             if (socket && socket->state() == QLocalSocket::ConnectedState) {
-                socket->write(writeLine(buildError(sub->subscriptionId, QString::fromUtf8(ErrorCode::NoSuchTarget),
-                                                   QStringLiteral("target '%1' was unregistered").arg(name))));
+                socket->write(
+                    writeLine(buildError(list.at(i).subscriptionId, QString::fromUtf8(ErrorCode::NoSuchTarget),
+                                         QStringLiteral("target '%1' was unregistered").arg(name))));
             }
-            uncountSubscription(*sub);
-            sub = list.erase(sub);
+            uncountSubscription(list.at(i));
+            const qsizetype last = list.size() - 1;
+            if (i != last) {
+                list[i] = std::move(list[last]);
+            }
+            list.pop_back();
         }
     }
 }
@@ -631,7 +690,7 @@ QStringList IpcRouter::listTargets() const
     // cbegin/cend (not begin/end) so the implicitly-shared QHash
     // doesn't detach on a const accessor in the hot path.
     for (auto it = m_targets.cbegin(); it != m_targets.cend(); ++it) {
-        if (it.value()) {
+        if (it.value().object) {
             ids.append(it.key());
         }
     }
@@ -644,7 +703,7 @@ QObject* IpcRouter::target(const QString& name) const
     if (it == m_targets.constEnd()) {
         return nullptr;
     }
-    return it.value().data();
+    return it.value().object.data();
 }
 
 QJsonObject IpcRouter::schemaFor(const QString& targetName) const
@@ -681,15 +740,14 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
         return {};
     };
 
-    QObject* obj = target(targetName);
+    const auto targetIt = m_targets.find(targetName);
+    QObject* obj = (targetIt != m_targets.end()) ? targetIt.value().object.data() : nullptr;
     if (!obj) {
         return fail(InvokeOutcome::NoSuchTarget, QStringLiteral("unknown target '%1'").arg(targetName));
     }
-    // Pick the overload whose arity matches args.size(). When no
-    // overload's arity lines up, findInvokableMethod still returns a
-    // name-only fallback so we can surface a precise
-    // ArgCountMismatch citing the actual expected arity.
-    const QMetaMethod method = detail::findInvokableMethod(obj, fn, static_cast<int>(args.size()));
+    // Look up the overload in the target's cached flat method table.
+    ensureTargetCache(targetIt.value(), obj);
+    const QMetaMethod method = findCachedMethod(targetIt.value(), obj->metaObject(), fn, static_cast<int>(args.size()));
     if (!method.isValid()) {
         return fail(InvokeOutcome::NoSuchFn,
                     QStringLiteral("target '%1' has no invokable method '%2'").arg(targetName, fn));
@@ -702,26 +760,18 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
                         .arg(args.size()));
     }
 
-    // Build the arg array. Qt's invokeMethod uses 10
-    // QGenericArgument slots; QML-declared functions rarely exceed
-    // this in practice. For each arg, coerce the incoming QVariant
-    // to the method's expected parameter type.
+    // Build the arg array on the stack. Qt's invokeMethod uses 10
+    // QGenericArgument slots, so coerced arguments fit without heap allocation.
     if (args.size() > MaxCallArgs) {
         return fail(InvokeOutcome::ArgCountMismatch,
                     QStringLiteral("argument count exceeds dispatch limit of %1").arg(MaxCallArgs));
     }
-    // reserve() is load-bearing: the second loop below builds
-    // QGenericArgument values holding const T* pointers into each
-    // coerced QVariant's internal storage. A reallocation during
-    // append() would invalidate those pointers, so pre-reserve the
-    // exact final size.
-    // A QVariant parameter (an untyped QML function argument) takes the
-    // incoming variant as it is: QVariant::convert() cannot convert to
-    // QVariant itself, and the method wants the variant, not its content.
     const QMetaType variantType = QMetaType::fromType<QVariant>();
-    QVariantList coerced;
-    coerced.reserve(args.size());
-    for (int i = 0; i < args.size(); ++i) {
+    static_assert(MaxCallArgs == 10);
+    QVariant coerced[MaxCallArgs];
+    QGenericArgument g[MaxCallArgs];
+    const int argCount = static_cast<int>(args.size());
+    for (int i = 0; i < argCount; ++i) {
         QVariant v = args.at(i);
         const QMetaType expected(method.parameterType(i));
         if (expected != variantType && v.metaType() != expected) {
@@ -731,10 +781,6 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
                                 .arg(i)
                                 .arg(targetName, fn, v.toString(), QLatin1String(expected.name())));
             }
-            // QVariant converts a double or a float through qint64, so one
-            // from 2^63 up would become 2^63 - 1 in an unsigned parameter
-            // of 64 bits. numberFits() passed it, so it is under 2^64 and
-            // the cast is defined.
             const bool toUnsigned64 = expected.id() == QMetaType::ULongLong
                 || (expected.id() == QMetaType::ULong && sizeof(unsigned long) == sizeof(qulonglong));
             const bool fromFloating = v.metaType().id() == QMetaType::Double || v.metaType().id() == QMetaType::Float;
@@ -742,9 +788,6 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
                 v = QVariant::fromValue(static_cast<qulonglong>(v.toDouble()));
             }
             if (!v.convert(expected)) {
-                // typeName() can return nullptr for a default-
-                // constructed QVariant (e.g. JSON null in an args
-                // slot). QLatin1String(nullptr) is UB, so guard.
                 const char* incomingType = args.at(i).typeName();
                 return fail(InvokeOutcome::ArgConvertFailed,
                             QStringLiteral("arg %1 for '%2.%3': cannot convert %4 to %5")
@@ -753,16 +796,9 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
                                      QLatin1String(expected.name())));
             }
         }
-        coerced.append(std::move(v));
-    }
-
-    // The invoke below names ten arguments.
-    static_assert(MaxCallArgs == 10);
-    QGenericArgument g[MaxCallArgs];
-    for (int i = 0; i < coerced.size(); ++i) {
-        g[i] = QMetaType(method.parameterType(i)) == variantType
-            ? QGenericArgument("QVariant", &coerced.at(i))
-            : QGenericArgument(coerced.at(i).typeName(), coerced.at(i).constData());
+        coerced[i] = std::move(v);
+        g[i] = expected == variantType ? QGenericArgument("QVariant", &coerced[i])
+                                       : QGenericArgument(coerced[i].typeName(), coerced[i].constData());
     }
 
     QVariant returnValue;
@@ -905,11 +941,26 @@ void IpcRouter::handleClientReadyRead(QLocalSocket* socket)
     if (!socket || m_socketsInDispatch.contains(socket)) {
         return;
     }
-    m_socketsInDispatch.insert(socket);
+    m_socketsInDispatch.append(socket);
     readFrames(socket);
-    m_socketsInDispatch.remove(socket);
-    if (m_socketsToDelete.remove(socket)) {
-        socket->deleteLater();
+    const qsizetype dispatchIdx = m_socketsInDispatch.indexOf(socket);
+    if (dispatchIdx >= 0) {
+        const qsizetype last = m_socketsInDispatch.size() - 1;
+        if (dispatchIdx != last) {
+            m_socketsInDispatch[dispatchIdx] = m_socketsInDispatch.at(last);
+        }
+        m_socketsInDispatch.pop_back();
+    }
+    if (!m_socketsToDelete.isEmpty()) {
+        const qsizetype delIdx = m_socketsToDelete.indexOf(socket);
+        if (delIdx >= 0) {
+            const qsizetype last = m_socketsToDelete.size() - 1;
+            if (delIdx != last) {
+                m_socketsToDelete[delIdx] = m_socketsToDelete.at(last);
+            }
+            m_socketsToDelete.pop_back();
+            socket->deleteLater();
+        }
     }
 }
 
@@ -1026,7 +1077,9 @@ void IpcRouter::retireSocket(QLocalSocket* socket)
     // under the dispatch that runs the method. handleClientReadyRead
     // deletes such a socket when the dispatch unwinds.
     if (m_socketsInDispatch.contains(socket)) {
-        m_socketsToDelete.insert(socket);
+        if (!m_socketsToDelete.contains(socket)) {
+            m_socketsToDelete.append(socket);
+        }
         return;
     }
     socket->deleteLater();
