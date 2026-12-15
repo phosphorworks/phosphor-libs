@@ -50,3 +50,43 @@ add_test(NAME test_overlay_smoke COMMAND test_overlay_smoke)
 phosphor_apply_test_isolation(test_overlay_smoke)
 set_property(TEST test_overlay_smoke APPEND PROPERTY LABELS "phosphoroverlay")
 phosphor_append_test_environment(test_overlay_smoke "QT_QPA_PLATFORM=offscreen")
+
+add_executable(test_overlayshellstore
+    test_overlayshellstore.cpp
+)
+target_link_libraries(test_overlayshellstore
+    PRIVATE
+        PhosphorOverlay::PhosphorOverlay
+        Qt6::Test
+)
+add_test(NAME test_overlayshellstore COMMAND test_overlayshellstore)
+phosphor_apply_test_isolation(test_overlayshellstore)
+set_property(TEST test_overlayshellstore APPEND PROPERTY LABELS "phosphoroverlay")
+phosphor_append_test_environment(test_overlayshellstore "QT_QPA_PLATFORM=offscreen")
+
+add_executable(test_overlay_dod
+    test_overlay_dod.cpp
+)
+target_link_libraries(test_overlay_dod
+    PRIVATE
+        PhosphorOverlay::PhosphorOverlay
+        Qt6::Test
+        ${CMAKE_DL_LIBS}
+)
+add_test(NAME test_overlay_dod COMMAND test_overlay_dod)
+phosphor_apply_test_isolation(test_overlay_dod)
+set_property(TEST test_overlay_dod APPEND PROPERTY LABELS "phosphoroverlay")
+phosphor_append_test_environment(test_overlay_dod "QT_QPA_PLATFORM=offscreen")
+
+add_executable(test_overlay_benchmark
+    test_overlay_benchmark.cpp
+)
+target_link_libraries(test_overlay_benchmark
+    PRIVATE
+        PhosphorOverlay::PhosphorOverlay
+        Qt6::Test
+)
+add_test(NAME test_overlay_benchmark COMMAND test_overlay_benchmark)
+phosphor_apply_test_isolation(test_overlay_benchmark)
+set_property(TEST test_overlay_benchmark APPEND PROPERTY LABELS "phosphoroverlay" "bench")
+phosphor_append_test_environment(test_overlay_benchmark "QT_QPA_PLATFORM=offscreen")

@@ -26,6 +26,8 @@
 #include <QMetaObject>
 #include <QString>
 
+#include <cstdint>
+
 class QQuickItem;
 class QQuickWindow;
 class QScreen;
@@ -42,13 +44,10 @@ class PHOSPHOROVERLAY_EXPORT ShellState
 {
 public:
     ShellState() = default;
-    // Non-copyable, non-movable: ShellHost owns these objects as
-    // heap-allocated raw pointers and consumers cache borrowed
-    // references via `ShellHost::getOrCreateStateFor`. A copy (e.g.
-    // `auto copy = host.getOrCreateStateFor(id)` instead of `auto&`)
-    // would silently duplicate the mechanism pointers and slot map,
-    // leaving the caller's mutations invisible to the host. Block at
-    // compile time.
+    // Non-copyable and non-movable. OverlayShellStore owns each ShellState
+    // through std::unique_ptr<ShellState>, and consumers cache borrowed
+    // references via ShellHost::getOrCreateStateFor. Blocking copies at
+    // compile time prevents accidental shallow copies of pointers and slots.
     ShellState(const ShellState&) = delete;
     ShellState(ShellState&&) = delete;
     ShellState& operator=(const ShellState&) = delete;
@@ -115,16 +114,14 @@ private:
     QQuickWindow* m_shellWindow = nullptr;
     QQuickItem* m_shellRoot = nullptr;
     QScreen* m_physScreen = nullptr;
-    /// First-frame tracking for the keyboard grab (see
-    /// ShellHost::syncSurfaceState). m_surfaceStateWatch arms
-    /// m_firstFrameWatch whenever the surface enters State::Shown, i.e. maps,
-    /// and the first presented frame after that clears
-    /// m_awaitingFirstFrame and sends a grab the sync deferred. Both
-    /// connections are dropped by destroyShell.
+    /// First-frame tracking connections for the keyboard grab (see
+    /// ShellHost::syncSurfaceState). OverlayShellStore::hotStates() holds
+    /// the hot awaiting and deferred flags. Both connections drop on
+    /// destroyShell, and the monotonic epochs reject stale queued deliveries.
     QMetaObject::Connection m_surfaceStateWatch;
     QMetaObject::Connection m_firstFrameWatch;
-    bool m_awaitingFirstFrame = false;
-    bool m_keyboardGrabDeferred = false;
+    uint64_t m_surfaceEpoch = 0;
+    uint64_t m_frameWatchEpoch = 0;
 };
 
 } // namespace PhosphorOverlay

@@ -6,6 +6,7 @@
 /// Umbrella header for PhosphorOverlay. Pulls in the full public API.
 /// For lean includes, include the individual headers instead.
 
+#include <PhosphorOverlay/OverlayShellStore.h>
 #include <PhosphorOverlay/ShellHost.h>
 #include <PhosphorOverlay/ShellState.h>
 #include <PhosphorOverlay/SlotEntry.h>

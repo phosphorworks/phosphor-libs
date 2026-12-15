@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-overlay: add `OverlayShellStore`, `ShellHandle`, and `ShellHot` in `OverlayShellStore.h`, plus
+  `ShellHost::store()`, `ShellHost::handleFor()`, and `ShellHost::stateForHandle()`. Per-screen overlay state now lives
+  in a QObject-free generational slot map with dense parallel arrays and single-owner `std::unique_ptr<ShellState>`
+  storage.
 - phosphor-service-idle: add `IdleStore`, `IdleHot`, `IdleInhibitHandle`, `IdleStageSpec`, `IdleInhibitResult`, and
   `IdleTransition` in `IdleStore.h`. The sorted stage ladder and generational idle-inhibition slot map now live in a
   QObject-free, Wayland-free store. `IdleService::store()` exposes read-only access.
@@ -183,6 +187,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-overlay: `ShellHost` replaces raw owning `QHash<QString, ShellState*>` and `QSet<QString>` members with
+  `OverlayShellStore`, and moves `ShellState`'s first-frame and keyboard-grab flags into `ShellHot`. This changes the
+  `ShellHost` and `ShellState` layouts and breaks the ABI. Rebuild code that uses `ShellHost` or `ShellState`.
+  `screenIds()` and `failureScreenIds()` return implicitly shared snapshots with zero steady-state allocations.
+  `makePerInstanceRole()` formats the generation counter with `std::to_chars`. Surface watchers capture generational
+  `ShellHandle` values and monotonic epochs instead of raw `ShellState*` pointers.
 - phosphor-service-idle: `IdleService` and `IdleStateMachine` now delegate ladder state, generation guards, and
   inhibition tracking to `IdleStore`. `IdleService::stages()` caches its `QVariantList` view across reads for zero
   steady-state heap allocations, and signal paths guard reentrant teardown with `QPointer`.
