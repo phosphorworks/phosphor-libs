@@ -30,6 +30,18 @@ inline constexpr int MaxNodes = 1 << 18;
 /// result that copies more than that much text repeats the same strings.
 inline constexpr qsizetype MaxBytes = qsizetype(64) * 1024 * 1024;
 
+/// Push @p s as a Luau string using a stack buffer for ASCII strings up to 256
+/// bytes and falling back to QString::toUtf8() otherwise.
+void pushString(lua_State* L, const QString& s);
+
+/// Push `table[key]` onto the stack without heap allocation for NUL-free ASCII
+/// keys shorter than 256 bytes.
+void getField(lua_State* L, int tableIdx, const QString& key);
+
+/// Assign the top-of-stack value to `table[key]` without heap allocation for
+/// NUL-free ASCII keys shorter than 256 bytes. Pops the value.
+void setField(lua_State* L, int tableIdx, const QString& key);
+
 /// Push @p v onto the Lua stack. Bool/number/string map to primitives;
 /// QByteArray → a Luau `buffer` with the same bytes; QVariantList → array
 /// table; QVariantMap → string-keyed table; everything else (incl. invalid)

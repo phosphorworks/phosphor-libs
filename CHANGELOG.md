@@ -172,6 +172,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-scripting: `LuauWatchdog` replaces `std::unordered_map` with Structure-of-Arrays hot and cold tables and
+  swap-and-pop removal. It wakes the supervisor thread only when a new deadline is earlier than the current wait,
+  which also fixes missed earlier deadlines across multiple engines. This changes the `LuauWatchdog` layout and breaks
+  the ABI. Rebuild code that uses `LuauWatchdog`. `Marshal` tracks table cycles in a fixed stack array instead of a
+  `QSet` and pre-sizes Luau tables. It reads `QVariant` storage directly and avoids copying `LUA_TSTRING` keys during
+  `lua_next`. `Marshal::pushString()` encodes ASCII strings up to 256 bytes on the stack and falls back to
+  `QString::toUtf8()` past 256 bytes. `Marshal::getField()`, `Marshal::setField()`, and `LuauEngine` encode NUL-free
+  ASCII keys up to 255 bytes on the stack and fall back at 256 bytes. `LuauEngine::guardedPcall()` skips `disarm()`
+  when `timeoutMs` is not positive.
 - phosphor-layer: `ScreenSurfaceRegistry<SurfaceT>` replaces its hash map with dense parallel arrays for
   zero-allocation `surfaces()` snapshots and swap-and-pop removal. `syncToScreens()` scans screen lists linearly up to
   32 screens and spills to a `QSet` past 32 screens. This changes the `ScreenSurfaceRegistry<SurfaceT>` layout and
