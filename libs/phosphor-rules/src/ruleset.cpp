@@ -8,7 +8,6 @@
 #include <QJsonDocument>
 #include <QJsonValue>
 #include <QSaveFile>
-#include <QSet>
 
 #include "rulelogging.h"
 
@@ -28,12 +27,11 @@ constexpr qint64 kMaxFileBytes = 8 * 1024 * 1024;
 
 std::optional<Rule> RuleSet::ruleById(const QUuid& id) const
 {
-    for (const Rule& rule : m_rules) {
-        if (rule.id == id) {
-            return rule;
-        }
+    const auto it = m_idIndex.constFind(id);
+    if (it == m_idIndex.constEnd()) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    return m_rules.at(*it);
 }
 
 bool RuleSet::addRule(const Rule& rule)
@@ -42,11 +40,13 @@ bool RuleSet::addRule(const Rule& rule)
         qCWarning(lcRule) << "addRule: rejecting invalid rule. id:" << rule.id.toString();
         return false;
     }
-    if (ruleById(rule.id)) {
+    if (m_idIndex.contains(rule.id)) {
         qCWarning(lcRule) << "addRule: rejecting rule with a colliding id:" << rule.id.toString();
         return false;
     }
+    const int newIndex = static_cast<int>(m_rules.size());
     m_rules.append(rule);
+    m_idIndex.insert(rule.id, newIndex);
     ++m_revision;
     return true;
 }
@@ -57,12 +57,11 @@ bool RuleSet::updateRule(const Rule& rule)
         qCWarning(lcRule) << "updateRule: rejecting invalid rule. id:" << rule.id.toString();
         return false;
     }
-    for (int i = 0; i < m_rules.size(); ++i) {
-        if (m_rules.at(i).id == rule.id) {
-            m_rules[i] = rule;
-            ++m_revision;
-            return true;
-        }
+    const auto it = m_idIndex.constFind(rule.id);
+    if (it != m_idIndex.constEnd()) {
+        m_rules[*it] = rule;
+        ++m_revision;
+        return true;
     }
     qCWarning(lcRule) << "updateRule: no rule with id:" << rule.id.toString();
     return false;
@@ -70,45 +69,40 @@ bool RuleSet::updateRule(const Rule& rule)
 
 bool RuleSet::removeRule(const QUuid& id)
 {
-    for (int i = 0; i < m_rules.size(); ++i) {
-        if (m_rules.at(i).id == id) {
-            m_rules.removeAt(i);
-            ++m_revision;
-            return true;
-        }
+    const auto it = m_idIndex.constFind(id);
+    if (it == m_idIndex.constEnd()) {
+        return false;
     }
-    return false;
+    const int removedIndex = *it;
+    m_idIndex.erase(it);
+    m_rules.removeAt(removedIndex);
+    for (int i = removedIndex; i < m_rules.size(); ++i) {
+        m_idIndex[m_rules.at(i).id] = i;
+    }
+    ++m_revision;
+    return true;
 }
 
 int RuleSet::setRules(const QList<Rule>& rules)
 {
     QList<Rule> validated;
     validated.reserve(rules.size());
-    // Mirror fromJson's duplicate-id handling: keep the first entry for any id,
-    // drop later collisions. With deterministic v5 UUIDs two identical source
-    // entries derive the same id, so without this an in-memory set could hold
-    // duplicate ids that a save/load round-trip would silently de-dup.
-    QSet<QUuid> seenIds;
+    QHash<QUuid, int> newIndex;
+    newIndex.reserve(rules.size());
     for (const Rule& rule : rules) {
         if (!rule.isValid()) {
             qCWarning(lcRule) << "setRules: dropping invalid rule. id:" << rule.id.toString();
             continue;
         }
-        if (seenIds.contains(rule.id)) {
+        if (newIndex.contains(rule.id)) {
             qCWarning(lcRule) << "setRules: dropping rule with a duplicate id:" << rule.id.toString();
             continue;
         }
-        seenIds.insert(rule.id);
+        newIndex.insert(rule.id, static_cast<int>(validated.size()));
         validated.append(rule);
     }
-    // Always assign + bump. A no-op-skip optimization here is unsafe: the
-    // round-trip addRule(X) → setRules(originalList) can produce a
-    // post-validation candidate that equals the prior in-memory list, yet
-    // downstream consumers keyed on `revision()` (RuleEvaluator's match cache,
-    // any external cascade-cache) would see no bump and continue serving stale
-    // results. The validation pass already dedupes and rejects bad inputs —
-    // the skip wasn't load-bearing, only premature.
     m_rules = std::move(validated);
+    m_idIndex = std::move(newIndex);
     ++m_revision;
     qCInfo(lcRule) << "setRules: replaced rule list — count:" << m_rules.size() << "revision:" << m_revision;
     return m_rules.size();
@@ -122,6 +116,7 @@ void RuleSet::clear()
         return;
     }
     m_rules.clear();
+    m_idIndex.clear();
     ++m_revision;
 }
 
@@ -163,7 +158,7 @@ std::optional<RuleSet> RuleSet::fromJson(const QJsonObject& obj)
         if (!rule) {
             continue;
         }
-        if (set.ruleById(rule->id)) {
+        if (set.m_idIndex.contains(rule->id)) {
             qCWarning(lcRule) << "RuleSet::fromJson: dropping rule with a duplicate id:" << rule->id.toString();
             continue;
         }
@@ -177,6 +172,7 @@ std::optional<RuleSet> RuleSet::fromJson(const QJsonObject& obj)
                                         << rule->id.toString() << " action index: " << issue.actionIndex
                                         << " action type: " << issue.actionType << " message: " << issue.message;
         }
+        set.m_idIndex.insert(rule->id, static_cast<int>(set.m_rules.size()));
         set.m_rules.append(*rule);
     }
     // A freshly loaded set starts at revision 0 — the load is the baseline.

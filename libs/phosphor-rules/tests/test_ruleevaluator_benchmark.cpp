@@ -123,6 +123,37 @@ private Q_SLOTS:
         }
     }
 
+    void benchmarkCacheMissChurn()
+    {
+        const RuleSet set = buildRuleSet(20);
+        const WindowQuery q = sampleQuery();
+        QList<QString> winIds;
+        winIds.reserve(512);
+        for (int i = 0; i < 512; ++i) {
+            winIds.append(QStringLiteral("org.example.App|win-%1").arg(i));
+        }
+        RuleEvaluator eval(set);
+        QBENCHMARK {
+            eval.clearCache();
+            for (const QString& id : winIds) {
+                const ResolvedActions r = eval.resolveCached(id, q);
+                Q_UNUSED(r);
+            }
+        }
+    }
+
+    void benchmarkHasMatchTargetingFields_largeSet()
+    {
+        const RuleSet set = buildRuleSet(200);
+        RuleEvaluator eval(set);
+        const WindowQuery q = sampleQuery();
+        const QSet<Field> targetFields = {Field::IsTransient, Field::WindowType, Field::IsModal};
+        QBENCHMARK {
+            const bool targeted = eval.hasMatchTargetingFields(q, targetFields);
+            Q_UNUSED(targeted);
+        }
+    }
+
     void benchmarkResultSanity()
     {
         // Not a benchmark — a correctness gate so the benchmark above is

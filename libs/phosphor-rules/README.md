@@ -30,7 +30,8 @@ title, screen, desktop, activity, size and the state flags. A consumer adds the 
 | `RuleAction.h` | `RuleAction`, `ActionDescriptor`, `ParamSchema`, `EvaluatorScope` and `ActionRegistry` |
 | `Rule.h` | `{ id, name, enabled, priority, match, actions, managed }` |
 | `RuleSet.h` | Ordered collection, monotonic revision, `rules.json` I/O |
-| `RuleEvaluator.h` | Descending-priority resolution and the `(windowId, revision)` match cache |
+| `CompiledRuleTable.h` | Flat short-circuit rule bytecode, `ResolvedActions`, and bounded `RuleMatchCache` |
+| `RuleEvaluator.h` | Descending-priority resolution over `CompiledRuleTable` and the per-window match cache |
 
 ## Use
 
@@ -99,10 +100,12 @@ unchanged. An expression that holds an opaque leaf never matches, also under a n
 
 ## Evaluation model
 
-`RuleEvaluator::resolve()` walks the rule set in **descending priority**. A stable sort breaks ties by list order.
+`RuleEvaluator` compiles enabled rules into a flat `CompiledRuleTable` once per rule-set and registry revision.
+`RuleEvaluator::resolve()` walks the compiled table in **descending priority**, with ties broken by list order.
 For each matching enabled rule, it keeps the **first action that fills each slot**. Actions in different slots
 stack. The evaluator ignores a second action for a slot that is already filled. A matching rule with a terminal
-action in the evaluator's terminal scope stops the walk.
+action in the evaluator's terminal scope stops the walk. `RuleEvaluator::resolveCached()` stores verdicts in a
+bounded `RuleMatchCache` with generational handles and O(1) oldest-entry eviction.
 
 `ResolvedActions` makes a difference between a **slot-unfilled** result (`std::nullopt`) and a
 **slot-filled-with-empty-params** result.

@@ -9,10 +9,15 @@ namespace PhosphorRules {
 
 bool WindowQuery::hasWindow() const
 {
-    for (const FieldDescriptor& d : kFieldTable) {
-        if (d.source == FieldSource::Window && valueForField(d.field).has_value()) {
-            return true;
-        }
+    static_assert(BuiltinFieldCount == 38, "Update WindowQuery::hasWindow() when adding a built-in Field");
+    if (appId || windowClass || title || windowRole || desktopFile || pid || windowType || isSticky || isFullscreen
+        || isMinimized || isMaximized || isFocused || isTransient || isNotification || width || height || keepAbove
+        || keepBelow || skipTaskbar || skipPager || skipSwitcher || isModal || hasDecoration || isResizable || isMovable
+        || isMaximizable || positionX || positionY || captionNormal || windowTag) {
+        return true;
+    }
+    if (registeredValues.isEmpty()) {
+        return false;
     }
     const FieldRegistry& registry = FieldRegistry::instance();
     for (auto it = registeredValues.constBegin(); it != registeredValues.constEnd(); ++it) {

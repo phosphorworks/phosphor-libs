@@ -70,6 +70,7 @@ pwr_add_test(phosphorrules_test_ruleset test_ruleset.cpp)
 pwr_add_test(phosphorrules_test_rulestore test_rulestore.cpp)
 pwr_add_test(phosphorrules_test_rulestorewatcher test_rulestorewatcher.cpp)
 pwr_add_test(phosphorrules_test_ruleevaluator test_ruleevaluator.cpp)
+pwr_add_test(phosphorrules_test_compiledruletable test_compiledruletable.cpp)
 pwr_add_test(phosphorrules_test_ruleevaluator_cascade test_ruleevaluator_cascade.cpp)
 pwr_add_test(phosphorrules_test_ruleevaluator_benchmark test_ruleevaluator_benchmark.cpp)
 

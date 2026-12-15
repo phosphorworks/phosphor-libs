@@ -107,12 +107,19 @@ public:
     /// function windowSourcedFields(), which returns this set.
     const QSet<Field>& windowSourcedFields() const;
 
+    /// Monotonic revision bumped whenever a field is registered or unregistered.
+    quint64 revision() const noexcept
+    {
+        return m_revision;
+    }
+
 private:
     FieldRegistry();
 
     QHash<Field, FieldDefinition> m_definitions;
     QHash<QString, Field> m_byWire; ///< lowercased wire string to id
     QSet<Field> m_windowSourced; ///< built-in and registered Window-sourced fields
+    quint64 m_revision = 0;
 };
 
 } // namespace PhosphorRules

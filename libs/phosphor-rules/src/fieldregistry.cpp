@@ -65,6 +65,7 @@ bool FieldRegistry::registerField(const FieldDefinition& definition)
     } else {
         m_windowSourced.remove(definition.field);
     }
+    ++m_revision;
     return true;
 }
 
@@ -77,6 +78,7 @@ bool FieldRegistry::unregisterField(Field field)
     m_byWire.remove(it->wire.toLower());
     m_windowSourced.remove(field);
     m_definitions.erase(it);
+    ++m_revision;
     return true;
 }
 
