@@ -19,6 +19,7 @@ Consumers send the emitted bar vector into a `ShaderEffect` UBO.
 | `PhosphorAudio::IAudioSpectrumProvider` | Provider contract: `start`, `stop`, `options()`/`setOptions()` (the full `SpectrumOptions` parameter set), `spectrum()` snapshot. |
 | `PhosphorAudio::CavaSpectrumProvider`   | Provider that uses `cava`. It detects the install and selects PipeWire or PulseAudio automatically. Other backends, such as ALSA, use the `inputMethod` override. It generates a config, gives it to `cava` on standard input (`-p /dev/stdin`) and emits normalized FFT bars. |
 | `PhosphorAudio::SpectrumOptions`        | The options that a provider runs with. `AudioDefaults.h` gives the defaults and limits. |
+| `PhosphorAudio::SpectrumFrameParser`    | QObject-free streaming parser and exponential moving average (EMA) smoother for raw ASCII spectrum frames. It keeps fixed-capacity bar storage and a bounded 65,536-byte staging buffer with zero steady-state heap allocations. |
 
 ## Use
 

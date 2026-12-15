@@ -6,3 +6,4 @@
 #include <PhosphorAudio/AudioDefaults.h>
 #include <PhosphorAudio/CavaSpectrumProvider.h>
 #include <PhosphorAudio/IAudioSpectrumProvider.h>
+#include <PhosphorAudio/SpectrumFrameParser.h>

@@ -46,6 +46,7 @@ private Q_SLOTS:
         QVERIFY(opts.inputMethod.isEmpty());
         QCOMPARE(opts.inputSource, QStringLiteral("auto"));
         QVERIFY(provider.spectrum().isEmpty());
+        QVERIFY(provider.spectrumSpan().empty());
     }
 
     void testBarCountClamping()

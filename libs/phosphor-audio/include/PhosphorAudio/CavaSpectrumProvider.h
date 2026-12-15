@@ -4,11 +4,13 @@
 #pragma once
 
 #include <PhosphorAudio/IAudioSpectrumProvider.h>
+#include <PhosphorAudio/SpectrumFrameParser.h>
 
-#include <QByteArray>
 #include <QProcess>
 #include <QString>
 #include <QVector>
+
+#include <span>
 
 namespace PhosphorAudio {
 
@@ -46,6 +48,12 @@ public:
 
     QVector<float> spectrum() const override;
 
+    /// Zero-copy view over the latest smoothed spectrum bars.
+    [[nodiscard]] std::span<const float> spectrumSpan() const noexcept
+    {
+        return m_parser.smoothedSpectrum();
+    }
+
 private:
     void onReadyReadStandardOutput();
     void onProcessStateChanged(QProcess::ProcessState state);
@@ -53,13 +61,12 @@ private:
     void onProcessError(QProcess::ProcessError error);
     void restartAsync();
 
-    static constexpr qsizetype kMaxStdoutBufferSize = 65536;
+    static constexpr qsizetype kMaxStdoutBufferSize = static_cast<qsizetype>(SpectrumFrameParser::kMaxBufferBytes);
 
     QProcess* m_process = nullptr;
-    QByteArray m_stdoutBuffer;
+    SpectrumFrameParser m_parser;
     SpectrumOptions m_options;
     QVector<float> m_spectrum;
-    QVector<float> m_smoothedSpectrum;
     bool m_stopping = false;
     bool m_pendingRestart = false;
     // Incremented each time restartAsync() arms a kill-escalation timer, so a

@@ -42,6 +42,30 @@ target_link_libraries(test_phosphoraudio
 add_test(NAME test_phosphoraudio COMMAND test_phosphoraudio)
 phosphor_apply_test_isolation(test_phosphoraudio)
 set_property(TEST test_phosphoraudio APPEND PROPERTY LABELS "phosphoraudio")
+
+add_executable(test_spectrum_frame_parser
+    test_spectrum_frame_parser.cpp
+)
+target_link_libraries(test_spectrum_frame_parser
+    PRIVATE
+        PhosphorAudio::PhosphorAudio
+        Qt6::Test
+)
+add_test(NAME test_spectrum_frame_parser COMMAND test_spectrum_frame_parser)
+phosphor_apply_test_isolation(test_spectrum_frame_parser)
+set_property(TEST test_spectrum_frame_parser APPEND PROPERTY LABELS "phosphoraudio")
+
+add_executable(test_audio_benchmark
+    test_audio_benchmark.cpp
+)
+target_link_libraries(test_audio_benchmark
+    PRIVATE
+        PhosphorAudio::PhosphorAudio
+        Qt6::Test
+)
+add_test(NAME test_audio_benchmark COMMAND test_audio_benchmark)
+phosphor_apply_test_isolation(test_audio_benchmark)
+set_property(TEST test_audio_benchmark APPEND PROPERTY LABELS "phosphoraudio" "bench")
 # No QT_QPA_PLATFORM=offscreen needed, unlike most sibling lib tests:
 # phosphor-audio is Qt6::Core-only, so QTEST_MAIN emits a QCoreApplication
 # and no platform plugin is ever loaded.

@@ -55,6 +55,7 @@ find_package(Qt6 ${PHOSPHORAUDIO_QT_MIN} REQUIRED COMPONENTS Core)
 
 set(phosphoraudio_SRCS
     src/cavaspectrumprovider.cpp
+    src/spectrumframeparser.cpp
 )
 
 set(phosphoraudio_public_HDRS
@@ -62,6 +63,7 @@ set(phosphoraudio_public_HDRS
     include/PhosphorAudio/IAudioSpectrumProvider.h
     include/PhosphorAudio/CavaSpectrumProvider.h
     include/PhosphorAudio/AudioDefaults.h
+    include/PhosphorAudio/SpectrumFrameParser.h
 )
 
 add_library(PhosphorAudio SHARED

@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-audio: add `SpectrumFrameParser` in `SpectrumFrameParser.h` for QObject-free streaming ASCII bar parsing
+  and EMA smoothing with fixed-capacity storage and zero steady-state heap allocations. Add
+  `CavaSpectrumProvider::spectrumSpan()`.
 - phosphor-geometry: add `std::span` overloads for `enforceMinSizes()`, `clampZonesToScreen()`, `removeRectOverlaps()`,
   `directionalNeighbor()`, and `edgeMostRect()`. `enforceMinSizes()` uses a 4 KiB stack arena for zero heap allocations
   up to 64 zones, and spills to heap allocation past 64 zones. `rectToJson()` formats directly with `std::to_chars`
@@ -157,6 +160,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-audio: `CavaSpectrumProvider` replaces its internal byte buffer and smoothed vector with
+  `SpectrumFrameParser`, which changes its layout and breaks the ABI. Rebuild code that uses `CavaSpectrumProvider`.
 - phosphor-config: `IBackend` adds seven virtual single-key read hooks (`readGroupString()`, `readGroupInt()`,
   `readGroupBool()`, `readGroupDouble()`, `readGroupColor()`, `readGroupJson()`, `groupHasKey()`). This breaks the
   ABI. Rebuild each `IBackend` subclass.
