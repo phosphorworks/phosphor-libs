@@ -45,9 +45,10 @@ namespace PhosphorRegistry {
 // One caveat: the registration-ORDER guarantee on the change signals (below)
 // holds only for single-threaded mutation (the common GUI-thread case). Two
 // threads mutating concurrently each emit AFTER releasing the lock, so the
-// relative order of their signals is unspecified even though the store's
-// m_order — and therefore ids()/forEach() — stays correct. No signal is lost;
-// only cross-thread emission ordering is undefined.
+// relative order of their signals is unspecified even though the parallel
+// registration-order arrays (m_ids and m_factories), and therefore ids() and
+// forEach(), stay correct. No signal is lost; only cross-thread emission
+// ordering is undefined.
 //
 // ## Duplicate id policy
 //
@@ -117,7 +118,8 @@ public:
         bool replaced = false;
         {
             QMutexLocker locker(&m_mutex);
-            if (m_entries.contains(id)) {
+            const auto it = m_indexById.constFind(id);
+            if (it != m_indexById.cend()) {
                 if (policy == DuplicatePolicy::Reject) {
                     qWarning("PhosphorRegistry::Registry::registerFactory: duplicate id '%s' ignored", qPrintable(id));
                     return false;
@@ -126,11 +128,17 @@ public:
                 // re-registers an id must not shuffle it to the end of the
                 // catalog (the layout-source composite + algorithm UI lists
                 // rely on stable order across replacements).
+                const qsizetype idx = it.value();
+                m_factories[idx] = std::move(factory);
+                m_ownerTags[idx] = ownerTag;
                 replaced = true;
             } else {
-                m_order.append(id);
+                const qsizetype idx = m_ids.size();
+                m_ids.append(id);
+                m_factories.append(std::move(factory));
+                m_ownerTags.append(ownerTag);
+                m_indexById.insert(id, idx);
             }
-            m_entries.insert(id, Entry{std::move(factory), ownerTag});
         }
         // Signals fire outside the lock so a slot may re-enter the registry.
         if (replaced) {
@@ -147,10 +155,18 @@ public:
     {
         {
             QMutexLocker locker(&m_mutex);
-            if (m_entries.remove(id) == 0) {
+            const auto it = m_indexById.find(id);
+            if (it == m_indexById.end()) {
                 return false;
             }
-            m_order.removeOne(id);
+            const qsizetype idx = it.value();
+            m_indexById.erase(it);
+            m_ids.removeAt(idx);
+            m_factories.removeAt(idx);
+            m_ownerTags.removeAt(idx);
+            for (qsizetype i = idx; i < m_ids.size(); ++i) {
+                m_indexById[m_ids.at(i)] = i;
+            }
         }
         m_notifier.notifyUnregistered(id);
         return true;
@@ -168,18 +184,36 @@ public:
         QList<QString> removedIds;
         {
             QMutexLocker locker(&m_mutex);
-            // Walk m_order (not m_entries) so removedIds — and therefore the
-            // factoryUnregistered signals below — are in registration order,
-            // not QHash's hash order. Consumers rely on the ordered-signal
-            // contract (see signals_fireInRegistrationOrder).
-            for (const QString& id : std::as_const(m_order)) {
-                if (m_entries.value(id).ownerTag == ownerTag) {
-                    removedIds.append(id);
+            // Walk parallel arrays in registration order and compact kept
+            // entries in one O(N) pass so factoryUnregistered signals fire in
+            // registration order without quadratic removeOne() shifts.
+            const qsizetype count = m_ids.size();
+            qsizetype write = 0;
+            bool detached = false;
+            for (qsizetype read = 0; read < count; ++read) {
+                if (m_ownerTags.at(read) == ownerTag) {
+                    removedIds.append(m_ids.at(read));
+                    m_indexById.remove(m_ids.at(read));
+                    if (!detached) {
+                        m_ids.detach();
+                        m_factories.detach();
+                        m_ownerTags.detach();
+                        detached = true;
+                    }
+                    continue;
                 }
+                if (write != read) {
+                    m_ids[write] = std::move(m_ids[read]);
+                    m_factories[write] = std::move(m_factories[read]);
+                    m_ownerTags[write] = std::move(m_ownerTags[read]);
+                    m_indexById[m_ids.at(write)] = write;
+                }
+                ++write;
             }
-            for (const QString& id : std::as_const(removedIds)) {
-                m_entries.remove(id);
-                m_order.removeOne(id);
+            if (write < count) {
+                m_ids.resize(write);
+                m_factories.resize(write);
+                m_ownerTags.resize(write);
             }
         }
         for (const QString& id : std::as_const(removedIds)) {
@@ -196,8 +230,18 @@ public:
     void clear()
     {
         QMutexLocker locker(&m_mutex);
-        m_entries.clear();
-        m_order.clear();
+        m_indexById.clear();
+        m_ids.clear();
+        m_factories.clear();
+        m_ownerTags.clear();
+    }
+
+    // True when a factory is registered under @p id, without bumping a
+    // shared_ptr reference count.
+    [[nodiscard]] bool contains(const QString& id) const
+    {
+        QMutexLocker locker(&m_mutex);
+        return m_indexById.contains(id);
     }
 
     // Lookup. Returns the registered factory or a null shared_ptr if @p id is
@@ -206,8 +250,8 @@ public:
     [[nodiscard]] std::shared_ptr<Factory> factory(const QString& id) const
     {
         QMutexLocker locker(&m_mutex);
-        const auto it = m_entries.constFind(id);
-        return it == m_entries.cend() ? std::shared_ptr<Factory>() : it.value().factory;
+        const auto it = m_indexById.constFind(id);
+        return it == m_indexById.cend() ? std::shared_ptr<Factory>() : m_factories.at(it.value());
     }
 
     // Snapshot of currently-registered ids in REGISTRATION (insertion) order:
@@ -220,7 +264,7 @@ public:
     [[nodiscard]] QList<QString> ids() const
     {
         QMutexLocker locker(&m_mutex);
-        return m_order;
+        return m_ids;
     }
 
     // Functional iteration over a SNAPSHOT taken under the lock, in
@@ -234,13 +278,7 @@ public:
         QList<std::shared_ptr<Factory>> snapshot;
         {
             QMutexLocker locker(&m_mutex);
-            snapshot.reserve(m_order.size());
-            for (const QString& id : m_order) {
-                const auto it = m_entries.constFind(id);
-                if (it != m_entries.cend()) {
-                    snapshot.append(it.value().factory);
-                }
-            }
+            snapshot = m_factories;
         }
         for (const std::shared_ptr<Factory>& factory : std::as_const(snapshot)) {
             visitor(factory);
@@ -263,30 +301,25 @@ public:
     [[nodiscard]] bool isEmpty() const
     {
         QMutexLocker locker(&m_mutex);
-        return m_entries.isEmpty();
+        return m_ids.isEmpty();
     }
 
     // Number of currently-registered factories.
     [[nodiscard]] qsizetype size() const
     {
         QMutexLocker locker(&m_mutex);
-        return m_entries.size();
+        return m_ids.size();
     }
 
 private:
-    struct Entry
-    {
-        std::shared_ptr<Factory> factory;
-        QString ownerTag;
-    };
-
     mutable QMutex m_mutex;
-    QHash<QString, Entry> m_entries;
-    // Registration (insertion) order of the ids in m_entries — appended on a
-    // fresh register, position-preserved on a Replace, removed on unregister.
-    // Backs ids() / forEach() so iteration is deterministic and stable rather
-    // than QHash's hash order. Kept in lockstep with m_entries under m_mutex.
-    QList<QString> m_order;
+    QHash<QString, qsizetype> m_indexById;
+    // Registration (insertion) order of ids, factories, and owner tags.
+    // m_ids and m_factories stay implicitly shared for O(1) snapshots in ids()
+    // and forEach(). Kept in lockstep with m_indexById under m_mutex.
+    QList<QString> m_ids;
+    QList<std::shared_ptr<Factory>> m_factories;
+    QList<QString> m_ownerTags;
     // Owned by value; default-constructed parentless. notifier() hands out a
     // pointer so consumers can connect, but ownership stays inside the
     // Registry. Signals are emitted outside m_mutex (see registerFactory).

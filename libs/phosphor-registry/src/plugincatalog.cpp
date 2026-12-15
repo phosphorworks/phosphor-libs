@@ -19,8 +19,8 @@
 #include <QLoggingCategory>
 #include <QPluginLoader>
 #include <QPointer>
-#include <QRegularExpression>
 #include <QStandardPaths>
+#include <QStringView>
 #include <QtPlugin>
 #include <QVersionNumber>
 
@@ -53,11 +53,25 @@ const QLatin1String ApiVersionKey("ApiVersion");
 // before the load rather than detected after it.
 const QLatin1String ArchVariantSuffix(".avx2");
 
-bool isValidName(const QString& name)
+bool isValidName(QStringView name)
 {
-    static const QRegularExpression pattern(
-        QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9][A-Za-z0-9._-]*")));
-    return pattern.match(name).hasMatch();
+    if (name.isEmpty()) {
+        return false;
+    }
+    const auto isAlnum = [](QChar c) {
+        const ushort u = c.unicode();
+        return (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9');
+    };
+    if (!isAlnum(name.front())) {
+        return false;
+    }
+    for (qsizetype i = 1; i < name.size(); ++i) {
+        const QChar c = name.at(i);
+        if (!isAlnum(c) && c != QLatin1Char('.') && c != QLatin1Char('_') && c != QLatin1Char('-')) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The StrictModes rule OpenSSH and sudo apply to files they trust: a file or
@@ -766,7 +780,7 @@ QStringList PluginCatalog::performScan(const QStringList& directoriesLowestPrior
     // gave up on a failed load, has to look again. One left untouched is not
     // offered again. A loaded plugin keeps its code and is never offered
     // again here. A file a cut-short scan did not reach keeps what was known.
-    QStringList changed;
+    QSet<QString> changed;
     QHash<QString, FileIdentity> offered;
     for (auto it = found.cbegin(); it != found.cend(); ++it) {
         const QString& id = it.key();
@@ -782,7 +796,7 @@ QStringList PluginCatalog::performScan(const QStringList& directoriesLowestPrior
             continue;
         }
         if (before != m_offered.cend() && *before != *now && m_plugins.contains(id)) {
-            changed.append(id);
+            changed.insert(id);
         }
         offered.insert(id, *now);
     }

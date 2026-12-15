@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-registry: add `Registry<T>::contains()` for existence checks without `std::shared_ptr` reference-count
+  changes, and add `PathKeyedOverrides<T>::findOverride(QStringView)` for zero-allocation prefix lookups.
 - phosphor-surface: add `SurfaceShaderRegistry::pack()` to borrow a registered `SurfacePack` without copying
   `SurfaceShaderEffect` and its parameter lists.
 - phosphor-compositor: add `TilingBatchPlanner` (`PlacementTilingPlan.h`) and `PlacementTilingHandler`
@@ -170,6 +172,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-registry: `Registry<T>` and `PathKeyedOverrides<T>` replace hash-of-value maps with dense parallel arrays
+  indexed by key. `Registry<T>` takes zero-allocation snapshots in `forEach()` and compacts in one pass in
+  `unregisterByOwner()`. `PathKeyedOverrides<T>::forEachInOrder()` iterates the parallel arrays directly. Both changes
+  alter template member layouts and break the ABI. Rebuild code that instantiates `Registry<T>` or
+  `PathKeyedOverrides<T>`. `MetadataPackLoader::reconcile()` reuses one `QCryptographicHash` instance per pass.
+  `AbiStamp` and `PluginCatalog` validate strings with `QStringView` scanners instead of `QRegularExpression`.
 - phosphor-surface: `SurfaceUniformProfile::fill()` copies contiguous std140 arrays with `std::memcpy`.
   `SurfaceShaderRegistry::translateSurfaceParams()` uses static `uTexture<N>` key tables and a `QStringView`
   path-traversal check with a `".."` fast path instead of `QRegularExpression`. `resolveThemeParamColors()`,

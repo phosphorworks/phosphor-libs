@@ -6,7 +6,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonValue>
-#include <QRegularExpression>
+#include <QStringView>
 
 #include <link.h>
 
@@ -18,21 +18,51 @@ namespace PhosphorRegistry {
 
 namespace {
 
-const QRegularExpression& repositoryPattern()
+bool isRepositoryChar(QChar c)
 {
-    static const QRegularExpression pattern(
-        QRegularExpression::anchoredPattern(QStringLiteral("([A-Za-z0-9_.+-]+) ([0-9]+(?:\\.[0-9]+)*)")));
-    return pattern;
+    const ushort u = c.unicode();
+    return (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9') || u == '_' || u == '.'
+        || u == '+' || u == '-';
+}
+
+bool isAsciiDigit(QChar c)
+{
+    const ushort u = c.unicode();
+    return u >= '0' && u <= '9';
 }
 
 /// "<repository> <version>" as one entry, or std::nullopt.
-std::optional<RepositoryVersion> parseEntry(const QString& text, const QString& library)
+std::optional<RepositoryVersion> parseEntry(QStringView text, const QString& library)
 {
-    const QRegularExpressionMatch match = repositoryPattern().match(text);
-    if (!match.hasMatch()) {
+    const qsizetype spacePos = text.indexOf(QLatin1Char(' '));
+    if (spacePos <= 0 || spacePos + 1 >= text.size()) {
         return std::nullopt;
     }
-    return RepositoryVersion{match.captured(1), QVersionNumber::fromString(match.captured(2)), library};
+    const QStringView repoView = text.left(spacePos);
+    for (const QChar c : repoView) {
+        if (!isRepositoryChar(c)) {
+            return std::nullopt;
+        }
+    }
+    const QStringView verView = text.sliced(spacePos + 1);
+    if (!isAsciiDigit(verView.front()) || !isAsciiDigit(verView.back())) {
+        return std::nullopt;
+    }
+    for (qsizetype i = 1; i < verView.size(); ++i) {
+        const QChar c = verView.at(i);
+        if (isAsciiDigit(c)) {
+            continue;
+        }
+        if (c == QLatin1Char('.') && verView.at(i - 1) != QLatin1Char('.')) {
+            continue;
+        }
+        return std::nullopt;
+    }
+    const QVersionNumber version = QVersionNumber::fromString(verView);
+    if (version.isNull()) {
+        return std::nullopt;
+    }
+    return RepositoryVersion{repoView.toString(), version, library};
 }
 
 constexpr size_t alignUp(size_t value, size_t alignment)
@@ -114,11 +144,14 @@ int collect(struct dl_phdr_info* info, size_t /*size*/, void* data)
 QList<RepositoryVersion> loadedRepositories()
 {
     std::vector<RawNote> notes;
+    notes.reserve(16);
     dl_iterate_phdr(collect, &notes);
     QList<RepositoryVersion> out;
+    out.reserve(static_cast<qsizetype>(notes.size()));
     for (const RawNote& note : notes) {
-        if (auto entry = parseEntry(QString::fromStdString(note.text), QFile::decodeName(note.library.c_str()))) {
-            out.append(*entry);
+        const QString text = QString::fromStdString(note.text);
+        if (auto entry = parseEntry(text, QFile::decodeName(note.library.c_str()))) {
+            out.append(std::move(*entry));
         }
     }
     return out;
@@ -143,6 +176,7 @@ std::optional<QList<RepositoryVersion>> parseAbiStamp(const QJsonObject& pluginM
         return fail(QStringLiteral("its \"%1\" stamp is not a list of repositories").arg(key));
     }
     QList<RepositoryVersion> stamp;
+    stamp.reserve(entries.size());
     for (const QJsonValue& entryValue : entries) {
         const QString text = entryValue.toString();
         const std::optional<RepositoryVersion> entry = parseEntry(text, QString());
