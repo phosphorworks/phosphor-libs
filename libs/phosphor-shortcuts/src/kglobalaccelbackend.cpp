@@ -54,9 +54,10 @@ inline QDBusArgument& operator<<(QDBusArgument& arg, const DBusKeySequence& seq)
     // Zero-pad to the fixed width rather than writing keys directly. Trimming
     // to the chord count is what a reader cannot survive, and an over-long
     // list would leave the reader mid-array at endStructure.
-    QList<int> padded = seq.keys.mid(0, DBusKeySequenceInts);
-    while (padded.size() < DBusKeySequenceInts) {
-        padded.append(0);
+    QList<int> padded(DBusKeySequenceInts, 0);
+    const qsizetype count = qMin<qsizetype>(seq.keys.size(), DBusKeySequenceInts);
+    for (qsizetype i = 0; i < count; ++i) {
+        padded[i] = seq.keys.at(i);
     }
     arg << padded;
     arg.endStructure();
@@ -553,8 +554,10 @@ std::optional<QStringList> KGlobalAccelBackend::currentTriggers(const QString& i
     // query every id in one burst. An engaged-but-empty result is
     // AUTHORITATIVE: the user cleared the binding, and falling back to the
     // stored sequence would display a key that no longer works.
+    const QList<QKeySequence> seqs = KGlobalAccel::self()->shortcut(it->action);
     QStringList out;
-    for (const QKeySequence& seq : KGlobalAccel::self()->shortcut(it->action)) {
+    out.reserve(seqs.size());
+    for (const QKeySequence& seq : seqs) {
         if (!seq.isEmpty()) {
             out.append(seq.toString(QKeySequence::PortableText));
         }
@@ -601,21 +604,23 @@ bool KGlobalAccelBackend::setForeignShortcuts(const QString& componentName, cons
     }();
     Q_UNUSED(wireTypesRegistered);
     QList<detail::DBusKeySequence> wire;
+    wire.reserve(qMax<qsizetype>(1, sequences.size()));
     if (sequences.isEmpty()) {
         // Explicit "unbound": one sequence of a single 0 key.
         detail::DBusKeySequence unbound;
         unbound.keys.append(0);
-        wire.append(unbound);
+        wire.append(std::move(unbound));
     } else {
         for (const QKeySequence& sequence : sequences) {
             detail::DBusKeySequence seq;
+            seq.keys.reserve(qMax(1, sequence.count()));
             for (int i = 0; i < sequence.count(); ++i) {
                 seq.keys.append(sequence[i].toCombined());
             }
             if (seq.keys.isEmpty()) {
                 seq.keys.append(0);
             }
-            wire.append(seq);
+            wire.append(std::move(seq));
         }
     }
     QDBusMessage call = kglobalaccelCall(QStringLiteral("setForeignShortcutKeys"));
