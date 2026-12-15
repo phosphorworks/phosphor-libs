@@ -59,9 +59,9 @@ private Q_SLOTS:
         QVERIFY(!store.hasOverride(QString()));
         QVERIFY(store.keys().isEmpty());
 
-        // And on a NON-empty store, which is what makes this resistant: exercising the
-        // guard only on a fresh one leaves `if (key.isEmpty() && m_overrides.isEmpty())`
-        // passing, and that mutation refuses the empty key exactly once.
+        // And on a NON-empty store, which makes this test resistant. Exercising
+        // the guard only on an empty store would miss a conditional bug in
+        // setOverride() when m_keys is non-empty.
         store.setOverride(QStringLiteral("real"), Value{1});
         store.setOverride(QString(), Value{7});
         QCOMPARE(store.keys().size(), 1);
@@ -85,9 +85,9 @@ private Q_SLOTS:
 
     void reSettingAnExistingKeyKeepsItsPosition()
     {
-        // setOverride appends only on a miss. Appending unconditionally would both
-        // duplicate the key and move it to the end, which is why `clearOverride` can
-        // use removeAll and why that equivalence is worth pinning.
+        // setOverride appends only on a miss. Appending unconditionally would
+        // duplicate the key and move it to the end, breaking index compaction in
+        // clearOverride().
         Store store;
         store.setOverride(QStringLiteral("a"), Value{1});
         store.setOverride(QStringLiteral("b"), Value{2});

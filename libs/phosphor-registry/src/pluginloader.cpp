@@ -104,7 +104,7 @@ void PluginLoader::loadPlugin(const QString& id)
     }
     // Check before loading: a plugin whose id the registry already holds
     // would be mapped, and its static initializers run, only to be dropped.
-    if (m_registry->factory(id)) {
+    if (m_registry->contains(id)) {
         qCWarning(lcPluginLoader) << "PluginLoader: bar-widget plugin" << id
                                   << "was not loaded because the registry already has a factory with that id";
         return;

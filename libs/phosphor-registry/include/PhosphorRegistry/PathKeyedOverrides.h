@@ -4,8 +4,10 @@
 #pragma once
 
 #include <QHash>
+#include <QList>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 
 namespace PhosphorRegistry {
 
@@ -71,7 +73,7 @@ public:
 
     bool hasOverride(const QString& key) const
     {
-        return m_overrides.contains(key);
+        return m_indexByKey.contains(key);
     }
 
     /// The override stored at @p key, or a default-constructed payload when
@@ -79,7 +81,8 @@ public:
     /// caller ask about a key it has not checked.
     Payload directOverride(const QString& key) const
     {
-        return m_overrides.value(key);
+        const auto it = m_indexByKey.constFind(key);
+        return it == m_indexByKey.constEnd() ? Payload{} : m_payloads.at(it.value());
     }
 
     /// A POINTER to the override at @p key, or nullptr when there is none.
@@ -97,14 +100,28 @@ public:
     /// that wants to keep the value takes `directOverride` instead.
     const Payload* findOverride(const QString& key) const
     {
-        const auto it = m_overrides.constFind(key);
-        return it == m_overrides.constEnd() ? nullptr : &it.value();
+        if (m_indexByKey.isEmpty()) {
+            return nullptr;
+        }
+        const auto it = m_indexByKey.constFind(key);
+        return it == m_indexByKey.constEnd() ? nullptr : &m_payloads.at(it.value());
+    }
+
+    /// Zero-allocation QStringView lookup overload for ancestor prefix walks.
+    const Payload* findOverride(QStringView key) const
+    {
+        if (m_indexByKey.isEmpty() || key.isEmpty()) {
+            return nullptr;
+        }
+        const QString viewKey = QString::fromRawData(key.data(), key.size());
+        const auto it = m_indexByKey.constFind(viewKey);
+        return it == m_indexByKey.constEnd() ? nullptr : &m_payloads.at(it.value());
     }
 
     /// Every overridden key, in the order it was first set.
     const QStringList& keys() const
     {
-        return m_insertionOrder;
+        return m_keys;
     }
 
     /// Store @p payload at @p key.
@@ -118,33 +135,39 @@ public:
         if (key.isEmpty()) {
             return;
         }
-        if (!m_overrides.contains(key)) {
-            m_insertionOrder.append(key);
+        const auto it = m_indexByKey.constFind(key);
+        if (it != m_indexByKey.constEnd()) {
+            m_payloads[it.value()] = payload;
+            return;
         }
-        m_overrides.insert(key, payload);
+        const qsizetype idx = m_keys.size();
+        m_keys.append(key);
+        m_payloads.append(payload);
+        m_indexByKey.insert(key, idx);
     }
 
     /// @return true when an override was actually removed.
-    ///
-    /// `removeAll`, not `removeOne`, and the two are equivalent only because
-    /// `setOverride` above is the sole writer of `m_insertionOrder` and appends only
-    /// on a `!contains` miss — so a key can appear at most once. Stating the
-    /// invariant here rather than relying on it silently: if a second writer ever
-    /// appends, `removeAll` still leaves the list consistent with the hash, which
-    /// `removeOne` would not.
     bool clearOverride(const QString& key)
     {
-        if (m_overrides.remove(key) == 0) {
+        const auto it = m_indexByKey.find(key);
+        if (it == m_indexByKey.end()) {
             return false;
         }
-        m_insertionOrder.removeAll(key);
+        const qsizetype idx = it.value();
+        m_indexByKey.erase(it);
+        m_keys.removeAt(idx);
+        m_payloads.removeAt(idx);
+        for (qsizetype i = idx; i < m_keys.size(); ++i) {
+            m_indexByKey[m_keys.at(i)] = i;
+        }
         return true;
     }
 
     void clearAllOverrides()
     {
-        m_overrides.clear();
-        m_insertionOrder.clear();
+        m_indexByKey.clear();
+        m_keys.clear();
+        m_payloads.clear();
     }
 
     /// True when at least one override is present. Says nothing about the baseline,
@@ -154,36 +177,20 @@ public:
     /// caller but one wanted the opposite, so each one read `!hasNoOverrides()`.
     bool hasOverrides() const
     {
-        return !m_overrides.isEmpty();
+        return !m_keys.isEmpty();
     }
 
     // ─────── Ordered traversal ───────
 
     /// Invoke `fn(key, payload)` for every override, in insertion order.
     ///
-    /// The shared half of serialization, and deliberately only this half. Three of
-    /// the four trees write their overrides as a JSON ARRAY of `{path, profile}`
-    /// entries — which is why insertion order is part of their identity, it is
-    /// observable on the wire — while the fourth writes a key-addressed object. A
-    /// shared `overridesToJson` would have to take the field names as parameters
-    /// and still only fit three of four: a knob pretending to be an abstraction.
-    ///
-    /// What they genuinely share is this walk and the guard inside it, which each
-    /// had written out with the same comment attached. The entry shape stays with
-    /// the tree that owns the format.
+    /// Walks the dense parallel arrays directly with zero hash lookups.
     template<typename Fn>
     void forEachInOrder(Fn fn) const
     {
-        for (const QString& key : m_insertionOrder) {
-            const auto it = m_overrides.constFind(key);
-            if (it == m_overrides.constEnd()) {
-                // Unreachable in practice: every mutator above writes the map and
-                // the order list together, and they are the complete set. Kept as
-                // a cheap guard rather than an assert, because a desync here would
-                // only drop the orphaned entry rather than corrupt anything.
-                continue;
-            }
-            fn(key, *it);
+        const qsizetype count = m_keys.size();
+        for (qsizetype i = 0; i < count; ++i) {
+            fn(m_keys.at(i), m_payloads.at(i));
         }
     }
 
@@ -206,12 +213,20 @@ public:
     /// Compares the overrides as a SET: same keys, same payloads, order ignored.
     bool sameOverrides(const PathKeyedOverrides& other) const
     {
-        if (m_overrides.size() != other.m_overrides.size()) {
+        const qsizetype count = m_keys.size();
+        if (count != other.m_keys.size()) {
             return false;
         }
-        for (auto it = m_overrides.constBegin(); it != m_overrides.constEnd(); ++it) {
-            const auto mine = other.m_overrides.constFind(it.key());
-            if (mine == other.m_overrides.constEnd() || !(*mine == it.value())) {
+        for (qsizetype i = 0; i < count; ++i) {
+            if (m_keys.at(i) == other.m_keys.at(i)) {
+                if (!(m_payloads.at(i) == other.m_payloads.at(i))) {
+                    return false;
+                }
+                continue;
+            }
+            const auto otherIt = other.m_indexByKey.constFind(m_keys.at(i));
+            if (otherIt == other.m_indexByKey.constEnd()
+                || !(other.m_payloads.at(otherIt.value()) == m_payloads.at(i))) {
                 return false;
             }
         }
@@ -220,13 +235,14 @@ public:
 
     bool sameKeyOrder(const PathKeyedOverrides& other) const
     {
-        return m_insertionOrder == other.m_insertionOrder;
+        return m_keys == other.m_keys;
     }
 
 private:
     Payload m_baseline;
-    QHash<QString, Payload> m_overrides;
-    QStringList m_insertionOrder;
+    QHash<QString, qsizetype> m_indexByKey;
+    QStringList m_keys;
+    QList<Payload> m_payloads;
 };
 
 } // namespace PhosphorRegistry

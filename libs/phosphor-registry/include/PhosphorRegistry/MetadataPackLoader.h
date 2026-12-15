@@ -288,8 +288,10 @@ private:
     {
         QHash<QString, QByteArray> fresh;
         const QList<Entry> packs = m_strategy->packs();
+        fresh.reserve(packs.size());
+        QCryptographicHash hasher(QCryptographicHash::Sha1);
         for (const Entry& e : packs) {
-            QCryptographicHash hasher(QCryptographicHash::Sha1);
+            hasher.reset();
             hasher.addData(e.id.toUtf8());
             if (m_sigContrib && e.factory) {
                 m_sigContrib(hasher, *e.factory);
@@ -329,7 +331,7 @@ private:
                     // registered — the very case the new-pack check closes.
                     continue;
                 }
-            } else if (!m_registry->factory(e.id)) {
+            } else if (!m_registry->contains(e.id)) {
                 // Unchanged CONTENT, but the id is gone from the registry — an
                 // out-of-band unregister. Re-register it defensively. Note this
                 // is only an OPPORTUNISTIC repair, not a general recovery:

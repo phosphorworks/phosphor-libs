@@ -213,6 +213,10 @@ phosphorregistry_add_test(test_path_keyed_overrides)
 phosphorregistry_add_test(test_phosphor_registry_metadatapack_loader)
 phosphorregistry_add_test(test_phosphor_registry_plugincatalog)
 phosphorregistry_add_test(test_phosphor_registry_pluginloader)
+phosphorregistry_add_test(test_registry_dod)
+target_link_libraries(test_registry_dod PRIVATE ${CMAKE_DL_LIBS})
+phosphorregistry_add_test(test_registry_benchmark)
+set_property(TEST test_registry_benchmark APPEND PROPERTY LABELS "bench")
 
 # The plugin tests stage the fixtures, check with dlopen(RTLD_NOLOAD) whether a
 # library is mapped, and assert on the catalog's info lines, which a
