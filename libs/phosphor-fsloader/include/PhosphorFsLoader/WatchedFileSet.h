@@ -5,7 +5,7 @@
 
 #include <PhosphorFsLoader/phosphorfsloader_export.h>
 
-#include <QtCore/QHash>
+#include <QtCore/QList>
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
@@ -157,7 +157,9 @@ private:
     /// `m_watcher`.
     std::unique_ptr<detail::IdentityWatches> m_watches;
     QStringList m_paths; ///< normalized, in caller order
-    QHash<QString, Fingerprint> m_fingerprints;
+    /// Dense fingerprint array aligned 1:1 with `m_paths` so debounce checks
+    /// scan contiguously with zero hash lookups.
+    QList<Fingerprint> m_fingerprints;
     /// Restarted by every event that can change a watched file in place: on
     /// the file itself, or in the directory that holds it.
     QTimer m_debounceTimer;

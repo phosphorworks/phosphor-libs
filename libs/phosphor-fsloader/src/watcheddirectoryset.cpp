@@ -16,6 +16,8 @@
 #include <QThread>
 
 #include <algorithm>
+#include <cstring>
+#include <limits.h>
 #include <optional>
 
 #include <sys/stat.h>
@@ -170,30 +172,53 @@ bool crossesSymlinkBelowRegistered(const QStringList& directories, const QString
     if (!clean.startsWith(QLatin1Char('/'))) {
         return false;
     }
-    QString base = QStringLiteral("/");
+    qsizetype baseLen = 1; // "/"
     for (const QString& directory : directories) {
         if (clean == directory) {
             return false;
         }
-        if (directory.size() > base.size() && clean.startsWith(directory)
+        if (directory.size() > baseLen && clean.startsWith(directory)
             && clean.at(directory.size()) == QLatin1Char('/')) {
-            base = directory;
+            baseLen = directory.size();
         }
     }
-    QString current = base;
-    const QStringList below = clean.mid(base.size()).split(QLatin1Char('/'), Qt::SkipEmptyParts);
-    for (const QString& name : below) {
-        if (!current.endsWith(QLatin1Char('/'))) {
-            current += QLatin1Char('/');
+    const QByteArray encoded = QFile::encodeName(clean);
+    const QByteArray encodedBase = (baseLen == 1) ? QByteArrayLiteral("/") : QFile::encodeName(clean.left(baseLen));
+    char stackBuf[PATH_MAX];
+    QByteArray heapBuf;
+    char* buf = stackBuf;
+    const qsizetype totalLen = encoded.size();
+    if (totalLen < qsizetype(sizeof(stackBuf))) {
+        std::memcpy(stackBuf, encoded.constData(), static_cast<std::size_t>(totalLen) + 1);
+    } else {
+        heapBuf = encoded;
+        buf = heapBuf.data();
+    }
+
+    qsizetype pos = encodedBase.size();
+    while (pos < totalLen) {
+        while (pos < totalLen && buf[pos] == '/') {
+            ++pos;
         }
-        current += name;
+        if (pos >= totalLen) {
+            break;
+        }
+        qsizetype end = pos;
+        while (end < totalLen && buf[end] != '/') {
+            ++end;
+        }
+        const char saved = buf[end];
+        buf[end] = '\0';
         struct stat st{};
-        if (::lstat(QFile::encodeName(current).constData(), &st) != 0) {
+        const int rc = ::lstat(buf, &st);
+        buf[end] = saved;
+        if (rc != 0) {
             return false;
         }
         if (S_ISLNK(st.st_mode)) {
             return true;
         }
+        pos = end;
     }
     return false;
 }
@@ -453,14 +478,37 @@ QStringList WatchedDirectorySet::filterNewSearchPaths(const QStringList& candida
 {
     QStringList result;
     result.reserve(candidates.size());
+    // Linear scans avoid QSet hash allocation for typical search-path counts
+    // (<= 64 total entries). Switch to a QSet above that threshold for O(N + M).
+    constexpr qsizetype kHashThreshold = 64;
+    if (alreadyRegistered.size() + candidates.size() <= kHashThreshold) {
+        for (const QString& path : candidates) {
+            if (path.isEmpty()) {
+                continue;
+            }
+            const QString canonical = QDir::cleanPath(path);
+            if (alreadyRegistered.contains(canonical) || result.contains(canonical)) {
+                continue;
+            }
+            result.append(canonical);
+        }
+        return result;
+    }
+
+    QSet<QString> seen;
+    seen.reserve(alreadyRegistered.size() + candidates.size());
+    for (const QString& existing : alreadyRegistered) {
+        seen.insert(existing);
+    }
     for (const QString& path : candidates) {
         if (path.isEmpty()) {
             continue;
         }
         const QString canonical = QDir::cleanPath(path);
-        if (alreadyRegistered.contains(canonical) || result.contains(canonical)) {
+        if (seen.contains(canonical)) {
             continue;
         }
+        seen.insert(canonical);
         result.append(canonical);
     }
     return result;

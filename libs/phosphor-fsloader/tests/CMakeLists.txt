@@ -48,7 +48,7 @@ function(pfl_add_test _name)
     # XDG sandbox phosphor_apply_test_isolation just installed.
     phosphor_append_test_environment(${_name}
         "QT_QPA_PLATFORM=offscreen"
-        "QT_LOGGING_RULES=phosphorfsloader.debug=false")
+        "QT_LOGGING_RULES=phosphorfsloader.*.debug=false")
     set_tests_properties(${_name} PROPERTIES LABELS "phosphorfsloader")
 endfunction()
 
@@ -59,3 +59,7 @@ pfl_add_test(pfl_test_schemavalidator test_schemavalidator.cpp)
 pfl_add_test(pfl_test_watcheddirectoryset test_watcheddirectoryset.cpp)
 pfl_add_test(pfl_test_watchedfileset test_watchedfileset.cpp)
 pfl_add_test(pfl_test_containedfilereader test_containedfilereader.cpp)
+pfl_add_test(pfl_test_fsloader_dod test_fsloader_dod.cpp)
+target_link_libraries(pfl_test_fsloader_dod PRIVATE ${CMAKE_DL_LIBS})
+pfl_add_test(pfl_test_fsloader_benchmark test_fsloader_benchmark.cpp)
+set_property(TEST pfl_test_fsloader_benchmark APPEND PROPERTY LABELS "bench")

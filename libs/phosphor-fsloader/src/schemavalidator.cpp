@@ -23,7 +23,9 @@
 #include <jsoncons_ext/jsonschema/jsonschema.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <map>
@@ -89,6 +91,7 @@ bool isEscaped(char16_t c)
 /// negative @p limit cuts nothing.
 QString shown(QStringView text, qsizetype limit = -1)
 {
+    static constexpr char16_t kHex[] = u"0123456789abcdef";
     QString result;
     result.reserve(limit < 0 ? text.size() : std::min(text.size(), limit + 1));
     for (qsizetype i = 0; i < text.size(); ++i) {
@@ -102,7 +105,10 @@ QString shown(QStringView text, qsizetype limit = -1)
             break;
         }
         if (escaped) {
-            result.append(QStringLiteral("\\u%1").arg(uint(c), 4, 16, QChar(u'0')));
+            const char16_t buf[6] = {
+                u'\\', u'u', kHex[(c >> 12) & 0xF], kHex[(c >> 8) & 0xF], kHex[(c >> 4) & 0xF], kHex[c & 0xF],
+            };
+            result.append(QStringView(buf, 6));
         } else {
             result.append(text.at(i));
             if (pair) {
@@ -111,6 +117,31 @@ QString shown(QStringView text, qsizetype limit = -1)
         }
     }
     return result;
+}
+
+/// Zero-allocation fast path when @p text needs no escaping and fits @p limit.
+QString shown(const QString& text, qsizetype limit = -1)
+{
+    if (limit < 0 || text.size() <= limit) {
+        const QChar* data = text.constData();
+        const qsizetype len = text.size();
+        bool clean = true;
+        for (qsizetype i = 0; i < len; ++i) {
+            const char16_t c = data[i].unicode();
+            if (QChar::isHighSurrogate(c) && i + 1 < len && QChar::isLowSurrogate(data[i + 1].unicode())) {
+                ++i;
+                continue;
+            }
+            if (isEscaped(c)) {
+                clean = false;
+                break;
+            }
+        }
+        if (clean) {
+            return text;
+        }
+    }
+    return shown(QStringView(text), limit);
 }
 
 /// @p text, already as shown() writes it, cut as shown() cuts: to at most
@@ -138,10 +169,13 @@ QString cutShown(const QString& text, qsizetype limit)
 
 /// One JSON Pointer reference token, escaped as jsoncons escapes them ("~" to
 /// "~0", "/" to "~1").
-QString pointerToken(const QString& name)
+QString pointerToken(QStringView name)
 {
+    if (!name.contains(u'~') && !name.contains(u'/')) {
+        return name.toString();
+    }
     QString token;
-    token.reserve(name.size());
+    token.reserve(name.size() + 4);
     for (const QChar c : name) {
         if (c == u'~') {
             token.append(QLatin1StringView("~0"));
@@ -152,6 +186,14 @@ QString pointerToken(const QString& name)
         }
     }
     return token;
+}
+
+QString pointerToken(const QString& name)
+{
+    if (!name.contains(u'~') && !name.contains(u'/')) {
+        return name;
+    }
+    return pointerToken(QStringView(name));
 }
 
 /// The errors of one schema check or one validation: the first kMaxErrors
@@ -228,17 +270,23 @@ private:
 };
 
 /// Where a walk over a QJsonValue is, as a JSON Pointer built only when an
-/// error needs it.
+/// error needs it. Tokens borrow QStringView slices owned by the active stack
+/// frames so traversal avoids atomic refcount churn on every member.
 class PointerPath
 {
 public:
-    void push(const QString& name)
+    PointerPath()
+    {
+        m_tokens.reserve(16);
+    }
+
+    void push(QStringView name)
     {
         m_tokens.push_back(Token{name, -1});
     }
     void push(qsizetype index)
     {
-        m_tokens.push_back(Token{QString(), index});
+        m_tokens.push_back(Token{QStringView{}, index});
     }
     void pop()
     {
@@ -264,7 +312,7 @@ public:
 private:
     struct Token
     {
-        QString name;
+        QStringView name;
         qsizetype index;
     };
     std::vector<Token> m_tokens;
@@ -311,40 +359,86 @@ public:
             }
             return Json(real);
         }
-        case QJsonValue::String:
-            return Json(text(value.toString(), false));
+        case QJsonValue::String: {
+            const QString str = value.toString();
+            char stackBuf[256];
+            std::string heapBuf;
+            const std::string_view utf8 = encodeText(str, false, stackBuf, sizeof(stackBuf), heapBuf);
+            return m_errors.isEmpty() ? Json(utf8) : Json::null();
+        }
         case QJsonValue::Array: {
             const QJsonArray array = value.toArray();
             Json result(jsoncons::json_array_arg);
-            result.reserve(std::size_t(array.size()));
+            if (m_errors.isEmpty()) {
+                result.reserve(std::size_t(array.size()));
+            }
             for (qsizetype i = 0; i < array.size(); ++i) {
                 m_path.push(i);
-                result.push_back(convert(array.at(i)));
+                Json element = convert(array.at(i));
+                if (m_errors.isEmpty()) {
+                    result.push_back(std::move(element));
+                }
                 m_path.pop();
             }
-            return result;
+            return m_errors.isEmpty() ? std::move(result) : Json::null();
         }
         case QJsonValue::Object: {
             const QJsonObject object = value.toObject();
-            std::vector<std::pair<std::string, Json>> members;
-            members.reserve(std::size_t(object.size()));
+            if (object.isEmpty()) {
+                return Json(jsoncons::json_object_arg);
+            }
+            Json result(jsoncons::json_object_arg);
+            if (m_errors.isEmpty()) {
+                result.reserve(std::size_t(object.size()));
+            }
+            auto hint = result.object_range().end();
+            bool hasHint = false;
+            std::vector<std::pair<std::string, Json>> unsortedMembers;
             for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
                 const QString name = it.key();
-                m_path.push(name);
-                std::string key = text(name, true);
-                members.emplace_back(std::move(key), convert(it.value()));
+                m_path.push(QStringView(name));
+                char keyStack[128];
+                std::string keyHeap;
+                const std::string_view keyView = encodeText(name, true, keyStack, sizeof(keyStack), keyHeap);
+                Json child = convert(it.value());
                 m_path.pop();
+
+                if (!m_errors.isEmpty()) {
+                    continue;
+                }
+                if (!unsortedMembers.empty()) {
+                    unsortedMembers.emplace_back(std::string(keyView), std::move(child));
+                    continue;
+                }
+                // Qt orders names by UTF-16 code unit and jsoncons by UTF-8
+                // byte. They agree for all U+0000..U+D7FF keys, so hinted
+                // insertion appends in O(1) without a staging vector or sort.
+                // On large objects with mixed non-BMP and U+E000..U+FFFF keys,
+                // spill once and sort to preserve O(n log n) worst-case time.
+                if (hasHint && keyView < hint->key() && object.size() > 64) {
+                    unsortedMembers.reserve(std::size_t(object.size()));
+                    for (auto& existing : result.object_range()) {
+                        unsortedMembers.emplace_back(std::string(existing.key()), std::move(existing.value()));
+                    }
+                    result = Json(jsoncons::json_object_arg);
+                    unsortedMembers.emplace_back(std::string(keyView), std::move(child));
+                    continue;
+                }
+                hint = result.insert_or_assign(hint, keyView, std::move(child));
+                hasHint = true;
             }
-            // Qt orders names by UTF-16 code unit and jsoncons by UTF-8 byte,
-            // which differ once a name holds a character past U+FFFF. Sorted
-            // the jsoncons way, each insertion is an append.
-            std::sort(members.begin(), members.end(), [](const auto& a, const auto& b) {
-                return a.first < b.first;
-            });
-            Json result(jsoncons::json_object_arg);
-            result.reserve(members.size());
-            for (auto& member : members) {
-                result.insert_or_assign(member.first, std::move(member.second));
+            if (!m_errors.isEmpty()) {
+                return Json::null();
+            }
+            if (!unsortedMembers.empty()) {
+                std::sort(unsortedMembers.begin(), unsortedMembers.end(), [](const auto& a, const auto& b) {
+                    return a.first < b.first;
+                });
+                result.reserve(unsortedMembers.size());
+                auto rebuildHint = result.object_range().end();
+                for (auto& member : unsortedMembers) {
+                    rebuildHint = result.insert_or_assign(rebuildHint, member.first, std::move(member.second));
+                }
             }
             return result;
         }
@@ -356,16 +450,70 @@ public:
     }
 
 private:
-    std::string text(const QString& text, bool isName)
+    /// Single-pass UTF-16 validation and UTF-8 encoding. Writes into @p stackBuf
+    /// when the worst-case byte length fits, otherwise spills into @p heapBuf.
+    std::string_view encodeText(QStringView text, bool isName, char* stackBuf, std::size_t stackCapacity,
+                                std::string& heapBuf)
     {
-        if (text.contains(QChar(u'\0'))) {
+        const QChar* data = text.constData();
+        const qsizetype len = text.size();
+        const bool useStack = len <= qsizetype(stackCapacity / 3);
+        char* dst = stackBuf;
+        if (!useStack) {
+            heapBuf.resize(std::size_t(len) * 3);
+            dst = heapBuf.data();
+        }
+
+        std::size_t out = 0;
+        bool hasNul = false;
+        bool hasUnpairedSurrogate = false;
+        for (qsizetype i = 0; i < len; ++i) {
+            const char16_t c = data[i].unicode();
+            if (c < 0x80) {
+                if (c == 0) {
+                    hasNul = true;
+                }
+                dst[out++] = static_cast<char>(c);
+            } else if (c < 0x800) {
+                dst[out++] = static_cast<char>(0xC0 | (c >> 6));
+                dst[out++] = static_cast<char>(0x80 | (c & 0x3F));
+            } else if (c >= 0xD800 && c <= 0xDBFF) {
+                if (i + 1 < len) {
+                    const char16_t lo = data[i + 1].unicode();
+                    if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                        const uint32_t cp = 0x10000u + ((uint32_t(c - 0xD800u) << 10) | uint32_t(lo - 0xDC00u));
+                        dst[out++] = static_cast<char>(0xF0 | (cp >> 18));
+                        dst[out++] = static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+                        dst[out++] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                        dst[out++] = static_cast<char>(0x80 | (cp & 0x3F));
+                        ++i;
+                        continue;
+                    }
+                }
+                hasUnpairedSurrogate = true;
+                dst[out++] = static_cast<char>(0xEF);
+                dst[out++] = static_cast<char>(0xBF);
+                dst[out++] = static_cast<char>(0xBD);
+            } else if (c >= 0xDC00 && c <= 0xDFFF) {
+                hasUnpairedSurrogate = true;
+                dst[out++] = static_cast<char>(0xEF);
+                dst[out++] = static_cast<char>(0xBF);
+                dst[out++] = static_cast<char>(0xBD);
+            } else {
+                dst[out++] = static_cast<char>(0xE0 | (c >> 12));
+                dst[out++] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+                dst[out++] = static_cast<char>(0x80 | (c & 0x3F));
+            }
+        }
+
+        if (hasNul) {
             refuse(isName ? QStringLiteral("member name contains U+0000, which is refused")
                           : QStringLiteral("string contains U+0000, which is refused"));
-        } else if (!text.isValidUtf16()) {
+        } else if (hasUnpairedSurrogate) {
             refuse(isName ? QStringLiteral("member name contains an unpaired UTF-16 surrogate, which is refused")
                           : QStringLiteral("string contains an unpaired UTF-16 surrogate, which is refused"));
         }
-        return text.toStdString();
+        return std::string_view(dst, out);
     }
 
     void refuse(const QString& message)
@@ -393,15 +541,15 @@ bool is202012(const QJsonValue& value)
 // jsoncons ignores every other format, which would leave a schema that names
 // one checking nothing, and its "hostname" check is wrong (it refuses the digit
 // 9 and reads out of bounds on an empty string), so those are refused.
-bool isAssertedFormat(const QString& format)
+bool isAssertedFormat(QStringView format)
 {
-    static const QStringList formats{
-        QStringLiteral("date-time"),     QStringLiteral("date"),         QStringLiteral("time"),
-        QStringLiteral("email"),         QStringLiteral("ipv4"),         QStringLiteral("ipv6"),
-        QStringLiteral("regex"),         QStringLiteral("json-pointer"), QStringLiteral("uri"),
-        QStringLiteral("uri-reference"),
+    static constexpr std::array<QLatin1StringView, 10> kFormats{
+        QLatin1StringView("date-time"),     QLatin1StringView("date"),         QLatin1StringView("time"),
+        QLatin1StringView("email"),         QLatin1StringView("ipv4"),         QLatin1StringView("ipv6"),
+        QLatin1StringView("regex"),         QLatin1StringView("json-pointer"), QLatin1StringView("uri"),
+        QLatin1StringView("uri-reference"),
     };
-    return formats.contains(format);
+    return std::find(kFormats.begin(), kFormats.end(), format) != kFormats.end();
 }
 
 // Keywords of other drafts that 2020-12 does not know, and so would ignore
@@ -443,59 +591,59 @@ QString unsupportedKeyword(const QString& keyword, const PointerPath& path)
     return QString();
 }
 
-bool isSubschemaKeyword(const QString& keyword)
+bool isSubschemaKeyword(QStringView keyword)
 {
-    static const QStringList keywords{
-        QStringLiteral("additionalProperties"),
-        QStringLiteral("contains"),
-        QStringLiteral("contentSchema"),
-        QStringLiteral("else"),
-        QStringLiteral("if"),
-        QStringLiteral("items"),
-        QStringLiteral("not"),
-        QStringLiteral("propertyNames"),
-        QStringLiteral("then"),
-        QStringLiteral("unevaluatedItems"),
-        QStringLiteral("unevaluatedProperties"),
+    static constexpr std::array<QLatin1StringView, 11> kKeywords{
+        QLatin1StringView("additionalProperties"),
+        QLatin1StringView("contains"),
+        QLatin1StringView("contentSchema"),
+        QLatin1StringView("else"),
+        QLatin1StringView("if"),
+        QLatin1StringView("items"),
+        QLatin1StringView("not"),
+        QLatin1StringView("propertyNames"),
+        QLatin1StringView("then"),
+        QLatin1StringView("unevaluatedItems"),
+        QLatin1StringView("unevaluatedProperties"),
     };
-    return keywords.contains(keyword);
+    return std::find(kKeywords.begin(), kKeywords.end(), keyword) != kKeywords.end();
 }
 
-bool isSubschemaMapKeyword(const QString& keyword)
+bool isSubschemaMapKeyword(QStringView keyword)
 {
-    static const QStringList keywords{
-        QStringLiteral("$defs"),
-        QStringLiteral("dependentSchemas"),
-        QStringLiteral("patternProperties"),
-        QStringLiteral("properties"),
+    static constexpr std::array<QLatin1StringView, 4> kKeywords{
+        QLatin1StringView("$defs"),
+        QLatin1StringView("dependentSchemas"),
+        QLatin1StringView("patternProperties"),
+        QLatin1StringView("properties"),
     };
-    return keywords.contains(keyword);
+    return std::find(kKeywords.begin(), kKeywords.end(), keyword) != kKeywords.end();
 }
 
-bool isSubschemaArrayKeyword(const QString& keyword)
+bool isSubschemaArrayKeyword(QStringView keyword)
 {
-    static const QStringList keywords{
-        QStringLiteral("allOf"),
-        QStringLiteral("anyOf"),
-        QStringLiteral("oneOf"),
-        QStringLiteral("prefixItems"),
+    static constexpr std::array<QLatin1StringView, 4> kKeywords{
+        QLatin1StringView("allOf"),
+        QLatin1StringView("anyOf"),
+        QLatin1StringView("oneOf"),
+        QLatin1StringView("prefixItems"),
     };
-    return keywords.contains(keyword);
+    return std::find(kKeywords.begin(), kKeywords.end(), keyword) != kKeywords.end();
 }
 
 // Whether the subschemas under `keyword` in `schema` apply to the same value
 // as `schema`, and not to a member or an item of it. then and else do only
 // beside an if: without one, 2020-12 ignores them, and so does jsoncons.
-bool isInPlaceKeyword(const QString& keyword, const QJsonObject& schema)
+bool isInPlaceKeyword(QStringView keyword, const QJsonObject& schema)
 {
-    static const QStringList keywords{
-        QStringLiteral("allOf"), QStringLiteral("anyOf"), QStringLiteral("dependentSchemas"),
-        QStringLiteral("if"),    QStringLiteral("not"),   QStringLiteral("oneOf"),
+    static constexpr std::array<QLatin1StringView, 6> kKeywords{
+        QLatin1StringView("allOf"), QLatin1StringView("anyOf"), QLatin1StringView("dependentSchemas"),
+        QLatin1StringView("if"),    QLatin1StringView("not"),   QLatin1StringView("oneOf"),
     };
     if (keyword == QLatin1StringView("then") || keyword == QLatin1StringView("else")) {
         return schema.contains(QLatin1StringView("if"));
     }
-    return keywords.contains(keyword);
+    return std::find(kKeywords.begin(), kKeywords.end(), keyword) != kKeywords.end();
 }
 
 // What the meta-schema allows but this validator refuses, found by walking
@@ -537,7 +685,8 @@ void checkDialect(const QJsonValue& schema, PointerPath& path, ErrorList& errors
         } else if (isSubschemaMapKeyword(keyword) && value.isObject()) {
             const QJsonObject members = value.toObject();
             for (auto member = members.constBegin(); member != members.constEnd(); ++member) {
-                path.push(member.key());
+                const QString memberKey = member.key();
+                path.push(QStringView(memberKey));
                 checkDialect(member.value(), path, errors);
                 path.pop();
             }
