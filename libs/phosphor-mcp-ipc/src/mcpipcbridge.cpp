@@ -21,8 +21,11 @@
 #include <QLoggingCategory>
 #include <QMetaObject>
 #include <QSet>
+#include <QStringView>
 #include <QTimer>
 
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -44,24 +47,42 @@ constexpr qsizetype MaxPeerTextLength = 256;
 constexpr qsizetype MaxListedNames = 16;
 constexpr qsizetype MaxListedOverloads = 8;
 
+bool isUnsafePeerChar(QChar character) noexcept
+{
+    switch (character.category()) {
+    case QChar::Other_Control:
+    case QChar::Other_Format:
+    case QChar::Separator_Line:
+    case QChar::Separator_Paragraph:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // A text that the socket sent, cut, and with a space for each control
 // character, format character of the basic plane and line separator. The program writes
 // warnings and failures to its log. A peer must not be able to add lines
 // or terminal sequences there, or to fill it.
 QString peerText(const QString& text)
 {
-    QString out = text.left(MaxPeerTextLength);
-    for (QChar& character : out) {
-        switch (character.category()) {
-        case QChar::Other_Control:
-        case QChar::Other_Format:
-        case QChar::Separator_Line:
-        case QChar::Separator_Paragraph:
-            character = QLatin1Char(' ');
-            break;
-        default:
+    const qsizetype limit = text.size() < MaxPeerTextLength ? text.size() : MaxPeerTextLength;
+    const QStringView prefix = QStringView(text).first(limit);
+    bool needsSanitize = false;
+    for (const QChar character : prefix) {
+        if (isUnsafePeerChar(character)) {
+            needsSanitize = true;
             break;
         }
+    }
+    if (!needsSanitize) {
+        return limit == text.size() ? text : prefix.toString();
+    }
+    QString out(limit, Qt::Uninitialized);
+    QChar* const dst = out.data();
+    const QChar* const src = prefix.data();
+    for (qsizetype i = 0; i < limit; ++i) {
+        dst[i] = isUnsafePeerChar(src[i]) ? QLatin1Char(' ') : src[i];
     }
     return out;
 }
@@ -89,8 +110,9 @@ struct Built
 // or nothing when one has no name (a C++ declaration without one).
 std::optional<QStringList> parameterNames(const QJsonObject& method)
 {
-    QStringList names;
     const QJsonArray params = method.value(QLatin1StringView("params")).toArray();
+    QStringList names;
+    names.reserve(std::min<qsizetype>(params.size(), PhosphorIpc::MaxCallArgs));
     for (const QJsonValue param : params) {
         const QString name = param.toObject().value(QLatin1StringView("name")).toString();
         if (name.isEmpty()) {
@@ -134,6 +156,20 @@ QString signatures(const QList<QJsonObject>& overloads)
     return listed.join(QStringLiteral(", "));
 }
 
+bool isKnownJsonType(QStringView type) noexcept
+{
+    static constexpr std::array<QLatin1StringView, 6> kKnownTypes{
+        QLatin1StringView("boolean"), QLatin1StringView("integer"), QLatin1StringView("number"),
+        QLatin1StringView("string"),  QLatin1StringView("array"),   QLatin1StringView("object"),
+    };
+    for (const QLatin1StringView candidate : kKnownTypes) {
+        if (type == candidate) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The JSON Schema of one parameter, from its fragment of the phosphor-ipc
 // schema. It takes only the members that the bridge knows. The application
 // may run a later phosphor-ipc that adds members, and the MCP server
@@ -144,23 +180,25 @@ QString signatures(const QList<QJsonObject>& overloads)
 // `unknownType`, for a type that the bridge does not know.
 std::optional<QJsonObject> propertyOf(const QJsonObject& fragment, QString* unknownType)
 {
-    static const QSet<QString> knownTypes{
-        QStringLiteral("boolean"), QStringLiteral("integer"), QStringLiteral("number"),
-        QStringLiteral("string"),  QStringLiteral("array"),   QStringLiteral("object"),
-    };
     QJsonObject property;
     const QJsonValue type = fragment.value(QLatin1StringView("type"));
     if (!type.isUndefined()) {
-        if (!type.isString() || !knownTypes.contains(type.toString())) {
-            *unknownType = type.isString() ? peerText(type.toString()) : QStringLiteral("(not a string)");
+        if (!type.isString()) {
+            *unknownType = QStringLiteral("(not a string)");
+            return std::nullopt;
+        }
+        const QString typeStr = type.toString();
+        if (!isKnownJsonType(typeStr)) {
+            *unknownType = peerText(typeStr);
             return std::nullopt;
         }
         property.insert(QLatin1StringView("type"), type);
-        const QJsonValue itemType =
-            fragment.value(QLatin1StringView("items")).toObject().value(QLatin1StringView("type"));
-        if (type.toString() == QLatin1StringView("array") && itemType.isString()
-            && knownTypes.contains(itemType.toString())) {
-            property.insert(QLatin1StringView("items"), QJsonObject{{QLatin1StringView("type"), itemType}});
+        if (typeStr == QLatin1StringView("array")) {
+            const QJsonValue itemType =
+                fragment.value(QLatin1StringView("items")).toObject().value(QLatin1StringView("type"));
+            if (itemType.isString() && isKnownJsonType(itemType.toString())) {
+                property.insert(QLatin1StringView("items"), QJsonObject{{QLatin1StringView("type"), itemType}});
+            }
         }
     }
     const QJsonValue description = fragment.value(QLatin1StringView("description"));
@@ -220,7 +258,7 @@ Built buildTools(const McpIpcManifest& manifest, const QHash<QString, QJsonObjec
             }
         }
         const QJsonObject& method = overloads.at(chosen);
-        const std::optional<QStringList> names = parameterNames(method);
+        std::optional<QStringList> names = parameterNames(method);
         if (!names) {
             built.error = QStringLiteral("tool \"%1\": a parameter of %2%3 has no name, so no argument can name it")
                               .arg(entry.name, call, signature(method));
@@ -315,7 +353,7 @@ Built buildTools(const McpIpcManifest& manifest, const QHash<QString, QJsonObjec
                                       .arg(entry.name, peerText(refusal)));
             continue;
         }
-        built.tools.append(Tool{tool, entry.target, entry.method, *names});
+        built.tools.append(Tool{std::move(tool), entry.target, entry.method, std::move(*names)});
     }
     return built;
 }
@@ -628,6 +666,7 @@ void McpIpcBridge::Private::finish(Phase outcome, const QString& error)
 QList<PhosphorMcp::McpTool> McpIpcBridge::tools() const
 {
     QList<PhosphorMcp::McpTool> tools;
+    tools.reserve(d->tools.size());
     for (const Tool& tool : std::as_const(d->tools)) {
         tools.append(tool.tool);
     }
@@ -652,24 +691,29 @@ bool McpIpcBridge::addTools(PhosphorMcp::McpServer& server, QString* error)
     }
     // The server cannot take a tool back, so the one refusal that depends
     // on the other tools is checked before the first one goes in.
-    QSet<QString> taken;
     const QList<PhosphorMcp::McpTool> present = server.tools();
-    for (const PhosphorMcp::McpTool& tool : present) {
-        taken.insert(tool.name());
-    }
-    for (const Tool& tool : std::as_const(d->tools)) {
-        if (taken.contains(tool.tool.name())) {
-            return refuse(
-                QStringLiteral("tool \"%1\": the server has a tool of that name already").arg(tool.tool.name()));
+    if (!present.isEmpty()) {
+        QSet<QString> taken;
+        taken.reserve(present.size());
+        for (const PhosphorMcp::McpTool& tool : present) {
+            taken.insert(tool.name());
+        }
+        for (const Tool& tool : std::as_const(d->tools)) {
+            if (taken.contains(tool.tool.name())) {
+                return refuse(
+                    QStringLiteral("tool \"%1\": the server has a tool of that name already").arg(tool.tool.name()));
+            }
         }
     }
     for (const Tool& tool : std::as_const(d->tools)) {
         const auto handler = [this, target = tool.target, method = tool.method,
                               params = tool.params](PhosphorMcp::McpCall call) {
-            const QJsonObject arguments = call.arguments();
             QJsonArray args;
-            for (const QString& param : params) {
-                args.append(arguments.value(param));
+            if (!params.isEmpty()) {
+                const QJsonObject arguments = call.arguments();
+                for (const QString& param : params) {
+                    args.append(arguments.value(param));
+                }
             }
             // The application may have restarted since its socket closed.
             // A connection that cannot be made fails the call below, after

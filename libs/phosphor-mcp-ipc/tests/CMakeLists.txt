@@ -15,9 +15,9 @@ else()
     endfunction()
 endif()
 
-# The manifest test needs only the library. The other two need a router and
-# an MCP client, and take both from the test helpers of the two sibling
-# libraries. The ROUTER option adds those.
+# The manifest, DoD, and benchmark tests need only the library. The bridge and
+# program tests need a router and an MCP client, and take both from the test
+# helpers of the two sibling libraries. The ROUTER option adds those.
 function(phosphormcpipc_add_test name)
     cmake_parse_arguments(PARSE_ARGV 1 arg "ROUTER" "" "")
     add_executable(${name} ${name}.cpp)
@@ -59,6 +59,10 @@ function(phosphormcpipc_add_test name)
 endfunction()
 
 phosphormcpipc_add_test(test_phosphor_mcp_ipc_manifest)
+phosphormcpipc_add_test(test_phosphor_mcp_ipc_dod)
+target_link_libraries(test_phosphor_mcp_ipc_dod PRIVATE ${CMAKE_DL_LIBS})
+phosphormcpipc_add_test(test_phosphor_mcp_ipc_benchmark)
+set_property(TEST test_phosphor_mcp_ipc_benchmark APPEND PROPERTY LABELS "bench")
 
 # A tree that holds this library alone has no sibling test helpers.
 set(PHOSPHORMCPIPC_MCP_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../phosphor-mcp/tests")

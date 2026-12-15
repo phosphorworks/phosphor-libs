@@ -192,6 +192,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-mcp-ipc: `McpIpcManifest::problem()` and `McpIpcManifest::parse()` track up to 32 tool names on the stack
+  and check up to 32 parameter names inline, spilling to `QSet` past 32. `McpIpcManifest::parse()` scans each tool and
+  annotation object once, pre-reserves lists, and formats indices only on errors. `McpIpcBridge` returns clean
+  `peerText()` strings up to 256 characters without copying, uses a `constexpr` type table, and pre-reserves `tools()`.
+  It also skips empty duplicate checks in `addTools()` and skips reading arguments for zero-parameter calls.
 - phosphor-dbus: `SingleInstanceIds::forAppId()` builds object paths in one pre-sized pass. `Client::createCall()` and
   `SingleInstanceService::forward()` skip `setArguments()` when arguments are empty. `ObjectManager` uses direct
   metatype checks and cached D-Bus string names. It batch-demarshals `GetManagedObjects` replies before emitting
