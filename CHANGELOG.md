@@ -301,6 +301,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-shaders: `CustomParams::slotKey()`, `CustomParams::glslAccessor()`, `CustomColors::colorKey()`,
+  `CustomColors::glslAccessor()`, and `ShaderRegistry::ParameterInfo::uniformName()` use static `QStringLiteral`
+  lookup tables for zero-allocation queries. `buildParamPreamble()` assigns slots with fixed bitmasks instead of `QSet`.
+  `versionDirectiveEnd()`, `kwinGlesDialect()`, `kwinDesktopDialect()`, `ShaderIncludeResolver`, and
+  `ShaderEntryPoint.h` helpers scan `QStringView` slices without per-line `QStringList` splits or regex passes.
+  `ShaderRegistry` reads cached `ShaderPack` entries by reference.
 - phosphor-rendering: change the object layout (ABI) of `ShaderPass`, `ShaderNodeRhi` (and subclasses such as
   `ZoneShaderNodeRhi`), and `ZoneUniformExtension`. `ShaderPass` replaces its `std::map` extra-binding table with a
   32-slot bitmask array and keeps a reusable RGBA8 audio-upload staging image. `ZoneUniformExtension` tracks its active
