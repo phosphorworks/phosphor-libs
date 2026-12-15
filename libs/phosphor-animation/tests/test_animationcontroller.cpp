@@ -86,6 +86,9 @@ protected:
     void onAnimationReaped(int handle, const AnimatedValue<QRectF>&) override
     {
         reapedHandlesOrdered.append(handle);
+        if (onReapedCallback) {
+            onReapedCallback(handle, *this);
+        }
     }
     void onAnimationAbandoned(int handle, const AnimatedValue<QRectF>&) override
     {
@@ -99,6 +102,14 @@ protected:
     {
         return !invalidHandles.contains(handle);
     }
+    std::optional<int> resolveMaxLifetimeMs(const Profile&) const override
+    {
+        return maxLifetimeOverrideMs;
+    }
+
+public:
+    std::optional<int> maxLifetimeOverrideMs;
+    std::function<void(int, MockController&)> onReapedCallback;
 };
 
 void configureLinearEasing(MockController& c, TestClock& clock, qreal durationMs = 100.0)
@@ -1920,6 +1931,73 @@ private Q_SLOTS:
         QVERIFY(nestedFired);
         QCOMPARE(outerResult, StartResult::AcceptedThenRemoved);
         QCOMPARE(c.startedHandlesOrdered.size(), startsBefore + 1);
+    }
+
+    void testProfileOverrideAndMaxLifetimeAndQueriesAndReapAll()
+    {
+        TestClock clock;
+        MockController c;
+        configureLinearEasing(c, clock, 100.0);
+
+        // Default std::nullopt and non-positive values keep maxLifetimeMs disengaged.
+        QVERIFY(c.startAnimation(10, QRectF(0, 0, 100, 100), QRectF(300, 0, 100, 100)));
+        QCOMPARE(c.animationFor(10)->spec().maxLifetimeMs, std::nullopt);
+        c.maxLifetimeOverrideMs = 0;
+        QVERIFY(c.startAnimation(11, QRectF(0, 0, 100, 100), QRectF(300, 0, 100, 100)));
+        QCOMPARE(c.animationFor(11)->spec().maxLifetimeMs, std::nullopt);
+        c.maxLifetimeOverrideMs = -50;
+        QVERIFY(c.startAnimation(12, QRectF(0, 0, 100, 100), QRectF(300, 0, 100, 100)));
+        QCOMPARE(c.animationFor(12)->spec().maxLifetimeMs, std::nullopt);
+        c.clear();
+
+        c.maxLifetimeOverrideMs = 750;
+        Profile overrideProfile = c.profile();
+        overrideProfile.duration = 50000.0; // clamped to kMaxDurationMs
+        QVERIFY(c.startAnimation(1, QRectF(0, 0, 100, 100), QRectF(300, 0, 100, 100), &overrideProfile));
+        QVERIFY(c.startAnimation(2, QRectF(1000, 0, 100, 100), QRectF(1200, 0, 100, 100)));
+
+        const auto* a1 = c.animationFor(1);
+        const auto* a2 = c.animationFor(2);
+        QVERIFY(a1 && a2);
+        QCOMPARE(a1->spec().profile.effectiveDuration(), MockController::kMaxDurationMs);
+        QCOMPARE(a2->spec().profile.effectiveDuration(), 100.0);
+        QCOMPARE(a1->spec().maxLifetimeMs, std::optional<int>(750));
+
+        QVERIFY(c.hasAnimationsIntersecting(QRectF(50, 0, 50, 50)));
+        QVERIFY(c.hasAnimationsIntersecting(QRectF(1100, 0, 50, 50)));
+        QVERIFY(!c.hasAnimationsIntersecting(QRectF(500, 500, 50, 50)));
+        QVERIFY(!c.hasAnimationsIntersecting(QRectF()));
+        QVERIFY(!c.hasAnimationsIntersecting(QRectF(100, 100, -50, -50)));
+
+        QVERIFY(c.hasAnimationMatching([](int h) {
+            return h == 2;
+        }));
+        QVERIFY(!c.hasAnimationMatching([](int h) {
+            return h == 99;
+        }));
+
+        // Re-entrantly restarting a handle during reapAllAnimations() must survive
+        // regardless of unordered_map bucket order.
+        bool restartedOther = false;
+        c.onReapedCallback = [&](int reapedHandle, MockController& self) {
+            if (!restartedOther) {
+                restartedOther = true;
+                const int other = (reapedHandle == 1) ? 2 : 1;
+                self.startAnimation(other, QRectF(0, 0, 100, 100), QRectF(400, 0, 100, 100));
+            }
+        };
+
+        const int repaintsBefore = c.repaintCalls;
+        const int reaped = c.reapAllAnimations();
+        QCOMPARE(reaped, 1);
+        QVERIFY(restartedOther);
+        QCOMPARE(c.reapedHandlesOrdered.size(), 1);
+        QVERIFY(c.hasActiveAnimations());
+        QVERIFY(c.repaintCalls >= repaintsBefore + 1);
+
+        c.onReapedCallback = nullptr;
+        QCOMPARE(c.reapAllAnimations(), 1);
+        QVERIFY(!c.hasActiveAnimations());
     }
 };
 

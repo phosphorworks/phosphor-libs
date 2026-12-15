@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#include <PhosphorCompositor/DecorationManager.h>
 #include <PhosphorCompositor/HostTypes.h>
 #include <PhosphorCompositor/IHost.h>
 
@@ -222,6 +223,18 @@ public:
     {
         return showDesktop;
     }
+
+    WindowId findWindowByStableId(const QString& stableId) const override
+    {
+        ++findWindowByStableIdCalls;
+        if (forcedFindWindowResult.isValid()) {
+            return forcedFindWindowResult;
+        }
+        return IHost::findWindowByStableId(stableId);
+    }
+
+    mutable int findWindowByStableIdCalls = 0;
+    WindowId forcedFindWindowResult;
 
     void applyGeometry(WindowId id, const QRectF& geometry, GeometryApplyFlags flags) override
     {
@@ -794,6 +807,69 @@ private Q_SLOTS:
         QVERIFY(!concreteHost.repaints[1].isValid());
 
         host.removeObserver(&obs);
+    }
+
+    void testFindWindowByStableIdAndRawGeometryFlag()
+    {
+        QVERIFY(hasFlag(GeometryApplyFlags::Raw | GeometryApplyFlags::SkipAnimation, GeometryApplyFlags::Raw));
+        QVERIFY(
+            hasFlag(GeometryApplyFlags::Raw | GeometryApplyFlags::SkipAnimation, GeometryApplyFlags::SkipAnimation));
+        QVERIFY(!hasFlag(GeometryApplyFlags::SkipAnimation, GeometryApplyFlags::Raw));
+
+        TestIHostSupport::MockHost concreteHost;
+        IHost& host = concreteHost;
+
+        const WindowId w1 = WindowId::pack(1, 1);
+        const WindowId w2 = WindowId::pack(2, 1);
+        WindowSnapshot s1;
+        s1.id = w1;
+        s1.stableId = QStringLiteral("app|1");
+        s1.frameGeometry = QRectF(0, 0, 800, 600);
+        s1.pendingGeometry = QRectF(10, 20, 640, 480);
+        s1.state = WindowStateFlags::HasServerDecoration | WindowStateFlags::UserCanSetNoBorder;
+        concreteHost.windows.insert(w1, s1);
+        concreteHost.stack.push_back(w1);
+
+        WindowSnapshot s2;
+        s2.id = w2;
+        s2.stableId = QStringLiteral("app|2");
+        s2.frameGeometry = QRectF(50, 50, 400, 300);
+        concreteHost.windows.insert(w2, s2);
+        concreteHost.stack.push_back(w2);
+
+        QCOMPARE(host.findWindowByStableId(QStringLiteral("app|1")), w1);
+        QCOMPARE(host.findWindowByStableId(QStringLiteral("app|2")), w2);
+        QVERIFY(!host.findWindowByStableId(QStringLiteral("app|missing")).isValid());
+        QVERIFY(!host.findWindowByStableId(QString()).isValid());
+
+        DecorationManager mgr(host);
+        mgr.setRuleOverride(QStringLiteral("app|1"), true);
+        QCOMPARE(concreteHost.commands.size(), 2);
+        QCOMPARE(concreteHost.commands[0].kind, QStringLiteral("setNoBorder"));
+        QCOMPARE(concreteHost.commands[0].flagA, true);
+        QCOMPARE(concreteHost.commands[1].kind, QStringLiteral("applyGeometry"));
+        QCOMPARE(concreteHost.commands[1].rect, QRectF(10, 20, 640, 480));
+        QVERIFY(hasFlag(concreteHost.commands[1].flags, GeometryApplyFlags::Raw));
+        QVERIFY(hasFlag(concreteHost.commands[1].flags, GeometryApplyFlags::SkipAnimation));
+
+        concreteHost.commands.clear();
+        mgr.setRuleOverride(QStringLiteral("app|1"), std::nullopt);
+        QCOMPARE(concreteHost.commands.size(), 1);
+        QCOMPARE(concreteHost.commands[0].kind, QStringLiteral("setNoBorder"));
+        QCOMPARE(concreteHost.commands[0].flagA, false);
+
+        // Verify DecorationManager dispatches through findWindowByStableId()
+        // and rejects a snapshot whose stableId does not match the lookup key.
+        TestIHostSupport::MockHost lookupHost;
+        lookupHost.windows.insert(w1, s1);
+        lookupHost.windows.insert(w2, s2);
+        lookupHost.stack = {w1, w2};
+        lookupHost.forcedFindWindowResult = w2; // points to app|2 when asked for app|1
+
+        DecorationManager guardMgr(lookupHost);
+        guardMgr.setRuleOverride(QStringLiteral("app|1"), true);
+        QVERIFY(lookupHost.findWindowByStableIdCalls > 0);
+        QVERIFY(lookupHost.commands.isEmpty());
     }
 };
 

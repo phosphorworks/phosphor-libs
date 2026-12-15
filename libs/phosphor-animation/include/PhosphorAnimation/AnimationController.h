@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -107,7 +108,7 @@ enum class RetargetResult {
  * - @ref onAnimationComplete: fired when an animation completes.
  * - @ref onAnimationReplaced: in-flight animation displaced by a new start.
  * - @ref onAnimationRetargeted: in-flight animation redirected (non-terminal).
- * - @ref onAnimationReaped: batch-reaped via @ref reapAnimationsForClock.
+ * - @ref onAnimationReaped: batch-reaped via @ref reapAnimationsForClock or @ref reapAllAnimations.
  * - @ref onAnimationAbandoned: dropped mid-tick when `isHandleValid` flips false.
  * - @ref onRepaintNeeded: fired with a bounds rect for damage.
  * - @ref isHandleValid: reject stale handles.
@@ -118,7 +119,7 @@ enum class RetargetResult {
  * Every accepted `startAnimation` produces one terminating event:
  * - @ref onAnimationComplete: natural termination.
  * - @ref onAnimationReplaced: displaced by a second `startAnimation` on the same handle.
- * - @ref onAnimationReaped: dropped by @ref reapAnimationsForClock on output teardown.
+ * - @ref onAnimationReaped: dropped by @ref reapAnimationsForClock or @ref reapAllAnimations.
  * - @ref onAnimationAbandoned: reaped inside @ref advanceAnimations when @ref isHandleValid returns false.
  * - Silent removal via @ref removeAnimation or @ref clear fires no hook.
  * `onAnimationRetargeted` is non-terminal and keeps ticking toward the new target.
@@ -286,6 +287,33 @@ public:
         return m_animations.contains(handle);
     }
 
+    /// Return true when any active animation's padded bounds intersect @p region.
+    bool hasAnimationsIntersecting(const QRectF& region) const
+    {
+        if (!region.isValid()) {
+            return false;
+        }
+        for (const auto& [handle, anim] : m_animations) {
+            const QRectF bounds = anim.bounds().marginsAdded(expandedPadding(handle, anim));
+            if (bounds.isValid() && bounds.intersects(region)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Return true when any active animation handle satisfies @p pred.
+    template<typename Pred>
+    bool hasAnimationMatching(Pred&& pred) const
+    {
+        for (const auto& entry : m_animations) {
+            if (pred(entry.first)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * @brief Start an animation from @p oldFrame to @p newFrame.
      *
@@ -305,8 +333,13 @@ public:
      *
      * Otherwise the animation is stored, @ref onAnimationStarted is
      * fired, and the function returns `true`.
+     *
+     * When @p profileOverride is non-null, it replaces `m_profile` whole for
+     * this animation only (clamped through `clampProfile`). Callers overriding
+     * individual fields start from a copy of `profile()`.
      */
-    bool startAnimation(Handle handle, const QRectF& oldFrame, const QRectF& newFrame)
+    bool startAnimation(Handle handle, const QRectF& oldFrame, const QRectF& newFrame,
+                        const Profile* profileOverride = nullptr)
     {
         // Accept both success codes: Accepted is the normal path.
         // AcceptedThenRemoved means the animation was installed but
@@ -314,7 +347,7 @@ public:
         // could fire. Both represent "controller accepted the start
         // request". The distinction only matters to callers doing
         // exact event-count accounting via `startAnimationWithResult`.
-        const StartResult r = startAnimationWithResult(handle, oldFrame, newFrame);
+        const StartResult r = startAnimationWithResult(handle, oldFrame, newFrame, profileOverride);
         return r == StartResult::Accepted || r == StartResult::AcceptedThenRemoved;
     }
 
@@ -325,8 +358,13 @@ public:
      * NoClock / HandleInvalid) from legitimate policy skips
      * (PolicyRejected / NoMotion). Callers that need to surface
      * diagnostics to users or event counters use this overload.
+     *
+     * When @p profileOverride is non-null, it replaces `m_profile` whole for
+     * this animation only (clamped through `clampProfile`). Callers overriding
+     * individual fields start from a copy of `profile()`.
      */
-    StartResult startAnimationWithResult(Handle handle, const QRectF& oldFrame, const QRectF& newFrame)
+    StartResult startAnimationWithResult(Handle handle, const QRectF& oldFrame, const QRectF& newFrame,
+                                         const Profile* profileOverride = nullptr)
     {
         if (!m_enabled) {
             return StartResult::Disabled;
@@ -341,14 +379,23 @@ public:
         }
 
         SnapPolicy::SnapParams params;
-        params.profile = m_profile;
+        if (profileOverride) {
+            params.profile = *profileOverride;
+            clampProfile(params.profile);
+        } else {
+            params.profile = m_profile;
+        }
         params.retargetPolicy = m_retargetPolicy;
         // minDistance rides on the profile, SnapPolicy reads
         // params.profile.effectiveMinDistance(). See setMinDistance /
         // setProfile, both funnel into m_profile.minDistance.
-        const auto spec = SnapPolicy::createSnapSpec(oldFrame, newFrame, params, clock);
+        auto spec = SnapPolicy::createSnapSpec(oldFrame, newFrame, params, clock);
         if (!spec) {
             return StartResult::PolicyRejected;
+        }
+        if (const std::optional<int> maxLifetime = resolveMaxLifetimeMs(spec->profile);
+            maxLifetime.has_value() && *maxLifetime > 0) {
+            spec->maxLifetimeMs = *maxLifetime;
         }
 
         AnimatedValue<QRectF> anim;
@@ -649,18 +696,36 @@ public:
             if (it->second.spec().clock != clock) {
                 continue;
             }
-            // Capture bounds BEFORE moving the entry out, bounds()
-            // reads m_from / m_to / effectiveCurve() which are on the
-            // AnimatedValue we're about to vacate.
-            const QMarginsF padding = expandedPadding(handle, it->second);
-            const QRectF bounds = it->second.bounds().marginsAdded(padding);
-            AnimatedValue<QRectF> reapedAnim = std::move(it->second);
-            m_animations.erase(it);
-            m_entryGenerations.erase(handle);
-            onAnimationReaped(handle, reapedAnim);
-            if (bounds.isValid()) {
-                onRepaintNeeded(handle, bounds);
+            reapEntry(it);
+            ++reaped;
+        }
+        return reaped;
+    }
+
+    /// Reap every active animation, firing onAnimationReaped and onRepaintNeeded.
+    int reapAllAnimations()
+    {
+        // Snapshot (handle, generation) pairs so a handle replaced or restarted
+        // re-entrantly inside a reap or repaint hook survives regardless of
+        // unordered_map bucket order.
+        QVarLengthArray<std::pair<Handle, std::uint64_t>, kMaxInlineHandlesPerTick> snapshot;
+        snapshot.reserve(m_animations.size());
+        for (const auto& [handle, anim] : m_animations) {
+            const auto genIt = m_entryGenerations.find(handle);
+            const std::uint64_t gen = (genIt != m_entryGenerations.end()) ? genIt->second : 0;
+            snapshot.append({handle, gen});
+        }
+        int reaped = 0;
+        for (const auto& [handle, gen] : snapshot) {
+            auto it = m_animations.find(handle);
+            if (it == m_animations.end()) {
+                continue;
             }
+            const auto genIt = m_entryGenerations.find(handle);
+            if (genIt == m_entryGenerations.end() || genIt->second != gen) {
+                continue;
+            }
+            reapEntry(it);
             ++reaped;
         }
         return reaped;
@@ -936,8 +1001,8 @@ protected:
     }
 
     /**
-     * @brief Fired when @ref reapAnimationsForClock drops an animation
-     *        as part of output/clock teardown.
+     * @brief Fired when @ref reapAnimationsForClock or @ref reapAllAnimations
+     *        drops an animation.
      *
      * Distinct from @ref onAnimationComplete (the animation did not
      * reach its target) and @ref onAnimationReplaced (no new segment
@@ -965,8 +1030,8 @@ protected:
      *
      * Distinct from @ref onAnimationComplete (the animation did not
      * reach its target), @ref onAnimationReplaced (no new segment is
-     * taking its place), and @ref onAnimationReaped (output teardown,
-     * not handle invalidation). Consumers that maintain started-vs-
+     * taking its place), and @ref onAnimationReaped (batch reap via
+     * reapAnimationsForClock or reapAllAnimations, not handle invalidation). Consumers that maintain started-vs-
      * terminated event-count invariants override this to balance the
      * books when a window / scene item is destroyed mid-animation.
      * Adapters that only care about user-visible completion can leave
@@ -1020,7 +1085,30 @@ protected:
         return m_clock;
     }
 
+    /// Return a positive maximum lifetime in milliseconds for stateful curves.
+    /// Return std::nullopt (or a non-positive value) to keep the curve's
+    /// pure-physics settle time.
+    virtual std::optional<int> resolveMaxLifetimeMs(const Profile& /*profile*/) const
+    {
+        return std::nullopt;
+    }
+
 private:
+    /// Erase @p it before notifying hooks so re-entrant calls observe clean
+    /// state, then schedule padded damage over the vacated animation's bounds.
+    void reapEntry(typename std::unordered_map<Handle, AnimatedValue<QRectF>>::iterator it)
+    {
+        const Handle handle = it->first;
+        const QMarginsF padding = expandedPadding(handle, it->second);
+        const QRectF bounds = it->second.bounds().marginsAdded(padding);
+        AnimatedValue<QRectF> reapedAnim = std::move(it->second);
+        m_animations.erase(it);
+        m_entryGenerations.erase(handle);
+        onAnimationReaped(handle, reapedAnim);
+        if (bounds.isValid()) {
+            onRepaintNeeded(handle, bounds);
+        }
+    }
     /// Central clamp for every write path into @c m_profile. Keeps the
     /// duration / minDistance bounds in one place so a settings UI
     /// cannot sneak a pathological value in via any of the three

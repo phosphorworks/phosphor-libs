@@ -386,13 +386,15 @@ std::optional<WindowSnapshot> DecorationManager::resolveExactHost(const QString&
     if (!m_host || windowId.isEmpty()) {
         return std::nullopt;
     }
-    const QVector<WindowId> order = m_host->stackingOrder();
-    for (const WindowId id : order) {
-        if (auto snap = m_host->windowSnapshot(id); snap.has_value() && snap->stableId == windowId) {
-            return snap;
-        }
+    const WindowId id = m_host->findWindowByStableId(windowId);
+    if (!id.isValid()) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    auto snap = m_host->windowSnapshot(id);
+    if (!snap.has_value() || snap->stableId != windowId) {
+        return std::nullopt;
+    }
+    return snap;
 }
 
 void DecorationManager::hideNowHost(const WindowSnapshot& snap, Placement placement)
@@ -404,7 +406,7 @@ void DecorationManager::hideNowHost(const WindowSnapshot& snap, Placement placem
         const QRectF target = snap.pendingGeometry.isValid() ? snap.pendingGeometry : snap.frameGeometry;
         m_host->setNoBorder(snap.id, true);
         if (target.isValid()) {
-            m_host->applyGeometry(snap.id, target, GeometryApplyFlags::SkipAnimation);
+            m_host->applyGeometry(snap.id, target, GeometryApplyFlags::Raw | GeometryApplyFlags::SkipAnimation);
         } else {
             qCWarning(lcDecoration) << "hide: no valid move-resize target to re-assert for" << snap.stableId;
         }
@@ -456,7 +458,7 @@ bool DecorationManager::restoreNow(const QString& windowId, Entry& entry, bool r
             const QRectF target = snap->pendingGeometry.isValid() ? snap->pendingGeometry : snap->frameGeometry;
             m_host->setNoBorder(snap->id, false);
             if (target.isValid()) {
-                m_host->applyGeometry(snap->id, target, GeometryApplyFlags::SkipAnimation);
+                m_host->applyGeometry(snap->id, target, GeometryApplyFlags::Raw | GeometryApplyFlags::SkipAnimation);
             } else {
                 qCWarning(lcDecoration) << "restore: no valid move-resize target to re-assert for" << windowId;
             }
