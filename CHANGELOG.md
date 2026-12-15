@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-config: add `CompiledSchema`, `KeyHandle`, and `GroupHandle` in `CompiledSchema.h` for O(1) schema lookup
+  and precomputed defaults. Add `Store::keyHandle()`, `Store::read<T>(KeyHandle)`, `Store::compiledSchema()`, and
+  direct single-key read hooks on `IBackend` and `JsonBackend` with a bounded group-object cache.
 - phosphor-rules: add `CompiledRuleTable`, `RuleMatchCache`, and `RuleCacheHandle` in `CompiledRuleTable.h`.
   `RuleEvaluator` compiles enabled rules into flat 16-byte short-circuit instructions and Structure-of-Arrays action
   tables with interned slot IDs. `RuleEvaluator::compiledTable()` and `RuleEvaluator::matchCache()` expose read-only
@@ -150,6 +153,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-config: `IBackend` adds seven virtual single-key read hooks (`readGroupString()`, `readGroupInt()`,
+  `readGroupBool()`, `readGroupDouble()`, `readGroupColor()`, `readGroupJson()`, `groupHasKey()`). This breaks the
+  ABI. Rebuild each `IBackend` subclass.
 - phosphor-compositor: `DecorationManager` replaced `ICompositorBridge& m_bridge` with `IHost& m_host`. Rebuild code
   that uses it.
 - phosphor-control: `StagingDomain` and `PageController` have new virtual functions (`supportsReset()`,

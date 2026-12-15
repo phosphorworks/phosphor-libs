@@ -317,6 +317,39 @@ public:
         return false;
     }
 
+    // ── Direct single-key read hooks ──────────────────────────────────────
+    // Backends may override these to answer single-key reads without heap-
+    // allocating a scoped IGroup view. The defaults delegate to group(groupName).
+
+    virtual QString readGroupString(const QString& groupName, const QString& key, const QString& defaultValue = {})
+    {
+        return group(groupName)->readString(key, defaultValue);
+    }
+    virtual int readGroupInt(const QString& groupName, const QString& key, int defaultValue = 0)
+    {
+        return group(groupName)->readInt(key, defaultValue);
+    }
+    virtual bool readGroupBool(const QString& groupName, const QString& key, bool defaultValue = false)
+    {
+        return group(groupName)->readBool(key, defaultValue);
+    }
+    virtual double readGroupDouble(const QString& groupName, const QString& key, double defaultValue = 0.0)
+    {
+        return group(groupName)->readDouble(key, defaultValue);
+    }
+    virtual QColor readGroupColor(const QString& groupName, const QString& key, const QColor& defaultValue = {})
+    {
+        return group(groupName)->readColor(key, defaultValue);
+    }
+    virtual QJsonValue readGroupJson(const QString& groupName, const QString& key, const QJsonValue& defaultValue = {})
+    {
+        return group(groupName)->readJson(key, defaultValue);
+    }
+    virtual bool groupHasKey(const QString& groupName, const QString& key)
+    {
+        return group(groupName)->hasKey(key);
+    }
+
     IBackend(const IBackend&) = delete;
     IBackend& operator=(const IBackend&) = delete;
 

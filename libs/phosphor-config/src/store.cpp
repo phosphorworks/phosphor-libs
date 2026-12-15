@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#include <PhosphorConfig/CompiledSchema.h>
 #include <PhosphorConfig/IBackend.h>
 #include <PhosphorConfig/IGroupPathResolver.h>
 #include <PhosphorConfig/Schema.h>
@@ -11,7 +12,11 @@
 #include <QJsonValue>
 #include <QMetaType>
 
+#include <array>
+#include <cstddef>
 #include <limits>
+#include <memory_resource>
+#include <vector>
 
 namespace PhosphorConfig {
 
@@ -28,6 +33,7 @@ public:
 
     IBackend* backend; // non-owning — lifetime managed by the caller
     Schema schema;
+    CompiledSchema compiled;
 };
 
 // ─── Variant dispatch helpers ────────────────────────────────────────────────
@@ -243,6 +249,98 @@ QVariant readVariantAs(const IGroup& g, const QString& key, const QVariant& defa
     }
 }
 
+QVariant readVariantDirect(IBackend& backend, const CompiledSchema& compiled, uint32_t keyIndex)
+{
+    const QString& group = compiled.keyGroupName(keyIndex);
+    const QString& key = compiled.keyName(keyIndex);
+    const QVariant& defaultValue = compiled.defaultValue(keyIndex);
+    switch (compiled.effectiveTypeId(keyIndex)) {
+    case QMetaType::Bool:
+        return QVariant(backend.readGroupBool(group, key, compiled.defaultBool(keyIndex)));
+    case QMetaType::Int:
+        return QVariant(backend.readGroupInt(group, key, compiled.defaultInt(keyIndex)));
+    case QMetaType::UInt: {
+        if (!backend.groupHasKey(group, key)) {
+            return QVariant(defaultValue.toUInt());
+        }
+        const QString raw = backend.readGroupString(group, key);
+        if (!raw.isEmpty()) {
+            bool ok = false;
+            const uint parsed = raw.toUInt(&ok);
+            if (ok) {
+                return QVariant(parsed);
+            }
+        }
+        const int asInt = backend.readGroupInt(group, key, compiled.defaultInt(keyIndex));
+        return QVariant(asInt < 0 ? 0U : static_cast<uint>(asInt));
+    }
+    case QMetaType::LongLong: {
+        if (!backend.groupHasKey(group, key)) {
+            return QVariant(defaultValue.toLongLong());
+        }
+        const QString raw = backend.readGroupString(group, key);
+        if (!raw.isEmpty()) {
+            bool ok = false;
+            const qlonglong parsed = raw.toLongLong(&ok);
+            if (ok) {
+                return QVariant(parsed);
+            }
+        }
+        return QVariant(static_cast<qlonglong>(backend.readGroupInt(group, key, compiled.defaultInt(keyIndex))));
+    }
+    case QMetaType::ULongLong: {
+        if (!backend.groupHasKey(group, key)) {
+            return QVariant(defaultValue.toULongLong());
+        }
+        const QString raw = backend.readGroupString(group, key);
+        if (!raw.isEmpty()) {
+            bool ok = false;
+            const qulonglong parsed = raw.toULongLong(&ok);
+            if (ok) {
+                return QVariant(parsed);
+            }
+        }
+        const int asInt = backend.readGroupInt(group, key, compiled.defaultInt(keyIndex));
+        return QVariant(asInt < 0 ? 0ULL : static_cast<qulonglong>(asInt));
+    }
+    case QMetaType::Double:
+    case QMetaType::Float:
+        return QVariant(backend.readGroupDouble(group, key, compiled.defaultDouble(keyIndex)));
+    case QMetaType::QColor:
+        return QVariant::fromValue(backend.readGroupColor(group, key, compiled.defaultColor(keyIndex)));
+    case QMetaType::QVariantList: {
+        const QJsonValue v = backend.readGroupJson(group, key);
+        if (v.isArray()) {
+            return QVariant(v.toArray().toVariantList());
+        }
+        return defaultValue;
+    }
+    case QMetaType::QStringList: {
+        const QJsonValue v = backend.readGroupJson(group, key);
+        if (v.isArray()) {
+            QStringList out;
+            const QJsonArray arr = v.toArray();
+            out.reserve(arr.size());
+            for (const QJsonValue& item : arr) {
+                out.append(item.toString());
+            }
+            return QVariant(out);
+        }
+        return defaultValue;
+    }
+    case QMetaType::QVariantMap: {
+        const QJsonValue v = backend.readGroupJson(group, key);
+        if (v.isObject()) {
+            return QVariant(v.toObject().toVariantMap());
+        }
+        return defaultValue;
+    }
+    case QMetaType::QString:
+    default:
+        return QVariant(backend.readGroupString(group, key, compiled.defaultString(keyIndex)));
+    }
+}
+
 /// Whether a stored QVariantMap/QVariantList key holds a value the read
 /// path can recover: a native JSON object/array, exactly what readVariantAs
 /// accepts. Anything else, a JSON-encoded string included, is the corrupt
@@ -322,6 +420,10 @@ Store::Store(IBackend* backend, Schema schema, QObject* parent)
         }
     }
 
+    // Compile flat O(1) SoA lookup tables and precomputed defaults after
+    // normalizing the schema defaults above.
+    d->compiled.compile(d->schema);
+
     // Path resolver: install via the backend's polymorphic hook. Backends
     // without a resolver concept inherit the no-op default, so the call is
     // cheap and safe.
@@ -387,6 +489,16 @@ const Schema& Store::schema() const
     return d->schema;
 }
 
+const CompiledSchema& Store::compiledSchema() const noexcept
+{
+    return d->compiled;
+}
+
+KeyHandle Store::keyHandle(const QString& group, const QString& key) const noexcept
+{
+    return d->compiled.findKey(group, key);
+}
+
 bool Store::sync()
 {
     return d->backend->sync();
@@ -399,111 +511,77 @@ bool Store::commit()
 
 QVariant Store::readVariant(const QString& group, const QString& key) const
 {
-    const KeyDef* def = d->schema.findKey(group, key);
-    if (!def) {
+    const KeyHandle handle = d->compiled.findKey(group, key);
+    if (!handle.isValid()) {
         return {};
     }
-    auto g = d->backend->group(group);
-    QVariant value = readVariantAs(*g, key, def->defaultValue, def->expectedType);
-    if (def->validator) {
-        value = def->validator(value);
+    QVariant value = readVariantDirect(*d->backend, d->compiled, handle.index);
+    if (d->compiled.hasValidator(handle.index)) {
+        value = d->compiled.applyValidator(handle.index, value);
     }
     return value;
 }
 
 bool Store::hasExplicitValue(const QString& group, const QString& key) const
 {
-    if (!d->schema.findKey(group, key)) {
+    if (!d->compiled.findKey(group, key).isValid()) {
         return false;
     }
-    auto g = d->backend->group(group);
-    return g->hasKey(key);
+    return d->backend->groupHasKey(group, key);
 }
 
 void Store::write(const QString& group, const QString& key, const QVariant& value)
 {
-    const KeyDef* def = d->schema.findKey(group, key);
-    if (!def) {
-        // Reject writes to undeclared keys. Reads of undeclared keys return
-        // the value-initialized default (per Store::read docstring), so
-        // letting writes leak into storage would create an asymmetry where
-        // values can be persisted but never observed through Store. Callers
-        // that intentionally need raw access can go through backend()->group().
+    const KeyHandle handle = d->compiled.findKey(group, key);
+    if (!handle.isValid()) {
         qWarning("PhosphorConfig::Store: rejecting write to undeclared key %s/%s", qPrintable(group), qPrintable(key));
         return;
     }
+    const uint32_t idx = handle.index;
+    const QMetaType::Type expectedType = d->compiled.expectedType(idx);
+    const bool hasVal = d->compiled.hasValidator(idx);
 
-    QVariant coerced = value;
-    if (def->validator) {
-        coerced = def->validator(coerced);
-    }
-    if (def->expectedType != QMetaType::UnknownType && coerced.typeId() != static_cast<int>(def->expectedType)) {
+    QVariant coerced = hasVal ? d->compiled.applyValidator(idx, value) : value;
+    if (expectedType != QMetaType::UnknownType && coerced.typeId() != static_cast<int>(expectedType)) {
         qWarning("PhosphorConfig::Store: write to %s/%s with type %s, schema expected %s", qPrintable(group),
-                 qPrintable(key), QMetaType(coerced.typeId()).name(), QMetaType(def->expectedType).name());
+                 qPrintable(key), QMetaType(coerced.typeId()).name(), QMetaType(expectedType).name());
     }
-    // Sparse persistence: a value equal to the schema default is stored as
-    // ABSENCE, never as an explicit key. A persisted default freezes the
-    // value at whatever the default was on the day it was written, so a
-    // later default retune never reaches a store carrying that stamp. The
-    // read path answers absence with the schema default, so no consumer can
-    // tell the difference. Scope honestly: this prevents NEW freezes and
-    // prunes stamps that still equal the CURRENT default — a stamp of an
-    // OLD default differs from the current one and survives as if it were a
-    // customization, which only a user-level reset clears.
-    //
-    // Compared against the validator-canonicalized default: defaults are
-    // authored canonical, but the validator is the single source of truth
-    // for canonical form and a non-canonical default spelling must not
-    // defeat the equality.
-    const QVariant canonicalDefault = def->validator ? def->validator(def->defaultValue) : def->defaultValue;
+
+    const QVariant& defaultValue = d->compiled.defaultValue(idx);
+    // Sparse persistence: default-equal values are stored as absence so future
+    // default changes take effect automatically. Compare against the
+    // validator-canonicalized default so a non-canonical default spelling does
+    // not defeat the equality check.
+    const QVariant& canonicalDefault = d->compiled.canonicalDefault(idx);
     {
-        // The PERSISTED view: every decision below is about what the file
-        // holds. Through group() a read-only overlay (JsonBackend::setOverlay)
-        // would answer, and a value equal to the overlay's would be skipped as
-        // "already stored" and never reach disk.
+        // Use the persisted view because every decision below applies to disk
+        // state, not to a read-only overlay installed on the backend.
         auto g = d->backend->persistedGroup(group);
         const bool present = g->hasKey(key);
         if (coerced == canonicalDefault) {
             if (!present) {
-                // Reads already answer the default; nothing to store or announce.
                 return;
             }
-            const QVariant current = readVariantAs(*g, key, def->defaultValue, def->expectedType);
-            // A present-but-MALFORMED structured blob also reads back as the
-            // default, so this delete destroys the corrupt bytes. That is a
-            // legitimate repair, but never a silent one. "Malformed" matches
-            // the read path exactly: anything but a native object/array,
-            // which is also what reads back as the default.
-            if (def->expectedType == QMetaType::QVariantMap || def->expectedType == QMetaType::QVariantList) {
-                if (!storedBlobIsWellFormed(*g, key, def->expectedType)) {
-                    qWarning("PhosphorConfig::Store: discarding malformed stored blob for %s/%s while pruning",
-                             qPrintable(group), qPrintable(key));
-                }
+            const QVariant current = readVariantAs(*g, key, defaultValue, expectedType);
+            // A present malformed structured blob also reads back as the
+            // default. Warn before deleting the corrupt bytes.
+            if (d->compiled.isStructured(idx) && !storedBlobIsWellFormed(*g, key, expectedType)) {
+                qWarning("PhosphorConfig::Store: discarding malformed stored blob for %s/%s while pruning",
+                         qPrintable(group), qPrintable(key));
             }
             g->deleteKey(key);
-            // Compare OBSERVABLE values: the stored value reads through the
-            // validator, so a raw value the validator snaps to the default
-            // was never observable as anything else and its prune must stay
-            // silent too (Store.h: changed() fires when the observable value
-            // moves).
-            const QVariant observedCurrent = def->validator ? def->validator(current) : current;
+            // Compare observable values so pruning a frozen default stays
+            // silent when the validated value does not change.
+            const QVariant observedCurrent = hasVal ? d->compiled.applyValidator(idx, current) : current;
             if (observedCurrent == coerced) {
-                // Pruning a frozen default (a stored value that still reads
-                // as the current default): the observable value is
-                // unchanged, so the file slims down without a changed()
-                // emission.
                 return;
             }
         } else {
-            // Skip the write (and the changed() emission) when the on-disk
-            // value already exactly matches what we'd write. The comparison is
-            // against the RAW disk value, not validator-coerced: this lets a
-            // canonicalizing flush loop overwrite a non-canonical disk value
-            // (e.g. " a , b " re-written as "a,b") instead of being
-            // short-circuited by the validator on both sides agreeing on the
-            // same canonical form.
+            // Compare against the raw stored value rather than the validated
+            // value so a canonicalizing write can rewrite a non-canonical disk
+            // spelling.
             if (present) {
-                const QVariant current = readVariantAs(*g, key, def->defaultValue, def->expectedType);
+                const QVariant current = readVariantAs(*g, key, defaultValue, expectedType);
                 if (current == coerced) {
                     return;
                 }
@@ -511,29 +589,23 @@ void Store::write(const QString& group, const QString& key, const QVariant& valu
             writeVariantTo(*g, key, coerced);
         }
     }
+    // Release the IGroup handle above before emitting changed() so a slot that
+    // writes re-entrantly does not hit the backend single-active-group guard.
     Q_EMIT changed(group, key);
 }
 
 void Store::reset(const QString& group, const QString& key)
 {
-    const KeyDef* def = d->schema.findKey(group, key);
-    if (!def) {
+    if (!d->compiled.findKey(group, key).isValid()) {
         return;
     }
-    // Scope the group handle like write() does: a changed() slot that writes
-    // re-entrantly would otherwise hit the backend's single-active-group guard
-    // while this handle is still alive. Persisted view, as in write(): reset
-    // deletes what the file holds, and an overlay value is not that.
+    // Use the persisted view and release the group handle before emitting
+    // changed(). Delete rather than stamp the default under sparse persistence.
     {
         auto g = d->backend->persistedGroup(group);
         if (!g->hasKey(key)) {
-            // Key isn't on disk, so the read path already returns the default.
-            // Skipping the delete avoids dirtying the backend on
-            // otherwise-idempotent reset() calls.
             return;
         }
-        // Delete rather than stamp the default: default-equal values are
-        // stored as absence (see write()), and reset IS "back to default".
         g->deleteKey(key);
     }
     Q_EMIT changed(group, key);
@@ -541,59 +613,64 @@ void Store::reset(const QString& group, const QString& key)
 
 void Store::resetGroup(const QString& group)
 {
-    auto it = d->schema.groups.constFind(group);
-    if (it == d->schema.groups.constEnd()) {
+    const GroupHandle gHandle = d->compiled.findGroup(group);
+    if (!gHandle.isValid()) {
         return;
     }
-    // Hold a single IGroup for the whole group so we don't pay the
-    // resolver/path-walk cost once per declared key — but release it before
-    // emitting, like write(), so a changed() slot that writes re-entrantly
-    // doesn't hit the backend's single-active-group guard.
-    QStringList resetKeys;
+    const uint32_t start = d->compiled.groupKeyStart(gHandle.index);
+    const uint32_t end = start + d->compiled.groupKeyCount(gHandle.index);
+
+    // Collect reset keys first, then release the persisted IGroup handle before
+    // emitting changed() so slots can read or write re-entrantly.
+    std::array<std::byte, 1024> stackBuf;
+    std::pmr::monotonic_buffer_resource arena(stackBuf.data(), stackBuf.size());
+    std::pmr::vector<uint32_t> resetIndices(&arena);
+    resetIndices.reserve(end - start);
     {
         auto g = d->backend->persistedGroup(group);
-        for (const KeyDef& def : *it) {
-            // Skip absent keys for the same reason as reset() — otherwise
-            // resetGroup() on a pristine install dirties the backend with no
-            // observable behavior change.
-            if (!g->hasKey(def.key)) {
+        for (uint32_t k = start; k < end; ++k) {
+            const QString& key = d->compiled.keyName(k);
+            if (!g->hasKey(key)) {
                 continue;
             }
-            // Delete rather than stamp the default — see reset().
-            g->deleteKey(def.key);
-            resetKeys.append(def.key);
+            g->deleteKey(key);
+            resetIndices.push_back(k);
         }
     }
-    for (const QString& key : resetKeys) {
-        Q_EMIT changed(group, key);
+    for (uint32_t k : resetIndices) {
+        Q_EMIT changed(group, d->compiled.keyName(k));
     }
 }
 
 void Store::resetAll()
 {
-    for (auto it = d->schema.groups.constBegin(); it != d->schema.groups.constEnd(); ++it) {
-        resetGroup(it.key());
+    const uint32_t count = d->compiled.groupCount();
+    for (uint32_t gi = 0; gi < count; ++gi) {
+        resetGroup(d->compiled.groupName(gi));
     }
 }
 
 QJsonObject Store::exportToJson() const
 {
     QJsonObject out;
-    for (auto git = d->schema.groups.constBegin(); git != d->schema.groups.constEnd(); ++git) {
+    const uint32_t gCount = d->compiled.groupCount();
+    for (uint32_t gi = 0; gi < gCount; ++gi) {
+        const QString& groupName = d->compiled.groupName(gi);
+        const uint32_t start = d->compiled.groupKeyStart(gi);
+        const uint32_t end = start + d->compiled.groupKeyCount(gi);
         QJsonObject groupObj;
-        auto g = d->backend->group(git.key());
-        for (const KeyDef& def : git.value()) {
-            QVariant value = readVariantAs(*g, def.key, def.defaultValue, def.expectedType);
-            // Mirror readVariant: the export must carry the same OBSERVABLE
-            // values the app runs with, so a stored out-of-range value (hand
-            // edit, foreign import) exports clamped, matching the baseline
-            // captureBaseline records — not the raw disk bytes.
-            if (def.validator) {
-                value = def.validator(value);
+        // Open one effective group handle per group so export includes defaults
+        // and any active overlay while keeping a single backend lookup per group.
+        auto g = d->backend->group(groupName);
+        for (uint32_t k = start; k < end; ++k) {
+            const QString& key = d->compiled.keyName(k);
+            QVariant value = readVariantAs(*g, key, d->compiled.defaultValue(k), d->compiled.expectedType(k));
+            if (d->compiled.hasValidator(k)) {
+                value = d->compiled.applyValidator(k, value);
             }
-            groupObj[def.key] = QJsonValue::fromVariant(value);
+            groupObj[key] = QJsonValue::fromVariant(value);
         }
-        out[git.key()] = groupObj;
+        out[groupName] = groupObj;
     }
     if (!d->schema.versionKey.isEmpty()) {
         out[d->schema.versionKey] = d->schema.version;
@@ -603,67 +680,19 @@ QJsonObject Store::exportToJson() const
 
 QJsonObject Store::defaultsToJson() const
 {
-    // Deliberately the same shape, version stamp, AND type coercion as
-    // exportToJson: consumers diff the two snapshots key-for-key, so they must
-    // never drift apart. exportToJson routes every value through
-    // readVariantAs, which coerces to expectedType — for an absent key that
-    // means the DEFAULT arrives coerced. Mirror that here, or a KeyDef whose
-    // default's typeId differs from its expectedType in a JSON-visible way
-    // (a string-typed key defaulting to an int: "2" vs 2) would silently diff
-    // at default. The Store constructor enforces that the two typeIds agree
-    // (debug assert; release builds convert the default in place), so the
-    // scalar mirror below is belt-and-braces for defaults the constructor
-    // could not convert.
-    const auto coerced = [](const KeyDef& def) -> QVariant {
-        switch (def.expectedType != QMetaType::UnknownType ? static_cast<int>(def.expectedType)
-                                                           : def.defaultValue.typeId()) {
-        case QMetaType::Bool:
-            return def.defaultValue.toBool();
-        case QMetaType::Int:
-            return def.defaultValue.toInt();
-        case QMetaType::UInt:
-            // Own case, like readVariantAs's UInt branch: toInt() would fold
-            // an above-INT_MAX default to 0 and diff against exportToJson.
-            return def.defaultValue.toUInt();
-        case QMetaType::LongLong:
-            return def.defaultValue.toLongLong();
-        case QMetaType::ULongLong:
-            return def.defaultValue.toULongLong();
-        case QMetaType::Double:
-        case QMetaType::Float:
-            return def.defaultValue.toDouble();
-        case QMetaType::QString:
-            return def.defaultValue.toString();
-        case QMetaType::QColor:
-        case QMetaType::QVariantList:
-        case QMetaType::QVariantMap:
-        case QMetaType::QStringList:
-            // readVariantAs returns the raw default for these when the key is
-            // absent, so raw passthrough IS the mirror.
-            return def.defaultValue;
-        default:
-            // Any other type falls into readVariantAs's string branch on the
-            // export side, so stringify here too — a raw passthrough would
-            // serialize an exotic default (QDateTime, QByteArray, …)
-            // differently from exportToJson and phantom-diff at default.
-            return def.defaultValue.toString();
-        }
-    };
-
     QJsonObject out;
-    for (auto git = d->schema.groups.constBegin(); git != d->schema.groups.constEnd(); ++git) {
+    const uint32_t gCount = d->compiled.groupCount();
+    for (uint32_t gi = 0; gi < gCount; ++gi) {
+        const QString& groupName = d->compiled.groupName(gi);
+        const uint32_t start = d->compiled.groupKeyStart(gi);
+        const uint32_t end = start + d->compiled.groupKeyCount(gi);
         QJsonObject groupObj;
-        for (const KeyDef& def : git.value()) {
-            QVariant value = coerced(def);
-            // Same validator hop exportToJson applies, so the two snapshots
-            // stay field-for-field comparable even for a KeyDef whose
-            // default spelling is not its own canonical form.
-            if (def.validator) {
-                value = def.validator(value);
-            }
-            groupObj[def.key] = QJsonValue::fromVariant(value);
+        for (uint32_t k = start; k < end; ++k) {
+            // exportDefault() precomputes coerceDefaultForExport() + validator
+            // so defaultsToJson() matches exportToJson() on a clean backend.
+            groupObj[d->compiled.keyName(k)] = d->compiled.exportDefault(k);
         }
-        out[git.key()] = groupObj;
+        out[groupName] = groupObj;
     }
     if (!d->schema.versionKey.isEmpty()) {
         out[d->schema.versionKey] = d->schema.version;
@@ -673,15 +702,6 @@ QJsonObject Store::defaultsToJson() const
 
 bool Store::importFromJson(const QJsonObject& snapshot)
 {
-    // Reject snapshots stamped with a different schema version. Callers
-    // with an older snapshot must run MigrationRunner on it first —
-    // otherwise we'd silently drop or mis-type keys that changed shape
-    // between versions.
-    //
-    // The version key must be a JSON number. A missing key is acceptable
-    // (callers doing partial imports / fresh exports), but a string or
-    // other wrongly-typed value means the snapshot is malformed and we
-    // refuse rather than letting the zero-default mask a type error.
     if (!d->schema.versionKey.isEmpty() && snapshot.contains(d->schema.versionKey)) {
         const QJsonValue versionValue = snapshot.value(d->schema.versionKey);
         if (!versionValue.isDouble()) {
@@ -701,225 +721,248 @@ bool Store::importFromJson(const QJsonObject& snapshot)
         }
     }
 
-    for (auto git = d->schema.groups.constBegin(); git != d->schema.groups.constEnd(); ++git) {
-        if (!snapshot.contains(git.key())) {
+    const uint32_t gCount = d->compiled.groupCount();
+    for (uint32_t gi = 0; gi < gCount; ++gi) {
+        const QString& groupName = d->compiled.groupName(gi);
+        const auto groupIt = snapshot.constFind(groupName);
+        if (groupIt == snapshot.constEnd()) {
             continue;
         }
-        const QJsonObject groupObj = snapshot.value(git.key()).toObject();
-        for (const KeyDef& def : git.value()) {
-            if (!groupObj.contains(def.key)) {
+        const QJsonObject groupObj = groupIt.value().toObject();
+        const uint32_t start = d->compiled.groupKeyStart(gi);
+        const uint32_t end = start + d->compiled.groupKeyCount(gi);
+        for (uint32_t k = start; k < end; ++k) {
+            const QString& key = d->compiled.keyName(k);
+            const auto keyIt = groupObj.constFind(key);
+            if (keyIt == groupObj.constEnd()) {
                 continue;
             }
-            QVariant value = groupObj.value(def.key).toVariant();
-            // QJsonValue::toVariant always returns Double for JSON numbers,
-            // even when the schema declares an Int. Coerce to the schema's
-            // expectedType when convertible so Store::write doesn't fire a
-            // type-mismatch warning for every numeric import. Only safe for
-            // bool/int/double/QString — int64-out-of-range is tested
-            // independently by callers passing typed QVariants directly.
-            if (def.expectedType != QMetaType::UnknownType && value.typeId() != static_cast<int>(def.expectedType)) {
+            QVariant value = keyIt.value().toVariant();
+            const QMetaType::Type expectedType = d->compiled.expectedType(k);
+            if (expectedType != QMetaType::UnknownType && value.typeId() != static_cast<int>(expectedType)) {
                 QVariant converted = value;
-                if (converted.convert(QMetaType(def.expectedType))) {
+                if (converted.convert(QMetaType(expectedType))) {
                     value = converted;
                 }
             }
-            // Pre-compare against the stored value AS OBSERVED (through the
-            // validator, as readVariant would answer it). The persisted view,
-            // as in write(): an overlay value equal to the incoming one is not
-            // on disk, and skipping on it would drop the import. Under sparse
-            // persistence a frozen default is present on disk yet reads as
-            // the default, and handing it straight to write() would silently
-            // PRUNE it — a file mutation with no observable change that
-            // still marks the backend dirty and disarms the composite
-            // setters' refreshCleanBackendFromDisk stale-guard for the rest
-            // of the session. Pruning is the save flush loop's job; an
-            // import writes only observable changes, and a genuinely changed
-            // value still marks the backend dirty, which staging relies on.
-            //
-            // Structured keys carry one exception: a present-but-MALFORMED
-            // blob ALSO reads back as the default through readVariant, and
-            // skipping would leave the corrupt bytes in place (the typed
-            // read<QVariantMap/List> path answers EMPTY for them, not the
-            // default, so they are observably broken). Fall through to
-            // write(), whose prune branch repairs them with a warning.
-            const bool structuredKey =
-                def.expectedType == QMetaType::QVariantMap || def.expectedType == QMetaType::QVariantList;
+            // Pre-compare against the persisted observable value so an import
+            // does not prune frozen defaults or dirty the backend when nothing
+            // observable changed. Malformed structured blobs bypass the
+            // short-circuit so write() repairs them with a warning.
+            const bool structuredKey = d->compiled.isStructured(k);
             bool mayShortCircuit = true;
             QVariant stored;
             {
-                // Released before write() below opens its own handle.
-                auto g = d->backend->persistedGroup(git.key());
+                auto g = d->backend->persistedGroup(groupName);
                 if (structuredKey) {
-                    mayShortCircuit = !g->hasKey(def.key) || storedBlobIsWellFormed(*g, def.key, def.expectedType);
+                    mayShortCircuit = !g->hasKey(key) || storedBlobIsWellFormed(*g, key, expectedType);
                 }
-                stored = readVariantAs(*g, def.key, def.defaultValue, def.expectedType);
+                stored = readVariantAs(*g, key, d->compiled.defaultValue(k), expectedType);
             }
             if (mayShortCircuit) {
-                // Accepted trade: this skip also declines to re-spell a
-                // NON-CANONICAL stored value whose validated form matches
-                // (write()'s raw compare would have rewritten it). The next
-                // save() flush loop canonicalizes it anyway, and an import
-                // must not dirty the backend for a spelling-only change.
-                const QVariant incoming = def.validator ? def.validator(value) : value;
-                const QVariant observedStored = def.validator ? def.validator(stored) : stored;
+                const bool hasVal = d->compiled.hasValidator(k);
+                const QVariant incoming = hasVal ? d->compiled.applyValidator(k, value) : value;
+                const QVariant observedStored = hasVal ? d->compiled.applyValidator(k, stored) : stored;
                 if (incoming == observedStored) {
                     continue;
                 }
             }
-            write(git.key(), def.key, value);
+            write(groupName, key, value);
         }
     }
     return true;
 }
 
 // ─── Templated read<T> ───────────────────────────────────────────────────────
-// Each specialization fetches the typed value from the backend with the
-// schema default as fallback, then runs the validator (if any) so clamping
-// and normalization apply uniformly to every read path.
 
 namespace {
 template<typename T>
-T applyValidator(const KeyDef* def, T value)
+T applyCompiledValidator(const CompiledSchema& compiled, uint32_t keyIndex, T value)
 {
-    if (!def || !def->validator) {
+    if (!compiled.hasValidator(keyIndex)) {
         return value;
     }
-    const QVariant coerced = def->validator(QVariant::fromValue(value));
+    const QVariant coerced = compiled.applyValidator(keyIndex, QVariant::fromValue(value));
     if (!coerced.canConvert<T>()) {
         return value;
     }
     return coerced.value<T>();
 }
 
-/// Per-type reader: dispatch to the right IGroup accessor using the
-/// KeyDef's default as the fallback. Specializations match the explicit
-/// Store::read<T> set declared in the header.
 template<typename T>
-T readTyped(IGroup& g, const KeyDef& def);
+T readTypedDirect(IBackend& backend, const CompiledSchema& compiled, uint32_t keyIndex);
 
 template<>
-QString readTyped<QString>(IGroup& g, const KeyDef& def)
+QString readTypedDirect<QString>(IBackend& backend, const CompiledSchema& compiled, uint32_t keyIndex)
 {
-    return g.readString(def.key, def.defaultValue.toString());
+    return backend.readGroupString(compiled.keyGroupName(keyIndex), compiled.keyName(keyIndex),
+                                   compiled.defaultString(keyIndex));
 }
+
 template<>
-int readTyped<int>(IGroup& g, const KeyDef& def)
+int readTypedDirect<int>(IBackend& backend, const CompiledSchema& compiled, uint32_t keyIndex)
 {
-    return g.readInt(def.key, def.defaultValue.toInt());
+    return backend.readGroupInt(compiled.keyGroupName(keyIndex), compiled.keyName(keyIndex),
+                                compiled.defaultInt(keyIndex));
 }
+
 template<>
-bool readTyped<bool>(IGroup& g, const KeyDef& def)
+bool readTypedDirect<bool>(IBackend& backend, const CompiledSchema& compiled, uint32_t keyIndex)
 {
-    return g.readBool(def.key, def.defaultValue.toBool());
+    return backend.readGroupBool(compiled.keyGroupName(keyIndex), compiled.keyName(keyIndex),
+                                 compiled.defaultBool(keyIndex));
 }
+
 template<>
-double readTyped<double>(IGroup& g, const KeyDef& def)
+double readTypedDirect<double>(IBackend& backend, const CompiledSchema& compiled, uint32_t keyIndex)
 {
-    return g.readDouble(def.key, def.defaultValue.toDouble());
+    return backend.readGroupDouble(compiled.keyGroupName(keyIndex), compiled.keyName(keyIndex),
+                                   compiled.defaultDouble(keyIndex));
 }
+
 template<>
-QColor readTyped<QColor>(IGroup& g, const KeyDef& def)
+QColor readTypedDirect<QColor>(IBackend& backend, const CompiledSchema& compiled, uint32_t keyIndex)
 {
-    return g.readColor(def.key, def.defaultValue.value<QColor>());
+    return backend.readGroupColor(compiled.keyGroupName(keyIndex), compiled.keyName(keyIndex),
+                                  compiled.defaultColor(keyIndex));
 }
+
+// Structured types distinguish absent keys (return schema default) from
+// present malformed values (return an empty container). Pass Undefined as the
+// fallback so a stored JSON null stays distinct from absence and present
+// well-formed keys pay one backend lookup.
 template<>
-QVariantMap readTyped<QVariantMap>(IGroup& g, const KeyDef& def)
+QVariantMap readTypedDirect<QVariantMap>(IBackend& backend, const CompiledSchema& compiled, uint32_t keyIndex)
 {
-    // Absent key → schema default. Mirrors the per-type readBool/readInt/...
-    // contract where the default kicks in only when the key isn't on disk.
-    if (!g.hasKey(def.key)) {
-        return def.defaultValue.toMap();
-    }
-    // Native JSON only, as in readVariantAs: a JSON-encoded string is not
-    // parsed. A consumer whose data predates the native-JSON path converts
-    // it in its own schema migration.
-    const QJsonValue v = g.readJson(def.key);
+    const QString& group = compiled.keyGroupName(keyIndex);
+    const QString& key = compiled.keyName(keyIndex);
+    const QJsonValue v = backend.readGroupJson(group, key, QJsonValue(QJsonValue::Undefined));
     if (v.isObject()) {
         return v.toObject().toVariantMap();
     }
-    // Key is present but not a JSON object (a string, a number, an array,
-    // and so on). Return an empty map rather than the schema default — the
-    // caller can then decide whether to substitute project defaults or
-    // library defaults instead of having the schema default stamped back
-    // over the user's data.
+    if (v.isUndefined() && !backend.groupHasKey(group, key)) {
+        return compiled.defaultValue(keyIndex).toMap();
+    }
     return QVariantMap{};
 }
+
 template<>
-QVariantList readTyped<QVariantList>(IGroup& g, const KeyDef& def)
+QVariantList readTypedDirect<QVariantList>(IBackend& backend, const CompiledSchema& compiled, uint32_t keyIndex)
 {
-    // Absent key → schema default. Same absent-vs-malformed split as the
-    // typed QVariantMap reader: callers (Settings layer) need to tell
-    // "user never wrote this" from "stored blob is corrupt" so they can
-    // substitute library/project defaults on corruption instead of stamping
-    // schema defaults back over the user's data.
-    if (!g.hasKey(def.key)) {
-        return def.defaultValue.toList();
-    }
-    // Native JSON only, as in readTyped<QVariantMap> above.
-    const QJsonValue v = g.readJson(def.key);
+    const QString& group = compiled.keyGroupName(keyIndex);
+    const QString& key = compiled.keyName(keyIndex);
+    const QJsonValue v = backend.readGroupJson(group, key, QJsonValue(QJsonValue::Undefined));
     if (v.isArray()) {
         return v.toArray().toVariantList();
+    }
+    if (v.isUndefined() && !backend.groupHasKey(group, key)) {
+        return compiled.defaultValue(keyIndex).toList();
     }
     return QVariantList{};
 }
 
 template<typename T>
-T readDeclared(const Schema& schema, IBackend* backend, const QString& group, const QString& key, T fallback)
+T readDeclared(const CompiledSchema& compiled, IBackend* backend, const QString& group, const QString& key, T fallback)
 {
-    const KeyDef* def = schema.findKey(group, key);
-    if (!def) {
+    const KeyHandle handle = compiled.findKey(group, key);
+    if (!handle.isValid()) {
         return fallback;
     }
-    auto g = backend->group(group);
-    return applyValidator(def, readTyped<T>(*g, *def));
+    return applyCompiledValidator(compiled, handle.index, readTypedDirect<T>(*backend, compiled, handle.index));
+}
+
+template<typename T>
+T readByHandle(const CompiledSchema& compiled, IBackend* backend, KeyHandle handle, T fallback)
+{
+    if (!compiled.isValid(handle)) {
+        return fallback;
+    }
+    return applyCompiledValidator(compiled, handle.index, readTypedDirect<T>(*backend, compiled, handle.index));
 }
 } // namespace
-
-// Undeclared keys return a value-initialized T (matching the docstring on
-// Store::read). Falling through to the backend would surface keys the
-// schema doesn't know about and inconsistently differ from
-// readVariant()'s undeclared-key behavior.
 
 template<>
 QString Store::read<QString>(const QString& group, const QString& key) const
 {
-    return readDeclared<QString>(d->schema, d->backend, group, key, QString());
+    return readDeclared<QString>(d->compiled, d->backend, group, key, QString());
 }
 
 template<>
 int Store::read<int>(const QString& group, const QString& key) const
 {
-    return readDeclared<int>(d->schema, d->backend, group, key, 0);
+    return readDeclared<int>(d->compiled, d->backend, group, key, 0);
 }
 
 template<>
 bool Store::read<bool>(const QString& group, const QString& key) const
 {
-    return readDeclared<bool>(d->schema, d->backend, group, key, false);
+    return readDeclared<bool>(d->compiled, d->backend, group, key, false);
 }
 
 template<>
 double Store::read<double>(const QString& group, const QString& key) const
 {
-    return readDeclared<double>(d->schema, d->backend, group, key, 0.0);
+    return readDeclared<double>(d->compiled, d->backend, group, key, 0.0);
 }
 
 template<>
 QColor Store::read<QColor>(const QString& group, const QString& key) const
 {
-    return readDeclared<QColor>(d->schema, d->backend, group, key, QColor());
+    return readDeclared<QColor>(d->compiled, d->backend, group, key, QColor());
 }
 
 template<>
 QVariantMap Store::read<QVariantMap>(const QString& group, const QString& key) const
 {
-    return readDeclared<QVariantMap>(d->schema, d->backend, group, key, QVariantMap{});
+    return readDeclared<QVariantMap>(d->compiled, d->backend, group, key, QVariantMap{});
 }
 
 template<>
 QVariantList Store::read<QVariantList>(const QString& group, const QString& key) const
 {
-    return readDeclared<QVariantList>(d->schema, d->backend, group, key, QVariantList{});
+    return readDeclared<QVariantList>(d->compiled, d->backend, group, key, QVariantList{});
+}
+
+template<>
+QString Store::read<QString>(KeyHandle handle) const
+{
+    return readByHandle<QString>(d->compiled, d->backend, handle, QString());
+}
+
+template<>
+int Store::read<int>(KeyHandle handle) const
+{
+    return readByHandle<int>(d->compiled, d->backend, handle, 0);
+}
+
+template<>
+bool Store::read<bool>(KeyHandle handle) const
+{
+    return readByHandle<bool>(d->compiled, d->backend, handle, false);
+}
+
+template<>
+double Store::read<double>(KeyHandle handle) const
+{
+    return readByHandle<double>(d->compiled, d->backend, handle, 0.0);
+}
+
+template<>
+QColor Store::read<QColor>(KeyHandle handle) const
+{
+    return readByHandle<QColor>(d->compiled, d->backend, handle, QColor());
+}
+
+template<>
+QVariantMap Store::read<QVariantMap>(KeyHandle handle) const
+{
+    return readByHandle<QVariantMap>(d->compiled, d->backend, handle, QVariantMap{});
+}
+
+template<>
+QVariantList Store::read<QVariantList>(KeyHandle handle) const
+{
+    return readByHandle<QVariantList>(d->compiled, d->backend, handle, QVariantList{});
 }
 
 // The explicit specializations above ARE the definitions — no separate

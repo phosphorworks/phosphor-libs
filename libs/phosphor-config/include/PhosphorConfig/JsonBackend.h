@@ -148,6 +148,14 @@ public:
     /// A @c JsonGroup opened as @c JsonGroup::View::Persisted: the file's
     /// values without the overlay.
     std::unique_ptr<IGroup> persistedGroup(const QString& name) override;
+    QString readGroupString(const QString& groupName, const QString& key, const QString& defaultValue = {}) override;
+    int readGroupInt(const QString& groupName, const QString& key, int defaultValue = 0) override;
+    bool readGroupBool(const QString& groupName, const QString& key, bool defaultValue = false) override;
+    double readGroupDouble(const QString& groupName, const QString& key, double defaultValue = 0.0) override;
+    QColor readGroupColor(const QString& groupName, const QString& key, const QColor& defaultValue = {}) override;
+    QJsonValue readGroupJson(const QString& groupName, const QString& key,
+                             const QJsonValue& defaultValue = {}) override;
+    bool groupHasKey(const QString& groupName, const QString& key) override;
     /// Reloads the file. The overlay is kept and keeps winning over the
     /// reloaded values. On an unreadable file the root falls back to the last
     /// document this backend read or wrote successfully (empty if none), and
@@ -214,8 +222,10 @@ public:
     QJsonObject overlay() const;
 
     /// Attach a custom path resolver. Passing @c nullptr removes it.
-    /// Safe to call at any time; the resolver is consulted on every group
-    /// access, so it should be cheap.
+    /// Safe to call at any time. The resolver's @c toJsonPath() mapping must
+    /// stay deterministic while attached because resolved group objects are
+    /// cached per document version. Call @c setPathResolver() again if the
+    /// mapping changes.
     void setPathResolver(std::shared_ptr<IGroupPathResolver> resolver) override;
     std::shared_ptr<IGroupPathResolver> pathResolver() const override;
 
