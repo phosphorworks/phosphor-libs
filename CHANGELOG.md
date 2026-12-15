@@ -198,6 +198,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-control: `SearchRanker::foldForSearch()` uses a zero-allocation ASCII fast path for lowercase input and
+  folds uppercase ASCII in one pass. `SearchRanker::editDistance()` uses a single stack row up to 127 UTF-16 code
+  units and spills to heap storage past 127. `SearchRanker::closestTitle()` applies a length-difference bound and
+  early-exit row pruning. `SearchRanker::rank()` stores up to 64 match indices on the stack, spills to heap storage
+  past 64, and uses `std::partial_sort` for bounded limits. `ModuleMetadata::parse()` replaces `QRegularExpression`
+  checks with zero-allocation character scanners and scans localizable text through `QAnyStringView`. It formats
+  localized lookup keys in a stack buffer of 64 UTF-16 code units and spills to heap storage past 64. `SidebarRows`,
+  `PageRegistry`, and `ExtensionSlotModel` reuse static `QString` keys and cache `ExtensionSlotModel::roleNames()`.
+  `PageRegistry::pagesInTreeOrder()` keeps up to 64 pending indices on the stack and spills to heap storage past 64.
 - phosphor-layout-api: `CompositeLayoutSource` replaces its `QHash` of connection pairs with parallel connection arrays
   aligned with `m_sources`. This changes the `CompositeLayoutSource` layout and breaks the ABI. Rebuild code that uses
   `CompositeLayoutSource`. `CompositeLayoutSource::setSources()` filters up to 8 deduplicated sources on the stack and

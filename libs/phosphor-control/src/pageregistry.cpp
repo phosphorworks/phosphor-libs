@@ -7,6 +7,7 @@
 
 #include <QDebug>
 #include <QLoggingCategory>
+#include <QVarLengthArray>
 
 #include <algorithm>
 
@@ -453,6 +454,9 @@ bool PageRegistry::counterpartResolves(const Entry& e) const
 
 bool PageRegistry::isUnderHiddenPage(const QString& id) const
 {
+    if (id.isEmpty()) {
+        return false;
+    }
     // The parent graph is a shallow forest (see allowedInMode), so the walk
     // ends at a root.
     for (auto it = m_indexById.constFind(id); it != m_indexById.constEnd();
@@ -572,7 +576,8 @@ QList<const PageRegistry::Entry*> PageRegistry::pagesInTreeOrder() const
     // them. An explicit stack keeps deep nesting off the call stack.
     QList<const Entry*> out;
     out.reserve(m_pages.size());
-    QList<qsizetype> stack;
+    // Keeps up to 64 pending indices on the stack and spills to the heap past 64.
+    QVarLengthArray<qsizetype, 64> stack;
     const auto pushChildren = [this, &stack](const QString& parentId) {
         const auto it = m_childrenByParent.constFind(parentId);
         if (it == m_childrenByParent.constEnd()) {
@@ -584,7 +589,9 @@ QList<const PageRegistry::Entry*> PageRegistry::pagesInTreeOrder() const
     };
     pushChildren(QString());
     while (!stack.isEmpty()) {
-        const Entry& e = m_pages.at(stack.takeLast());
+        const qsizetype idx = stack.back();
+        stack.pop_back();
+        const Entry& e = m_pages.at(idx);
         out.append(&e);
         pushChildren(e.id);
     }
@@ -633,16 +640,26 @@ namespace {
 
 QVariantMap entryToVariant(const PageRegistry::Entry& e)
 {
+    static const QString kId(EntryKeys::Id);
+    static const QString kParentId(EntryKeys::ParentId);
+    static const QString kTitle(EntryKeys::Title);
+    static const QString kIconSource(EntryKeys::IconSource);
+    static const QString kQmlSource(EntryKeys::QmlSource);
+    static const QString kIsCollapsible(EntryKeys::IsCollapsible);
+    static const QString kHasDividerAfter(EntryKeys::HasDividerAfter);
+    static const QString kHasQmlSource(EntryKeys::HasQmlSource);
+    static const QString kPassesContext(EntryKeys::PassesContext);
+
     QVariantMap m;
-    m.insert(EntryKeys::Id, e.id);
-    m.insert(EntryKeys::ParentId, e.parentId);
-    m.insert(EntryKeys::Title, e.title);
-    m.insert(EntryKeys::IconSource, e.iconSource);
-    m.insert(EntryKeys::QmlSource, e.qmlSource);
-    m.insert(EntryKeys::IsCollapsible, e.isCollapsible);
-    m.insert(EntryKeys::HasDividerAfter, e.hasDividerAfter);
-    m.insert(EntryKeys::HasQmlSource, !e.qmlSource.isEmpty());
-    m.insert(EntryKeys::PassesContext, e.passesContext);
+    m.insert(kId, e.id);
+    m.insert(kParentId, e.parentId);
+    m.insert(kTitle, e.title);
+    m.insert(kIconSource, e.iconSource);
+    m.insert(kQmlSource, e.qmlSource);
+    m.insert(kIsCollapsible, e.isCollapsible);
+    m.insert(kHasDividerAfter, e.hasDividerAfter);
+    m.insert(kHasQmlSource, !e.qmlSource.isEmpty());
+    m.insert(kPassesContext, e.passesContext);
     return m;
 }
 } // namespace

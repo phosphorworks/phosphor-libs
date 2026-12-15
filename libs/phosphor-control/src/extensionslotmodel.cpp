@@ -14,14 +14,65 @@ namespace PhosphorControl {
 
 namespace {
 
+const QString& keyId()
+{
+    static const QString k(ModuleExtensionEntry::Id);
+    return k;
+}
+const QString& keyModuleId()
+{
+    static const QString k(ModuleExtensionEntry::ModuleId);
+    return k;
+}
+const QString& keyModuleName()
+{
+    static const QString k(ModuleExtensionEntry::ModuleName);
+    return k;
+}
+const QString& keyName()
+{
+    static const QString k(ModuleExtensionEntry::Name);
+    return k;
+}
+const QString& keyModulePageId()
+{
+    static const QString k(ModuleExtensionEntry::ModulePageId);
+    return k;
+}
+const QString& keyQmlSource()
+{
+    static const QString k(ModuleExtensionEntry::QmlSource);
+    return k;
+}
+const QString& keyDomain()
+{
+    static const QString k(ModuleExtensionEntry::Domain);
+    return k;
+}
+const QString& keyModuleFailed()
+{
+    static const QString k(ModuleExtensionEntry::ModuleFailed);
+    return k;
+}
+const QString& keyDisabledAfterCrash()
+{
+    static const QString k(ModuleExtensionEntry::DisabledAfterCrash);
+    return k;
+}
+const QString& keyError()
+{
+    static const QString k(ModuleExtensionEntry::Error);
+    return k;
+}
+
 QString entryId(const QVariantMap& entry)
 {
-    return entry.value(ModuleExtensionEntry::Id).toString();
+    return entry.value(keyId()).toString();
 }
 
 QObject* entryDomain(const QVariantMap& entry)
 {
-    return entry.value(ModuleExtensionEntry::Domain).value<QObject*>();
+    return entry.value(keyDomain()).value<QObject*>();
 }
 
 } // namespace
@@ -112,25 +163,25 @@ QVariant ExtensionSlotModel::data(const QModelIndex& index, int role) const
     case ExtensionIdRole:
         return entryId(entry);
     case ModuleIdRole:
-        return entry.value(ModuleExtensionEntry::ModuleId).toString();
+        return entry.value(keyModuleId()).toString();
     case ModuleNameRole:
-        return entry.value(ModuleExtensionEntry::ModuleName).toString();
+        return entry.value(keyModuleName()).toString();
     case NameRole:
-        return entry.value(ModuleExtensionEntry::Name).toString();
+        return entry.value(keyName()).toString();
     case ModulePageIdRole:
-        return entry.value(ModuleExtensionEntry::ModulePageId).toString();
+        return entry.value(keyModulePageId()).toString();
     case QmlSourceRole:
-        return entry.value(ModuleExtensionEntry::QmlSource).toUrl();
+        return entry.value(keyQmlSource()).toUrl();
     case DomainRole:
         return QVariant::fromValue<QObject*>(row.domain.data());
     case FailedRole:
-        return entry.contains(ModuleExtensionEntry::Error);
+        return entry.contains(keyError());
     case ModuleFailedRole:
-        return entry.value(ModuleExtensionEntry::ModuleFailed).toBool();
+        return entry.value(keyModuleFailed()).toBool();
     case DisabledAfterCrashRole:
-        return entry.value(ModuleExtensionEntry::DisabledAfterCrash).toBool();
+        return entry.value(keyDisabledAfterCrash()).toBool();
     case ErrorRole:
-        return entry.value(ModuleExtensionEntry::Error).toString();
+        return entry.value(keyError()).toString();
     default:
         return QVariant();
     }
@@ -138,7 +189,7 @@ QVariant ExtensionSlotModel::data(const QModelIndex& index, int role) const
 
 QHash<int, QByteArray> ExtensionSlotModel::roleNames() const
 {
-    return {
+    static const QHash<int, QByteArray> roles = {
         {ExtensionIdRole, QByteArrayLiteral("extensionId")},
         {ModuleIdRole, QByteArrayLiteral("moduleId")},
         {ModuleNameRole, QByteArrayLiteral("moduleName")},
@@ -151,6 +202,7 @@ QHash<int, QByteArray> ExtensionSlotModel::roleNames() const
         {DisabledAfterCrashRole, QByteArrayLiteral("disabledAfterCrash")},
         {ErrorRole, QByteArrayLiteral("error")},
     };
+    return roles;
 }
 
 void ExtensionSlotModel::refresh()

@@ -13,6 +13,7 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QLatin1String>
+#include <QStringView>
 #include <QtTypes>
 
 #include <algorithm>
@@ -24,6 +25,30 @@ namespace PhosphorControl::ModuleMetadataKeys {
 /// letters and digits in '_'-joined parts, the form of the locale variants
 /// it tries (`pt_BR`, `zh_Hant_TW`, `de`). The tool writes no other.
 inline constexpr QLatin1String LocalePattern("[A-Za-z0-9]+(_[A-Za-z0-9]+)*");
+
+/// True when @p locale matches LocalePattern without regex allocation.
+inline bool isValidLocaleSuffix(QStringView locale)
+{
+    if (locale.isEmpty()) {
+        return false;
+    }
+    bool atPartStart = true;
+    for (const QChar c : locale) {
+        const char16_t u = c.unicode();
+        const bool isAlnum = (u >= u'0' && u <= u'9') || (u >= u'A' && u <= u'Z') || (u >= u'a' && u <= u'z');
+        if (atPartStart) {
+            if (!isAlnum) {
+                return false;
+            }
+            atPartStart = false;
+        } else if (u == u'_') {
+            atPartStart = true;
+        } else if (!isAlnum) {
+            return false;
+        }
+    }
+    return !atPartStart;
+}
 
 /// What a key holds, as far as localization goes.
 enum class Localizable : quint8 {
@@ -41,12 +66,12 @@ enum class Localizable : quint8 {
 inline bool isUsable(const QJsonValue& value, Localizable kind)
 {
     if (kind == Localizable::String) {
-        return value.isString() && !value.toString().isEmpty();
+        return value.isString() && !value.toStringView().isEmpty();
     }
     if (kind == Localizable::List && value.isArray()) {
         const QJsonArray items = value.toArray();
         return std::any_of(items.begin(), items.end(), [](const QJsonValue& item) {
-            return item.isString() && !item.toString().isEmpty();
+            return item.isString() && !item.toStringView().isEmpty();
         });
     }
     return false;
