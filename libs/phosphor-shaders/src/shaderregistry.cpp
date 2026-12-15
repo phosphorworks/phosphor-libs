@@ -26,6 +26,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <array>
 
 namespace PhosphorShaders {
 
@@ -34,15 +35,6 @@ Q_LOGGING_CATEGORY(lcShaderRegistry, "phosphorshaders.shaderregistry")
 // The deterministic shader-id namespace UUID lives with the parser in
 // shaderregistry_parse.cpp (its only consumer).
 
-// Uniform name components for slot mapping
-static const char* const UNIFORM_VEC_NAMES[] = {"customParams1", "customParams2", "customParams3", "customParams4",
-                                                "customParams5", "customParams6", "customParams7", "customParams8"};
-static const char* const UNIFORM_COMPONENTS[] = {"_x", "_y", "_z", "_w"};
-static const char* const UNIFORM_COLOR_NAMES[] = {"customColor1",  "customColor2",  "customColor3",  "customColor4",
-                                                  "customColor5",  "customColor6",  "customColor7",  "customColor8",
-                                                  "customColor9",  "customColor10", "customColor11", "customColor12",
-                                                  "customColor13", "customColor14", "customColor15", "customColor16"};
-
 QString ShaderRegistry::ParameterInfo::uniformName() const
 {
     if (slot < 0) {
@@ -50,29 +42,24 @@ QString ShaderRegistry::ParameterInfo::uniformName() const
     }
 
     if (type == QLatin1String("color")) {
-        // Color slots 0-15 -> customColor1-16
-        if (slot >= 0 && slot < CustomColors::kColorCount) {
-            return QString::fromLatin1(UNIFORM_COLOR_NAMES[slot]);
-        }
-        return QString();
+        return CustomColors::colorKey(slot);
     }
 
-    // Image slots 0-3 -> uTexture0-3
     if (type == QLatin1String("image")) {
-        if (slot >= 0 && slot < kMaxImageSlots) {
-            return QStringLiteral("uTexture%1").arg(slot);
+        static_assert(kMaxImageSlots == 4, "Image uniform key table assumes 4 slots");
+        if (slot < kMaxImageSlots) {
+            static const std::array<QString, kMaxImageSlots> kImageKeys = {
+                QStringLiteral("uTexture0"),
+                QStringLiteral("uTexture1"),
+                QStringLiteral("uTexture2"),
+                QStringLiteral("uTexture3"),
+            };
+            return kImageKeys[static_cast<std::size_t>(slot)];
         }
         return QString();
     }
 
-    // Float/int/bool slots 0-31 -> customParams1_x through customParams8_w
-    if (slot >= 0 && slot < CustomParams::kFlatSlotCount) {
-        const int vecIndex = slot / 4;
-        const int compIndex = slot % 4;
-        return QString::fromLatin1(UNIFORM_VEC_NAMES[vecIndex]) + QString::fromLatin1(UNIFORM_COMPONENTS[compIndex]);
-    }
-
-    return QString();
+    return CustomParams::slotKey(slot);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -519,11 +506,14 @@ QVariantMap ShaderRegistry::parameterInfoToVariantMap(const ParameterInfo& param
 QVariantMap ShaderRegistry::translateParamsToUniforms(const QString& shaderId, const QVariantMap& storedParams) const
 {
     QVariantMap result;
-    const ShaderInfo info = shader(shaderId);
-
-    if (!info.isValid() || isNoneShader(shaderId)) {
+    if (isNoneShader(shaderId)) {
         return result;
     }
+    const auto pack = m_registry.factory(shaderId);
+    if (!pack || !pack->info().isValid()) {
+        return result;
+    }
+    const ShaderInfo& info = pack->info();
 
     // Build translation map from parameter definitions
     // Also start with default values for uniforms that aren't in storedParams
@@ -533,113 +523,72 @@ QVariantMap ShaderRegistry::translateParamsToUniforms(const QString& shaderId, c
             continue; // Parameter doesn't map to a uniform
         }
 
-        // Provenance, computed ONCE and used by both the value branch below and the
-        // containment policy further down. Evaluating it twice let the two disagree
-        // about where a value came from, which is exactly what the policy turns on.
-        const bool fromUser = storedParams.contains(param.id);
+        const auto storedIt = storedParams.constFind(param.id);
+        const bool fromUser = (storedIt != storedParams.constEnd());
+        const bool isColor = (param.type == QLatin1String("color"));
+        const bool isImage = (!isColor && param.type == QLatin1String("image"));
 
+        QVariant translatedVal;
         if (fromUser) {
-            QVariant value = storedParams.value(param.id);
+            const QVariant& value = storedIt.value();
 
             // Handle color type - keep as QString for marshalling compatibility
-            if (param.type == QLatin1String("color") && value.typeId() == QMetaType::QString) {
-                QColor color(value.toString());
+            if (isColor && value.typeId() == QMetaType::QString) {
+                const QColor color(value.toString());
                 if (color.isValid()) {
-                    result[uName] = color.name(QColor::HexArgb);
+                    translatedVal = color.name(QColor::HexArgb);
                 } else {
-                    // Fallback to default or transparent black
-                    QColor defColor(param.defaultValue.toString());
-                    result[uName] = defColor.isValid() ? defColor.name(QColor::HexArgb) : QStringLiteral("#00000000");
+                    const QColor defColor(param.defaultValue.toString());
+                    translatedVal = defColor.isValid() ? defColor.name(QColor::HexArgb) : QStringLiteral("#00000000");
                 }
             } else {
-                result[uName] = value;
+                translatedVal = value;
             }
         } else {
             // Use default value for missing parameters
-            if (param.type == QLatin1String("color")) {
-                QColor color(param.defaultValue.toString());
-                result[uName] = color.isValid() ? color.name(QColor::HexArgb) : QStringLiteral("#00000000");
+            if (isColor) {
+                const QColor color(param.defaultValue.toString());
+                translatedVal = color.isValid() ? color.name(QColor::HexArgb) : QStringLiteral("#00000000");
             } else if (!param.defaultValue.isValid() || param.defaultValue.isNull()) {
-                // Provide type-appropriate empty default to avoid null QVariant
-                if (param.type == QLatin1String("image")) {
-                    result[uName] = QString();
+                if (isImage) {
+                    translatedVal = QString();
                 } else if (param.type == QLatin1String("bool")) {
-                    result[uName] = false;
+                    translatedVal = false;
                 } else {
-                    result[uName] = 0.0;
+                    translatedVal = 0.0;
                 }
             } else {
-                result[uName] = param.defaultValue;
+                translatedVal = param.defaultValue;
             }
         }
 
-        // For image parameters: resolve against the shader directory, emit wrap mode.
-        //
-        // The POLICY depends on where the value came from, which is why the two
-        // sources are distinguished above rather than read off the merged result.
-        // A value the USER picked (`storedParams`, from the file picker or D-Bus)
-        // may legitimately be an absolute path outside any pack. A value the PACK
-        // declared may not: an absolute default is either a mistake or an attempt
-        // to have the consumer bind an arbitrary file as a texture, so it is
-        // containment-checked like every other pack-declared path. Both sibling
-        // registries already Reject at parse time; this one had no image-path
-        // check at all, and skipping the absolute case let a third-party pack
-        // ship `"default": "/home/user/.ssh/id_rsa"` straight through.
-        if (param.type == QLatin1String("image")) {
-            const QString imgPath = result.value(uName).toString();
-            // No `isRelative()` pre-filter: the guard itself is what decides what
-            // an absolute path means, per policy. Short-circuiting on relative-ness
-            // used to skip the guard entirely for a trusted absolute path, which
-            // also skipped the cleanPath normalization every other accepted return
-            // gets — so one user-picked file could reach watch keys and path-keyed
-            // caches in two spellings.
+        if (isImage) {
+            QString imgPath = translatedVal.toString();
             if (!imgPath.isEmpty()) {
-                // Containment is against the PACK root: a subdir-frag pack's
-                // image defaults are declared relative to metadata.json, not
-                // the frag's directory.
                 const QDir shaderDir =
                     info.packDir.isEmpty() ? QFileInfo(info.sourcePath).absoluteDir() : QDir(info.packDir);
-                const QString resolved = resolveWithinPack(shaderDir, imgPath,
-                                                           fromUser ? PhosphorFsLoader::AbsolutePathPolicy::Trust
-                                                                    : PhosphorFsLoader::AbsolutePathPolicy::Reject);
-                // Assigned unconditionally once containment has been decided.
-                // Leaving the original RELATIVE string in place — which the old
-                // `else if (exists)` shape did whenever the file was merely
-                // absent — hands an unresolved, unvetted path to the consumer,
-                // which then resolves it against its own base (the process CWD).
-                // A refused traversal would escape anyway, one layer down.
-                //
-                // Empty on refusal is the fail-closed answer; the resolved
-                // absolute path on acceptance, existing or not, because the
-                // consumer already treats a failed load as "no texture" and
-                // pre-checking existence here would only add a TOCTOU.
-                result[uName] = resolved;
+                imgPath = resolveWithinPack(shaderDir, imgPath,
+                                            fromUser ? PhosphorFsLoader::AbsolutePathPolicy::Trust
+                                                     : PhosphorFsLoader::AbsolutePathPolicy::Reject);
             }
-            // Ensure image params are never null QVariant
-            if (!result.value(uName).isValid() || result.value(uName).isNull()) {
-                result[uName] = QString();
-            }
-            // Both-or-neither, matching the two sibling registries: a wrap mode
-            // (and an SVG render size) on an unbound sampler is meaningless,
-            // and the same consumer reads all three maps.
-            if (!result.value(uName).toString().isEmpty()) {
+            result.insert(uName, imgPath);
+            if (!imgPath.isEmpty()) {
                 QString wrap = param.wrap;
                 if (!wrap.isEmpty() && !isValidWrapToken(wrap)) {
-                    // Same JSON-boundary vocabulary check the surface parser
-                    // applies: warn and fall back rather than forwarding an
-                    // unknown token for the runtime to coerce silently.
                     qCWarning(lcShaderRegistry) << "Shader" << info.id << "param" << param.id
                                                 << "declares unknown wrap mode" << wrap << "- using clamp";
                     wrap.clear();
                 }
-                result[uName + QStringLiteral("_wrap")] = wrap.isEmpty() ? QStringLiteral("clamp") : wrap;
+                result.insert(uName + QStringLiteral("_wrap"), wrap.isEmpty() ? QStringLiteral("clamp") : wrap);
 
-                // Pass through SVG render size if present in stored params
                 const QString svgSizeKey = param.id + QStringLiteral("_svgSize");
-                if (storedParams.contains(svgSizeKey)) {
-                    result[uName + QStringLiteral("_svgSize")] = storedParams.value(svgSizeKey);
+                const auto svgIt = storedParams.constFind(svgSizeKey);
+                if (svgIt != storedParams.constEnd()) {
+                    result.insert(uName + QStringLiteral("_svgSize"), svgIt.value());
                 }
             }
+        } else {
+            result.insert(uName, translatedVal);
         }
     }
 

@@ -23,49 +23,55 @@ Q_DECLARE_LOGGING_CATEGORY(lcShaderRegistry)
 
 QVariantMap ShaderRegistry::presetParams(const QString& shaderId, const QString& presetName) const
 {
-    const ShaderInfo info = shader(shaderId);
-    if (!info.isValid() || !info.presets.contains(presetName)) {
+    const auto pack = m_registry.factory(shaderId);
+    if (!pack || !pack->info().isValid()) {
         return {};
     }
-    // Validate and fill defaults for any missing parameters
-    return validateAndCoerceParams(shaderId, info.presets.value(presetName));
+    const auto presetIt = pack->info().presets.constFind(presetName);
+    if (presetIt == pack->info().presets.constEnd()) {
+        return {};
+    }
+    return validateAndCoerceParams(shaderId, presetIt.value());
 }
 
 QStringList ShaderRegistry::shaderPresetNames(const QString& shaderId) const
 {
-    const ShaderInfo info = shader(shaderId);
-    if (!info.isValid()) {
+    const auto pack = m_registry.factory(shaderId);
+    if (!pack || !pack->info().isValid()) {
         return {};
     }
-    return info.presets.keys();
+    return pack->info().presets.keys();
 }
 
 QVariantList ShaderRegistry::shaderPresetsVariant(const QString& shaderId) const
 {
-    const ShaderInfo info = shader(shaderId);
-    if (!info.isValid()) {
+    const auto pack = m_registry.factory(shaderId);
+    if (!pack || !pack->info().isValid()) {
         return {};
     }
+    const auto& presets = pack->info().presets;
     QVariantList result;
-    for (auto it = info.presets.constBegin(); it != info.presets.constEnd(); ++it) {
+    result.reserve(presets.size());
+    for (auto it = presets.constBegin(); it != presets.constEnd(); ++it) {
         QVariantMap entry;
-        entry[QStringLiteral("name")] = it.key();
-        entry[QStringLiteral("params")] = it.value();
-        result.append(entry);
+        entry.insert(QStringLiteral("name"), it.key());
+        entry.insert(QStringLiteral("params"), it.value());
+        result.append(std::move(entry));
     }
     return result;
 }
 
 bool ShaderRegistry::validateParams(const QString& id, const QVariantMap& params) const
 {
-    const ShaderInfo info = shader(id);
-    if (!info.isValid()) {
+    const auto pack = m_registry.factory(id);
+    if (!pack || !pack->info().isValid()) {
         return false;
     }
 
-    for (const ParameterInfo& param : info.parameters) {
-        if (params.contains(param.id)) {
-            if (!validateParameterValue(param, params.value(param.id))) {
+    for (const ParameterInfo& param : pack->info().parameters) {
+        const auto it = params.constFind(param.id);
+        if (it != params.constEnd()) {
+            if (!validateParameterValue(param, it.value())) {
                 qCWarning(lcShaderRegistry) << "Invalid shader parameter:" << param.id << "for shader:" << id;
                 return false;
             }
@@ -144,24 +150,21 @@ bool ShaderRegistry::validateParameterValue(const ParameterInfo& param, const QV
 QVariantMap ShaderRegistry::validateAndCoerceParams(const QString& id, const QVariantMap& params) const
 {
     QVariantMap result;
-    const ShaderInfo info = shader(id);
-    if (!info.isValid()) {
+    const auto pack = m_registry.factory(id);
+    if (!pack || !pack->info().isValid()) {
         return result;
     }
 
-    for (const ParameterInfo& param : info.parameters) {
-        if (params.contains(param.id) && validateParameterValue(param, params.value(param.id))) {
-            result[param.id] = params.value(param.id);
+    for (const ParameterInfo& param : pack->info().parameters) {
+        const auto it = params.constFind(param.id);
+        if (it != params.constEnd() && validateParameterValue(param, it.value())) {
+            result.insert(param.id, it.value());
         } else {
-            if (params.contains(param.id)) {
-                // A value was supplied but failed validation. Warn (matching
-                // every other JSON-boundary guard in this library) rather than
-                // silently swapping in the default, which otherwise reads to
-                // the author as "my preset value was accepted".
+            if (it != params.constEnd()) {
                 qCWarning(lcShaderRegistry)
                     << "Shader" << id << "param" << param.id << "failed validation; using default";
             }
-            result[param.id] = param.defaultValue;
+            result.insert(param.id, param.defaultValue);
         }
     }
     return result;
@@ -170,9 +173,12 @@ QVariantMap ShaderRegistry::validateAndCoerceParams(const QString& id, const QVa
 QVariantMap ShaderRegistry::defaultParams(const QString& id) const
 {
     QVariantMap result;
-    const ShaderInfo info = shader(id);
-    for (const ParameterInfo& param : info.parameters) {
-        result[param.id] = param.defaultValue;
+    const auto pack = m_registry.factory(id);
+    if (!pack) {
+        return result;
+    }
+    for (const ParameterInfo& param : pack->info().parameters) {
+        result.insert(param.id, param.defaultValue);
     }
     return result;
 }

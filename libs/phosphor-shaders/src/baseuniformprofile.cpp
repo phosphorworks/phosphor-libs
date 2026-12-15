@@ -110,25 +110,14 @@ void BaseUniformProfile::fill(const UboFrameState& state)
 
     // appField0/appField1: left as-is (set by setAppField0/1 or extension)
 
-    // Custom params
-    static_assert(std::extent_v<decltype(BaseUniforms::customParams)> == 8,
-                  "customParams extent changed — update this fill loop bound");
-    for (int i = 0; i < 8; ++i) {
-        m_u.customParams[i][0] = state.customParams[i][0];
-        m_u.customParams[i][1] = state.customParams[i][1];
-        m_u.customParams[i][2] = state.customParams[i][2];
-        m_u.customParams[i][3] = state.customParams[i][3];
-    }
+    // Custom params and custom colors: contiguous std140 float arrays.
+    static_assert(std::is_same_v<decltype(m_u.customParams), decltype(state.customParams)>,
+                  "customParams type or shape mismatch between BaseUniforms and UboFrameState");
+    std::memcpy(m_u.customParams, state.customParams, sizeof(m_u.customParams));
 
-    // Custom colors
-    static_assert(std::extent_v<decltype(BaseUniforms::customColors)> == 16,
-                  "customColors extent changed — update this fill loop bound");
-    for (int i = 0; i < 16; ++i) {
-        m_u.customColors[i][0] = state.customColors[i][0];
-        m_u.customColors[i][1] = state.customColors[i][1];
-        m_u.customColors[i][2] = state.customColors[i][2];
-        m_u.customColors[i][3] = state.customColors[i][3];
-    }
+    static_assert(std::is_same_v<decltype(m_u.customColors), decltype(state.customColors)>,
+                  "customColors type or shape mismatch between BaseUniforms and UboFrameState");
+    std::memcpy(m_u.customColors, state.customColors, sizeof(m_u.customColors));
 
     // iChannelResolution — the node resolves live channel sizes (multipass /
     // single-buffer / unset → 1.0) into state.channelResolution[i].xy.

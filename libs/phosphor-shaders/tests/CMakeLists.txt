@@ -55,3 +55,7 @@ phosphorshaders_add_test(test_shaderpresets)
 # ceiling: the directory loader and its watcher, and the store.
 phosphorshaders_add_test(test_shaderpresetstore)
 phosphorshaders_add_test(test_shaderregistry)
+phosphorshaders_add_test(test_shaders_dod)
+target_link_libraries(test_shaders_dod PRIVATE ${CMAKE_DL_LIBS})
+phosphorshaders_add_test(test_shaders_benchmark)
+set_property(TEST test_shaders_benchmark APPEND PROPERTY LABELS "bench")

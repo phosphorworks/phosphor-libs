@@ -102,6 +102,10 @@ private:
   worker threads (the shader-warming path).
 - **It uses a `PhosphorRegistry::MetadataPackLoader`.** `phosphor-fsloader` manages the search paths.
   `ShaderRegistry` adds only the lookup API that is specific to shaders.
+- **Shader source scans and key lookups avoid temporary allocations.** `CustomParams` and `CustomColors` keys use
+  static `QStringLiteral` tables. `buildParamPreamble()` assigns slots with fixed bitmasks, and `versionDirectiveEnd()`,
+  `ShaderIncludeResolver`, and `ShaderEntryPoint.h` helpers scan `QStringView` slices without per-line splits or regex
+  passes.
 
 ## Dependencies
 

@@ -3,9 +3,10 @@
 
 #pragma once
 
-#include <QLatin1Char>
 #include <QLatin1String>
 #include <QString>
+
+#include <array>
 
 namespace PhosphorShaders {
 
@@ -111,8 +112,8 @@ inline bool isValidFilterToken(const QString& filter)
 /// it. That is the property worth stating; the count that used to stand here
 /// said three in one sentence and four in the next, and both were out of date.
 ///
-///   • Encoders. The overlay registry's `ParameterInfo::uniformName()` builds
-///     the same strings from an internal lookup table. Animation, surface and
+///   • Encoders. The overlay registry's `ParameterInfo::uniformName()`
+///     delegates directly to `slotKey(int)`. Animation, surface and
 ///     pointer each reach this function through their own contract header's
 ///     `paramKey` forwarder.
 ///   • Decoders. The daemon decodes in
@@ -132,6 +133,35 @@ inline constexpr int kVecCount = 8;
 /// (which forwards to this constant).
 inline constexpr int kFlatSlotCount = 4 * kVecCount;
 
+/// Format a customParams slot key from a flat sub-slot index in
+/// [0, `kFlatSlotCount`). Slot 0 -> `"customParams1_x"`, slot 4 ->
+/// `"customParams2_x"`, etc.
+///
+/// Out-of-range values return an empty `QString` rather than wrapping around.
+/// Backed by static `QStringLiteral` entries so in-range lookups perform zero
+/// heap allocations.
+inline QString slotKey(int slot)
+{
+    static_assert(kFlatSlotCount == 32, "Static slotKey table assumes 32 flat parameter slots");
+    if (slot < 0 || slot >= kFlatSlotCount) {
+        return {};
+    }
+    static const std::array<QString, kFlatSlotCount> kKeys = {
+        QStringLiteral("customParams1_x"), QStringLiteral("customParams1_y"), QStringLiteral("customParams1_z"),
+        QStringLiteral("customParams1_w"), QStringLiteral("customParams2_x"), QStringLiteral("customParams2_y"),
+        QStringLiteral("customParams2_z"), QStringLiteral("customParams2_w"), QStringLiteral("customParams3_x"),
+        QStringLiteral("customParams3_y"), QStringLiteral("customParams3_z"), QStringLiteral("customParams3_w"),
+        QStringLiteral("customParams4_x"), QStringLiteral("customParams4_y"), QStringLiteral("customParams4_z"),
+        QStringLiteral("customParams4_w"), QStringLiteral("customParams5_x"), QStringLiteral("customParams5_y"),
+        QStringLiteral("customParams5_z"), QStringLiteral("customParams5_w"), QStringLiteral("customParams6_x"),
+        QStringLiteral("customParams6_y"), QStringLiteral("customParams6_z"), QStringLiteral("customParams6_w"),
+        QStringLiteral("customParams7_x"), QStringLiteral("customParams7_y"), QStringLiteral("customParams7_z"),
+        QStringLiteral("customParams7_w"), QStringLiteral("customParams8_x"), QStringLiteral("customParams8_y"),
+        QStringLiteral("customParams8_z"), QStringLiteral("customParams8_w"),
+    };
+    return kKeys[static_cast<std::size_t>(slot)];
+}
+
 /// Format a customParams slot key from explicit `(vec, comp)` pair.
 /// `vec` is the 0..7 index into `customParams[8]` (the array slot);
 /// `comp` is `'x'`, `'y'`, `'z'`, or `'w'` (the float sub-slot inside
@@ -139,50 +169,54 @@ inline constexpr int kFlatSlotCount = 4 * kVecCount;
 /// the GLSL-author convention.
 inline QString slotKey(int vec, char comp)
 {
-    // Same graceful-degradation contract as the flat slotKey(int) below: an
-    // out-of-range vec or a component outside {x,y,z,w} returns an empty string
-    // rather than fabricating a key that could collide with a valid one.
-    if (vec < 0 || vec >= kVecCount || (comp != 'x' && comp != 'y' && comp != 'z' && comp != 'w')) {
+    if (vec < 0 || vec >= kVecCount) {
         return {};
     }
-    return QStringLiteral("customParams") + QString::number(vec + 1) + QLatin1Char('_') + QLatin1Char(comp);
-}
-
-/// Format a customParams slot key from a flat sub-slot index in
-/// [0, `kFlatSlotCount`). Slot 0 → `"customParams1_x"`, slot 4 →
-/// `"customParams2_x"`, etc.
-///
-/// Out-of-range values return an empty `QString` rather than wrapping
-/// around — wrap-around would silently collide with a valid in-range key
-/// (e.g. `slot = -1` would otherwise produce the same string as `slot = 3`
-/// in two's-complement modulo arithmetic, corrupting the decoder's UBO
-/// upload). The empty-string behavior is graceful-degradation: no
-/// decoder ever matches the empty key, so the value drops cleanly rather
-/// than overflowing into an adjacent slot.
-inline QString slotKey(int slot)
-{
-    if (slot < 0 || slot >= kFlatSlotCount) {
+    int compIdx = -1;
+    switch (comp) {
+    case 'x':
+        compIdx = 0;
+        break;
+    case 'y':
+        compIdx = 1;
+        break;
+    case 'z':
+        compIdx = 2;
+        break;
+    case 'w':
+        compIdx = 3;
+        break;
+    default:
         return {};
     }
-    static constexpr char kComponents[4] = {'x', 'y', 'z', 'w'};
-    return slotKey(slot / 4, kComponents[slot & 3]);
+    return slotKey(vec * 4 + compIdx);
 }
 
-/// GLSL author-facing accessor for a flat scalar sub-slot — the form a shader
-/// author reads in fragment source, as opposed to `slotKey()`'s `QVariantMap`
-/// serialization form. Slot 0 → `"customParams[0].x"`, slot 5 →
-/// `"customParams[1].y"`. The vec index is rendered **0-based** here to match
-/// GLSL array indexing (`slotKey()` is 1-based for the uniform-key wire
-/// format). Out-of-range values return an empty `QString` — same
-/// graceful-degradation contract as `slotKey(int)`.
+/// GLSL author-facing accessor for a flat scalar sub-slot. Slot 0 ->
+/// `"customParams[0].x"`, slot 5 -> `"customParams[1].y"`. The vec index is
+/// 0-based to match GLSL array indexing. Out-of-range values return an empty
+/// `QString`. Backed by static `QStringLiteral` entries for zero heap
+/// allocations.
 inline QString glslAccessor(int slot)
 {
+    static_assert(kFlatSlotCount == 32, "Static glslAccessor table assumes 32 flat parameter slots");
     if (slot < 0 || slot >= kFlatSlotCount) {
         return {};
     }
-    static constexpr char kComponents[4] = {'x', 'y', 'z', 'w'};
-    return QStringLiteral("customParams[") + QString::number(slot / 4) + QStringLiteral("].")
-        + QLatin1Char(kComponents[slot & 3]);
+    static const std::array<QString, kFlatSlotCount> kAccessors = {
+        QStringLiteral("customParams[0].x"), QStringLiteral("customParams[0].y"), QStringLiteral("customParams[0].z"),
+        QStringLiteral("customParams[0].w"), QStringLiteral("customParams[1].x"), QStringLiteral("customParams[1].y"),
+        QStringLiteral("customParams[1].z"), QStringLiteral("customParams[1].w"), QStringLiteral("customParams[2].x"),
+        QStringLiteral("customParams[2].y"), QStringLiteral("customParams[2].z"), QStringLiteral("customParams[2].w"),
+        QStringLiteral("customParams[3].x"), QStringLiteral("customParams[3].y"), QStringLiteral("customParams[3].z"),
+        QStringLiteral("customParams[3].w"), QStringLiteral("customParams[4].x"), QStringLiteral("customParams[4].y"),
+        QStringLiteral("customParams[4].z"), QStringLiteral("customParams[4].w"), QStringLiteral("customParams[5].x"),
+        QStringLiteral("customParams[5].y"), QStringLiteral("customParams[5].z"), QStringLiteral("customParams[5].w"),
+        QStringLiteral("customParams[6].x"), QStringLiteral("customParams[6].y"), QStringLiteral("customParams[6].z"),
+        QStringLiteral("customParams[6].w"), QStringLiteral("customParams[7].x"), QStringLiteral("customParams[7].y"),
+        QStringLiteral("customParams[7].z"), QStringLiteral("customParams[7].w"),
+    };
+    return kAccessors[static_cast<std::size_t>(slot)];
 }
 
 } // namespace CustomParams
@@ -199,8 +233,8 @@ inline QString glslAccessor(int slot)
 /// every family encodes through it, the daemon decodes through it once for
 /// all families, and the compositor decodes through it per family.
 ///
-///   • Encoders. The overlay registry's `ParameterInfo::uniformName()` builds
-///     the same strings from an internal lookup table. Animation, surface and
+///   • Encoders. The overlay registry's `ParameterInfo::uniformName()`
+///     delegates directly to `colorKey(int)`. Animation, surface and
 ///     pointer reach this function through their contract headers' `colorKey`
 ///     forwarders. Each encoder advances a `colorSlot` counter INDEPENDENTLY
 ///     of the float `customParams` allocator (see `AnimationShaderContract.h`
@@ -217,29 +251,46 @@ namespace CustomColors {
 /// Number of color slots in `BaseUniforms::customColors[16]`.
 inline constexpr int kColorCount = 16;
 
-/// Format a customColor key from a 0-based slot index. Slot 0 →
-/// `"customColor1"`, slot 15 → `"customColor16"`. Out-of-range values
-/// return an empty `QString` rather than wrapping around — same
-/// graceful-degradation contract as `CustomParams::slotKey(int)`.
+/// Format a customColor key from a 0-based slot index. Slot 0 ->
+/// `"customColor1"`, slot 15 -> `"customColor16"`. Out-of-range values
+/// return an empty `QString`. Backed by static `QStringLiteral` entries for
+/// zero heap allocations.
 inline QString colorKey(int slot)
 {
+    static_assert(kColorCount == 16, "Static colorKey table assumes 16 color slots");
     if (slot < 0 || slot >= kColorCount) {
         return {};
     }
-    return QStringLiteral("customColor") + QString::number(slot + 1);
+    static const std::array<QString, kColorCount> kKeys = {
+        QStringLiteral("customColor1"),  QStringLiteral("customColor2"),  QStringLiteral("customColor3"),
+        QStringLiteral("customColor4"),  QStringLiteral("customColor5"),  QStringLiteral("customColor6"),
+        QStringLiteral("customColor7"),  QStringLiteral("customColor8"),  QStringLiteral("customColor9"),
+        QStringLiteral("customColor10"), QStringLiteral("customColor11"), QStringLiteral("customColor12"),
+        QStringLiteral("customColor13"), QStringLiteral("customColor14"), QStringLiteral("customColor15"),
+        QStringLiteral("customColor16"),
+    };
+    return kKeys[static_cast<std::size_t>(slot)];
 }
 
-/// GLSL author-facing accessor for a color slot — the form a shader author
-/// reads in fragment source, as opposed to `colorKey()`'s `QVariantMap`
-/// serialization form. Slot 0 → `"customColors[0]"`. **0-based** to match GLSL
-/// array indexing (`colorKey()` is 1-based for the uniform-key wire format).
-/// Out-of-range values return an empty `QString`.
+/// GLSL author-facing accessor for a color slot. Slot 0 ->
+/// `"customColors[0]"`. 0-based to match GLSL array indexing. Out-of-range
+/// values return an empty `QString`. Backed by static `QStringLiteral` entries
+/// for zero heap allocations.
 inline QString glslAccessor(int slot)
 {
+    static_assert(kColorCount == 16, "Static glslAccessor table assumes 16 color slots");
     if (slot < 0 || slot >= kColorCount) {
         return {};
     }
-    return QStringLiteral("customColors[") + QString::number(slot) + QLatin1Char(']');
+    static const std::array<QString, kColorCount> kAccessors = {
+        QStringLiteral("customColors[0]"),  QStringLiteral("customColors[1]"),  QStringLiteral("customColors[2]"),
+        QStringLiteral("customColors[3]"),  QStringLiteral("customColors[4]"),  QStringLiteral("customColors[5]"),
+        QStringLiteral("customColors[6]"),  QStringLiteral("customColors[7]"),  QStringLiteral("customColors[8]"),
+        QStringLiteral("customColors[9]"),  QStringLiteral("customColors[10]"), QStringLiteral("customColors[11]"),
+        QStringLiteral("customColors[12]"), QStringLiteral("customColors[13]"), QStringLiteral("customColors[14]"),
+        QStringLiteral("customColors[15]"),
+    };
+    return kAccessors[static_cast<std::size_t>(slot)];
 }
 
 } // namespace CustomColors
