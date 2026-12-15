@@ -3,35 +3,93 @@
 
 #include <PhosphorPackages/Version.h>
 
-#include <QRegularExpression>
+#include <QLatin1StringView>
+#include <QStringView>
 
 #include <algorithm>
+#include <charconv>
 
 namespace PhosphorPackages {
 
 namespace {
 constexpr int MaxPart = 999999;
 
-/// A version with 1 to 3 parts, and how many it had.
-std::optional<std::pair<Version, int>> partial(const QString& text)
+/// Parses one version number part: "0" or [1-9][0-9]{0,5}. Advances @p pos.
+bool parsePart(QStringView text, qsizetype& pos, int& out) noexcept
 {
-    static const QRegularExpression re(
-        QStringLiteral("\\A(0|[1-9][0-9]{0,5})(?:\\.(0|[1-9][0-9]{0,5}))?(?:\\.(0|[1-9][0-9]{0,5}))?\\z"));
-    const auto match = re.match(text);
-    if (!match.hasMatch())
-        return std::nullopt;
+    const qsizetype size = text.size();
+    if (pos >= size)
+        return false;
+    const char16_t first = text.at(pos).unicode();
+    if (first == u'0') {
+        ++pos;
+        out = 0;
+        return true;
+    }
+    if (first < u'1' || first > u'9')
+        return false;
+    int value = first - u'0';
+    ++pos;
+    int digits = 1;
+    while (pos < size && digits < 6) {
+        const char16_t c = text.at(pos).unicode();
+        if (c < u'0' || c > u'9')
+            break;
+        value = value * 10 + (c - u'0');
+        ++pos;
+        ++digits;
+    }
+    out = value;
+    return true;
+}
+
+/// A version with 1 to 3 parts, and how many it had.
+std::optional<std::pair<Version, int>> partial(QStringView text) noexcept
+{
+    qsizetype pos = 0;
     Version v;
-    v.major = match.captured(1).toInt();
+    if (!parsePart(text, pos, v.major))
+        return std::nullopt;
     int parts = 1;
-    if (match.hasCaptured(2)) {
-        v.minor = match.captured(2).toInt();
+    if (pos < text.size()) {
+        if (text.at(pos) != QLatin1Char('.'))
+            return std::nullopt;
+        ++pos;
+        if (!parsePart(text, pos, v.minor))
+            return std::nullopt;
         ++parts;
     }
-    if (match.hasCaptured(3)) {
-        v.patch = match.captured(3).toInt();
+    if (pos < text.size()) {
+        if (text.at(pos) != QLatin1Char('.'))
+            return std::nullopt;
+        ++pos;
+        if (!parsePart(text, pos, v.patch))
+            return std::nullopt;
         ++parts;
     }
+    if (pos != text.size())
+        return std::nullopt;
     return std::pair{v, parts};
+}
+
+/// Formats major.minor.patch (with optional leading 'v') on the stack.
+QString formatVersion(const Version& v, bool withV)
+{
+    char buf[48];
+    char* cur = buf;
+    if (withV)
+        *cur++ = 'v';
+    const auto appendInt = [&](int value) {
+        const auto [ptr, ec] = std::to_chars(cur, cur + 12, value);
+        Q_ASSERT(ec == std::errc{});
+        cur = ptr;
+    };
+    appendInt(v.major);
+    *cur++ = '.';
+    appendInt(v.minor);
+    *cur++ = '.';
+    appendInt(v.patch);
+    return QString::fromLatin1(buf, static_cast<qsizetype>(cur - buf));
 }
 
 /// The first version above every version that starts with the @p parts
@@ -58,7 +116,7 @@ std::optional<Version> next(const Version& v, int parts)
 
 std::optional<Version> Version::parse(const QString& text)
 {
-    const auto p = partial(text);
+    const auto p = partial(QStringView(text));
     if (!p || p->second != 3)
         return std::nullopt;
     return p->first;
@@ -68,17 +126,20 @@ std::optional<Version> Version::fromTag(const QString& tag)
 {
     if (!tag.startsWith(QLatin1Char('v')))
         return std::nullopt;
-    return parse(tag.mid(1));
+    const auto p = partial(QStringView(tag).sliced(1));
+    if (!p || p->second != 3)
+        return std::nullopt;
+    return p->first;
 }
 
 QString Version::toString() const
 {
-    return QStringLiteral("%1.%2.%3").arg(major).arg(minor).arg(patch);
+    return formatVersion(*this, false);
 }
 
 QString Version::tag() const
 {
-    return QLatin1Char('v') + toString();
+    return formatVersion(*this, true);
 }
 
 VersionRange::VersionRange()
@@ -117,52 +178,69 @@ std::optional<VersionRange> VersionRange::parse(const QString& text, QString* er
         if (!range.m_upper || *v < range.m_upper->version || (*v == range.m_upper->version && !inclusive))
             range.m_upper = Bound{*v, inclusive};
     };
-    const QStringList comparators = trimmed.split(QLatin1Char(' '));
-    if (comparators.size() > 4)
-        return fail(QStringLiteral("has more than 4 comparators"));
-    for (const QString& comparator : comparators) {
-        if (comparator == QLatin1String("*")) {
-            if (comparators.size() != 1)
+
+    // Split simplified text into up to 4 space-delimited comparators on the stack.
+    QStringView comparators[4];
+    int comparatorCount = 0;
+    const QStringView trimmedView(trimmed);
+    qsizetype pos = 0;
+    while (pos < trimmedView.size()) {
+        if (comparatorCount == 4)
+            return fail(QStringLiteral("has more than 4 comparators"));
+        const qsizetype space = trimmedView.indexOf(QLatin1Char(' '), pos);
+        const qsizetype end = space < 0 ? trimmedView.size() : space;
+        comparators[comparatorCount++] = trimmedView.sliced(pos, end - pos);
+        pos = space < 0 ? trimmedView.size() : space + 1;
+    }
+
+    static constexpr QLatin1StringView Operators[] = {
+        QLatin1StringView(">="), QLatin1StringView("<="), QLatin1StringView(">"), QLatin1StringView("<"),
+        QLatin1StringView("="),  QLatin1StringView("^"),  QLatin1StringView("~"),
+    };
+    for (int i = 0; i < comparatorCount; ++i) {
+        const QStringView comparator = comparators[i];
+        if (comparator == QLatin1StringView("*")) {
+            if (comparatorCount != 1)
                 return fail(QStringLiteral("joins * with another comparator"));
             continue;
         }
-        QString op;
-        for (const char* candidate : {">=", "<=", ">", "<", "=", "^", "~"}) {
-            if (comparator.startsWith(QLatin1String(candidate))) {
-                op = QLatin1String(candidate);
+        QLatin1StringView op;
+        for (const QLatin1StringView candidate : Operators) {
+            if (comparator.startsWith(candidate)) {
+                op = candidate;
                 break;
             }
         }
-        const auto p = partial(comparator.mid(op.size()));
+        const auto p = partial(comparator.sliced(op.size()));
         if (!p)
             return fail(QStringLiteral("has the comparator \"%1\", which is not a version with an optional "
                                        ">=, >, <=, <, =, ^ or ~")
-                            .arg(comparator.left(32)));
+                            .arg(comparator.left(32).toString()));
         const auto [v, parts] = *p;
-        if (op == QLatin1String(">=")) {
+        if (op == QLatin1StringView(">=")) {
             lower(v, true);
-        } else if (op == QLatin1String(">")) {
+        } else if (op == QLatin1StringView(">")) {
             if (parts == 3)
                 lower(v, false);
             else if (const auto n = next(v, parts))
                 lower(*n, true);
             else
                 return fail(QStringLiteral("contains no version"));
-        } else if (op == QLatin1String("<")) {
+        } else if (op == QLatin1StringView("<")) {
             upper(v, false);
-        } else if (op == QLatin1String("<=")) {
+        } else if (op == QLatin1StringView("<=")) {
             if (parts == 3)
                 upper(v, true);
             else
                 upper(next(v, parts), false);
-        } else if (op == QLatin1String("^")) {
+        } else if (op == QLatin1StringView("^")) {
             lower(v, true);
             // The first part that is not zero is the one that may not change.
             int fixed = 1;
             if (v.major == 0 && parts >= 2)
                 fixed = (v.minor == 0 && parts == 3) ? 3 : 2;
             upper(next(v, fixed), false);
-        } else if (op == QLatin1String("~")) {
+        } else if (op == QLatin1StringView("~")) {
             lower(v, true);
             upper(next(v, parts == 1 ? 1 : 2), false);
         } else if (parts == 3) {

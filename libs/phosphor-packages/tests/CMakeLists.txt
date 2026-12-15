@@ -40,3 +40,11 @@ if(PHOSPHOR_PACKAGES_GIT)
 else()
     message(WARNING "phosphor-packages: no git program, so the fetch and install tests are not built")
 endif()
+
+phosphor_packages_add_test(phosphor_packages_test_benchmark test_packages_benchmark.cpp)
+set_target_properties(phosphor_packages_test_benchmark PROPERTIES UNITY_BUILD OFF)
+set_property(TEST phosphor_packages_test_benchmark APPEND PROPERTY LABELS "bench")
+
+phosphor_packages_add_test(phosphor_packages_test_dod test_packages_dod.cpp)
+set_target_properties(phosphor_packages_test_dod PROPERTIES UNITY_BUILD OFF)
+target_link_libraries(phosphor_packages_test_dod PRIVATE ${CMAKE_DL_LIBS})

@@ -11,11 +11,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QRegularExpression>
 #include <QSaveFile>
+#include <QStringView>
+#include <QVarLengthArray>
 #include <QtGlobal>
 
 #include <algorithm>
+#include <utility>
 
 namespace PhosphorPackages {
 
@@ -24,28 +26,48 @@ constexpr int MaxEntries = 10000;
 constexpr int MaxVersions = 256;
 constexpr int MaxText = 512;
 
-bool isHex(const QString& text, int length)
+bool isHex(const QString& text, int length) noexcept
 {
-    static const QRegularExpression re(QStringLiteral("\\A[0-9a-f]+\\z"));
-    return text.size() == length && re.match(text).hasMatch();
+    if (length <= 0 || text.size() != length)
+        return false;
+    const QChar* data = text.constData();
+    for (qsizetype i = 0; i < length; ++i) {
+        const char16_t ch = data[i].unicode();
+        if (!((ch >= u'0' && ch <= u'9') || (ch >= u'a' && ch <= u'f')))
+            return false;
+    }
+    return true;
 }
 
 /// A character that changes the order or the lines in which text shows:
 /// a control character, a bidirectional control, or a line or paragraph
 /// separator.
-bool hidesOrder(QChar c)
+bool hidesOrder(QChar c) noexcept
 {
     const char16_t u = c.unicode();
     return u < 0x20 || u == 0x7f || (u >= 0x202a && u <= 0x202e) || (u >= 0x2066 && u <= 0x2069) || u == 0x200e
         || u == 0x200f || u == 0x061c || u == 0x2028 || u == 0x2029;
 }
 
-/// Text of 1 to @p limit characters that shows as it reads.
-bool text(const QJsonValue& value, int limit)
+/// Extracts text of 1 to @p limit characters that shows as it reads.
+bool extractValidText(const QJsonValue& value, int limit, QString& out)
 {
-    const QString s = value.toString();
-    return value.isString() && !s.trimmed().isEmpty() && s.size() <= limit
-        && std::none_of(s.cbegin(), s.cend(), hidesOrder);
+    if (!value.isString())
+        return false;
+    QString s = value.toString();
+    if (s.size() > limit)
+        return false;
+    bool hasNonSpace = false;
+    for (const QChar c : std::as_const(s)) {
+        if (hidesOrder(c))
+            return false;
+        if (!c.isSpace())
+            hasNonSpace = true;
+    }
+    if (!hasNonSpace)
+        return false;
+    out = std::move(s);
+    return true;
 }
 } // namespace
 
@@ -108,12 +130,10 @@ QString PackageIndex::parse(const QByteArray& json, const AppProfile& profile, P
             entry.kind = Manifest::Kind::Library;
         else if (kind != QLatin1String("package"))
             return bad(QStringLiteral("kind"));
-        if (!text(fields.value(QLatin1String("name")), 64))
+        if (!extractValidText(fields.value(QLatin1String("name")), 64, entry.name))
             return bad(QStringLiteral("name"));
-        entry.name = fields.value(QLatin1String("name")).toString();
-        if (!text(fields.value(QLatin1String("description")), MaxText))
+        if (!extractValidText(fields.value(QLatin1String("description")), MaxText, entry.description))
             return bad(QStringLiteral("description"));
-        entry.description = fields.value(QLatin1String("description")).toString();
         const QJsonObject versions = fields.value(QLatin1String("versions")).toObject();
         if (versions.isEmpty() || versions.size() > MaxVersions)
             return QStringLiteral("the index entry %1 must have 1 to %2 versions").arg(shownId).arg(MaxVersions);
@@ -135,12 +155,13 @@ QString PackageIndex::parse(const QByteArray& json, const AppProfile& profile, P
             }
             indexed.permissions.sort();
             indexed.permissions.removeDuplicates();
-            entry.versions.insert(*version, indexed);
+            entry.versions.insert(*version, std::move(indexed));
         }
-        out.idBySource.insert(key, entry.id);
-        out.packages.insert(entry.id, entry);
+        const QString entryId = entry.id;
+        out.idBySource.insert(key, entryId);
+        out.packages.insert(entryId, std::move(entry));
     }
-    result = out;
+    result = std::move(out);
     return {};
 }
 
@@ -197,13 +218,26 @@ QString PackageIndex::load(const AppProfile& profile, const IndexSource& index, 
 
 QList<IndexEntry> PackageIndex::search(const QString& query) const
 {
-    const QStringList words = query.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    // Keep up to 8 query words on the stack and spill to heap storage past 8.
+    QVarLengthArray<QStringView, 8> words;
+    const QStringView qv(query);
+    qsizetype pos = 0;
+    while (pos < qv.size()) {
+        while (pos < qv.size() && qv.at(pos).isSpace())
+            ++pos;
+        const qsizetype start = pos;
+        while (pos < qv.size() && !qv.at(pos).isSpace())
+            ++pos;
+        if (pos > start)
+            words.append(qv.sliced(start, pos - start));
+    }
     QList<IndexEntry> out;
     for (const IndexEntry& entry : packages) {
-        const QString haystack = entry.id + QLatin1Char(' ') + entry.name + QLatin1Char(' ') + entry.description;
-        if (std::all_of(words.cbegin(), words.cend(), [&](const QString& word) {
-                return haystack.contains(word, Qt::CaseInsensitive);
-            }))
+        const bool match = std::all_of(words.cbegin(), words.cend(), [&](QStringView word) {
+            return entry.id.contains(word, Qt::CaseInsensitive) || entry.name.contains(word, Qt::CaseInsensitive)
+                || entry.description.contains(word, Qt::CaseInsensitive);
+        });
+        if (match)
             out.append(entry);
     }
     return out;

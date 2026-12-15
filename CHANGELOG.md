@@ -180,6 +180,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-packages: `Version`, `VersionRange`, `Source::parse()`, `isPackageId()`, `isIndexName()`, `isTreeHash()`,
+  `PackageIndex`, and `Lock` replace `QRegularExpression` checks with zero-allocation character scanners.
+  `AppProfile::checkFile()` checks binary signatures in one pass and matches suffixes against a `constexpr` table
+  without lowercasing paths. `Tree::compute()` and `Tree::find()` compare paths in UTF-8 order without temporary UTF-8
+  copies. `Tree::hashOf()` formats digests, sizes, and ASCII paths up to 256 bytes on the stack, spilling longer or
+  non-ASCII paths to `QString::toUtf8()`. `PackageIndex::search()` scans up to 8 query words on the stack, spills past
+  8 words to heap storage, and matches entry fields without concatenating strings.
 - phosphor-mcp: `McpTransport` adds read and write-queue cursors (`m_inputOffset`, `m_queueHead`) to avoid per-line
   buffer shifts. It retains input buffer capacity up to 256 KiB and releases larger buffers after draining. This
   changes the `McpTransport` layout and breaks the ABI. Rebuild code that uses `McpTransport`. `McpTool::isValidName()`
