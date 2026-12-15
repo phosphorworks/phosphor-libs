@@ -4,6 +4,7 @@
 #include <PhosphorPackages/Resolver.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace PhosphorPackages {
 
@@ -97,8 +98,9 @@ QString resolve(const QList<Requirement>& roots, Catalog& catalog, const QMap<QS
             if (const QString why = require(root); !why.isEmpty())
                 return why;
         }
-        while (!queue.isEmpty()) {
-            const QString id = queue.takeFirst();
+        qsizetype queueHead = 0;
+        while (queueHead < queue.size()) {
+            const QString id = queue.at(queueHead++);
             const Want& want = wants[id];
             auto it = chosen.find(id);
             if (it == chosen.end() || !it->source.sameAs(want.source) || !want.accepts(it->candidate.version)) {
@@ -171,7 +173,7 @@ QString resolve(const QList<Requirement>& roots, Catalog& catalog, const QMap<QS
             ++it;
         }
         if (!changed) {
-            out = chosen;
+            out = std::move(chosen);
             return {};
         }
     }

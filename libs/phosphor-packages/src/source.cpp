@@ -3,22 +3,68 @@
 
 #include <PhosphorPackages/Source.h>
 
-#include <QRegularExpression>
+#include <QLatin1StringView>
+#include <QStringView>
 #include <QUrl>
 
 #include <algorithm>
+#include <array>
 
 namespace PhosphorPackages {
 
 namespace {
-bool archiveName(const QString& path)
+bool archiveName(const QString& path) noexcept
 {
-    static const QStringList suffixes{QStringLiteral(".tar"),    QStringLiteral(".tar.gz"),  QStringLiteral(".tgz"),
-                                      QStringLiteral(".tar.xz"), QStringLiteral(".tar.zst"), QStringLiteral(".tar.bz2"),
-                                      QStringLiteral(".zip")};
-    return std::any_of(suffixes.cbegin(), suffixes.cend(), [&](const QString& s) {
-        return path.endsWith(s);
-    });
+    static constexpr std::array<QLatin1StringView, 7> Suffixes = {
+        QLatin1StringView(".tar"),    QLatin1StringView(".tar.gz"),  QLatin1StringView(".tgz"),
+        QLatin1StringView(".tar.xz"), QLatin1StringView(".tar.zst"), QLatin1StringView(".tar.bz2"),
+        QLatin1StringView(".zip"),
+    };
+    const QStringView view(path);
+    for (const QLatin1StringView s : Suffixes) {
+        if (view.endsWith(s))
+            return true;
+    }
+    return false;
+}
+
+bool isAsciiAlphaNum(char16_t ch) noexcept
+{
+    return (ch >= u'A' && ch <= u'Z') || (ch >= u'a' && ch <= u'z') || (ch >= u'0' && ch <= u'9');
+}
+
+bool parseGitHubShorthand(QStringView rest, QStringView& owner, QStringView& repo) noexcept
+{
+    const qsizetype slash = rest.indexOf(QLatin1Char('/'));
+    if (slash < 1 || slash > 39 || rest.indexOf(QLatin1Char('/'), slash + 1) >= 0)
+        return false;
+    owner = rest.sliced(0, slash);
+    repo = rest.sliced(slash + 1);
+    if (repo.isEmpty() || repo.size() > 100)
+        return false;
+    if (!isAsciiAlphaNum(owner.at(0).unicode()))
+        return false;
+    for (qsizetype i = 1; i < owner.size(); ++i) {
+        const char16_t ch = owner.at(i).unicode();
+        if (!isAsciiAlphaNum(ch) && ch != u'-')
+            return false;
+    }
+    for (qsizetype i = 0; i < repo.size(); ++i) {
+        const char16_t ch = repo.at(i).unicode();
+        if (!isAsciiAlphaNum(ch) && ch != u'_' && ch != u'.' && ch != u'-')
+            return false;
+    }
+    if (repo == QLatin1StringView(".") || repo == QLatin1StringView("..") || repo.endsWith(QLatin1StringView(".git")))
+        return false;
+    return true;
+}
+
+void appendAsciiLower(QString& out, QStringView text)
+{
+    for (const QChar c : text) {
+        const char16_t ch = c.unicode();
+        out.append(ch >= u'A' && ch <= u'Z' ? QChar(char16_t(ch + (u'a' - u'A'))) : c);
+    }
 }
 
 /// A URL that git and the download take as it is: https with a host, or a
@@ -49,20 +95,25 @@ std::optional<Source> Source::parse(const QString& spec, QString* error)
         return fail(QStringLiteral("must be 1 to 512 characters with no spaces or control characters"));
     Source source;
     source.spec = spec;
-    if (spec.startsWith(QLatin1String("gh:"))) {
-        static const QRegularExpression re(
-            QStringLiteral("\\Agh:([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9_.-]{1,100})\\z"));
-        const auto match = re.match(spec);
-        const QString repo = match.captured(2);
-        if (!match.hasMatch() || repo == QLatin1String(".") || repo == QLatin1String("..")
-            || repo.endsWith(QLatin1String(".git")))
+    const QStringView specView(spec);
+    if (specView.startsWith(QLatin1StringView("gh:"))) {
+        QStringView owner;
+        QStringView repo;
+        if (!parseGitHubShorthand(specView.sliced(3), owner, repo))
             return fail(QStringLiteral("must be gh:OWNER/REPOSITORY"));
         source.kind = Kind::Git;
         // GitHub names are not case-sensitive: one spelling for each.
-        source.url = QStringLiteral("https://github.com/%1/%2.git").arg(match.captured(1).toLower(), repo.toLower());
+        static constexpr QLatin1StringView Prefix("https://github.com/");
+        static constexpr QLatin1StringView Suffix(".git");
+        source.url.reserve(Prefix.size() + owner.size() + 1 + repo.size() + Suffix.size());
+        source.url.append(Prefix);
+        appendAsciiLower(source.url, owner);
+        source.url.append(QLatin1Char('/'));
+        appendAsciiLower(source.url, repo);
+        source.url.append(Suffix);
         return source;
     }
-    if (spec.startsWith(QLatin1String("git+"))) {
+    if (specView.startsWith(QLatin1StringView("git+"))) {
         const QUrl url(spec.mid(4), QUrl::StrictMode);
         if (!usable(url))
             return fail(QStringLiteral("must be git+https://HOST/PATH or git+file:///PATH"));

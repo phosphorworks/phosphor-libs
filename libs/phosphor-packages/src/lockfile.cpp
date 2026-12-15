@@ -11,18 +11,26 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QRegularExpression>
 #include <QSaveFile>
+
+#include <utility>
 
 namespace PhosphorPackages {
 
 namespace {
 constexpr qint64 MaxLockBytes = 4 * 1024 * 1024;
 
-bool hex(const QString& text, int length)
+bool hex(const QString& text, int length) noexcept
 {
-    static const QRegularExpression re(QStringLiteral("\\A[0-9a-f]+\\z"));
-    return text.size() == length && re.match(text).hasMatch();
+    if (length <= 0 || text.size() != length)
+        return false;
+    const QChar* data = text.constData();
+    for (qsizetype i = 0; i < length; ++i) {
+        const char16_t ch = data[i].unicode();
+        if (!((ch >= u'0' && ch <= u'9') || (ch >= u'a' && ch <= u'f')))
+            return false;
+    }
+    return true;
 }
 
 QString readEntries(const QJsonValue& value, QMap<QString, LockEntry>& out)
@@ -143,7 +151,7 @@ QString Lock::read(const QString& path, Lock& result)
         if (const QString why = readEntries(previous, out.previous); !why.isEmpty())
             return QStringLiteral("%1: previous: %2").arg(path, why);
     }
-    result = out;
+    result = std::move(out);
     return {};
 }
 
