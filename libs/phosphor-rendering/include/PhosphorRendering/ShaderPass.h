@@ -24,10 +24,11 @@
 #include <QVector4D>
 
 #include <array>
+#include <cstdint>
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
+#include <span>
 
 // QRhi: Qt ships the rhi/ headers only in its private include directory, and no public API covers them.
 #include <rhi/qrhi.h>
@@ -197,6 +198,7 @@ public:
 
     // ── Textures ───────────────────────────────────────────────────────
     void setAudioSpectrum(const QVector<float>& spectrum);
+    void setAudioSpectrumSpan(std::span<const float> spectrum);
     void setUserTexture(int slot, const QImage& image);
     /// @return true if the normalized wrap mode changed.
     bool setUserTextureWrap(int slot, const QString& wrap);
@@ -464,13 +466,17 @@ private:
         QRhiTexture* texture = nullptr;
         QRhiSampler* sampler = nullptr;
     };
-    std::map<int, ExtraBinding> m_extraBindings;
+    static_assert(kMaxConsumerBinding >= 0 && kMaxConsumerBinding < 32,
+                  "m_extraBindingsMask assumes bindings fit in a 32-bit mask");
+    std::array<ExtraBinding, static_cast<std::size_t>(kMaxConsumerBinding + 1)> m_extraBindings = {};
+    uint32_t m_extraBindingsMask = 0;
 
     // ── 1x1 Transparent Fallback ───────────────────────────────────────
     QImage m_transparentFallbackImage;
 
     // ── Audio spectrum texture (binding 10) ────────────────────────────
     QVector<float> m_audioSpectrum;
+    QImage m_audioUploadImage;
     std::unique_ptr<QRhiTexture> m_audioSpectrumTexture;
     std::unique_ptr<QRhiSampler> m_audioSpectrumSampler;
     bool m_audioSpectrumDirty = false;

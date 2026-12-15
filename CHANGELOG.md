@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-rendering: add `setAudioSpectrumSpan(std::span<const float>)` on `ShaderPass`, `ShaderNodeRhi`, and
+  `ShaderEffect`, and `ZoneUniformExtension::updateFromZonesSpan(std::span<const ZoneData>)`.
 - phosphor-audio: add `SpectrumFrameParser` in `SpectrumFrameParser.h` for QObject-free streaming ASCII bar parsing
   and EMA smoothing with fixed-capacity storage and zero steady-state heap allocations. Add
   `CavaSpectrumProvider::spectrumSpan()`.
@@ -299,6 +301,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-rendering: change the object layout (ABI) of `ShaderPass`, `ShaderNodeRhi` (and subclasses such as
+  `ZoneShaderNodeRhi`), and `ZoneUniformExtension`. `ShaderPass` replaces its `std::map` extra-binding table with a
+  32-slot bitmask array and keeps a reusable RGBA8 audio-upload staging image. `ZoneUniformExtension` tracks its active
+  zone count, clears vacated tail slots in contiguous blocks, and omits dirty marks when zone values stay unchanged.
+  `ShaderEffect::setShaderParams()` decodes parameter, color, and texture keys in one allocation-free pass.
+  Steady-state `setAudioSpectrum()` and `setBufferShaderPaths()` calls perform zero heap allocations.
 - `phosphor_apply_test_isolation()` sets `HOME` to a folder for each test in the build tree, `test-home/<test>`.
   `QStandardPaths::setTestModeEnabled(true)` ignores `XDG_*_HOME` and writes to `$HOME/.qttest`, so before, every test
   in test mode wrote into the user's real `~/.qttest`.

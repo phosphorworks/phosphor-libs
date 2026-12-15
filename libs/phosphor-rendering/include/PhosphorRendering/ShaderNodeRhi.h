@@ -16,6 +16,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <span>
 
 namespace PhosphorRendering {
 
@@ -109,6 +110,7 @@ public:
 
     // ── Textures ───────────────────────────────────────────────────────
     void setAudioSpectrum(const QVector<float>& spectrum);
+    void setAudioSpectrumSpan(std::span<const float> spectrum);
     void setUserTexture(int slot, const QImage& image);
     void setUserTextureWrap(int slot, const QString& wrap);
     void setWallpaperTexture(const QImage& image);

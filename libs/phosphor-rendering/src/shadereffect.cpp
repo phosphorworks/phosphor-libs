@@ -634,7 +634,8 @@ void ShaderEffect::syncBasePropertiesToNode(ShaderNodeRhi* node)
         node->setCustomColor(i, m_customColors[i]);
 
     // ── Audio spectrum ───────────────────────────────────────────────
-    node->setAudioSpectrum(m_audioSpectrum);
+    node->setAudioSpectrumSpan(
+        std::span<const float>(m_audioSpectrum.constData(), static_cast<std::size_t>(m_audioSpectrum.size())));
 
     // ── Depth buffer, grid mesh and wallpaper ────────────────────────
     node->setUseDepthBuffer(m_useDepthBuffer);
@@ -668,14 +669,11 @@ void ShaderEffect::syncBasePropertiesToNode(ShaderNodeRhi* node)
     node->setUniformExtension(m_uniformExtension);
 
     // ── Multipass buffer configuration ───────────────────────────────
-    QStringList effectivePaths = m_bufferShaderPaths;
-    if (effectivePaths.isEmpty() && !m_bufferShaderPath.isEmpty()) {
-        effectivePaths.append(m_bufferShaderPath);
+    if (m_bufferShaderPaths.isEmpty()) {
+        node->setBufferShaderPath(m_bufferShaderPath);
+    } else {
+        node->setBufferShaderPaths(m_bufferShaderPaths);
     }
-    if (effectivePaths.size() > kMaxBufferPasses) {
-        effectivePaths.resize(kMaxBufferPasses);
-    }
-    node->setBufferShaderPaths(effectivePaths);
     node->setBufferFeedback(m_bufferFeedback);
     node->setBufferScale(m_bufferScale);
     // AFTER the single-value scale, which seeds every per-pass slot; this

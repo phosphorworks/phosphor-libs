@@ -630,14 +630,28 @@ void ShaderPass::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRende
             requestAnotherFrame();
         }
         if (batch && bars > 0) {
-            QImage img(bars, 1, QImage::Format_RGBA8888);
-            for (int i = 0; i < bars; ++i) {
-                const float v = qBound(0.0f, m_audioSpectrum[i], 1.0f);
-                const quint8 u = static_cast<quint8>(qRound(v * 255.0f));
-                img.setPixel(i, 0, qRgba(u, 0, 0, 255));
+            if (m_audioUploadImage.width() != bars || m_audioUploadImage.height() != 1
+                || m_audioUploadImage.format() != QImage::Format_RGBA8888) {
+                m_audioUploadImage = QImage(bars, 1, QImage::Format_RGBA8888);
             }
-            batch->uploadTexture(m_audioSpectrumTexture.get(), img);
-            cb->resourceUpdate(batch);
+            uchar* dst = m_audioUploadImage.bits();
+            if (!dst) {
+                batch->release();
+                m_audioSpectrumDirty = true;
+            } else {
+                for (int i = 0; i < bars; ++i) {
+                    const float raw = m_audioSpectrum[i];
+                    const float v = !(raw >= 0.0f) ? 0.0f : (raw <= 1.0f ? raw : 1.0f);
+                    const quint8 u = static_cast<quint8>(qRound(v * 255.0f));
+                    dst[0] = u;
+                    dst[1] = 0;
+                    dst[2] = 0;
+                    dst[3] = 255;
+                    dst += 4;
+                }
+                batch->uploadTexture(m_audioSpectrumTexture.get(), m_audioUploadImage);
+                cb->resourceUpdate(batch);
+            }
         } else if (batch && bars == 0) {
             batch->uploadTexture(m_audioSpectrumTexture.get(), m_transparentFallbackImage);
             cb->resourceUpdate(batch);
@@ -855,6 +869,7 @@ void ShaderPass::releaseRhiResources()
     m_srb.reset();
     m_audioSpectrumTexture.reset();
     m_audioSpectrumSampler.reset();
+    m_audioUploadImage = QImage();
     for (int i = 0; i < kMaxUserTextures; ++i) {
         m_userTextures[i].reset();
         m_userTextureSamplers[i].reset();

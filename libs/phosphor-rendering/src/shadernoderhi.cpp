@@ -305,6 +305,11 @@ void ShaderNodeRhi::setAudioSpectrum(const QVector<float>& spectrum)
     m_pass.setAudioSpectrum(spectrum);
 }
 
+void ShaderNodeRhi::setAudioSpectrumSpan(std::span<const float> spectrum)
+{
+    m_pass.setAudioSpectrumSpan(spectrum);
+}
+
 void ShaderNodeRhi::setUserTexture(int slot, const QImage& image)
 {
     m_pass.setUserTexture(slot, image);

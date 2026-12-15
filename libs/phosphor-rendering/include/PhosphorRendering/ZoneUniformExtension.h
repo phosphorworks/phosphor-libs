@@ -9,9 +9,11 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QtNumeric>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <span>
 
 namespace PhosphorRendering {
 
@@ -78,34 +80,55 @@ public:
     /// Threading note for why blocking is not sufficient on its own.
     void updateFromZones(const QVector<ZoneData>& zones)
     {
+        updateFromZonesSpan(std::span<const ZoneData>(zones.constData(), static_cast<std::size_t>(zones.size())));
+    }
+
+    /// Update zone data from a contiguous span of ZoneData. Writes only active
+    /// slots, zeroes newly vacated tail slots in contiguous blocks, and marks
+    /// the extension dirty only when at least one UBO float changed.
+    void updateFromZonesSpan(std::span<const ZoneData> zones)
+    {
         QMutexLocker lock(&m_mutex);
-        for (int i = 0; i < MaxZones; ++i) {
-            if (i < zones.size()) {
-                const ZoneData& zone = zones[i];
-                m_data.zoneRects[i][0] = static_cast<float>(zone.rect.x());
-                m_data.zoneRects[i][1] = static_cast<float>(zone.rect.y());
-                m_data.zoneRects[i][2] = static_cast<float>(zone.rect.width());
-                m_data.zoneRects[i][3] = static_cast<float>(zone.rect.height());
-                m_data.zoneFillColors[i][0] = static_cast<float>(zone.fillColor.redF());
-                m_data.zoneFillColors[i][1] = static_cast<float>(zone.fillColor.greenF());
-                m_data.zoneFillColors[i][2] = static_cast<float>(zone.fillColor.blueF());
-                m_data.zoneFillColors[i][3] = static_cast<float>(zone.fillColor.alphaF());
-                m_data.zoneBorderColors[i][0] = static_cast<float>(zone.borderColor.redF());
-                m_data.zoneBorderColors[i][1] = static_cast<float>(zone.borderColor.greenF());
-                m_data.zoneBorderColors[i][2] = static_cast<float>(zone.borderColor.blueF());
-                m_data.zoneBorderColors[i][3] = static_cast<float>(zone.borderColor.alphaF());
-                m_data.zoneParams[i][0] = zone.borderRadius;
-                m_data.zoneParams[i][1] = zone.borderWidth;
-                m_data.zoneParams[i][2] = zone.isHighlighted ? 1.0f : 0.0f;
-                m_data.zoneParams[i][3] = static_cast<float>(zone.zoneNumber);
-            } else {
-                std::memset(m_data.zoneRects[i], 0, sizeof(m_data.zoneRects[i]));
-                std::memset(m_data.zoneFillColors[i], 0, sizeof(m_data.zoneFillColors[i]));
-                std::memset(m_data.zoneBorderColors[i], 0, sizeof(m_data.zoneBorderColors[i]));
-                std::memset(m_data.zoneParams[i], 0, sizeof(m_data.zoneParams[i]));
+        const int count = static_cast<int>(std::min<std::size_t>(zones.size(), static_cast<std::size_t>(MaxZones)));
+        bool changed = false;
+
+        auto writeVec4 = [&changed](float (&dst)[4], float x, float y, float z, float w) {
+            if (dst[0] != x || dst[1] != y || dst[2] != z || dst[3] != w) {
+                dst[0] = x;
+                dst[1] = y;
+                dst[2] = z;
+                dst[3] = w;
+                changed = true;
             }
+        };
+
+        for (int i = 0; i < count; ++i) {
+            const ZoneData& zone = zones[static_cast<std::size_t>(i)];
+            writeVec4(m_data.zoneRects[i], static_cast<float>(zone.rect.x()), static_cast<float>(zone.rect.y()),
+                      static_cast<float>(zone.rect.width()), static_cast<float>(zone.rect.height()));
+            writeVec4(m_data.zoneFillColors[i], static_cast<float>(zone.fillColor.redF()),
+                      static_cast<float>(zone.fillColor.greenF()), static_cast<float>(zone.fillColor.blueF()),
+                      static_cast<float>(zone.fillColor.alphaF()));
+            writeVec4(m_data.zoneBorderColors[i], static_cast<float>(zone.borderColor.redF()),
+                      static_cast<float>(zone.borderColor.greenF()), static_cast<float>(zone.borderColor.blueF()),
+                      static_cast<float>(zone.borderColor.alphaF()));
+            writeVec4(m_data.zoneParams[i], zone.borderRadius, zone.borderWidth, zone.isHighlighted ? 1.0f : 0.0f,
+                      static_cast<float>(zone.zoneNumber));
         }
-        m_dirty.store(true, std::memory_order_release);
+
+        if (count < m_populatedZones) {
+            const std::size_t clearBytes = static_cast<std::size_t>(m_populatedZones - count) * sizeof(float[4]);
+            std::memset(m_data.zoneRects + count, 0, clearBytes);
+            std::memset(m_data.zoneFillColors + count, 0, clearBytes);
+            std::memset(m_data.zoneBorderColors + count, 0, clearBytes);
+            std::memset(m_data.zoneParams + count, 0, clearBytes);
+            changed = true;
+        }
+        m_populatedZones = count;
+
+        if (changed) {
+            m_dirty.store(true, std::memory_order_release);
+        }
     }
 
     /// Set the logical-to-device scale the shader applies to the lengths in
@@ -190,6 +213,7 @@ private:
                   "ZoneExtensionData size must match ZoneShaderUniforms zone region size");
 
     ZoneExtensionData m_data;
+    int m_populatedZones = 0;
     mutable QMutex m_mutex;
     std::atomic<bool> m_dirty{true};
 };

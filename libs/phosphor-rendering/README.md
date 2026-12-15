@@ -90,6 +90,10 @@ On the C++ side, `setUniformExtension()` attaches an `IUniformExtension` such as
   Vulkan-flavor GLSL 450.
 - **The UBO is profile-driven.** `IUboProfile` owns the base layout (672-byte `BaseUniforms` by default), and
   `IUniformExtension` appends consumer-specific tail data.
+- **Steady-state per-frame updates avoid heap allocations.** `ShaderEffect::setShaderParams()` decodes slot keys in one
+  pass without temporary strings. `ShaderPass` stores consumer extra bindings in a fixed 32-slot bitmask array, reuses
+  its audio-upload staging image, and avoids reallocating unchanged buffer path lists. `ZoneUniformExtension` clears
+  only newly vacated tail slots and marks dirty only when a zone value changes.
 
 ## Dependencies
 
