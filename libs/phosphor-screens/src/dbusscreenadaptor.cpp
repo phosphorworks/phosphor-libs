@@ -382,13 +382,12 @@ void DBusScreenAdaptor::invalidateScreenInfoCache()
 bool DBusScreenAdaptor::emitForEffectiveScreens(const QString& physId,
                                                 const std::function<void(const QString&)>& emitFn)
 {
-    if (m_screenManager) {
-        bool hadVirtual = m_screenManager->hasVirtualScreens(physId);
+    if (m_screenManager && m_screenManager->hasVirtualScreens(physId)) {
         const QStringList ids = m_screenManager->virtualScreenIdsFor(physId);
         for (const QString& id : ids) {
             emitFn(id);
         }
-        return hadVirtual;
+        return true;
     }
     emitFn(physId);
     return false;
@@ -738,6 +737,7 @@ QString DBusScreenAdaptor::setVirtualScreenConfig(const QString& physicalScreenI
 
     VirtualScreenConfig config;
     config.physicalScreenId = physicalScreenId;
+    config.screens.reserve(screensArr.size());
 
     auto finiteOrReject = [](double v) {
         return std::isfinite(v);

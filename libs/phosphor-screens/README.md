@@ -74,6 +74,11 @@ The library has three targets, so that the screen-topology core does not bring Q
 - **Direction tokens match the wire format.** `Direction::Left` / `Right` / `Up` / `Down` are lower-case ASCII
   strings. The D-Bus `swapVirtualScreenInDirection` method accepts the same strings. Thus adaptors can pass user
   strings through without change.
+- **Flat topology caches for hot queries.** `ScreenManager` builds a contiguous Structure-of-Arrays topology table
+  lazily from tracked outputs, virtual-screen configs, available rects, and pixel sizes. Steady-state queries
+  (`effectiveScreenAt()`, `screenGeometry()`, `screenAvailableGeometry()`, `physicalEdgesFor()`, `physicalScreenFor()`,
+  and `pixelSize()`) allocate no heap memory. `VirtualScreenConfig::rotateRegions()` and `VirtualScreenSwapper` use
+  stack buffers up to 16 virtual screens and spill to heap storage past that limit.
 - **The D-Bus surface is a separate target.** `DBusScreenAdaptor`, the Plasma panel source and the resolver are in
   `PhosphorScreens`. The live `ScreenManager` is in `PhosphorScreens::Runtime`, and the POD topology types are in
   `PhosphorScreens::Core`. A snap or tiling engine links `::Runtime` and does not pull in QtDBus to reason about

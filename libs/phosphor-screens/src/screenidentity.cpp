@@ -4,44 +4,68 @@
 #include "PhosphorScreens/ScreenIdentity.h"
 
 #include "screenslogging.h"
+#include "virtualidview.h"
 
 #include <PhosphorIdentity/ScreenId.h>
 #include <PhosphorIdentity/VirtualScreenId.h>
 
 #include <QCoreApplication>
 #include <QGuiApplication>
-#include <QHash>
 #include <QPointer>
 #include <QScreen>
+#include <QStringView>
 #include <QThread>
 
 #include <algorithm>
+#include <vector>
 
 namespace PhosphorScreens::ScreenIdentity {
 
 namespace {
 
-/// Identifier cache entry. Held by pointer value (stable inside Qt's
+/// Flat identifier cache entry. Held by pointer value (stable inside Qt's
 /// QScreen lifetime) + name fingerprint (so stale entries can be swept
 /// safely without dereferencing a possibly-dangling QScreen*).
 struct IdentifierCacheEntry
 {
+    const QScreen* screen = nullptr;
     QString connectorName; ///< screen->name() at insert time
+    QString baseId; ///< pre-disambiguation EDID base ID
     QString identifier; ///< full, disambiguation-aware screen ID
 };
 
-// QScreen* → cached identifier (full, with disambiguation).
-QHash<const QScreen*, IdentifierCacheEntry>& identifierCache()
+struct ReverseCacheEntry
 {
-    static QHash<const QScreen*, IdentifierCacheEntry> s_cache;
+    QString id;
+    QPointer<QScreen> screen;
+};
+
+// Flat contiguous caches avoid QHash bucket overhead for small output counts.
+// Reverse lookup compares QStringView keys directly with zero heap allocation.
+std::vector<IdentifierCacheEntry>& identifierCache()
+{
+    static std::vector<IdentifierCacheEntry> s_cache;
     return s_cache;
 }
 
-// Reverse cache: ID → QScreen* for findByIdOrName slow path.
-QHash<QString, QPointer<QScreen>>& reverseCache()
+std::vector<ReverseCacheEntry>& reverseCache()
 {
-    static QHash<QString, QPointer<QScreen>> s_cache;
+    static std::vector<ReverseCacheEntry> s_cache;
     return s_cache;
+}
+
+using PhosphorScreens::Detail::physicalIdView;
+
+void upsertReverseCache(QStringView key, QScreen* screen)
+{
+    auto& cache = reverseCache();
+    for (auto& entry : cache) {
+        if (entry.id == key) {
+            entry.screen = screen;
+            return;
+        }
+    }
+    cache.push_back(ReverseCacheEntry{key.toString(), screen});
 }
 
 /// GUI-thread guard for the unsynchronized static caches. The header
@@ -54,12 +78,11 @@ QHash<QString, QPointer<QScreen>>& reverseCache()
                    && QThread::currentThread() == QCoreApplication::instance()->thread(),                              \
                Q_FUNC_INFO, "ScreenIdentity helpers must be called on the GUI thread")
 
-/// The first connected screen @p matches accepts, in Qt's screen order, or
-/// null. A null entry in Qt's list is never handed to @p matches.
+/// The first connected screen in @p screens that @p matches accepts, or null.
+/// A null entry in Qt's list is never handed to @p matches.
 template<typename Predicate>
-QScreen* firstConnectedScreen(Predicate matches)
+QScreen* firstMatchingScreen(const QList<QScreen*>& screens, Predicate matches)
 {
-    const QList<QScreen*> screens = QGuiApplication::screens();
     const auto found = std::find_if(screens.cbegin(), screens.cend(), [&matches](QScreen* screen) {
         return screen && matches(screen);
     });
@@ -111,25 +134,16 @@ void invalidateEdidCache(const QString& connectorName)
     // Sweep ALL entries whose cached connector matches — raw pointer keys
     // may be stale so we match by the stored connector name, not by
     // dereferencing the QScreen*. The connector name is captured at insert
-    // time so a later `it.key()->name()` would UB-deref a dangling pointer.
+    // time so a later `entry.screen->name()` would UB-deref a dangling pointer.
     auto& idCache = identifierCache();
-    for (auto it = idCache.begin(); it != idCache.end();) {
-        if (it.value().connectorName == connectorName) {
-            it = idCache.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    std::erase_if(idCache, [&connectorName](const IdentifierCacheEntry& entry) {
+        return entry.connectorName == connectorName;
+    });
 
     auto& byIdCache = reverseCache();
-    for (auto it = byIdCache.begin(); it != byIdCache.end();) {
-        // value() is a QPointer — guards against dangling, safely returns null.
-        if (it.value().isNull() || it.value()->name() == connectorName) {
-            it = byIdCache.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    std::erase_if(byIdCache, [&connectorName](const ReverseCacheEntry& entry) {
+        return entry.screen.isNull() || entry.screen->name() == connectorName;
+    });
 }
 
 QString baseIdentifierFor(const QScreen* screen)
@@ -137,6 +151,12 @@ QString baseIdentifierFor(const QScreen* screen)
     PS_SCREEN_IDENTITY_ASSERT_GUI_THREAD();
     if (!screen) {
         return QString();
+    }
+    const auto& idCache = identifierCache();
+    for (const auto& entry : idCache) {
+        if (entry.screen == screen) {
+            return entry.baseId;
+        }
     }
     // Recompute from EDID fields. Cheap because the EDID-serial sysfs
     // read is cached one level down in PhosphorIdentity::ScreenId.
@@ -152,23 +172,26 @@ QString identifierFor(const QScreen* screen)
     }
 
     auto& cache = identifierCache();
-    auto cacheIt = cache.constFind(screen);
-    if (cacheIt != cache.constEnd()) {
-        return cacheIt.value().identifier;
+    for (const auto& entry : cache) {
+        if (entry.screen == screen) {
+            return entry.identifier;
+        }
     }
 
-    const QString baseId = baseIdentifierFor(screen);
+    const QString baseId = PhosphorIdentity::ScreenId::buildScreenBaseId(screen->manufacturer(), screen->model(),
+                                                                         screen->serialNumber(), screen->name());
     QString result = baseId;
 
     // Disambiguate identical monitors via "/CONNECTOR" suffix.
-    for (const QScreen* other : QGuiApplication::screens()) {
-        if (other != screen && baseIdentifierFor(other) == baseId) {
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    for (const QScreen* other : screens) {
+        if (other && other != screen && baseIdentifierFor(other) == baseId) {
             result = baseId + QLatin1Char('/') + screen->name();
             break;
         }
     }
 
-    cache.insert(screen, IdentifierCacheEntry{screen->name(), result});
+    cache.push_back(IdentifierCacheEntry{screen, screen->name(), baseId, result});
     return result;
 }
 
@@ -178,8 +201,9 @@ QString idForName(const QString& connectorName)
     if (connectorName.isEmpty()) {
         return connectorName;
     }
-    for (QScreen* screen : QGuiApplication::screens()) {
-        if (screen->name() == connectorName) {
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    for (QScreen* screen : screens) {
+        if (screen && screen->name() == connectorName) {
             return identifierFor(screen);
         }
     }
@@ -203,67 +227,61 @@ QScreen* findByIdOrName(const QString& identifier)
         return QGuiApplication::primaryScreen();
     }
 
-    // Virtual screen IDs ("EDID/vs:N") resolve to the physical parent.
-    const QString physId = PhosphorIdentity::VirtualScreenId::extractPhysicalId(identifier);
+    // Virtual screen IDs ("EDID/vs:N") resolve to the physical parent via a
+    // zero-allocation QStringView slice.
+    const QStringView physView = physicalIdView(identifier);
+    const QList<QScreen*> screens = QGuiApplication::screens();
 
     // Fast path: connector name match.
-    if (QScreen* byConnector = firstConnectedScreen([&physId](QScreen* screen) {
-            return screen->name() == physId;
+    if (QScreen* byConnector = firstMatchingScreen(screens, [physView](QScreen* screen) {
+            return screen->name() == physView;
         })) {
         return byConnector;
     }
 
     auto& cache = reverseCache();
-    auto cacheIt = cache.constFind(physId);
-    if (cacheIt != cache.constEnd()) {
-        QScreen* cached = cacheIt.value().data();
-        if (cached && QGuiApplication::screens().contains(cached)) {
-            return cached;
+    for (size_t i = 0; i < cache.size(); ++i) {
+        if (cache[i].id == physView) {
+            QScreen* cached = cache[i].screen.data();
+            if (cached && screens.contains(cached)) {
+                return cached;
+            }
+            if (i + 1 < cache.size()) {
+                cache[i] = std::move(cache.back());
+            }
+            cache.pop_back();
+            break;
         }
-        cache.remove(physId);
     }
 
-    // Next, a screen whose canonical identifier is physId itself. Never the
+    // Next, a screen whose canonical identifier is physView itself. Never the
     // raw identifier: a virtual-screen id was reduced to its physical parent
     // above, and only that parent names a connected output.
-    if (QScreen* exact = firstConnectedScreen([&physId](QScreen* screen) {
-            return identifierFor(screen) == physId;
+    if (QScreen* exact = firstMatchingScreen(screens, [physView](QScreen* screen) {
+            return identifierFor(screen) == physView;
         })) {
-        cache.insert(physId, exact);
+        upsertReverseCache(physView, exact);
         return exact;
     }
 
     // Disambiguated form: "Manuf:Model:Serial/CONNECTOR".
-    // Operate on `physId` — which is always the physical identifier with
-    // any "/vs:N" suffix already stripped — so this branch runs for BOTH
-    // purely physical inputs AND virtual IDs whose physical part carries
-    // a "/CONNECTOR" disambiguator. Without this, a persisted virtual ID
-    // captured while duplicate monitors were connected (e.g.
-    // "Dell:U2722D:115107/HDMI-1/vs:2") fails to resolve after one of
-    // the duplicates is unplugged: identifierFor() no longer returns the
-    // suffixed form, the exact-match loop above misses, and this block
-    // was previously gated out for virtual IDs.
-    //
-    // Cache inserts key on `physId` (not the raw `identifier`) so a later
-    // lookup with any /vs:N-suffixed form of the same physical id hits
-    // the reverse-cache fast path — extractPhysicalId strips the suffix
-    // before the lookup at the top of this function, so keying on the
-    // raw identifier would leave dead entries that never got read.
-    int slashPos = physId.lastIndexOf(QLatin1Char('/'));
+    // Operate on physView, which already has any "/vs:N" suffix stripped,
+    // without allocating substrings.
+    const qsizetype slashPos = physView.lastIndexOf(QLatin1Char('/'));
     if (slashPos > 0) {
-        const QString connectorPart = physId.mid(slashPos + 1);
-        const QString basePart = physId.left(slashPos);
+        const QStringView connectorPart = physView.mid(slashPos + 1);
+        const QStringView basePart = physView.left(slashPos);
         // The same monitor on the same connector first, then the base id alone.
-        QScreen* disambiguated = firstConnectedScreen([&connectorPart, &basePart](QScreen* screen) {
+        QScreen* disambiguated = firstMatchingScreen(screens, [connectorPart, basePart](QScreen* screen) {
             return screen->name() == connectorPart && baseIdentifierFor(screen) == basePart;
         });
         if (!disambiguated) {
-            disambiguated = firstConnectedScreen([&basePart](QScreen* screen) {
+            disambiguated = firstMatchingScreen(screens, [basePart](QScreen* screen) {
                 return identifierFor(screen) == basePart;
             });
         }
         if (disambiguated) {
-            cache.insert(physId, disambiguated);
+            upsertReverseCache(physView, disambiguated);
             return disambiguated;
         }
     }
@@ -271,12 +289,12 @@ QScreen* findByIdOrName(const QString& identifier)
     // Reverse fallback: stored config has bare base ID without suffix,
     // but currently-connected monitors are duplicates (so identifierFor
     // adds suffix). Match by base part of current screens.
-    const bool bareEdidId = physId.contains(QLatin1Char(':')) && !physId.contains(QLatin1Char('/'));
+    const bool bareEdidId = physView.contains(QLatin1Char(':')) && !physView.contains(QLatin1Char('/'));
     if (bareEdidId) {
-        if (QScreen* byBase = firstConnectedScreen([&physId](QScreen* screen) {
-                return baseIdentifierFor(screen) == physId;
+        if (QScreen* byBase = firstMatchingScreen(screens, [physView](QScreen* screen) {
+                return baseIdentifierFor(screen) == physView;
             })) {
-            cache.insert(physId, byBase);
+            upsertReverseCache(physView, byBase);
             return byBase;
         }
     }

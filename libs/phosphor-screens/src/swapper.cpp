@@ -10,14 +10,15 @@
 #include <PhosphorGeometry/DirectionalNeighbor.h>
 #include <PhosphorIdentity/VirtualScreenId.h>
 
-#include <QList>
 #include <QPointF>
 #include <QRectF>
 #include <QStringLiteral>
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <span>
 
 namespace PhosphorScreens {
 
@@ -26,36 +27,32 @@ namespace {
 // Match VirtualScreenDef::Tolerance so collinearity detection stays
 // consistent with the rest of the codebase's float comparison policy.
 constexpr qreal kCollinearEpsilon = VirtualScreenDef::Tolerance;
+constexpr int kSwapperStackCap = 16;
 
-/// Build a clockwise ring order for the given virtual screen defs.
-///
-/// Default path: sort by angle from the config centroid measured CW from
-/// "up" (atan2(dx, -dy)) and normalized to [0, 2π). This matches user
-/// expectation for 2D grids.
-///
-/// Degenerate path: when every center shares a y-coordinate (horizontal
-/// strip) or every center shares an x-coordinate (vertical strip), the
-/// atan2 ring collapses on signed-zero behavior and produces an order
-/// that is not visually clockwise. Fall back to a sort along the varying
-/// axis — left→right for horizontal strips, top→bottom for vertical
-/// strips — which on a 1D layout is the closest analogue to "clockwise"
-/// rotation users actually expect.
-QVector<int> computeCwRingOrder(const QVector<VirtualScreenDef>& screens)
+/// Build a clockwise ring order for the given virtual screen defs into @p order.
+/// Precomputes the sort key once per screen so @c std::stable_sort never repeats
+/// @c std::atan2 inside its comparator.
+void computeCwRingOrder(const QVector<VirtualScreenDef>& screens, int* order, qreal* keys)
 {
-    Q_ASSERT(!screens.isEmpty());
+    const int n = static_cast<int>(screens.size());
+    Q_ASSERT(n > 0);
+    if (n <= 0) {
+        return;
+    }
 
-    QVector<int> order;
-    order.reserve(screens.size());
-    for (int i = 0; i < screens.size(); ++i) {
-        order.append(i);
+    for (int i = 0; i < n; ++i) {
+        order[i] = i;
     }
 
     bool collinearY = true;
     bool collinearX = true;
-    const qreal y0 = screens.first().region.center().y();
-    const qreal x0 = screens.first().region.center().x();
-    for (const auto& def : screens) {
-        const QPointF c = def.region.center();
+    const QPointF c0 = screens[0].region.center();
+    const qreal y0 = c0.y();
+    const qreal x0 = c0.x();
+    QPointF centroidSum(0.0, 0.0);
+    for (int i = 0; i < n; ++i) {
+        const QPointF c = screens[i].region.center();
+        centroidSum += c;
         if (std::abs(c.y() - y0) > kCollinearEpsilon) {
             collinearY = false;
         }
@@ -65,37 +62,28 @@ QVector<int> computeCwRingOrder(const QVector<VirtualScreenDef>& screens)
     }
 
     if (collinearY) {
-        std::stable_sort(order.begin(), order.end(), [&screens](int a, int b) {
-            return screens[a].region.center().x() < screens[b].region.center().x();
-        });
-        return order;
-    }
-    if (collinearX) {
-        std::stable_sort(order.begin(), order.end(), [&screens](int a, int b) {
-            return screens[a].region.center().y() < screens[b].region.center().y();
-        });
-        return order;
-    }
-
-    QPointF centroid(0.0, 0.0);
-    for (const auto& def : screens) {
-        centroid += def.region.center();
-    }
-    centroid /= static_cast<qreal>(screens.size());
-
-    auto cwAngle = [centroid](const QRectF& r) {
-        const QPointF p = r.center() - centroid;
-        qreal a = std::atan2(p.x(), -p.y());
-        if (a < 0) {
-            a += 2.0 * M_PI;
+        for (int i = 0; i < n; ++i) {
+            keys[i] = screens[i].region.center().x();
         }
-        return a;
-    };
+    } else if (collinearX) {
+        for (int i = 0; i < n; ++i) {
+            keys[i] = screens[i].region.center().y();
+        }
+    } else {
+        const QPointF centroid = centroidSum / static_cast<qreal>(n);
+        for (int i = 0; i < n; ++i) {
+            const QPointF p = screens[i].region.center() - centroid;
+            qreal a = std::atan2(p.x(), -p.y());
+            if (a < 0.0) {
+                a += 2.0 * M_PI;
+            }
+            keys[i] = a;
+        }
+    }
 
-    std::stable_sort(order.begin(), order.end(), [&screens, &cwAngle](int a, int b) {
-        return cwAngle(screens[a].region) < cwAngle(screens[b].region);
+    std::stable_sort(order, order + n, [keys](int a, int b) {
+        return keys[a] < keys[b];
     });
-    return order;
 }
 
 } // namespace
@@ -140,11 +128,18 @@ VirtualScreenSwapper::Result VirtualScreenSwapper::swapInDirection(const QString
         return Result::NoSubdivision;
     }
 
+    const int count = static_cast<int>(cfg.screens.size());
+    std::array<QRectF, kSwapperStackCap> stackRegions{};
+    QVector<QRectF> heapRegions;
+    QRectF* regionsPtr = stackRegions.data();
+    if (count > kSwapperStackCap) {
+        heapRegions.resize(count);
+        regionsPtr = heapRegions.data();
+    }
+
     int currentIndex = -1;
-    QList<QRectF> regions;
-    regions.reserve(cfg.screens.size());
-    for (int i = 0; i < cfg.screens.size(); ++i) {
-        regions.append(cfg.screens[i].region);
+    for (int i = 0; i < count; ++i) {
+        regionsPtr[i] = cfg.screens[i].region;
         if (cfg.screens[i].id == currentVirtualScreenId) {
             currentIndex = i;
         }
@@ -159,18 +154,19 @@ VirtualScreenSwapper::Result VirtualScreenSwapper::swapInDirection(const QString
     // preference → nearest edge gap → deterministic tie-break) is the same
     // primitive zone and autotile-window navigation use, so virtual-screen swap
     // ranks neighbors identically. directionalNeighbor skips the rect sharing
-    // the focus center, so passing the full region list (including the current
+    // the focus center, so passing the full region span (including the current
     // one) is safe.
-    const int targetIndex = PhosphorGeometry::directionalNeighbor(regions[currentIndex], regions, *dir);
+    const std::span<const QRectF> regionSpan(regionsPtr, static_cast<size_t>(count));
+    const int targetIndex = PhosphorGeometry::directionalNeighbor(regionsPtr[currentIndex], regionSpan, *dir);
     if (targetIndex < 0) {
         qCDebug(lcPhosphorScreens) << "VirtualScreenSwapper::swapInDirection: no adjacent VS in direction" << direction;
         return Result::NoSiblingInDirection;
     }
 
-    const QString targetId = cfg.screens[targetIndex].id;
-    if (!cfg.swapRegions(currentVirtualScreenId, targetId)) {
+    if (targetIndex == currentIndex || cfg.screens[targetIndex].id == currentVirtualScreenId) {
         return Result::SwapFailed;
     }
+    std::swap(cfg.screens[currentIndex].region, cfg.screens[targetIndex].region);
 
     if (!m_store->save(physId, cfg)) {
         return Result::SettingsRejected;
@@ -191,20 +187,45 @@ VirtualScreenSwapper::Result VirtualScreenSwapper::rotate(const QString& physica
     }
 
     VirtualScreenConfig cfg = m_store->get(physicalScreenId);
-    if (cfg.screens.size() < 2) {
+    const int n = static_cast<int>(cfg.screens.size());
+    if (n < 2) {
         return Result::NoSubdivision;
     }
 
-    const QVector<int> order = computeCwRingOrder(cfg.screens);
-
-    QVector<QString> orderedIds;
-    orderedIds.reserve(order.size());
-    for (int idx : order) {
-        orderedIds.append(cfg.screens[idx].id);
+    // Guard against unvalidated configs with duplicate virtual screen IDs.
+    for (int i = 0; i < n; ++i) {
+        for (int j = i + 1; j < n; ++j) {
+            if (cfg.screens[i].id == cfg.screens[j].id) {
+                return Result::SwapFailed;
+            }
+        }
     }
 
-    if (!cfg.rotateRegions(orderedIds, clockwise)) {
-        return Result::SwapFailed;
+    std::array<int, kSwapperStackCap> stackOrder{};
+    std::array<qreal, kSwapperStackCap> stackKeys{};
+    std::array<QRectF, kSwapperStackCap> stackSaved{};
+    QVector<int> heapOrder;
+    QVector<qreal> heapKeys;
+    QVector<QRectF> heapSaved;
+    int* order = stackOrder.data();
+    qreal* keys = stackKeys.data();
+    QRectF* saved = stackSaved.data();
+    if (n > kSwapperStackCap) {
+        heapOrder.resize(n);
+        heapKeys.resize(n);
+        heapSaved.resize(n);
+        order = heapOrder.data();
+        keys = heapKeys.data();
+        saved = heapSaved.data();
+    }
+
+    computeCwRingOrder(cfg.screens, order, keys);
+    for (int i = 0; i < n; ++i) {
+        saved[i] = cfg.screens[order[i]].region;
+    }
+    for (int i = 0; i < n; ++i) {
+        const int src = clockwise ? (i + 1) % n : (i - 1 + n) % n;
+        cfg.screens[order[i]].region = saved[src];
     }
 
     if (!m_store->save(physicalScreenId, cfg)) {

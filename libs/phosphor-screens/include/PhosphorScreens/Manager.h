@@ -13,9 +13,11 @@
 #include <QPointer>
 #include <QSet>
 #include <QSize>
+#include <QStringView>
 #include <QTimer>
 #include <QVector>
 
+#include <cstdint>
 #include <optional>
 
 class QEvent;
@@ -507,12 +509,64 @@ private:
     // resyncs through this rather than mutating the vector incrementally.
     void syncTrackedScreens();
 
-    // Tracked-screen lookups. Return a copy of the matching tracked screen,
-    // or an invalid PhysicalScreen when nothing matches. By value rather
-    // than a pointer-into-m_trackedScreens so a caller cannot dangle it
-    // across a syncTrackedScreens that re-assigns the vector.
+    // Tracked-screen lookups. Index helpers avoid copying PhysicalScreen on
+    // hot query paths. Value helpers return a copy so callers cannot dangle
+    // across a syncTrackedScreens() that reassigns m_trackedScreens.
+    int trackedScreenIndexByName(QStringView name) const;
+    int trackedScreenIndexFor(QStringView screenId) const;
+    int trackedScreenIndexForQScreen(const QScreen* screen) const;
     PhysicalScreen trackedScreenByName(const QString& name) const;
     PhysicalScreen trackedScreenFor(const QString& screenId) const;
+    QRect actualAvailableGeometryByIndex(int physIdx) const;
+
+    // Flat contiguous SoA topology snapshot derived lazily from
+    // m_trackedScreens, m_virtualConfigs, m_availableGeometryCache,
+    // m_acceptedPixelSizes and m_seededPixelSizes. Keeps hot hit-testing and
+    // per-screen geometry queries cache-resident and allocation-free.
+    struct TopologyTable
+    {
+        // Physical-screen SoA columns, indexed 1-to-1 with m_trackedScreens.
+        QVector<QRect> physGeoms;
+        QVector<QRect> physAvailGeoms;
+        QVector<QSize> physPixelSizes;
+        QVector<uint8_t> physPixelReported;
+        QVector<int> physVsOffset;
+        QVector<int> physVsCount;
+        QVector<QScreen*> physQScreens;
+
+        // Virtual-screen SoA columns for tracked physical screens, grouped
+        // contiguously by physical screen via [physVsOffset[p], +physVsCount[p]).
+        QVector<QRect> vsAbsGeoms;
+        QVector<QSize> vsPixelSizes;
+        QVector<QString> vsIds;
+        QVector<int> vsPhysIdx;
+        QVector<VirtualScreenDef::PhysicalEdges> vsEdges;
+        QVector<QRectF> vsRegions;
+        QHash<QString, int> vsIdToFlatIndex;
+
+        void clear()
+        {
+            physGeoms.clear();
+            physAvailGeoms.clear();
+            physPixelSizes.clear();
+            physPixelReported.clear();
+            physVsOffset.clear();
+            physVsCount.clear();
+            physQScreens.clear();
+            vsAbsGeoms.clear();
+            vsPixelSizes.clear();
+            vsIds.clear();
+            vsPhysIdx.clear();
+            vsEdges.clear();
+            vsRegions.clear();
+            vsIdToFlatIndex.clear();
+        }
+    };
+
+    void ensureTopology() const;
+    void ensurePixelSizes() const;
+    void syncCachedAvailableGeometry(QStringView screenName, const QRect& availGeom) const;
+    void clearCachedAvailableGeometry(QStringView screenName) const;
 
     // Geometry sensor (layer-shell) lifecycle. Keyed by connector name.
     void createGeometrySensor(const PhysicalScreen& screen);
@@ -548,7 +602,7 @@ private:
     // pre-extraction class — instance state now to avoid singleton coupling).
     //
     // NOTE on the `mutable` accessor caches below (this one, the
-    // effective-ID cache, and the virtual-geometry cache): they're
+    // effective-ID cache, and the flat topology table): they're
     // populated lazily by nominally-const accessors and not protected by
     // any synchronization. The class contract is GUI-thread-only (see
     // class-level doc and ScreenIdentity.h for the same constraint) —
@@ -571,7 +625,9 @@ private:
     mutable QStringList m_cachedEffectiveScreenIds;
     mutable bool m_effectiveScreenIdsDirty = true;
 
-    mutable QHash<QString, QRect> m_virtualGeometryCache;
+    mutable TopologyTable m_topology;
+    mutable bool m_topologyDirty = true;
+    mutable bool m_pixelSizesDirty = true;
 
     // Warn-once set for screenGeometry() virtual-screen cache misses. A stale
     // "physId/vs:N" id that survives a VS-config change gets queried
@@ -582,7 +638,6 @@ private:
     mutable QSet<QString> m_warnedVirtualGeometryMisses;
 
     void invalidateVirtualGeometryCache(const QString& physicalScreenId = {}) const;
-    void rebuildVirtualGeometryCache(const QString& physicalScreenId) const;
 
     QString virtualScreenAtWithScreen(const QPoint& globalPos, const QString& physicalScreenId,
                                       const PhysicalScreen& screen) const;
