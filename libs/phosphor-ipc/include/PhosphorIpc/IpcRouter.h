@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
+#include <QMetaMethod>
 #include <QObject>
 #include <QPointer>
 #include <QSet>
@@ -408,6 +409,27 @@ private:
     void connectionGone(quint64 connectionId);
     void announceClosedConnections();
 
+    struct CachedMethod
+    {
+        QByteArray name;
+        int methodIndex = -1;
+        int parameterCount = 0;
+    };
+
+    struct TargetEntry
+    {
+        QPointer<QObject> object;
+        const QMetaObject* cachedMeta = nullptr;
+        int cachedMethodCount = 0;
+        QList<CachedMethod> methods;
+        QList<QByteArray> signals_;
+    };
+
+    static void ensureTargetCache(TargetEntry& entry, const QObject* obj);
+    static QMetaMethod findCachedMethod(const TargetEntry& entry, const QMetaObject* meta, const QString& fnName,
+                                        int expectedArity);
+    static bool hasCachedSignal(const TargetEntry& entry, const QString& signalName);
+
     // Internal subscription record: (subscriptionId, target,
     // signalName), kept per socket in m_subscriptionsBySocket. Events
     // arrive via broadcastEvent() rather than auto-introspected Qt
@@ -473,7 +495,7 @@ private:
     QByteArray m_socketFile;
     quint64 m_socketDevice = 0;
     quint64 m_socketInode = 0;
-    QHash<QString, QPointer<QObject>> m_targets;
+    QHash<QString, TargetEntry> m_targets;
     // Per-socket subscription list; lets disconnect cleanup walk one
     // socket's subscriptions without scanning the whole router.
     QHash<QLocalSocket*, QList<Subscription>> m_subscriptionsBySocket;
@@ -505,8 +527,8 @@ private:
     // Sockets with a dispatch on the stack, and those of them that closed
     // meanwhile and are deleted when it unwinds. Deleting one earlier
     // frees it under the dispatch (and under Qt's readyRead emission).
-    QSet<QLocalSocket*> m_socketsInDispatch;
-    QSet<QLocalSocket*> m_socketsToDelete;
+    QList<QLocalSocket*> m_socketsInDispatch;
+    QList<QLocalSocket*> m_socketsToDelete;
     // Closed connections that connectionClosed has not been sent for yet.
     QList<quint64> m_closedConnections;
 };

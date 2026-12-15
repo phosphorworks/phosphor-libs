@@ -9,9 +9,6 @@
 #include <QMetaMethod>
 #include <QMetaObject>
 #include <QObject>
-#include <QString>
-#include <QStringView>
-#include <QUtf8StringView>
 
 // Private detail header shared between ipcrouter.cpp and
 // ipcrouterdispatch.cpp. Holds the meta-helpers, so both translation
@@ -74,26 +71,17 @@ inline constexpr qint64 MaxBytesToWrite = 16 * 1024 * 1024;
 // methodCount so the wrapper's own infrastructure methods —
 // notably IpcTarget::emitEvent, a Q_INVOKABLE called by QML to
 // inject events into the router — do NOT become wire-callable on
-// every IpcTarget instance. The schema generator and the
-// dispatcher (findInvokableMethod / findSignal) both call this
-// helper so they advertise and dispatch the SAME set of methods,
-// preventing wire/schema drift that would let a remote client
-// invoke methods the schema never advertised.
+// every IpcTarget instance. The schema generator and
+// IpcRouter::ensureTargetCache both call this helper so they
+// advertise and dispatch the SAME set of methods, preventing
+// wire/schema drift that would let a remote client invoke methods
+// the schema never advertised.
 [[nodiscard]] inline int firstUserMethodIndex(const QObject* object)
 {
     if (qobject_cast<const IpcTarget*>(object)) {
         return IpcTarget::staticMetaObject.methodCount();
     }
     return QObject::staticMetaObject.methodCount();
-}
-
-// True when `name` is the name of `method`. The comparison is on the
-// text, not on bytes: QString::toUtf8() drops a lone surrogate, so the
-// bytes of "hello\ud800" would equal those of "hello".
-[[nodiscard]] inline bool methodIsNamed(const QMetaMethod& method, const QString& name)
-{
-    const QByteArray methodName = method.name();
-    return QUtf8StringView(methodName.constData(), methodName.size()) == QStringView(name);
 }
 
 // True when a class nearer to the object's own class declares a method of
@@ -115,76 +103,6 @@ inline constexpr qint64 MaxBytesToWrite = 16 * 1024 * 1024;
         }
     }
     return false;
-}
-
-// Find a Q_INVOKABLE method by name AND arity. Overload resolution
-// favors an exact arity match; when no overload's parameter count
-// lines up, returns the first name-matching method so the caller
-// can surface a precise ArgCountMismatch citing the metamethod's
-// expected arity. Filters to Public access. Protected Q_INVOKABLE
-// methods are a "subclass-only" marker by convention and must not
-// reach the wire. A method that isHiddenMethod() names is not found.
-[[nodiscard]] inline QMetaMethod findInvokableMethod(const QObject* object, const QString& fnName, int expectedArity)
-{
-    if (!object) {
-        return {};
-    }
-    const QMetaObject* meta = object->metaObject();
-    if (!meta) {
-        return {};
-    }
-    QMetaMethod nameOnlyFallback;
-    for (int i = firstUserMethodIndex(object); i < meta->methodCount(); ++i) {
-        const QMetaMethod m = meta->method(i);
-        if (m.methodType() == QMetaMethod::Signal) {
-            continue;
-        }
-        if (!methodIsNamed(m, fnName)) {
-            continue;
-        }
-        if (isHiddenMethod(meta, m)) {
-            continue;
-        }
-        if (m.access() != QMetaMethod::Public) {
-            continue;
-        }
-        if (m.parameterCount() == expectedArity) {
-            return m;
-        }
-        if (!nameOnlyFallback.isValid()) {
-            nameOnlyFallback = m;
-        }
-    }
-    return nameOnlyFallback;
-}
-
-// Find a Public signal by name. The subscribe path uses this for
-// existence validation (typos surface as NO_SUCH_SIGNAL at
-// subscribe time instead of silently never delivering events).
-// Same Public-access filter as findInvokableMethod so the schema
-// and the dispatcher advertise the same set of subscribable signals.
-[[nodiscard]] inline QMetaMethod findSignal(const QObject* object, const QString& signalName)
-{
-    if (!object) {
-        return {};
-    }
-    const QMetaObject* meta = object->metaObject();
-    if (!meta) {
-        return {};
-    }
-    for (int i = firstUserMethodIndex(object); i < meta->methodCount(); ++i) {
-        const QMetaMethod m = meta->method(i);
-        if (m.methodType() != QMetaMethod::Signal) {
-            continue;
-        }
-        if (m.access() != QMetaMethod::Public) {
-            continue;
-        }
-        if (methodIsNamed(m, signalName)) {
-            return m;
-        }
-    }
-    return {};
 }
 
 } // namespace PhosphorIpc::detail

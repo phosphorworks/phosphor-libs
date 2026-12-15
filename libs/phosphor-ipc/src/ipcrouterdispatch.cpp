@@ -18,14 +18,17 @@
 
 #include <QByteArray>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonValue>
 #include <QLocalSocket>
-#include <QMetaMethod>
 #include <QMetaObject>
 #include <QObject>
 #include <QPointer>
 #include <QString>
 #include <QThread>
+#include <QVarLengthArray>
+
+#include <charconv>
 
 namespace PhosphorIpc {
 
@@ -36,19 +39,16 @@ void IpcRouter::handleSubscribe(QLocalSocket* socket, qint64 id, const QString& 
                                            QStringLiteral("subscribe requires non-empty target and signal"))));
         return;
     }
-    QObject* obj = target(targetName);
+    const auto targetIt = m_targets.find(targetName);
+    QObject* obj = (targetIt != m_targets.end()) ? targetIt.value().object.data() : nullptr;
     if (!obj) {
         socket->write(writeLine(buildError(id, QString::fromUtf8(ErrorCode::NoSuchTarget),
                                            QStringLiteral("unknown target '%1'").arg(targetName))));
         return;
     }
-    // Validate the signal name against the target's metaobject so
-    // typos surface as NO_SUCH_SIGNAL instead of silently accepting
-    // a subscription that will never fire. Signal lookup here is
-    // advisory: broadcastEvent dispatches by string name, not by
-    // metaobject index, so a future signal added via QML dynamic
-    // property would also work even without recompiling.
-    if (!detail::findSignal(obj, signalName).isValid()) {
+    // Validate the signal name against the target's cached signal table.
+    ensureTargetCache(targetIt.value(), obj);
+    if (!hasCachedSignal(targetIt.value(), signalName)) {
         socket->write(
             writeLine(buildError(id, QString::fromUtf8(ErrorCode::NoSuchSignal),
                                  QStringLiteral("target '%1' has no signal '%2'").arg(targetName, signalName))));
@@ -120,10 +120,14 @@ void IpcRouter::handleUnsubscribe(QLocalSocket* socket, qint64 id, qint64 subscr
         return;
     }
     QList<Subscription>& subs = it.value();
-    for (int i = 0; i < subs.size(); ++i) {
+    for (qsizetype i = 0; i < subs.size(); ++i) {
         if (subs.at(i).subscriptionId == subscriptionId) {
             uncountSubscription(subs.at(i));
-            subs.removeAt(i);
+            const qsizetype last = subs.size() - 1;
+            if (i != last) {
+                subs[i] = std::move(subs[last]);
+            }
+            subs.pop_back();
             socket->write(writeLine(buildReply(id, QJsonValue::Null)));
             return;
         }
@@ -236,7 +240,9 @@ void IpcRouter::broadcastEvent(const QString& targetName, const QString& signalN
         QPointer<QLocalSocket> socket;
         qint64 subscriptionId;
     };
-    QList<PendingSend> pending;
+    // Stack buffer holds up to 16 subscribers without heap allocation and
+    // spills to heap storage past 16 subscribers.
+    QVarLengthArray<PendingSend, 16> pending;
     for (auto it = m_subscriptionsBySocket.cbegin(); it != m_subscriptionsBySocket.cend(); ++it) {
         QLocalSocket* sock = it.key();
         if (!sock || sock->state() != QLocalSocket::ConnectedState) {
@@ -248,25 +254,24 @@ void IpcRouter::broadcastEvent(const QString& targetName, const QString& signalN
             }
         }
     }
+    if (pending.isEmpty()) {
+        return;
+    }
 
-    // Write-side cap (detail::MaxBytesToWrite). When exceeded,
-    // force-close the subscriber. handleClientDisconnected prunes its
-    // subscription entries.
-    //
-    // The cap is checked BEFORE each write, so the effective ceiling
-    // is "at least MaxBytesToWrite behind plus the size of one
-    // event payload". A subscriber sitting at 15.9 MiB that receives
-    // a 200 KiB event will end the iteration around 16.1 MiB, and
-    // the next broadcast aimed at that subscriber will catch it.
-    // This is acceptable for a UI shell — the alternative
-    // (post-write recheck + abort) makes the worst-case latency
-    // depend on the slowest single write, which is worse than a few
-    // KB of slop on the ceiling.
+    // Serialize the shared event args array and constant NDJSON prefix once
+    // for all subscribers. Append each subscriber's id and suffix into the
+    // same pre-reserved buffer.
+    const QByteArray argsJson = QJsonDocument(args).toJson(QJsonDocument::Compact);
+    QByteArray line;
+    line.reserve(argsJson.size() + 64);
+    line.append(R"({"args":)");
+    line.append(argsJson);
+    line.append(R"(,"subscriptionId":)");
+    const qsizetype prefixLen = line.size();
+
+    char idBuf[24];
     for (const PendingSend& p : pending) {
         QLocalSocket* sock = p.socket.data();
-        // Socket may have disconnected mid-broadcast (a prior send's
-        // flush in this loop fired a chained disconnected; the
-        // QPointer auto-cleared). Skip without trying to write.
         if (!sock || sock->state() != QLocalSocket::ConnectedState) {
             continue;
         }
@@ -278,19 +283,13 @@ void IpcRouter::broadcastEvent(const QString& targetName, const QString& signalN
             sock->abort();
             continue;
         }
-        // Write without per-send flush(). QLocalSocket::flush() can
-        // synchronously emit disconnected() and errorOccurred(), which
-        // re-enter handleClientDisconnected and mutate
-        // m_subscriptionsBySocket while broadcastEvent's outer loop is
-        // still iterating; even with the pending-list snapshot, a
-        // re-entrant broadcastEvent (e.g. a target slot wired to a
-        // property change reached via the synchronous error/disconnect
-        // emit) would observe inconsistent state. Without flush(), Qt
-        // drains the writes on the next event-loop return; ordering is
-        // preserved (QLocalSocket is FIFO per socket) and the latency
-        // cost is one event-loop iteration per burst, acceptable for
-        // wire-event delivery in a UI shell.
-        sock->write(writeLine(buildEvent(p.subscriptionId, args)));
+        line.truncate(prefixLen);
+        const auto [ptr, ec] = std::to_chars(idBuf, idBuf + sizeof(idBuf), p.subscriptionId);
+        Q_ASSERT(ec == std::errc{});
+        line.append(idBuf, static_cast<qsizetype>(ptr - idBuf));
+        line.append(R"(,"type":"event"})");
+        line.append('\n');
+        sock->write(line);
     }
 }
 

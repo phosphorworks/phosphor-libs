@@ -172,6 +172,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-ipc: `IpcRouter` caches per-target `QMetaMethod` tables, coerces call arguments on the stack, and tracks
+  dispatch sockets in flat arrays. This changes the `IpcRouter` layout and breaks the ABI. Rebuild code that uses
+  `IpcRouter`. `broadcastEvent()` snapshots up to 16 subscribers on the stack, spills to heap storage past 16
+  subscribers, and serializes event payloads once per broadcast. `variantToJson()` caches the `QJSValue` metatype and
+  reads typed `QVariant` payloads directly. `IpcClient` validates outbound frames directly, rejects payloads deeper than
+  1024 nesting levels without parsing JSON, and dispatches replies through flat delivery records.
 - phosphor-scripting: `LuauWatchdog` replaces `std::unordered_map` with Structure-of-Arrays hot and cold tables and
   swap-and-pop removal. It wakes the supervisor thread only when a new deadline is earlier than the current wait,
   which also fixes missed earlier deadlines across multiple engines. This changes the `LuauWatchdog` layout and breaks

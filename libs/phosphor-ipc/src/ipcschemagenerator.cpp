@@ -130,7 +130,7 @@ QJsonObject schemaFor(const QString& targetName, const QObject* object)
     const QMetaObject* meta = object->metaObject();
     // Single source of truth for the introspection floor: the
     // detail::firstUserMethodIndex helper is the same one the
-    // router uses in findInvokableMethod / findSignal. Keeping the
+    // router uses in IpcRouter::ensureTargetCache. Keeping the
     // schema and dispatcher in lockstep prevents the wire-leak
     // where a remote client could invoke or subscribe to a method
     // that wasn't advertised in the schema (notably
@@ -142,7 +142,7 @@ QJsonObject schemaFor(const QString& targetName, const QObject* object)
         // Filter to Public-access methods/signals: protected/private
         // Q_INVOKABLE methods are subclass-only by convention;
         // exposing them on the wire defeats that. Matches the
-        // findInvokableMethod / findSignal filter so the schema
+        // IpcRouter::ensureTargetCache filter so the schema
         // never advertises what the router would refuse to dispatch.
         if (m.access() != QMetaMethod::Public) {
             continue;
