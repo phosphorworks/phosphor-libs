@@ -12,9 +12,14 @@
 #include <QJsonValue>
 #include <QLatin1StringView>
 #include <QSet>
+#include <QStringView>
 
+#include <algorithm>
+#include <array>
 #include <cerrno>
+#include <cstddef>
 #include <system_error>
+#include <utility>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -28,14 +33,48 @@ namespace {
 // that a wrong path (a log, an image) is refused before it is read whole.
 constexpr qint64 MaxManifestBytes = 4 * 1024 * 1024;
 
-const QSet<QString>& toolKeys()
+// Inline name set for duplicate checks. Stores up to 32 names on the stack and
+// spills to QSet above 32 names.
+template<typename NameType>
+struct FlatNameSet
 {
-    static const QSet<QString> keys{
-        QStringLiteral("call"),        QStringLiteral("name"),   QStringLiteral("title"),
-        QStringLiteral("description"), QStringLiteral("params"), QStringLiteral("annotations"),
-    };
-    return keys;
-}
+    static constexpr std::size_t kInlineCap = 32;
+    std::array<NameType, kInlineCap> inlineNames{};
+    std::size_t inlineCount = 0;
+    bool spilled = false;
+    QSet<NameType> overflow;
+
+    [[nodiscard]] bool contains(const NameType& name) const
+    {
+        if (spilled) {
+            return overflow.contains(name);
+        }
+        for (std::size_t i = 0; i < inlineCount; ++i) {
+            if (inlineNames[i] == name) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void insert(const NameType& name)
+    {
+        if (spilled) {
+            overflow.insert(name);
+            return;
+        }
+        if (inlineCount < kInlineCap) {
+            inlineNames[inlineCount++] = name;
+            return;
+        }
+        overflow.reserve(static_cast<qsizetype>(kInlineCap * 2));
+        for (std::size_t i = 0; i < inlineCount; ++i) {
+            overflow.insert(inlineNames[i]);
+        }
+        overflow.insert(name);
+        spilled = true;
+    }
+};
 
 QString errnoText(int error)
 {
@@ -59,24 +98,42 @@ QString toolProblem(const McpIpcManifestTool& tool)
         return QStringLiteral("\"description\" must not be empty");
     }
     if (tool.params) {
-        QStringList names;
-        for (const QString& name : *tool.params) {
-            if (name.isEmpty()) {
-                return QStringLiteral("\"params\" holds an empty name");
+        const QStringList& params = *tool.params;
+        const qsizetype count = params.size();
+        if (count <= static_cast<qsizetype>(FlatNameSet<QStringView>::kInlineCap)) {
+            for (qsizetype i = 0; i < count; ++i) {
+                const QString& name = params.at(i);
+                if (name.isEmpty()) {
+                    return QStringLiteral("\"params\" holds an empty name");
+                }
+                for (qsizetype j = 0; j < i; ++j) {
+                    if (params.at(j) == name) {
+                        return QStringLiteral("\"params\" names \"%1\" twice").arg(name);
+                    }
+                }
             }
-            if (names.contains(name)) {
-                return QStringLiteral("\"params\" names \"%1\" twice").arg(name);
+        } else {
+            QSet<QStringView> seen;
+            seen.reserve(count);
+            for (qsizetype i = 0; i < count; ++i) {
+                const QString& name = params.at(i);
+                if (name.isEmpty()) {
+                    return QStringLiteral("\"params\" holds an empty name");
+                }
+                const QStringView view(name);
+                if (seen.contains(view)) {
+                    return QStringLiteral("\"params\" names \"%1\" twice").arg(name);
+                }
+                seen.insert(view);
             }
-            names.append(name);
         }
     }
     return {};
 }
 
 // Reads one optional boolean hint of "annotations".
-bool readHint(const QJsonObject& annotations, QLatin1StringView key, std::optional<bool>* hint, QString* error)
+bool readHintValue(const QJsonValue& value, QLatin1StringView key, std::optional<bool>* hint, QString* error)
 {
-    const QJsonValue value = annotations.value(key);
     if (value.isUndefined()) {
         return true;
     }
@@ -90,28 +147,52 @@ bool readHint(const QJsonObject& annotations, QLatin1StringView key, std::option
 
 bool readTool(const QJsonObject& object, McpIpcManifestTool* tool, QString* error)
 {
-    for (auto it = object.begin(); it != object.end(); ++it) {
-        if (!toolKeys().contains(it.key())) {
-            *error = QStringLiteral("unknown member \"%1\"").arg(it.key());
+    QJsonValue call(QJsonValue::Undefined);
+    QJsonValue name(QJsonValue::Undefined);
+    QJsonValue title(QJsonValue::Undefined);
+    QJsonValue description(QJsonValue::Undefined);
+    QJsonValue params(QJsonValue::Undefined);
+    QJsonValue annotations(QJsonValue::Undefined);
+
+    // Scan every member once to reject unknown keys and capture all known
+    // fields without repeating binary searches on the object.
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+        const QString key = it.key();
+        if (key == QLatin1StringView("call")) {
+            call = it.value();
+        } else if (key == QLatin1StringView("name")) {
+            name = it.value();
+        } else if (key == QLatin1StringView("title")) {
+            title = it.value();
+        } else if (key == QLatin1StringView("description")) {
+            description = it.value();
+        } else if (key == QLatin1StringView("params")) {
+            params = it.value();
+        } else if (key == QLatin1StringView("annotations")) {
+            annotations = it.value();
+        } else {
+            *error = QStringLiteral("unknown member \"%1\"").arg(key);
             return false;
         }
     }
 
-    const QJsonValue call = object.value(QLatin1StringView("call"));
     if (call.isUndefined()) {
         *error = QStringLiteral("there is no \"call\"");
         return false;
     }
+    if (!call.isString()) {
+        *error = QStringLiteral("\"call\" is not a string of the form TARGET.METHOD");
+        return false;
+    }
     const QString callText = call.toString();
     const qsizetype dot = callText.lastIndexOf(QLatin1Char('.'));
-    if (!call.isString() || dot <= 0 || dot == callText.size() - 1) {
+    if (dot <= 0 || dot == callText.size() - 1) {
         *error = QStringLiteral("\"call\" is not a string of the form TARGET.METHOD");
         return false;
     }
     tool->target = callText.left(dot);
     tool->method = callText.mid(dot + 1);
 
-    const QJsonValue name = object.value(QLatin1StringView("name"));
     if (name.isUndefined()) {
         *error = QStringLiteral("there is no \"name\"");
         return false;
@@ -122,20 +203,19 @@ bool readTool(const QJsonObject& object, McpIpcManifestTool* tool, QString* erro
     }
     tool->name = name.toString();
 
-    const QJsonValue title = object.value(QLatin1StringView("title"));
     if (!title.isUndefined()) {
         if (!title.isString()) {
             *error = QStringLiteral("\"title\" is not a string");
             return false;
         }
-        if (title.toString().isEmpty()) {
+        QString titleText = title.toString();
+        if (titleText.isEmpty()) {
             *error = QStringLiteral("\"title\" must not be empty");
             return false;
         }
+        tool->title = std::move(titleText);
     }
-    tool->title = title.toString();
 
-    const QJsonValue description = object.value(QLatin1StringView("description"));
     if (description.isUndefined()) {
         *error = QStringLiteral("there is no \"description\"");
         return false;
@@ -146,14 +226,14 @@ bool readTool(const QJsonObject& object, McpIpcManifestTool* tool, QString* erro
     }
     tool->description = description.toString();
 
-    const QJsonValue params = object.value(QLatin1StringView("params"));
     if (!params.isUndefined()) {
         if (!params.isArray()) {
             *error = QStringLiteral("\"params\" is not an array");
             return false;
         }
-        QStringList names;
         const QJsonArray entries = params.toArray();
+        QStringList names;
+        names.reserve(entries.size());
         for (const QJsonValue param : entries) {
             if (!param.isString()) {
                 *error = QStringLiteral("\"params\" holds a value that is not a string");
@@ -161,27 +241,38 @@ bool readTool(const QJsonObject& object, McpIpcManifestTool* tool, QString* erro
             }
             names.append(param.toString());
         }
-        tool->params = names;
+        tool->params = std::move(names);
     }
 
-    const QJsonValue annotations = object.value(QLatin1StringView("annotations"));
     if (!annotations.isUndefined()) {
         if (!annotations.isObject()) {
             *error = QStringLiteral("\"annotations\" is not an object");
             return false;
         }
+        QJsonValue readOnlyVal(QJsonValue::Undefined);
+        QJsonValue destructiveVal(QJsonValue::Undefined);
+        QJsonValue idempotentVal(QJsonValue::Undefined);
+        QJsonValue openWorldVal(QJsonValue::Undefined);
         const QJsonObject hints = annotations.toObject();
-        for (auto it = hints.begin(); it != hints.end(); ++it) {
-            if (it.key() != QLatin1StringView("readOnly") && it.key() != QLatin1StringView("destructive")
-                && it.key() != QLatin1StringView("idempotent") && it.key() != QLatin1StringView("openWorld")) {
-                *error = QStringLiteral("unknown member \"annotations.%1\"").arg(it.key());
+        for (auto it = hints.constBegin(); it != hints.constEnd(); ++it) {
+            const QString key = it.key();
+            if (key == QLatin1StringView("readOnly")) {
+                readOnlyVal = it.value();
+            } else if (key == QLatin1StringView("destructive")) {
+                destructiveVal = it.value();
+            } else if (key == QLatin1StringView("idempotent")) {
+                idempotentVal = it.value();
+            } else if (key == QLatin1StringView("openWorld")) {
+                openWorldVal = it.value();
+            } else {
+                *error = QStringLiteral("unknown member \"annotations.%1\"").arg(key);
                 return false;
             }
         }
-        if (!readHint(hints, QLatin1StringView("readOnly"), &tool->readOnly, error)
-            || !readHint(hints, QLatin1StringView("destructive"), &tool->destructive, error)
-            || !readHint(hints, QLatin1StringView("idempotent"), &tool->idempotent, error)
-            || !readHint(hints, QLatin1StringView("openWorld"), &tool->openWorld, error)) {
+        if (!readHintValue(readOnlyVal, QLatin1StringView("readOnly"), &tool->readOnly, error)
+            || !readHintValue(destructiveVal, QLatin1StringView("destructive"), &tool->destructive, error)
+            || !readHintValue(idempotentVal, QLatin1StringView("idempotent"), &tool->idempotent, error)
+            || !readHintValue(openWorldVal, QLatin1StringView("openWorld"), &tool->openWorld, error)) {
             return false;
         }
     }
@@ -194,16 +285,18 @@ bool readTool(const QJsonObject& object, McpIpcManifestTool* tool, QString* erro
 
 QString McpIpcManifest::problem() const
 {
-    QSet<QString> names;
+    FlatNameSet<QStringView> names;
     for (qsizetype i = 0; i < tools.size(); ++i) {
-        const QString reason = toolProblem(tools.at(i));
+        const McpIpcManifestTool& tool = tools.at(i);
+        const QString reason = toolProblem(tool);
         if (!reason.isEmpty()) {
             return QStringLiteral("tools[%1]: %2").arg(QString::number(i), reason);
         }
-        if (names.contains(tools.at(i).name)) {
-            return QStringLiteral("tools[%1]: another tool is named \"%2\"").arg(QString::number(i), tools.at(i).name);
+        const QStringView nameView(tool.name);
+        if (names.contains(nameView)) {
+            return QStringLiteral("tools[%1]: another tool is named \"%2\"").arg(QString::number(i), tool.name);
         }
-        names.insert(tools.at(i).name);
+        names.insert(nameView);
     }
     return {};
 }
@@ -229,12 +322,13 @@ std::optional<McpIpcManifest> McpIpcManifest::parse(const QByteArray& json, QStr
         return refuse(QStringLiteral("the root is not an object"));
     }
     const QJsonObject root = value.toObject();
-    for (auto it = root.begin(); it != root.end(); ++it) {
+    QJsonValue tools(QJsonValue::Undefined);
+    for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
         if (it.key() != QLatin1StringView("tools")) {
             return refuse(QStringLiteral("unknown member \"%1\" at the root").arg(it.key()));
         }
+        tools = it.value();
     }
-    const QJsonValue tools = root.value(QLatin1StringView("tools"));
     if (tools.isUndefined()) {
         return refuse(QStringLiteral("the root has no \"tools\""));
     }
@@ -243,23 +337,24 @@ std::optional<McpIpcManifest> McpIpcManifest::parse(const QByteArray& json, QStr
     }
 
     McpIpcManifest manifest;
-    QSet<QString> names;
+    FlatNameSet<QString> names;
     const QJsonArray entries = tools.toArray();
+    manifest.tools.reserve(std::min<qsizetype>(entries.size(), 64));
     for (qsizetype i = 0; i < entries.size(); ++i) {
-        const QString index = QString::number(i);
-        if (!entries.at(i).isObject()) {
-            return refuse(QStringLiteral("tools[%1] is not an object").arg(index));
+        const QJsonValue entry = entries.at(i);
+        if (!entry.isObject()) {
+            return refuse(QStringLiteral("tools[%1] is not an object").arg(QString::number(i)));
         }
         McpIpcManifestTool tool;
         QString reason;
-        if (!readTool(entries.at(i).toObject(), &tool, &reason)) {
-            return refuse(QStringLiteral("tools[%1]: %2").arg(index, reason));
+        if (!readTool(entry.toObject(), &tool, &reason)) {
+            return refuse(QStringLiteral("tools[%1]: %2").arg(QString::number(i), reason));
         }
         if (names.contains(tool.name)) {
-            return refuse(QStringLiteral("tools[%1]: another tool is named \"%2\"").arg(index, tool.name));
+            return refuse(QStringLiteral("tools[%1]: another tool is named \"%2\"").arg(QString::number(i), tool.name));
         }
         names.insert(tool.name);
-        manifest.tools.append(tool);
+        manifest.tools.append(std::move(tool));
     }
     if (error) {
         error->clear();
