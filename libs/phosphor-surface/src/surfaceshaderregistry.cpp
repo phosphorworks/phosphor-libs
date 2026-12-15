@@ -17,10 +17,11 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QLoggingCategory>
-#include <QRegularExpression>
 #include <QStringList>
+#include <QStringView>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 namespace PhosphorSurfaceShaders {
@@ -44,16 +45,48 @@ Q_LOGGING_CATEGORY(lcRegistry, "phosphorsurfaceshaders.registry")
 /// on POSIX hosts, cheap belt-and-braces for a security boundary.
 bool pathHasNoTraversalSegments(const QString& rawPath)
 {
-    if (rawPath.isEmpty())
+    if (rawPath.isEmpty() || !rawPath.contains(QLatin1String(".."))) {
         return true;
+    }
     const QString cleaned = QDir::cleanPath(rawPath);
-    const QStringList segments = cleaned.split(QRegularExpression(QStringLiteral("[/\\\\]")), Qt::SkipEmptyParts);
-    for (const QString& seg : segments) {
-        if (seg == QLatin1String("..")) {
+    const QStringView view(cleaned);
+    qsizetype start = 0;
+    const qsizetype len = view.size();
+    while (start < len) {
+        qsizetype end = start;
+        while (end < len && view.at(end) != QLatin1Char('/') && view.at(end) != QLatin1Char('\\')) {
+            ++end;
+        }
+        if (end - start == 2 && view.at(start) == QLatin1Char('.') && view.at(start + 1) == QLatin1Char('.')) {
             return false;
         }
+        start = end + 1;
     }
     return true;
+}
+
+const QString& userTexturePathKey(int slot)
+{
+    static const auto kKeys = std::to_array<QString>({
+        QStringLiteral("uTexture1"),
+        QStringLiteral("uTexture2"),
+        QStringLiteral("uTexture3"),
+    });
+    static_assert(kKeys.size() == static_cast<std::size_t>(SurfaceShaderContract::kMaxUserTextureSlots),
+                  "kKeys must cover every user texture slot");
+    return kKeys[static_cast<std::size_t>(slot)];
+}
+
+const QString& userTextureWrapKey(int slot)
+{
+    static const auto kKeys = std::to_array<QString>({
+        QStringLiteral("uTexture1_wrap"),
+        QStringLiteral("uTexture2_wrap"),
+        QStringLiteral("uTexture3_wrap"),
+    });
+    static_assert(kKeys.size() == static_cast<std::size_t>(SurfaceShaderContract::kMaxUserTextureSlots),
+                  "kKeys must cover every user texture slot");
+    return kKeys[static_cast<std::size_t>(slot)];
 }
 
 /// Validate a (possibly relative) texture path against an effect dir.
@@ -492,8 +525,13 @@ QList<SurfaceShaderEffect> SurfaceShaderRegistry::availableEffects() const
 
 SurfaceShaderEffect SurfaceShaderRegistry::effect(const QString& id) const
 {
-    const auto pack = m_registry.factory(id);
-    return pack ? pack->effect() : SurfaceShaderEffect{};
+    const auto entry = m_registry.factory(id);
+    return entry ? entry->effect() : SurfaceShaderEffect{};
+}
+
+std::shared_ptr<const SurfaceShaderRegistry::SurfacePack> SurfaceShaderRegistry::pack(const QString& id) const
+{
+    return m_registry.factory(id);
 }
 
 bool SurfaceShaderRegistry::hasEffect(const QString& id) const
@@ -584,7 +622,7 @@ QVariantMap SurfaceShaderRegistry::translateSurfaceParams(const SurfaceShaderEff
                 resolved = coerce(param.defaultValue);
             if (!resolved.isValid())
                 resolved = QColor(Qt::transparent);
-            result[uniformKey] = resolved;
+            result.insert(uniformKey, resolved);
             ++colorSlot;
             continue;
         }
@@ -614,7 +652,7 @@ QVariantMap SurfaceShaderRegistry::translateSurfaceParams(const SurfaceShaderEff
             value = value.toBool() ? 1.0f : 0.0f;
         }
 
-        result[uniformKey] = value;
+        result.insert(uniformKey, std::move(value));
         ++floatSlot;
     }
 
@@ -670,9 +708,8 @@ QVariantMap SurfaceShaderRegistry::translateSurfaceParams(const SurfaceShaderEff
     // are gated on a non-empty companion path so a consumer can't end up
     // with a wrap mode applied to an unbound sampler.
     for (int slot = 0; slot < SurfaceShaderContract::kMaxUserTextureSlots; ++slot) {
-        const int glslSlot = slot + 1; // uTexture0 is reserved for the surface
-        const QString pathKey = QStringLiteral("uTexture%1").arg(glslSlot);
-        const QString wrapKey = QStringLiteral("uTexture%1_wrap").arg(glslSlot);
+        const QString& pathKey = userTexturePathKey(slot);
+        const QString& wrapKey = userTextureWrapKey(slot);
 
         QString path;
         QString wrap;
@@ -776,9 +813,9 @@ QVariantMap SurfaceShaderRegistry::translateSurfaceParams(const SurfaceShaderEff
         if (path.isEmpty()) {
             continue; // no texture for this slot — skip both keys
         }
-        result[pathKey] = path;
+        result.insert(pathKey, std::move(path));
         if (!wrap.isEmpty()) {
-            result[wrapKey] = wrap;
+            result.insert(wrapKey, std::move(wrap));
         }
     }
 
@@ -788,11 +825,18 @@ QVariantMap SurfaceShaderRegistry::translateSurfaceParams(const SurfaceShaderEff
 QVariantMap SurfaceShaderRegistry::translateSurfaceParams(const QString& effectId,
                                                           const QVariantMap& friendlyParams) const
 {
-    return translateSurfaceParams(effect(effectId), friendlyParams);
+    const auto entry = m_registry.factory(effectId);
+    if (!entry) {
+        return {};
+    }
+    return translateSurfaceParams(entry->effect(), friendlyParams);
 }
 
 QString SurfaceShaderRegistry::paramPreamble(const SurfaceShaderEffect& effect)
 {
+    if (effect.parameters.isEmpty()) {
+        return {};
+    }
     // Mirror translateSurfaceParams' allocation exactly: color params take
     // the customColors pool, everything else the customParams scalar pool,
     // both auto-numbered in declaration order. buildParamPreamble advances the

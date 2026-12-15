@@ -8,7 +8,8 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QLoggingCategory>
-#include <QSet>
+#include <QStringView>
+#include <QVarLengthArray>
 
 namespace PhosphorSurfaceShaders {
 
@@ -24,6 +25,94 @@ constexpr auto kJsonFieldOverrides = "overrides";
 constexpr auto kJsonFieldPath = "path";
 constexpr auto kJsonFieldProfile = "profile";
 
+// Stack capacity for ancestor walks before spilling to heap allocation.
+// Surface paths have 1 to 4 dot segments in practice.
+constexpr qsizetype kWalkStackCapacity = 8;
+
+/// Collect ancestor prefix lengths of @p path from shallowest to deepest
+/// (e.g. "a.b.c" -> {1, 3, 5}), matching repeated decorationParentPath() walks.
+void collectPrefixLengths(QStringView path, QVarLengthArray<qsizetype, kWalkStackCapacity>& out)
+{
+    out.clear();
+    if (path.isEmpty()) {
+        return;
+    }
+    qsizetype pos = 0;
+    while ((pos = path.indexOf(QLatin1Char('.'), pos)) >= 0) {
+        if (pos > 0) {
+            out.append(pos);
+        }
+        ++pos;
+    }
+    out.append(path.size());
+}
+
+using ProfileWalk = QVarLengthArray<const DecorationProfile*, kWalkStackCapacity>;
+
+template<typename MemberPtr>
+bool fieldEngagedInWalk(const ProfileWalk& walk, MemberPtr member)
+{
+    for (const DecorationProfile* profile : walk) {
+        if (((*profile).*member).has_value()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool walkHasAnyPinnedPreset(const ProfileWalk& walk)
+{
+    for (const DecorationProfile* profile : walk) {
+        if (!profile->presetIds || profile->presetIds->isEmpty()) {
+            continue;
+        }
+        for (auto it = profile->presetIds->constBegin(); it != profile->presetIds->constEnd(); ++it) {
+            if (!it.value().toString().isEmpty()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool isPackPinnedInWalk(const ProfileWalk& walk, const QString& packId)
+{
+    for (const DecorationProfile* profile : walk) {
+        if (!profile->presetIds) {
+            continue;
+        }
+        const auto it = profile->presetIds->constFind(packId);
+        if (it != profile->presetIds->constEnd() && !it->toString().isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// @p seedParams with every pack that @p walk pins a non-empty preset on
+/// removed, or nullopt when that leaves nothing to inject. Avoids allocating a
+/// QSet on the common path where no preset is pinned on the walk.
+std::optional<QVariantMap> seedParamsExcludingPinned(const std::optional<QVariantMap>& seedParams,
+                                                     const ProfileWalk& walk)
+{
+    if (!seedParams) {
+        return std::nullopt;
+    }
+    if (!walkHasAnyPinnedPreset(walk)) {
+        return seedParams;
+    }
+    QVariantMap kept;
+    for (auto it = seedParams->constBegin(); it != seedParams->constEnd(); ++it) {
+        if (!isPackPinnedInWalk(walk, it.key())) {
+            kept.insert(it.key(), it.value());
+        }
+    }
+    if (kept.isEmpty()) {
+        return std::nullopt;
+    }
+    return kept;
+}
+
 } // namespace
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -32,13 +121,6 @@ constexpr auto kJsonFieldProfile = "profile";
 
 DecorationProfile DecorationProfileTree::resolve(const QString& surfacePath) const
 {
-    QStringList chain;
-    QString cursor = surfacePath;
-    while (!cursor.isEmpty()) {
-        chain.prepend(cursor);
-        cursor = decorationParentPath(cursor);
-    }
-
     // Baseline-isolated subtrees (shell.*) start from an empty profile: the
     // baseline is the user's look for surfaces WE own, and a foreign shell
     // surface must stay undecorated until a chain is engaged in its own
@@ -46,114 +128,71 @@ DecorationProfile DecorationProfileTree::resolve(const QString& surfacePath) con
     DecorationProfile effective =
         decorationPathIsBaselineIsolated(surfacePath) ? DecorationProfile{} : m_store.baseline();
 
-    for (const QString& step : chain) {
-        // findOverride, not hasOverride + directOverride: one hash lookup per step
-        // and no payload copy, which on a four-segment path is four lookups and up
-        // to sixteen container ref-count operations saved.
-        if (const DecorationProfile* own = m_store.findOverride(step))
-            DecorationProfile::overlay(effective, *own);
+    if (m_store.hasOverrides() && !surfacePath.isEmpty()) {
+        QVarLengthArray<qsizetype, kWalkStackCapacity> prefixLengths;
+        collectPrefixLengths(surfacePath, prefixLengths);
+        const qsizetype fullLen = surfacePath.size();
+        for (const qsizetype len : prefixLengths) {
+            const DecorationProfile* own = (len == fullLen)
+                ? m_store.findOverride(surfacePath)
+                : m_store.findOverride(QString::fromRawData(surfacePath.constData(), len));
+            if (own) {
+                DecorationProfile::overlay(effective, *own);
+            }
+        }
     }
 
-    return effective.withDefaults();
+    if (!effective.chain) {
+        effective.chain.emplace();
+    }
+    if (!effective.parameters) {
+        effective.parameters.emplace();
+    }
+    if (!effective.disabledPacks) {
+        effective.disabledPacks.emplace();
+    }
+    if (!effective.presetIds) {
+        effective.presetIds.emplace();
+    }
+    return effective;
 }
 
 DecorationProfileTree DecorationProfileTree::withSeedDefaults(const DecorationProfileTree& seeds) const
 {
-    // True when this tree engages @p member at @p surfacePath or anywhere on
-    // its walk-up (baseline included). Chain engagement anywhere on the walk
-    // is the MASTER gate (the user built their own look there); parameters,
-    // presetIds and disabledPacks additionally run the same walk for their OWN
-    // field, so a seed's leaf map can never shadow an engaged ancestor map —
-    // resolve() overlays deepest-last, and an injected leaf field would silently
-    // win over the user's category-level engagement. parameters runs the
-    // presetIds walk as well; see the injection sites.
-    const auto fieldEngagedOnWalk = [this](const QString& surfacePath, auto member) {
-        // Baseline-isolated paths (shell.*) never resolve against the
-        // baseline, so a baseline engagement must not block a seed there —
-        // mirror resolve()'s isolation or a global user chain would silently
-        // veto every shell seed a decoration set ships.
-        if (!decorationPathIsBaselineIsolated(surfacePath) && (m_store.baseline().*member).has_value())
-            return true;
-        QString cursor = surfacePath;
-        while (!cursor.isEmpty()) {
-            if (const DecorationProfile* at = m_store.findOverride(cursor)) {
-                if (((*at).*member).has_value())
-                    return true;
-            }
-            cursor = decorationParentPath(cursor);
+    // Collect the walk-up profiles for @p surfacePath in *this once per seed
+    // path. The four field gates and preset-pin filter reuse that list instead
+    // of repeating lookups and isolation checks.
+    const auto collectWalk = [this](const QString& surfacePath, bool isolated, ProfileWalk& walk) {
+        walk.clear();
+        if (!isolated) {
+            walk.append(&m_store.baseline());
         }
-        return false;
-    };
-
-    /// The pack ids this tree PINS a preset on at @p surfacePath or anywhere on its
-    /// walk-up, as a set.
-    ///
-    /// PER PACK, not per field, because presetIds and parameters are both per-pack maps:
-    /// a whole-map gate meant picking a preset on ONE chain layer suppressed the seed's
-    /// parameters for EVERY layer, so a preset on `shadow` silently dropped the seeded
-    /// `border` tuning and the border stopped tracking the theme.
-    ///
-    /// Only a NON-EMPTY id counts as pinning. An engaged-empty map, and a map whose
-    /// entries are all the empty-string blocking sentinel, pin nothing: the flatten
-    /// treats an empty id as a block rather than as a preset, so the seed's values are
-    /// exactly what should apply there.
-    const auto presetPinnedPacks = [this](const QString& surfacePath) {
-        QSet<QString> pinned;
-        const auto collect = [&pinned](const DecorationProfile& profile) {
-            if (!profile.presetIds) {
-                return;
-            }
-            for (auto it = profile.presetIds->constBegin(); it != profile.presetIds->constEnd(); ++it) {
-                if (!it.value().toString().isEmpty()) {
-                    pinned.insert(it.key());
-                }
-            }
-        };
-        if (!decorationPathIsBaselineIsolated(surfacePath)) {
-            collect(m_store.baseline());
+        if (!m_store.hasOverrides() || surfacePath.isEmpty()) {
+            return;
         }
-        QString cursor = surfacePath;
-        while (!cursor.isEmpty()) {
-            if (const DecorationProfile* at = m_store.findOverride(cursor)) {
-                collect(*at);
-            }
-            cursor = decorationParentPath(cursor);
-        }
-        return pinned;
-    };
-
-    /// @p seedParams with the packs in @p pinned removed, or nullopt when that leaves
-    /// nothing to inject. Keeping the unpinned packs is the whole point: the seed's
-    /// border tuning must survive a preset chosen on the shadow layer.
-    const auto seedParamsExcluding = [](const std::optional<QVariantMap>& seedParams,
-                                        const QSet<QString>& pinned) -> std::optional<QVariantMap> {
-        if (!seedParams) {
-            return std::nullopt;
-        }
-        if (pinned.isEmpty()) {
-            return seedParams;
-        }
-        QVariantMap kept;
-        for (auto it = seedParams->constBegin(); it != seedParams->constEnd(); ++it) {
-            if (!pinned.contains(it.key())) {
-                kept.insert(it.key(), it.value());
+        QVarLengthArray<qsizetype, kWalkStackCapacity> prefixLengths;
+        collectPrefixLengths(surfacePath, prefixLengths);
+        const qsizetype fullLen = surfacePath.size();
+        for (const qsizetype len : prefixLengths) {
+            const DecorationProfile* at = (len == fullLen)
+                ? m_store.findOverride(surfacePath)
+                : m_store.findOverride(QString::fromRawData(surfacePath.constData(), len));
+            if (at) {
+                walk.append(at);
             }
         }
-        if (kept.isEmpty()) {
-            return std::nullopt;
-        }
-        return kept;
     };
 
     DecorationProfileTree merged = *this;
+    ProfileWalk walk;
 
-    // Baseline: the empty path's walk collapses to the baseline's own slots,
-    // so the SAME per-field gates apply — chain as the master gate, then each
-    // field checks its own engagement. Sharing the lambda keeps the baseline
-    // and per-path gate expressions from ever drifting apart.
-    if (!fieldEngagedOnWalk(QString(), &DecorationProfile::chain)) {
+    // Baseline: empty path's walk collapses to this tree's baseline alone.
+    const DecorationProfile& ownBaseline = m_store.baseline();
+    const bool baselineHasChain = ownBaseline.chain.has_value();
+    if (!baselineHasChain) {
+        walk.append(&ownBaseline);
+        const DecorationProfile& seedBaseline = seeds.m_store.baseline();
         DecorationProfile baseline = merged.m_store.baseline();
-        const DecorationProfile seedBaseline = seeds.m_store.baseline();
         bool changed = false;
         if (seedBaseline.chain) {
             baseline.chain = seedBaseline.chain;
@@ -164,66 +203,69 @@ DecorationProfileTree DecorationProfileTree::withSeedDefaults(const DecorationPr
         // values would pin over the preset the user just chose — keep-equal-deltas is
         // the right rule for values the user typed, and these are values the user never
         // typed. Per pack, so the seed's tuning for the OTHER layers still lands.
-        if (seedBaseline.parameters && !fieldEngagedOnWalk(QString(), &DecorationProfile::parameters)) {
-            if (const auto injected = seedParamsExcluding(seedBaseline.parameters, presetPinnedPacks(QString()))) {
-                baseline.parameters = injected;
+        if (seedBaseline.parameters && !ownBaseline.parameters.has_value()) {
+            if (auto injected = seedParamsExcludingPinned(seedBaseline.parameters, walk)) {
+                baseline.parameters = std::move(injected);
                 changed = true;
             }
         }
-        if (seedBaseline.presetIds && !fieldEngagedOnWalk(QString(), &DecorationProfile::presetIds)) {
+        if (seedBaseline.presetIds && !ownBaseline.presetIds.has_value()) {
             baseline.presetIds = seedBaseline.presetIds;
             changed = true;
         }
-        if (seedBaseline.disabledPacks && !fieldEngagedOnWalk(QString(), &DecorationProfile::disabledPacks)) {
+        if (seedBaseline.disabledPacks && !ownBaseline.disabledPacks.has_value()) {
             baseline.disabledPacks = seedBaseline.disabledPacks;
             changed = true;
         }
-        if (changed)
+        if (changed) {
             merged.m_store.setBaseline(baseline);
+        }
     }
 
     for (const QString& path : seeds.m_store.keys()) {
         // Master gate: an engaged chain at the path or any ancestor blocks the
         // whole seed for this path. The walk reads *this, not `merged`, so an
         // already-injected sibling seed never blocks another seed path.
-        if (fieldEngagedOnWalk(path, &DecorationProfile::chain))
+        const bool isolated = decorationPathIsBaselineIsolated(path);
+        if (!isolated && baselineHasChain) {
             continue;
-        const DecorationProfile seed = seeds.m_store.directOverride(path);
-        DecorationProfile target = merged.m_store.directOverride(path);
+        }
+        collectWalk(path, isolated, walk);
+        if (fieldEngagedInWalk(walk, &DecorationProfile::chain)) {
+            continue;
+        }
+        const DecorationProfile* seed = seeds.m_store.findOverride(path);
+        if (!seed) {
+            continue;
+        }
+        const DecorationProfile* existing = merged.m_store.findOverride(path);
+        DecorationProfile target = existing ? *existing : DecorationProfile{};
         bool changed = false;
         // The chain slot at `path` is unengaged (the master gate covers the
         // path itself), so a seed chain always lands here.
-        if (seed.chain) {
-            target.chain = seed.chain;
+        if (seed->chain) {
+            target.chain = seed->chain;
             changed = true;
         }
         // A pinned preset blocks the seed's parameters for that pack here too, for the
-        // reason the baseline block above gives. This is the live half: the four seeded
-        // card surfaces (osd, popup.layoutPicker, popup.zoneSelector, popup.cheatsheet)
-        // carry seeded values for BOTH chain packs, so before this a preset picked on
-        // either layer resolved with the seed's keys pinned over it — and a whole-map
-        // gate then went too far the other way, dropping the seeded tuning of the layer
-        // the user had not touched.
-        // The pinned set once per path, not once per arm: withSeedDefaults runs on EVERY
-        // read of this tree (the settings getters carry no parse cache), and both arms
-        // below want the same answer.
-        const QSet<QString> pinned = presetPinnedPacks(path);
-        if (seed.parameters && !fieldEngagedOnWalk(path, &DecorationProfile::parameters)) {
-            if (const auto injected = seedParamsExcluding(seed.parameters, pinned)) {
-                target.parameters = injected;
+        // reason the baseline block above gives.
+        if (seed->parameters && !fieldEngagedInWalk(walk, &DecorationProfile::parameters)) {
+            if (auto injected = seedParamsExcludingPinned(seed->parameters, walk)) {
+                target.parameters = std::move(injected);
                 changed = true;
             }
         }
-        if (seed.presetIds && !fieldEngagedOnWalk(path, &DecorationProfile::presetIds)) {
-            target.presetIds = seed.presetIds;
+        if (seed->presetIds && !fieldEngagedInWalk(walk, &DecorationProfile::presetIds)) {
+            target.presetIds = seed->presetIds;
             changed = true;
         }
-        if (seed.disabledPacks && !fieldEngagedOnWalk(path, &DecorationProfile::disabledPacks)) {
-            target.disabledPacks = seed.disabledPacks;
+        if (seed->disabledPacks && !fieldEngagedInWalk(walk, &DecorationProfile::disabledPacks)) {
+            target.disabledPacks = seed->disabledPacks;
             changed = true;
         }
-        if (changed)
+        if (changed) {
             merged.setOverride(path, target);
+        }
     }
 
     return merged;

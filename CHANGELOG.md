@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-surface: add `SurfaceShaderRegistry::pack()` to borrow a registered `SurfacePack` without copying
+  `SurfaceShaderEffect` and its parameter lists.
 - phosphor-compositor: add `TilingBatchPlanner` (`PlacementTilingPlan.h`) and `PlacementTilingHandler`
   (`PlacementTilingHandler.h`) for shared tiling batch planning, managed-screen tracking, cross-output transfers, and
   untile reconciliation. Both operate over `IHost` and `IPlacementTransport`.
@@ -168,6 +170,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-surface: `SurfaceUniformProfile::fill()` copies contiguous std140 arrays with `std::memcpy`.
+  `SurfaceShaderRegistry::translateSurfaceParams()` uses static `uTexture<N>` key tables and a `QStringView`
+  path-traversal check with a `".."` fast path instead of `QRegularExpression`. `resolveThemeParamColors()`,
+  `resolveWindowStateParams()`, `composeStageMap()`, and `chainRoundBottomCorners()` reuse static keys and borrowed
+  handles to avoid temporary allocations. `decorationPathIsBaselineIsolated()` and `decorationSurfaceSupported()` match
+  subtrees with zero allocations. `DecorationProfileTree::resolve()` and `withSeedDefaults()` walk up to 8 path
+  segments on the stack and spill to heap storage past 8 segments.
 - phosphor-pointer: `PointerHistory` replaces its array of padded `Sample` structs with Structure-of-Arrays ring
   buffers, 32-bit flag masks, and cached exponential blend factors. `PointerUniformExtension` adds active trail-count
   tracking to zero only previously populated tail slots. Both changes alter member layouts and break the ABI. Rebuild

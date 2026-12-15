@@ -56,6 +56,10 @@ phosphorsurface_add_test(test_surfaceshaderregistry)
 phosphorsurface_add_test(test_surfacechaincompose)
 
 phosphorsurface_add_test(test_surfacethemeresolve)
+phosphorsurface_add_test(test_surface_dod)
+target_link_libraries(test_surface_dod PRIVATE ${CMAKE_DL_LIBS})
+phosphorsurface_add_test(test_surface_benchmark)
+set_property(TEST test_surface_benchmark APPEND PROPERTY LABELS "bench")
 
 # The library against the packs the apps ship: every pack registers, and every
 # builtin buffer token names a file in their shared/ directory, found beside a

@@ -286,7 +286,13 @@ DecorationProfile withPresetsResolved(const DecorationProfile& profile,
     // Keyed on the PARAMETER map, so a pack with stored values and no preset is
     // clamped, and then on any preset-only pack the map does not mention.
     for (auto it = params.begin(); it != params.end(); ++it) {
-        const QString presetId = profile.presetIds ? profile.presetIds->value(it.key()).toString() : QString();
+        QString presetId;
+        if (profile.presetIds) {
+            const auto pit = profile.presetIds->constFind(it.key());
+            if (pit != profile.presetIds->constEnd()) {
+                presetId = pit->toString();
+            }
+        }
         // The pack's own entry in `parameters` is the DELTA set, so it is the
         // second argument: preset values first, this layer's edits on top. An empty
         // presetId resolves to the deltas alone, clamped.
@@ -318,7 +324,7 @@ DecorationProfile withPresetsResolved(const DecorationProfile& profile,
     // stored map even when no preset was named, and gating that on resolvedAny
     // would have thrown the clamp away again.
     if (resolvedAny || profile.parameters.has_value()) {
-        out.parameters = params;
+        out.parameters = std::move(params);
     }
     // Drop only the entries this flatten CONSUMED, and keep the blocking ones.
     //
@@ -334,10 +340,11 @@ DecorationProfile withPresetsResolved(const DecorationProfile& profile,
     // Idempotent for the same reason it was before: a second flatten over the
     // result finds only empty presetIds, resolves nothing, and preserves them.
     QVariantMap blocking;
-    const QVariantMap declaredPresetIds = profile.presetIds.value_or(QVariantMap());
-    for (auto it = declaredPresetIds.constBegin(); it != declaredPresetIds.constEnd(); ++it) {
-        if (it.value().toString().isEmpty()) {
-            blocking.insert(it.key(), QString());
+    if (profile.presetIds) {
+        for (auto it = profile.presetIds->constBegin(); it != profile.presetIds->constEnd(); ++it) {
+            if (it.value().toString().isEmpty()) {
+                blocking.insert(it.key(), QString());
+            }
         }
     }
     // Decide the final presetIds in a fresh optional and assign it ONCE. Assigning

@@ -5,7 +5,6 @@
 
 #include <PhosphorSurface/SurfaceShaderEffect.h>
 
-#include <QLatin1String>
 #include <QString>
 #include <QVariant>
 
@@ -19,15 +18,17 @@ bool resolveWindowStateParams(const SurfaceShaderEffect& effect, QVariantMap& fr
     }
     // A declared flag only: a value in the map for a flag the pack never
     // declared is not the pack's opinion and must not drop it from the chain.
-    const QLatin1String hideKey("hideWhenMaximized");
-    if (const SurfaceShaderEffect::ParameterInfo* hide = effect.findParameter(hideKey)) {
-        if (friendlyParams.value(QString(hideKey), hide->defaultValue).toBool()) {
+    static const QString kHideKey = QStringLiteral("hideWhenMaximized");
+    if (const SurfaceShaderEffect::ParameterInfo* hide = effect.findParameter(kHideKey)) {
+        const auto it = friendlyParams.constFind(kHideKey);
+        const bool hidden = (it != friendlyParams.constEnd()) ? it->toBool() : hide->defaultValue.toBool();
+        if (hidden) {
             return false;
         }
     }
-    const QLatin1String radiusKey("cornerRadius");
-    if (squareCorners && effect.findParameter(radiusKey)) {
-        friendlyParams.insert(QString(radiusKey), 0);
+    static const QString kRadiusKey = QStringLiteral("cornerRadius");
+    if (squareCorners && effect.findParameter(kRadiusKey)) {
+        friendlyParams.insert(kRadiusKey, 0);
     }
     return true;
 }
