@@ -4,7 +4,6 @@
 #include <PhosphorMcp/McpTool.h>
 
 #include <QLatin1StringView>
-#include <QRegularExpression>
 
 namespace PhosphorMcp {
 
@@ -15,9 +14,20 @@ McpTool::McpTool(const QString& name)
 
 bool McpTool::isValidName(const QString& name)
 {
-    // Anchored at the very end: "$" would also match before a final "\n".
-    static const QRegularExpression pattern(QRegularExpression::anchoredPattern(u"[A-Za-z0-9_.-]{1,128}"));
-    return pattern.match(name).hasMatch();
+    const qsizetype size = name.size();
+    if (size < 1 || size > 128) {
+        return false;
+    }
+    const QChar* data = name.constData();
+    for (qsizetype i = 0; i < size; ++i) {
+        const char16_t ch = data[i].unicode();
+        const bool ok = (ch >= u'A' && ch <= u'Z') || (ch >= u'a' && ch <= u'z') || (ch >= u'0' && ch <= u'9')
+            || ch == u'_' || ch == u'-' || ch == u'.';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
 }
 
 QString McpTool::name() const

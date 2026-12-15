@@ -33,6 +33,20 @@ namespace {
 // One read per wake-up: a client that sends without pause cannot keep the
 // event loop in this function, so replies and timers run between reads.
 constexpr qint64 ReadChunkBytes = 64 * 1024;
+// Retain m_input capacity up to 256 KiB across normal reads. Release larger
+// buffers after draining so one multi-megabyte request does not stay pinned.
+constexpr qint64 RetainInputCapacityBytes = ReadChunkBytes * 4;
+
+void resetDrainedInput(QByteArray& input, qint64& offset, qint64& scanned)
+{
+    if (input.capacity() > RetainInputCapacityBytes) {
+        input.clear();
+    } else {
+        input.truncate(0);
+    }
+    offset = 0;
+    scanned = 0;
+}
 
 // Blocks SIGPIPE in this thread around a write to a pipe, and takes back a
 // SIGPIPE that the write raised, so that a reader that went away is an
@@ -263,9 +277,12 @@ void McpTransport::close()
     delete m_writeNotifier;
     m_writeNotifier = nullptr;
     m_queue.clear();
+    m_queueHead = 0;
     m_queueOffset = 0;
     m_queuedBytes = 0;
     m_input.clear();
+    m_inputOffset = 0;
+    m_scanned = 0;
     if (m_ownsOutputFd) {
         ::close(m_outputFd);
         m_ownsOutputFd = false;
@@ -392,6 +409,15 @@ void McpTransport::onReadable()
             m_discarding = false;
             start = newline - buffer + 1;
         }
+        if (m_inputOffset > 0) {
+            if (m_inputOffset >= m_input.size()) {
+                resetDrainedInput(m_input, m_inputOffset, m_scanned);
+            } else if (m_inputOffset >= m_input.size() / 2) {
+                m_input.remove(0, m_inputOffset);
+                m_scanned = qMax<qint64>(0, m_scanned - m_inputOffset);
+                m_inputOffset = 0;
+            }
+        }
         m_input.append(buffer + start, got - start);
         dispatchLines();
         return;
@@ -439,17 +465,23 @@ void McpTransport::dispatchLines()
     while (canDispatch()) {
         // m_scanned carries over the part of a long line already searched,
         // so a line of many chunks is searched once.
+        if (m_scanned < m_inputOffset) {
+            m_scanned = m_inputOffset;
+        }
+        const qint64 available = m_input.size() - m_inputOffset;
         const qint64 newline = m_input.indexOf('\n', m_scanned);
-        qint64 taken = newline + 1;
+        qint64 takenEnd = newline + 1;
         if (newline < 0) {
             m_scanned = m_input.size();
             // A carriage return at the end may be the start of the line's
             // CR LF, and does not count against the limit.
-            const qint64 length = m_input.size() - (m_input.endsWith('\r') ? 1 : 0);
+            const bool trailingCr = available > 0 && m_input.at(m_input.size() - 1) == '\r';
+            const qint64 length = available - (trailingCr ? 1 : 0);
             if (length > m_maxLineBytes) {
                 // No newline yet and already over: drop it now rather than
                 // keep growing the buffer, and the rest up to the newline.
                 m_input.clear();
+                m_inputOffset = 0;
                 m_scanned = 0;
                 m_discarding = !m_inputEnded;
                 Q_EMIT lineTooLong();
@@ -461,21 +493,31 @@ void McpTransport::dispatchLines()
             // At the end of the input, a last line without its newline still
             // counts, as a client that writes one request and closes would
             // expect.
-            if (!m_inputEnded || m_input.isEmpty()) {
+            if (!m_inputEnded || available == 0) {
                 break;
             }
-            taken = m_input.size();
+            takenEnd = m_input.size();
         }
-        qint64 end = newline < 0 ? taken : newline;
-        if (end > 0 && m_input.at(end - 1) == '\r') {
-            --end;
+        qint64 lineEnd = newline < 0 ? takenEnd : newline;
+        if (lineEnd > m_inputOffset && m_input.at(lineEnd - 1) == '\r') {
+            --lineEnd;
         }
-        const QByteArray line = m_input.left(end);
-        m_input.remove(0, taken);
-        m_scanned = 0;
-        if (line.size() > m_maxLineBytes) {
+        const qint64 lineLen = lineEnd - m_inputOffset;
+        const qint64 lineStart = m_inputOffset;
+        if (lineLen > m_maxLineBytes) {
+            m_inputOffset = takenEnd;
+            m_scanned = m_inputOffset;
+            if (m_inputOffset >= m_input.size()) {
+                resetDrainedInput(m_input, m_inputOffset, m_scanned);
+            }
             Q_EMIT lineTooLong();
         } else {
+            const QByteArray line(m_input.constData() + lineStart, lineLen);
+            m_inputOffset = takenEnd;
+            m_scanned = m_inputOffset;
+            if (m_inputOffset >= m_input.size()) {
+                resetDrainedInput(m_input, m_inputOffset, m_scanned);
+            }
             Q_EMIT lineReceived(line);
         }
         if (!self) {
@@ -506,8 +548,8 @@ void McpTransport::flush()
     const bool waited = m_writeNotifier->isEnabled();
     bool blocked = false;
     qint64 progress = 0;
-    while (!m_queue.isEmpty()) {
-        const QByteArray& head = m_queue.first();
+    while (m_queueHead < m_queue.size()) {
+        const QByteArray& head = m_queue.at(m_queueHead);
         const ssize_t written = writeOut(m_outputFd, m_outputIsSocket, head.constData() + m_queueOffset,
                                          size_t(head.size() - m_queueOffset));
         if (written < 0) {
@@ -526,8 +568,16 @@ void McpTransport::flush()
         m_queueOffset += written;
         m_queuedBytes -= written;
         if (m_queueOffset == head.size()) {
-            m_queue.removeFirst();
+            m_queue[m_queueHead].clear();
+            ++m_queueHead;
             m_queueOffset = 0;
+            if (m_queueHead == m_queue.size()) {
+                m_queue.clear();
+                m_queueHead = 0;
+            } else if (m_queueHead >= 32 && m_queueHead * 2 >= m_queue.size()) {
+                m_queue.remove(0, m_queueHead);
+                m_queueHead = 0;
+            }
         }
         updateReadPause();
     }
@@ -544,7 +594,7 @@ void McpTransport::flush()
             return;
         }
     }
-    if (m_queue.isEmpty()) {
+    if (m_queueHead >= m_queue.size()) {
         Q_EMIT drained();
     }
 }
@@ -554,9 +604,11 @@ void McpTransport::failOutput(int error)
     m_outputFailed = true;
     m_writeNotifier->setEnabled(false);
     m_queue.clear();
+    m_queueHead = 0;
     m_queueOffset = 0;
     m_queuedBytes = 0;
     m_input.clear();
+    m_inputOffset = 0;
     m_scanned = 0;
     updateReadNotifier();
     QMetaObject::invokeMethod(
