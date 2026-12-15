@@ -10,15 +10,9 @@ namespace PhosphorCompositor {
 
 Q_LOGGING_CATEGORY(lcDecoration, "phosphor.compositor.decoration", QtWarningMsg)
 
-DecorationManager::DecorationManager(ICompositorBridge& bridge, QObject* parent)
-    : QObject(parent)
-    , m_bridge(&bridge)
-{
-}
-
 DecorationManager::DecorationManager(IHost& host, QObject* parent)
     : QObject(parent)
-    , m_host(&host)
+    , m_host(host)
 {
 }
 
@@ -104,16 +98,8 @@ void DecorationManager::restoreAll()
             // owner's eventual release).
             it->evaluated = false;
         }
-        if (m_host) {
-            if (auto snap = resolveExactHost(windowId); snap.has_value()) {
-                m_host->setNoBorder(snap->id, false);
-                Q_EMIT windowDecorationRestored(windowId);
-                if (!self) {
-                    return; // a restored-signal slot destroyed the manager
-                }
-            }
-        } else if (WindowHandle w = resolveExact(windowId)) {
-            m_bridge->setNoBorder(w, false);
+        if (auto snap = resolveExact(windowId); snap.has_value()) {
+            m_host.setNoBorder(snap->id, false);
             Q_EMIT windowDecorationRestored(windowId);
             if (!self) {
                 return; // a restored-signal slot destroyed the manager
@@ -220,21 +206,12 @@ void DecorationManager::resyncWindow(const QString& windowId)
     if (!desired || !it->physicallyHidden) {
         return;
     }
-    if (m_host) {
-        auto snap = resolveExactHost(windowId);
-        if (!snap.has_value() || hasState(snap->state, WindowStateFlags::NoBorder)) {
-            return;
-        }
-        qCDebug(lcDecoration) << "resync: compositor reset noBorder under" << windowId << ", re-hiding";
-        hideNowHost(*snap, Placement::AlreadyPlaced);
-        return;
+    auto snap = resolveExact(windowId);
+    if (!snap.has_value() || hasState(snap->state, WindowStateFlags::NoBorder)) {
+        return; // gone, or still suppressed
     }
-    WindowHandle w = resolveExact(windowId);
-    if (!w || m_bridge->isNoBorder(w)) {
-        return; // gone, or still suppressed — nothing drifted
-    }
-    qCDebug(lcDecoration) << "resync: compositor reset noBorder under" << windowId << "— re-hiding";
-    hideNow(w, Placement::AlreadyPlaced);
+    qCDebug(lcDecoration) << "resync: compositor reset noBorder under" << windowId << ", re-hiding";
+    hideNow(*snap, Placement::AlreadyPlaced);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -274,64 +251,26 @@ void DecorationManager::reconcile(const QString& windowId, Entry& entry, Placeme
     const bool desired = !entry.vetoed && !entry.owners.isEmpty();
 
     if (desired && !entry.physicallyHidden) {
-        if (m_host) {
-            auto snap = resolveExactHost(windowId);
-            if (!snap.has_value()) {
-                return;
-            }
-            if (!entry.evaluated) {
-                const bool eligible = hasState(snap->state, WindowStateFlags::UserCanSetNoBorder);
-                const bool priorNoBorder = hasState(snap->state, WindowStateFlags::NoBorder);
-                entry.evaluated = true;
-                entry.eligible = eligible;
-                entry.priorNoBorder = priorNoBorder;
-            }
-            if (!entry.eligible || entry.priorNoBorder) {
-                return;
-            }
-            entry.physicallyHidden = true;
-            hideNowHost(*snap, placement);
-            qCDebug(lcDecoration) << "hid decoration for" << windowId;
-            return;
-        }
-        WindowHandle w = resolveExact(windowId);
-        if (!w) {
+        auto snap = resolveExact(windowId);
+        if (!snap.has_value()) {
             // Intent recorded; the window is gone or not yet resolvable.
-            // A later acquire retries while ownership persists (resyncWindow
-            // deliberately does not — it only re-asserts hides that already
-            // happened physically).
+            // A later acquire retries while ownership persists.
             return;
         }
         if (!entry.evaluated) {
-            // Snapshot the const queries into locals BEFORE writing entry
-            // fields — same entry-reference discipline as the hideNow rule
-            // below. ICompositorBridge's contract requires const queries not
-            // to re-enter the manager (see the interface doc), so this is
-            // ordering hygiene, not a workaround.
-            const bool eligible = m_bridge->userCanSetNoBorder(w);
-            const bool priorNoBorder = m_bridge->isNoBorder(w);
+            const bool eligible = hasState(snap->state, WindowStateFlags::UserCanSetNoBorder);
+            const bool priorNoBorder = hasState(snap->state, WindowStateFlags::NoBorder);
             entry.evaluated = true;
             entry.eligible = eligible;
             entry.priorNoBorder = priorNoBorder;
         }
-        if (!entry.eligible) {
-            // CSD (GTK/Electron) / override-redirect / rule-forced
-            // decoration: tracked as owned, never physically touched.
+        if (!entry.eligible || entry.priorNoBorder) {
             return;
         }
-        if (entry.priorNoBorder) {
-            // Already borderless before we ever touched it (user's own
-            // compositor rule, prior session): nothing to hide, and restore
-            // must return to borderless — i.e. also nothing.
-            return;
-        }
-        // Mark state BEFORE the physical toggle: the bridge calls inside
-        // hideNow can synchronously re-enter the manager (KWin emits
-        // geometry/decoration signals whose handlers acquire/release), and
-        // a re-entrant insert may rehash m_windows and invalidate `entry`.
-        // Nothing may touch `entry` after hideNow.
+        // Mark state before the physical toggle so re-entrant host signals see
+        // the updated entry and nothing touches `entry` after hideNow.
         entry.physicallyHidden = true;
-        hideNow(w, placement);
+        hideNow(*snap, placement);
         qCDebug(lcDecoration) << "hid decoration for" << windowId;
         return;
     }
@@ -366,80 +305,34 @@ void DecorationManager::finishRelease(const QString& windowId, Entry& entry)
     pruneIfEmpty(windowId);
 }
 
-WindowHandle DecorationManager::resolveExact(const QString& windowId) const
+std::optional<WindowSnapshot> DecorationManager::resolveExact(const QString& windowId) const
 {
-    if (!m_bridge) {
-        return nullptr;
-    }
-    WindowHandle w = m_bridge->findWindowById(windowId);
-    if (!w || m_bridge->windowId(w) != windowId) {
-        // Bridge fuzzy fallbacks (appId matching for cross-session restore)
-        // can resolve a same-app SIBLING for a dead id — never toggle a
-        // window other than the one this entry tracks.
-        return nullptr;
-    }
-    return w;
-}
-
-std::optional<WindowSnapshot> DecorationManager::resolveExactHost(const QString& windowId) const
-{
-    if (!m_host || windowId.isEmpty()) {
+    if (windowId.isEmpty()) {
         return std::nullopt;
     }
-    const WindowId id = m_host->findWindowByStableId(windowId);
+    const WindowId id = m_host.findWindowByStableId(windowId);
     if (!id.isValid()) {
         return std::nullopt;
     }
-    auto snap = m_host->windowSnapshot(id);
+    auto snap = m_host.windowSnapshot(id);
     if (!snap.has_value() || snap->stableId != windowId) {
         return std::nullopt;
     }
     return snap;
 }
 
-void DecorationManager::hideNowHost(const WindowSnapshot& snap, Placement placement)
+void DecorationManager::hideNow(const WindowSnapshot& snap, Placement placement)
 {
-    if (!m_host) {
-        return;
-    }
     if (placement == Placement::AlreadyPlaced) {
         const QRectF target = snap.pendingGeometry.isValid() ? snap.pendingGeometry : snap.frameGeometry;
-        m_host->setNoBorder(snap.id, true);
+        m_host.setNoBorder(snap.id, true);
         if (target.isValid()) {
-            m_host->applyGeometry(snap.id, target, GeometryApplyFlags::Raw | GeometryApplyFlags::SkipAnimation);
+            m_host.applyGeometry(snap.id, target, GeometryApplyFlags::Raw | GeometryApplyFlags::SkipAnimation);
         } else {
             qCWarning(lcDecoration) << "hide: no valid move-resize target to re-assert for" << snap.stableId;
         }
     } else {
-        m_host->setNoBorder(snap.id, true);
-    }
-}
-
-void DecorationManager::hideNow(WindowHandle w, Placement placement)
-{
-    if (placement == Placement::AlreadyPlaced) {
-        // Capture the target BEFORE the decoration toggle. The compositor
-        // holds the CLIENT size constant across the change, so the frame
-        // shrinks by the title-bar height; re-asserting the target grows the
-        // content to fill the zone. moveResizeGeometry() — not
-        // frameGeometry(), which lags on Wayland until the configure ack —
-        // is the rect the compositor is already moving toward.
-        const QRectF target = m_bridge->moveResizeGeometry(w);
-        m_bridge->setNoBorder(w, true);
-        if (target.isValid()) {
-            m_bridge->moveResize(w, target);
-        } else {
-            // No valid target to re-assert: the frame will shrink by the
-            // title-bar height until the next placement. Loud because a
-            // degenerate move-resize geometry on a placed window is
-            // unexpected — surface it rather than under-fill silently.
-            qCWarning(lcDecoration) << "hide: no valid move-resize target to re-assert for" << m_bridge->windowId(w);
-        }
-    } else {
-        // CallerWillPlace: the caller applies the zone geometry immediately
-        // after; toggling first means that placement already sees the final
-        // frame/client relationship.
-        m_bridge->setNoBorder(w, true);
+        m_host.setNoBorder(snap.id, true);
     }
 }
 
@@ -449,44 +342,20 @@ bool DecorationManager::restoreNow(const QString& windowId, Entry& entry, bool r
     if (entry.priorNoBorder) {
         return false; // defensive: we never hid such a window physically
     }
-    if (m_host) {
-        auto snap = resolveExactHost(windowId);
-        if (!snap.has_value()) {
-            return false;
-        }
-        if (reassertGeometry) {
-            const QRectF target = snap->pendingGeometry.isValid() ? snap->pendingGeometry : snap->frameGeometry;
-            m_host->setNoBorder(snap->id, false);
-            if (target.isValid()) {
-                m_host->applyGeometry(snap->id, target, GeometryApplyFlags::Raw | GeometryApplyFlags::SkipAnimation);
-            } else {
-                qCWarning(lcDecoration) << "restore: no valid move-resize target to re-assert for" << windowId;
-            }
-        } else {
-            m_host->setNoBorder(snap->id, false);
-        }
-        qCDebug(lcDecoration) << "restored decoration for" << windowId;
-        Q_EMIT windowDecorationRestored(windowId);
-        return true;
-    }
-    WindowHandle w = resolveExact(windowId);
-    if (!w) {
-        return false; // window gone — decoration died with it
+    auto snap = resolveExact(windowId);
+    if (!snap.has_value()) {
+        return false; // window gone
     }
     if (reassertGeometry) {
-        const QRectF target = m_bridge->moveResizeGeometry(w);
-        m_bridge->setNoBorder(w, false);
+        const QRectF target = snap->pendingGeometry.isValid() ? snap->pendingGeometry : snap->frameGeometry;
+        m_host.setNoBorder(snap->id, false);
         if (target.isValid()) {
-            m_bridge->moveResize(w, target);
+            m_host.applyGeometry(snap->id, target, GeometryApplyFlags::Raw | GeometryApplyFlags::SkipAnimation);
         } else {
-            // Symmetric with hideNow's AlreadyPlaced warning: a degenerate
-            // move-resize geometry on a placed window is unexpected, and
-            // without the re-assert the frame overflows the zone by the
-            // title-bar height — surface it rather than fail silently.
             qCWarning(lcDecoration) << "restore: no valid move-resize target to re-assert for" << windowId;
         }
     } else {
-        m_bridge->setNoBorder(w, false);
+        m_host.setNoBorder(snap->id, false);
     }
     qCDebug(lcDecoration) << "restored decoration for" << windowId;
     Q_EMIT windowDecorationRestored(windowId);

@@ -1,16 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Phosphor Works Team
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
-# PhosphorCompositor — Compositor-plugin SDK for Phosphor.
+# PhosphorCompositor: compositor placement host SDK.
 #
-# Provides the ICompositorBridge interface, shared types (TilingStateHelpers,
-# FloatingCache, ZoneCache, DecorationManager/DecorationDefaults), trigger
-# parsing, and snap-assist candidate filtering. Compositor plugins
-# implement ICompositorBridge and talk to the Phosphor daemon over D-Bus.
+# Provides IHost, IPlacementTransport, DBusPlacementTransport, shared placement
+# handlers, DecorationManager, SnapAssistFilter, TriggerParser, and pure
+# placement decision helpers.
 
 cmake_minimum_required(VERSION 3.16)
 
-set(PHOSPHORCOMPOSITOR_VERSION "0.1.0")
+set(PHOSPHORCOMPOSITOR_VERSION "0.2.0")
 
 # The Qt floor this library requires AND advertises in its generated
 # PhosphorCompositorConfig.cmake. Taken from the top-level QT_MIN_VERSION when built in-tree so
@@ -52,22 +51,15 @@ set(CMAKE_AUTOMOC ON)
 add_library(PhosphorCompositor SHARED
     include/PhosphorCompositor/DBusPlacementTransport.h
     include/PhosphorCompositor/HostTypes.h
-    include/PhosphorCompositor/ICompositorBridge.h
-    include/PhosphorCompositor/IDragHandler.h
-    include/PhosphorCompositor/IGeometryHandler.h
     include/PhosphorCompositor/IHost.h
-    include/PhosphorCompositor/ILifecycleHandler.h
     include/PhosphorCompositor/IPlacementTransport.h
     include/PhosphorCompositor/PlacementDragTracker.h
     include/PhosphorCompositor/PlacementScreenChangeHandler.h
     include/PhosphorCompositor/PlacementSnapAssistHandler.h
     include/PhosphorCompositor/PlacementSnapHandler.h
-    include/PhosphorCompositor/DaemonClient.h
     include/PhosphorCompositor/TilingState.h
     include/PhosphorCompositor/DecorationDefaults.h
     include/PhosphorCompositor/DecorationManager.h
-    include/PhosphorCompositor/FloatingCache.h
-    include/PhosphorCompositor/ZoneCache.h
     include/PhosphorCompositor/DebouncedAction.h
     include/PhosphorCompositor/GeometryHelpers.h
     include/PhosphorCompositor/SnapAssistFilter.h
@@ -90,7 +82,6 @@ add_library(PhosphorCompositor SHARED
     include/PhosphorCompositor/WindowContextHold.h
     include/PhosphorCompositor/WindowFlagEdges.h
     include/PhosphorCompositor/WindowScreenDecisions.h
-    src/DaemonClient.cpp
     src/DBusPlacementTransport.cpp
     src/DecorationManager.cpp
     src/PlacementDragTracker.cpp
@@ -176,7 +167,7 @@ configure_package_config_file(
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorCompositorConfigVersion.cmake"
     VERSION ${PHOSPHORCOMPOSITOR_VERSION}
-    COMPATIBILITY SameMajorVersion
+    COMPATIBILITY SameMinorVersion
 )
 phosphor_install_devel(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorCompositorConfig.cmake"

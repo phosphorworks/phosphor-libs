@@ -794,7 +794,6 @@ inline constexpr QLatin1String Id("id");
 //       is dropped with no answer the client sees. That is a client defect
 //       the gate exists to expose, not a pairing the version can sort out, so
 //       it takes no v11.
-//       PhosphorCompositor::DaemonClient documents the ordering it needs.
 //
 //   Also after v10, WITHOUT a bump: Screen gains setPixelSizeFromKWin
 //       (s i i), through which the effect reports each output's exact size
@@ -935,11 +934,9 @@ inline constexpr int SyncCallTimeoutMs = 500;
 
 // Timeout for the compositor side's daemon-readiness probe (an Introspect call
 // fired against the org.phosphor_works.Placement service to detect "daemon up but the
-// daemonReady signal was emitted before the effect connected"). Two probes
-// use it: the KWin effect's inline one and the default of
-// PhosphorCompositor::DaemonClient::probeDaemonAvailable. 3 s gives
+// daemonReady signal was emitted before the effect connected"). It gives
 // the daemon ample time to answer once its event loop is responsive while
-// still keeping the effect from hanging on a wedged daemon.
+// still keeping the compositor host from hanging on a wedged daemon.
 inline constexpr int DaemonReadyProbeTimeoutMs = 3000;
 
 // Timeout for either of the kwin-effect's snap-assist thumbnail posts: the

@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+### Removed
+
+- phosphor-compositor (0.2.0): remove the legacy `DaemonClient`, `ICompositorBridge`, `IDragHandler`,
+  `IGeometryHandler`, `ILifecycleHandler`, `FloatingCache`, and `ZoneCache` types, and remove the `ICompositorBridge`
+  overloads from `DecorationManager` and `SnapAssistFilter`. Compositor hosts use `IHost` and `IPlacementTransport`
+  instead.
+
 ### Added
 
 - phosphor-animation: add `AnimationController<Handle>` (with per-call `profileOverride`, `resolveMaxLifetimeMs()`,
@@ -138,8 +145,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
-- phosphor-compositor: `DecorationManager` changed layout (`m_bridge` became a pointer and `m_host` was added). Rebuild
-  code that uses it.
+- phosphor-compositor: `DecorationManager` replaced `ICompositorBridge& m_bridge` with `IHost& m_host`. Rebuild code
+  that uses it.
 - phosphor-control: `StagingDomain` and `PageController` have new virtual functions (`supportsReset()`,
   `discardPage()`). This breaks the ABI: rebuild each subclass. `discardCurrentPage()` calls `discardPage()` of the
   page, not `discard()`.
