@@ -8,6 +8,7 @@
 #include <QtMath>
 
 #include <cmath>
+#include <optional>
 
 namespace PhosphorCompositor {
 
@@ -56,8 +57,10 @@ WindowId PlacementSnapHandler::handleCursorMoved(const QPointF& pos, const QStri
 
     // Pause FFM while a non-snapped window is active on the cursor's screen.
     const WindowId activeId = m_host->activeWindow();
+    std::optional<WindowSnapshot> activeSnap;
     if (activeId.isValid()) {
-        if (auto activeSnap = m_host->windowSnapshot(activeId); activeSnap.has_value()) {
+        activeSnap = m_host->windowSnapshot(activeId);
+        if (activeSnap.has_value()) {
             const bool isOverlay = m_isPassthroughOverlay && m_isPassthroughOverlay(*activeSnap);
             if (!isOverlay && activeSnap->screenId == screenId && !m_isWindowSnapped(activeSnap->stableId)) {
                 return {};
@@ -69,30 +72,42 @@ WindowId PlacementSnapHandler::handleCursorMoved(const QPointF& pos, const QStri
     if (order.isEmpty()) {
         return {};
     }
-    QVector<WindowSnapshot> snapshots;
-    m_host->fillWindowSnapshots(order, snapshots);
     const QString activeActivity = m_host->currentActivity();
 
-    for (qsizetype i = snapshots.size() - 1; i >= 0; --i) {
-        const WindowSnapshot& snap = snapshots.at(i);
-        if (!isVisibleOnOwnOutput(snap, activeActivity)) {
+    // Walk top-down and resolve snapshots lazily so pointer motion stops at the
+    // first visible window under the cursor instead of snapshotting every window.
+    for (qsizetype i = order.size() - 1; i >= 0; --i) {
+        const WindowId id = order.at(i);
+        std::optional<WindowSnapshot> fetched;
+        const WindowSnapshot* snap = nullptr;
+        if (activeId.isValid() && id == activeId) {
+            if (activeSnap.has_value()) {
+                snap = &(*activeSnap);
+            }
+        } else {
+            fetched = m_host->windowSnapshot(id);
+            if (fetched.has_value()) {
+                snap = &(*fetched);
+            }
+        }
+        if (!snap || !isVisibleOnOwnOutput(*snap, activeActivity)) {
             continue;
         }
-        if (!snap.frameGeometry.contains(pos)) {
+        if (!snap->frameGeometry.contains(pos)) {
             continue;
         }
-        if (m_isPassthroughOverlay && m_isPassthroughOverlay(snap)) {
+        if (m_isPassthroughOverlay && m_isPassthroughOverlay(*snap)) {
             continue;
         }
         // Occlusion guard: do not look through an unsnapped window under the cursor.
-        if (!m_isWindowSnapped(snap.stableId)) {
+        if (!m_isWindowSnapped(snap->stableId)) {
             return {};
         }
-        if (snap.id == activeId) {
+        if (snap->id == activeId) {
             return {};
         }
-        m_host->activateWindow(snap.id);
-        return snap.id;
+        m_host->activateWindow(snap->id);
+        return snap->id;
     }
     return {};
 }

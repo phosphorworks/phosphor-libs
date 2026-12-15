@@ -74,8 +74,11 @@ public:
         return false;
     }
 
+    mutable int windowSnapshotCalls = 0;
+
     std::optional<WindowSnapshot> windowSnapshot(WindowId id) const override
     {
+        ++windowSnapshotCalls;
         auto it = windows.constFind(id);
         if (it == windows.constEnd()) {
             return std::nullopt;
@@ -473,13 +476,16 @@ private Q_SLOTS:
         host.desktops.insert(out1, QStringLiteral("d1"));
         host.activity = QStringLiteral("a1");
 
+        auto wLower = makeWindow(4, QStringLiteral("d|4"), QStringLiteral("d"), QStringLiteral("DP-1"), out1,
+                                 QRectF(0, 0, 1000, 500));
         auto wSnapped1 = makeWindow(1, QStringLiteral("a|1"), QStringLiteral("a"), QStringLiteral("DP-1"), out1,
                                     QRectF(0, 0, 500, 500));
         auto wSnapped2 = makeWindow(2, QStringLiteral("b|2"), QStringLiteral("b"), QStringLiteral("DP-1"), out1,
                                     QRectF(500, 0, 500, 500));
         auto wFloatingPopup = makeWindow(3, QStringLiteral("c|3"), QStringLiteral("c"), QStringLiteral("DP-1"), out1,
                                          QRectF(600, 100, 200, 200));
-        host.order = {wSnapped1.id, wSnapped2.id, wFloatingPopup.id};
+        host.order = {wLower.id, wSnapped1.id, wSnapped2.id, wFloatingPopup.id};
+        host.windows.insert(wLower.id, wLower);
         host.windows.insert(wSnapped1.id, wSnapped1);
         host.windows.insert(wSnapped2.id, wSnapped2);
         host.windows.insert(wFloatingPopup.id, wFloatingPopup);
@@ -492,13 +498,25 @@ private Q_SLOTS:
             return snapped.contains(id);
         });
 
-        // Cursor over floating popup occluding wSnapped2 must not steal focus.
+        // Cursor over floating popup occluding wSnapped2 must not steal focus
+        // and must stop without snapshotting occluded windows below it.
+        host.windowSnapshotCalls = 0;
         QCOMPARE(snap.handleCursorMoved(QPointF(650, 150), QStringLiteral("DP-1")), WindowId{});
         QCOMPARE(host.active, wSnapped1.id);
+        QCOMPARE(host.windowSnapshotCalls, 2); // activeSnap + top wFloatingPopup only
 
-        // Cursor over unobstructed area of wSnapped2 activates it.
+        // Cursor over unobstructed area of wSnapped2 activates it without
+        // snapshotting lower windows once wSnapped2 matches.
+        host.windowSnapshotCalls = 0;
         QCOMPARE(snap.handleCursorMoved(QPointF(520, 20), QStringLiteral("DP-1")), wSnapped2.id);
         QCOMPARE(host.active, wSnapped2.id);
+        QCOMPARE(host.windowSnapshotCalls, 3); // activeSnap + wFloatingPopup + wSnapped2
+
+        // Moving inside the already-active top window reuses activeSnap.
+        host.order = {wLower.id, wSnapped1.id, wFloatingPopup.id, wSnapped2.id};
+        host.windowSnapshotCalls = 0;
+        QCOMPARE(snap.handleCursorMoved(QPointF(520, 20), QStringLiteral("DP-1")), WindowId{});
+        QCOMPARE(host.windowSnapshotCalls, 1); // activeSnap reused on top-of-stack hit
 
         // Pre-snap store sends WindowTracking.storePreTileGeometry.
         QVERIFY(snap.storePreSnapGeometry(wSnapped1.id, QRectF(10, 20, 300, 200), true));
