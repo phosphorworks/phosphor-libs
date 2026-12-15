@@ -4,12 +4,13 @@
 #include <PhosphorSurface/DecorationSurfaceRegistry.h>
 
 #include <QLoggingCategory>
-
-#include <algorithm>
 #include <QReadLocker>
 #include <QReadWriteLock>
 #include <QSet>
+#include <QStringView>
 #include <QWriteLocker>
+
+#include <algorithm>
 
 namespace PhosphorSurfaceShaders {
 
@@ -25,16 +26,16 @@ struct Table
     QList<DecorationSurface> rows;
     QStringList supportedList;
     QSet<QString> supported;
-    /// Each isolated or open row path with its trailing dot, for the prefix test.
-    QStringList isolatedPrefixes;
-    QStringList openPrefixes;
+    /// Root paths of baseline-isolated and open subtrees (without trailing dot).
+    QStringList isolatedRoots;
+    QStringList openRoots;
 
     void rebuild()
     {
         supportedList.clear();
         supported.clear();
-        isolatedPrefixes.clear();
-        openPrefixes.clear();
+        isolatedRoots.clear();
+        openRoots.clear();
         for (const DecorationSurface& row : std::as_const(rows)) {
             for (QString cursor = row.path; !cursor.isEmpty(); cursor = decorationParentPath(cursor)) {
                 if (!supported.contains(cursor)) {
@@ -42,10 +43,12 @@ struct Table
                     supportedList.append(cursor);
                 }
             }
-            if (row.baselineIsolated)
-                isolatedPrefixes.append(row.path + QLatin1Char('.'));
-            if (row.openSubtree)
-                openPrefixes.append(row.path + QLatin1Char('.'));
+            if (row.baselineIsolated) {
+                isolatedRoots.append(row.path);
+            }
+            if (row.openSubtree) {
+                openRoots.append(row.path);
+            }
         }
     }
 };
@@ -67,16 +70,39 @@ Table& table()
     return t;
 }
 
-bool isDotPath(const QString& path)
+bool isDotPath(QStringView path)
 {
-    return !path.isEmpty() && !path.split(QLatin1Char('.')).contains(QString());
+    if (path.isEmpty() || path.front() == QLatin1Char('.') || path.back() == QLatin1Char('.')) {
+        return false;
+    }
+    for (qsizetype i = 1; i < path.size(); ++i) {
+        if (path.at(i) == QLatin1Char('.') && path.at(i - 1) == QLatin1Char('.')) {
+            return false;
+        }
+    }
+    return true;
 }
 
-bool hasPrefixIn(const QString& path, const QStringList& prefixes)
+/// True when @p path equals a root in @p roots or sits below it on a dot
+/// boundary (so `shellfish` does not match `shell`). Zero allocations.
+bool matchesAnySubtree(QStringView path, const QStringList& roots)
 {
-    for (const QString& prefix : prefixes) {
-        if (path.startsWith(prefix))
+    for (const QString& root : roots) {
+        if (path.startsWith(root) && (path.size() == root.size() || path.at(root.size()) == QLatin1Char('.'))) {
             return true;
+        }
+    }
+    return false;
+}
+
+/// True when @p path sits strictly below a root in @p roots on a dot boundary.
+/// Zero allocations.
+bool isStrictDescendantOfAny(QStringView path, const QStringList& roots)
+{
+    for (const QString& root : roots) {
+        if (path.size() > root.size() && path.startsWith(root) && path.at(root.size()) == QLatin1Char('.')) {
+            return true;
+        }
     }
     return false;
 }
@@ -117,8 +143,9 @@ void registerDecorationSurfaces(const QList<DecorationSurface>& surfaces)
             changed = true;
         }
     }
-    if (changed)
+    if (changed) {
         t.rebuild();
+    }
 }
 
 QList<DecorationSurface> registeredDecorationSurfaces()
@@ -143,16 +170,22 @@ QStringList decorationSupportedSurfacePaths()
 
 bool decorationSurfaceSupported(const QString& path)
 {
+    if (path.isEmpty()) {
+        return false;
+    }
     QReadLocker locker(&tableLock());
     const Table& t = table();
-    return t.supported.contains(path) || hasPrefixIn(path, t.openPrefixes);
+    return t.supported.contains(path) || isStrictDescendantOfAny(path, t.openRoots);
 }
 
 bool decorationPathIsBaselineIsolated(const QString& path)
 {
+    if (path.isEmpty()) {
+        return false;
+    }
     QReadLocker locker(&tableLock());
     const Table& t = table();
-    return hasPrefixIn(path + QLatin1Char('.'), t.isolatedPrefixes);
+    return matchesAnySubtree(path, t.isolatedRoots);
 }
 
 } // namespace PhosphorSurfaceShaders

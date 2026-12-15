@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <type_traits>
 
 namespace PhosphorSurfaceShaders {
 
@@ -37,11 +38,14 @@ void SurfaceUniformProfile::fill(const PhosphorShaders::UboFrameState& state)
 {
     // qt_Matrix: identity with the NDC Y-flip baked into the m11 slot (column-
     // major index 5), same convention as the overlay profile.
-    std::memset(m_u.qt_Matrix, 0, sizeof(m_u.qt_Matrix));
-    m_u.qt_Matrix[0] = 1.0f;
-    m_u.qt_Matrix[5] = state.yUpInNDC ? -1.0f : 1.0f;
-    m_u.qt_Matrix[10] = 1.0f;
-    m_u.qt_Matrix[15] = 1.0f;
+    static constexpr float kIdentityFlip[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+    };
+    static constexpr float kIdentityNoFlip[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+    };
+    static_assert(sizeof(m_u.qt_Matrix) == sizeof(kIdentityFlip));
+    std::memcpy(m_u.qt_Matrix, state.yUpInNDC ? kIdentityFlip : kIdentityNoFlip, sizeof(m_u.qt_Matrix));
 
     m_u.qt_Opacity = state.qtOpacity;
     m_u.uSurfaceScale = state.surfaceScale;
@@ -71,25 +75,19 @@ void SurfaceUniformProfile::fill(const PhosphorShaders::UboFrameState& state)
     // host's default is the whole texture, which is what the compositor wants
     // (its capture already covers this window's canvas) and what a host with no
     // placement to offer degrades to.
-    for (std::size_t i = 0; i < std::size(m_u.uBackdropRect); ++i) {
-        m_u.uBackdropRect[i] = state.backdropRect[i];
-    }
+    static_assert(std::is_same_v<decltype(m_u.uBackdropRect), decltype(state.backdropRect)>,
+                  "uBackdropRect type or shape mismatch between SurfaceUniforms and UboFrameState");
+    std::memcpy(m_u.uBackdropRect, state.backdropRect, sizeof(m_u.uBackdropRect));
 
-    // Loop bounds derive from the destination array extents (pinned by the
-    // SurfaceUniforms static_asserts) so they can't silently under-copy if the
-    // std140 layout ever grows.
-    for (std::size_t i = 0; i < std::size(m_u.customParams); ++i) {
-        m_u.customParams[i][0] = state.customParams[i][0];
-        m_u.customParams[i][1] = state.customParams[i][1];
-        m_u.customParams[i][2] = state.customParams[i][2];
-        m_u.customParams[i][3] = state.customParams[i][3];
-    }
-    for (std::size_t i = 0; i < std::size(m_u.customColors); ++i) {
-        m_u.customColors[i][0] = state.customColors[i][0];
-        m_u.customColors[i][1] = state.customColors[i][1];
-        m_u.customColors[i][2] = state.customColors[i][2];
-        m_u.customColors[i][3] = state.customColors[i][3];
-    }
+    // Contiguous std140 float arrays. Each static_assert pins type and extent
+    // against UboFrameState so a layout growth fails at compile time.
+    static_assert(std::is_same_v<decltype(m_u.customParams), decltype(state.customParams)>,
+                  "customParams type or shape mismatch between SurfaceUniforms and UboFrameState");
+    std::memcpy(m_u.customParams, state.customParams, sizeof(m_u.customParams));
+
+    static_assert(std::is_same_v<decltype(m_u.customColors), decltype(state.customColors)>,
+                  "customColors type or shape mismatch between SurfaceUniforms and UboFrameState");
+    std::memcpy(m_u.customColors, state.customColors, sizeof(m_u.customColors));
     for (std::size_t i = 0; i < std::size(m_u.iChannelResolution); ++i) {
         m_u.iChannelResolution[i][0] = state.channelResolution[i][0];
         m_u.iChannelResolution[i][1] = state.channelResolution[i][1];

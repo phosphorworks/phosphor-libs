@@ -5,7 +5,7 @@
 
 #include <PhosphorSurface/SurfaceShaderEffect.h>
 
-#include <QLatin1String>
+#include <QString>
 #include <QVariant>
 
 #include <optional>
@@ -22,51 +22,74 @@ QColor lerpColor(const QColor& a, const QColor& b, qreal t)
                             a.blueF() + (b.blueF() - a.blueF()) * t, 1.0);
 }
 
+QColor variantToColor(const QVariant& value)
+{
+    if (value.metaType().id() == QMetaType::QColor) {
+        return value.value<QColor>();
+    }
+    if (value.metaType().id() == QMetaType::QString) {
+        return QColor(value.toString());
+    }
+    QColor color = value.value<QColor>();
+    if (!color.isValid()) {
+        color = QColor(value.toString());
+    }
+    return color;
+}
+
 } // namespace
 
 void resolveThemeParamColors(const SurfaceShaderEffect& effect, QVariantMap& friendlyParams,
                              const SurfaceThemeColors& theme)
 {
+    static const QString kUseWindowAccent = QStringLiteral("useWindowAccent");
+    static const QString kUseThemeNeutral = QStringLiteral("useThemeNeutral");
+    static const QString kUseSystemAccent = QStringLiteral("useSystemAccent");
+    static const QString kFrameContrast = QStringLiteral("frameContrast");
+    static const QString kActiveColor = QStringLiteral("activeColor");
+    static const QString kInactiveColor = QStringLiteral("inactiveColor");
+    static const QString kUseThemeTint = QStringLiteral("useThemeTint");
+    static const QString kShadowColor = QStringLiteral("shadowColor");
+    static const QString kGlowColor = QStringLiteral("glowColor");
+
     // Effective value of a bool param: the caller's override, else the pack's
     // declared default; nullopt when the pack has no such param.
-    const auto effectiveFlag = [&](QLatin1String id) -> std::optional<bool> {
-        const SurfaceShaderEffect::ParameterInfo* param = effect.findParameter(id);
+    const auto effectiveFlag = [&](const QString& key) -> std::optional<bool> {
+        const SurfaceShaderEffect::ParameterInfo* param = effect.findParameter(key);
         if (!param) {
             return std::nullopt;
         }
-        return friendlyParams.value(QString(id), param->defaultValue).toBool();
+        const auto it = friendlyParams.constFind(key);
+        return (it != friendlyParams.constEnd()) ? it->toBool() : param->defaultValue.toBool();
     };
     // Effective value of a real-valued param: the caller's override, else the
     // pack's declared default, else @p fallback.
-    const auto effectiveReal = [&](QLatin1String id, double fallback) -> double {
-        const SurfaceShaderEffect::ParameterInfo* param = effect.findParameter(id);
+    const auto effectiveReal = [&](const QString& key, double fallback) -> double {
+        const SurfaceShaderEffect::ParameterInfo* param = effect.findParameter(key);
         if (!param) {
             return fallback;
         }
-        return friendlyParams.value(QString(id), param->defaultValue).toDouble();
+        const auto it = friendlyParams.constFind(key);
+        return (it != friendlyParams.constEnd()) ? it->toDouble() : param->defaultValue.toDouble();
     };
     // Replace only a declared color's RGB. Its alpha remains the pack/user's
     // intensity, including zero, and an omitted override uses the pack default.
     // @p fallbackAlpha is for a value that does not parse as a color at all:
     // a border color is drawn opaque by every other source, a halo color's
     // alpha is its intensity knob, so each family falls back to its own norm.
-    const auto tintDeclaredColor = [&](QLatin1String id, const QColor& tint, qreal fallbackAlpha) {
-        const SurfaceShaderEffect::ParameterInfo* param = effect.findParameter(id);
+    const auto tintDeclaredColor = [&](const QString& key, const QColor& tint, qreal fallbackAlpha) {
+        const SurfaceShaderEffect::ParameterInfo* param = effect.findParameter(key);
         if (!param) {
             return;
         }
-        const QString key(id);
-        const QVariant current = friendlyParams.value(key, param->defaultValue);
-        QColor color = current.value<QColor>();
-        if (!color.isValid()) {
-            color = QColor(current.toString());
-        }
+        const auto it = friendlyParams.constFind(key);
+        const QVariant& current = (it != friendlyParams.constEnd()) ? *it : param->defaultValue;
+        const QColor color = variantToColor(current);
         QColor resolved = tint;
         resolved.setAlphaF(color.isValid() ? color.alphaF() : fallbackAlpha);
         friendlyParams.insert(key, resolved);
     };
-    const bool useWindowAccent =
-        theme.windowAccent.isValid() && effectiveFlag(QLatin1String("useWindowAccent")).value_or(false);
+    const bool useWindowAccent = theme.windowAccent.isValid() && effectiveFlag(kUseWindowAccent).value_or(false);
 
     // Border colors. Window identity takes precedence when requested and
     // available; otherwise a neutral frame-contrast line wins over the system
@@ -84,20 +107,20 @@ void resolveThemeParamColors(const SurfaceShaderEffect& effect, QVariantMap& fri
     // to ask): translateSurfaceParams only emits a lane for a declared
     // parameter, so a key written for a pack that lacks it is dropped there.
     if (useWindowAccent) {
-        tintDeclaredColor(QLatin1String("activeColor"), theme.windowAccent, 1.0);
-        tintDeclaredColor(QLatin1String("inactiveColor"), theme.windowAccent, 1.0);
-    } else if (effectiveFlag(QLatin1String("useThemeNeutral")).value_or(false)) {
-        const QColor neutral = lerpColor(theme.background, theme.foreground,
-                                         qBound(0.0, effectiveReal(QLatin1String("frameContrast"), 0.2), 1.0));
-        friendlyParams.insert(QStringLiteral("activeColor"), neutral);
-        friendlyParams.insert(QStringLiteral("inactiveColor"), neutral);
-    } else if (effectiveFlag(QLatin1String("useSystemAccent")).value_or(false)) {
+        tintDeclaredColor(kActiveColor, theme.windowAccent, 1.0);
+        tintDeclaredColor(kInactiveColor, theme.windowAccent, 1.0);
+    } else if (effectiveFlag(kUseThemeNeutral).value_or(false)) {
+        const QColor neutral =
+            lerpColor(theme.background, theme.foreground, qBound(0.0, effectiveReal(kFrameContrast, 0.2), 1.0));
+        friendlyParams.insert(kActiveColor, neutral);
+        friendlyParams.insert(kInactiveColor, neutral);
+    } else if (effectiveFlag(kUseSystemAccent).value_or(false)) {
         QColor accent = theme.accent;
         accent.setAlphaF(1.0);
         QColor inactive = theme.inactive;
         inactive.setAlphaF(1.0);
-        friendlyParams.insert(QStringLiteral("activeColor"), accent);
-        friendlyParams.insert(QStringLiteral("inactiveColor"), inactive);
+        friendlyParams.insert(kActiveColor, accent);
+        friendlyParams.insert(kInactiveColor, inactive);
     }
 
     // Halo (glow / shadow) colors, keeping the pack's own color alpha (its
@@ -108,14 +131,14 @@ void resolveThemeParamColors(const SurfaceShaderEffect& effect, QVariantMap& fri
     // this reads as a soft theme-matched shadow rather than an additive color
     // smear. When the window identity is in effect the GLOW takes the identity
     // color instead, with or without useThemeTint; the SHADOW never takes it.
-    const bool useThemeTint = effectiveFlag(QLatin1String("useThemeTint")).value_or(false);
+    const bool useThemeTint = effectiveFlag(kUseThemeTint).value_or(false);
     if (useThemeTint) {
-        tintDeclaredColor(QLatin1String("shadowColor"), theme.background, 0.5);
+        tintDeclaredColor(kShadowColor, theme.background, 0.5);
     }
     if (useWindowAccent) {
-        tintDeclaredColor(QLatin1String("glowColor"), theme.windowAccent, 0.5);
+        tintDeclaredColor(kGlowColor, theme.windowAccent, 0.5);
     } else if (useThemeTint) {
-        tintDeclaredColor(QLatin1String("glowColor"), theme.background, 0.5);
+        tintDeclaredColor(kGlowColor, theme.background, 0.5);
     }
 }
 

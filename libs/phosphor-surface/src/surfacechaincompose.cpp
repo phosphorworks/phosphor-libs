@@ -88,40 +88,59 @@ QVariantMap composeStageMap(const SurfaceShaderEffect& effect, const QVariantMap
     if (!effect.isValid()) {
         return stageMap;
     }
-    stageMap.insert(QStringLiteral("source"), QUrl::fromLocalFile(effect.fragmentShaderPath));
-    stageMap.insert(QStringLiteral("vertexSource"),
+
+    static const QString kSource = QStringLiteral("source");
+    static const QString kVertexSource = QStringLiteral("vertexSource");
+    static const QString kPreamble = QStringLiteral("preamble");
+    static const QString kParams = QStringLiteral("params");
+    static const QString kAnimated = QStringLiteral("animated");
+    static const QString kMultipass = QStringLiteral("multipass");
+    static const QString kBufferShaderPaths = QStringLiteral("bufferShaderPaths");
+    static const QString kBufferFeedback = QStringLiteral("bufferFeedback");
+    static const QString kBufferScale = QStringLiteral("bufferScale");
+    static const QString kBufferScales = QStringLiteral("bufferScales");
+    static const QString kBufferWrap = QStringLiteral("bufferWrap");
+    static const QString kBufferWraps = QStringLiteral("bufferWraps");
+    static const QString kBufferFilter = QStringLiteral("bufferFilter");
+    static const QString kBufferFilters = QStringLiteral("bufferFilters");
+    static const QString kUseDepthBuffer = QStringLiteral("useDepthBuffer");
+    static const QString kHalfFloatBuffers = QStringLiteral("halfFloatBuffers");
+
+    stageMap.insert(kSource, QUrl::fromLocalFile(effect.fragmentShaderPath));
+    stageMap.insert(kVertexSource,
                     effect.vertexShaderPath.isEmpty() ? QUrl() : QUrl::fromLocalFile(effect.vertexShaderPath));
-    stageMap.insert(QStringLiteral("preamble"), SurfaceShaderRegistry::paramPreamble(effect));
-    stageMap.insert(QStringLiteral("params"), SurfaceShaderRegistry::translateSurfaceParams(effect, resolvedParams));
-    stageMap.insert(QStringLiteral("animated"), effect.animated);
+    stageMap.insert(kPreamble, SurfaceShaderRegistry::paramPreamble(effect));
+    stageMap.insert(kParams, SurfaceShaderRegistry::translateSurfaceParams(effect, resolvedParams));
+    stageMap.insert(kAnimated, effect.animated);
 
     // See the header: the emptiness half of this gate is what keeps a pack
     // whose builtin: buffer failed to resolve on the single-pass path.
     const bool stageMultipass = effect.isMultipass && !effect.bufferShaderPaths.isEmpty();
-    stageMap.insert(QStringLiteral("multipass"), stageMultipass);
+    stageMap.insert(kMultipass, stageMultipass);
     if (stageMultipass) {
-        stageMap.insert(QStringLiteral("bufferShaderPaths"), QVariant::fromValue(effect.bufferShaderPaths));
-        stageMap.insert(QStringLiteral("bufferFeedback"), effect.bufferFeedback);
-        stageMap.insert(QStringLiteral("bufferScale"), clampedScale(effect.bufferScale));
+        stageMap.insert(kBufferShaderPaths, QVariant::fromValue(effect.bufferShaderPaths));
+        stageMap.insert(kBufferFeedback, effect.bufferFeedback);
+        stageMap.insert(kBufferScale, clampedScale(effect.bufferScale));
         QVariantList scales;
         scales.reserve(effect.bufferScales.size());
         for (qreal s : effect.bufferScales) {
             scales.append(clampedScale(s));
         }
-        stageMap.insert(QStringLiteral("bufferScales"), scales);
-        stageMap.insert(QStringLiteral("bufferWrap"), effect.bufferWrap);
-        stageMap.insert(QStringLiteral("bufferWraps"), QVariant::fromValue(effect.bufferWraps));
-        stageMap.insert(QStringLiteral("bufferFilter"), effect.bufferFilter);
-        stageMap.insert(QStringLiteral("bufferFilters"), QVariant::fromValue(effect.bufferFilters));
-        stageMap.insert(QStringLiteral("useDepthBuffer"), effect.useDepthBuffer);
-        stageMap.insert(QStringLiteral("halfFloatBuffers"), effect.halfFloatBuffers);
+        stageMap.insert(kBufferScales, std::move(scales));
+        stageMap.insert(kBufferWrap, effect.bufferWrap);
+        stageMap.insert(kBufferWraps, QVariant::fromValue(effect.bufferWraps));
+        stageMap.insert(kBufferFilter, effect.bufferFilter);
+        stageMap.insert(kBufferFilters, QVariant::fromValue(effect.bufferFilters));
+        stageMap.insert(kUseDepthBuffer, effect.useDepthBuffer);
+        stageMap.insert(kHalfFloatBuffers, effect.halfFloatBuffers);
     }
     return stageMap;
 }
 
 QString roundBottomCornersParamId()
 {
-    return QStringLiteral("roundBottomCorners");
+    static const QString kId = QStringLiteral("roundBottomCorners");
+    return kId;
 }
 
 /// A silhouette answer is usable only if the variant actually holds one.
@@ -191,36 +210,32 @@ static QVariant chainBoolVote(const SurfaceShaderRegistry& registry, const QStri
     // default, including one declared by an earlier pack.
     QVariant declaredFallback;
     for (const QString& packId : chain) {
-        // No hasEffect() pre-check: effect() answers a default-constructed
-        // SurfaceShaderEffect for an id the registry does not hold, and that has
-        // an empty id so isValid() is already false for it. Both calls perform the
-        // same factory lookup, so the probe was a second one for the same answer.
-        // NOTE this reasoning is local to the resolver, and it does NOT condemn every
-        // host probe. The daemon overlay host's and the shell's chainFor are both
-        // load-bearing: each distinguishes "not installed" from "installed but broken"
-        // for its own pair of diagnostics. A probe with no diagnostic on either arm is
-        // the redundant shape.
-        const SurfaceShaderEffect effect = registry.effect(packId);
-        if (!effect.isValid()) {
+        // Borrow the shared pack handle instead of copying SurfaceShaderEffect
+        // and its parameter lists by value on every pack in the chain.
+        const auto entry = registry.pack(packId);
+        if (!entry || !entry->effect().isValid()) {
             continue;
         }
+        const SurfaceShaderEffect& effect = entry->effect();
         const SurfaceShaderEffect::ParameterInfo* declared = effect.findParameter(key);
         if (!declared) {
             continue;
         }
-        // Bound to a named local: constFind on the temporary QVariantMap that
-        // value().toMap() returns would leave the iterator dangling at the end
-        // of the full expression.
-        const QVariantMap packParams = allPackParams.value(packId).toMap();
         bool value = false;
-        // An unusable stored value FALLS THROUGH to this pack's declared default
-        // rather than terminating the scan, the shape paddingRequest uses above.
-        // Skipping the pack outright would be wrong: the scan would go on to a
-        // later pack, and a null left in a hand-edited profile would silently
-        // hand the chain to someone else.
-        const auto stored = packParams.constFind(key);
-        if (stored != packParams.constEnd() && usableBool(*stored, &value)) {
-            return QVariant(value);
+        const auto packIt = allPackParams.constFind(packId);
+        if (packIt != allPackParams.constEnd()) {
+            // Bound to a named local: constFind on the temporary QVariantMap
+            // that toMap() returns would leave the iterator dangling at the
+            // end of the full expression.
+            const QVariantMap packParams = packIt->toMap();
+            // An unusable stored value FALLS THROUGH to this pack's declared
+            // default rather than terminating the scan, the shape
+            // paddingRequest uses above. Skipping the pack outright would hand
+            // the chain to a later pack when a hand-edited profile leaves null.
+            const auto stored = packParams.constFind(key);
+            if (stored != packParams.constEnd() && usableBool(*stored, &value)) {
+                return QVariant(value);
+            }
         }
         // A pack that declares the control WITHOUT a default has no opinion, so it
         // abstains and a later pack's stated default decides. Without the usability
@@ -249,7 +264,8 @@ QVariant chainSquareWhenMaximized(const SurfaceShaderRegistry& registry, const Q
 
 QString squareWhenMaximizedParamId()
 {
-    return QStringLiteral("squareWhenMaximized");
+    static const QString kId = QStringLiteral("squareWhenMaximized");
+    return kId;
 }
 
 } // namespace PhosphorSurfaceShaders

@@ -127,6 +127,10 @@ public:
 
     QList<SurfaceShaderEffect> availableEffects() const;
     SurfaceShaderEffect effect(const QString& id) const;
+    /// Shared handle to the registered pack for @p id, or nullptr when absent.
+    /// Avoids copying SurfaceShaderEffect and its parameter lists on hot lookup
+    /// paths. The returned handle keeps the pack alive across a later refresh().
+    [[nodiscard]] std::shared_ptr<const SurfacePack> pack(const QString& id) const;
     bool hasEffect(const QString& id) const;
     QStringList effectIds() const;
 
