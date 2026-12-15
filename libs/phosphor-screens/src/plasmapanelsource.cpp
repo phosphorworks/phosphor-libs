@@ -3,6 +3,7 @@
 
 #include "PhosphorScreens/PlasmaPanelSource.h"
 
+#include "panelparser.h"
 #include "screenslogging.h"
 
 #include <QCoreApplication>
@@ -14,7 +15,6 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QGuiApplication>
-#include <QRegularExpression>
 #include <QScreen>
 #include <QThread>
 
@@ -28,20 +28,17 @@ constexpr auto kPlasmaShellInterface = "org.kde.PlasmaShell";
 /// JS evaluated by `org.kde.plasmashell.evaluateScript` to enumerate panels.
 /// Output format per panel (one line each):
 ///   PANEL:<screenIdx>:<location>:<offset>:<x>,<y>,<w>,<h>
-/// The trailing geometry is always present (empty sgStr collapses to bare
-/// `:` → no digits); the regex below anchors on end-of-line to avoid gluing
-/// the next line's `PANEL:` prefix into an optional capture.
+/// The trailing geometry is always present. When sgStr is empty, the line ends
+/// with a bare `:`. Detail::parsePanelLine anchors on end-of-line so it never
+/// glues the next line's `PANEL:` prefix into an optional geometry group.
 const QString& panelScript()
 {
     // Numeric fields are integer-coerced in JS via `Math.round` / `| 0` before
     // concatenation. `screenGeometry()` returns QRectF and `panel.geometry` +
     // `screen.y` can carry sub-pixel offsets on fractional-scaling Wayland
     // outputs (common on 3200×1800-class laptop panels). Without coercion an
-    // `offset` of 41.666… would emit "41.666..." and the C++ regex below
-    // would fail to match the whole line — we'd silently lose every panel
-    // on that screen, leaving `m_offsets` empty and `calculateAvailable-
-    // Geometry` with `availY=0` even though the sensor correctly reports
-    // a shrunken usable size.
+    // `offset` of 41.666… would emit "41.666..." and Detail::parsePanelLine
+    // would fail to match the whole line, losing every panel on that screen.
     //
     // Crash safety (issue #916): plasmashell's scripting Panel getters for
     // `hiding`, `floating`, and `height` fall back to
@@ -306,108 +303,66 @@ void PlasmaPanelSource::issueQuery(bool emitRequeryCompleted)
                 const QString output = reply.value();
                 qCDebug(lcPhosphorScreens) << "queryKdePlasmaPanels D-Bus reply=" << output;
 
-                // Regex capture groups:
-                //   1: plasma screen index
-                //   2: location (top/bottom/left/right)
-                //   3: totalOffset (reserved edge in px; always ≥0)
-                //   4-7: plasma screen geometry (x,y,w,h). x/y allow a leading
-                //        `-` because Qt screens arranged left-of / above the
-                //        primary have negative origins — without it the whole
-                //        line fails to match and the panel is silently dropped.
-                //
-                // The wire format deliberately carries no `hiding` or
-                // `floating` field — reading those panel properties can
-                // segfault plasmashell during output reconfiguration (see
-                // the crash-safety note on panelScript()) and their values
-                // were never consumed here: the layer-shell sensor is the
-                // authority on what space is actually reserved, in every
-                // hiding/floating state. See
-                // ScreenManager::calculateAvailableGeometry.
-                //
-                // End-of-line anchor (`(?=\n|$)`) so a line whose geometry
-                // segment is empty (sg === null in the JS) cannot greedy-match
-                // digits from the NEXT line's PANEL: prefix into the optional
-                // geometry group. Multiline-enabled so `$` respects intra-reply
-                // newlines.
-                static const QRegularExpression panelRegex(
-                    QStringLiteral("PANEL:(\\d+):(\\w+):(\\d+)"
-                                   "(?::(-?\\d+),(-?\\d+),(\\d+),(\\d+))?(?=\\n|$)"),
-                    QRegularExpression::MultilineOption);
+                // Zero-allocation line-by-line parser for
+                // `PANEL:<idx>:<loc>:<offset>[:<x>,<y>,<w>,<h>]` records
+                // anchored at each line end (replaces PCRE2 QRegularExpression).
+                // The wire format deliberately carries no `hiding` or `floating`
+                // field (see the crash-safety note on panelScript()).
                 const auto qtScreens = QGuiApplication::screens();
-                auto it = panelRegex.globalMatch(output);
-                // Guard against a silent format drift: if plasmashell wrote
-                // `PANEL:` lines but none match our regex, the JS numeric
-                // output has shifted under us (e.g. fractional scaling
-                // leaking through coercion). Warn with the raw reply —
-                // otherwise every screen with panels looks "clean" at
-                // availability-calculation time and zones anchor to y=0
-                // under the top panel.
-                if (!it.hasNext() && output.contains(QLatin1String("PANEL:"))) {
-                    qCWarning(lcPhosphorScreens)
-                        << "queryKdePlasmaPanels: output contained PANEL: lines but none matched regex — raw reply:"
-                        << output;
-                }
-                while (it.hasNext()) {
-                    QRegularExpressionMatch match = it.next();
-                    // All numeric captures are guarded with toInt(&ok):
-                    // the regex only accepts digits (with an optional
-                    // leading `-` on coordinates), but values outside
-                    // INT_MIN..INT_MAX still parse as digits and silently
-                    // coerce to 0 under the ok-less overload. A zero
-                    // plasmaGeom would then match any (0,0)-origin Qt
-                    // screen and attach the panel to the wrong output.
-                    bool ok = false;
-                    const int plasmaIndex = match.captured(1).toInt(&ok);
-                    if (!ok) {
-                        qCWarning(lcPhosphorScreens)
-                            << "Invalid Plasma panel index, skipping line:" << match.captured(0);
-                        continue;
-                    }
-                    const QString location = match.captured(2);
-                    const int totalOffset = match.captured(3).toInt(&ok);
-                    if (!ok) {
-                        qCWarning(lcPhosphorScreens)
-                            << "Invalid Plasma panel offset, skipping line:" << match.captured(0);
-                        continue;
-                    }
-
-                    QString connectorName;
-                    if (!match.captured(4).isEmpty()) {
-                        bool gx = false, gy = false, gw = false, gh = false;
-                        const QRect plasmaGeom(match.captured(4).toInt(&gx), match.captured(5).toInt(&gy),
-                                               match.captured(6).toInt(&gw), match.captured(7).toInt(&gh));
-                        if (!(gx && gy && gw && gh)) {
-                            qCWarning(lcPhosphorScreens)
-                                << "Plasma panel geometry out of int range, skipping panel:" << match.captured(0);
-                            continue;
+                const int matchedCount =
+                    Detail::forEachPanelLine(output, [&qtScreens, &newOffsets](const Detail::ParsedPanelLine& parsed) {
+                        if (parsed.status == Detail::PanelLineStatus::InvalidIndex) {
+                            qCWarning(lcPhosphorScreens) << "Invalid Plasma panel index, skipping line:" << parsed.raw;
+                            return;
                         }
-                        for (auto* qs : qtScreens) {
-                            if (qs->geometry() == plasmaGeom) {
-                                connectorName = qs->name();
-                                break;
+                        if (parsed.status == Detail::PanelLineStatus::InvalidOffset) {
+                            qCWarning(lcPhosphorScreens) << "Invalid Plasma panel offset, skipping line:" << parsed.raw;
+                            return;
+                        }
+                        if (parsed.status == Detail::PanelLineStatus::InvalidGeometry) {
+                            qCWarning(lcPhosphorScreens)
+                                << "Plasma panel geometry out of int range, skipping panel:" << parsed.raw;
+                            return;
+                        }
+
+                        QString connectorName;
+                        if (parsed.hasGeometry) {
+                            for (auto* qs : qtScreens) {
+                                if (qs->geometry() == parsed.geometry) {
+                                    connectorName = qs->name();
+                                    break;
+                                }
                             }
                         }
-                    }
 
-                    if (connectorName.isEmpty()) {
-                        qCWarning(lcPhosphorScreens) << "Could not match Plasma screen" << plasmaIndex
-                                                     << "to any Qt screen by geometry — skipping panel";
-                        continue;
-                    }
+                        if (connectorName.isEmpty()) {
+                            qCWarning(lcPhosphorScreens) << "Could not match Plasma screen" << parsed.screenIndex
+                                                         << "to any Qt screen by geometry — skipping panel";
+                            return;
+                        }
 
-                    // Feed the raw per-edge thickness through regardless of
-                    // the panel's hiding mode. Auto-hide panels only reserve
-                    // space when expanded; the sensor accounts for that.
-                    Offsets& offsets = newOffsets[connectorName];
-                    if (location == QLatin1String("top")) {
-                        offsets.top = qMax(offsets.top, totalOffset);
-                    } else if (location == QLatin1String("bottom")) {
-                        offsets.bottom = qMax(offsets.bottom, totalOffset);
-                    } else if (location == QLatin1String("left")) {
-                        offsets.left = qMax(offsets.left, totalOffset);
-                    } else if (location == QLatin1String("right")) {
-                        offsets.right = qMax(offsets.right, totalOffset);
-                    }
+                        // Feed the raw per-edge thickness through regardless of
+                        // the panel's hiding mode. Auto-hide panels only reserve
+                        // space when expanded; the sensor accounts for that.
+                        Offsets& offsets = newOffsets[connectorName];
+                        if (parsed.location == QLatin1StringView("top")) {
+                            offsets.top = qMax(offsets.top, parsed.offset);
+                        } else if (parsed.location == QLatin1StringView("bottom")) {
+                            offsets.bottom = qMax(offsets.bottom, parsed.offset);
+                        } else if (parsed.location == QLatin1StringView("left")) {
+                            offsets.left = qMax(offsets.left, parsed.offset);
+                        } else if (parsed.location == QLatin1StringView("right")) {
+                            offsets.right = qMax(offsets.right, parsed.offset);
+                        }
+                    });
+                // Guard against silent format drift when plasmashell writes
+                // `PANEL:` lines that do not match the parser. For example,
+                // fractional scaling could leak through coercion. Warn with the
+                // raw reply.
+                if (matchedCount == 0 && output.contains(QLatin1String("PANEL:"))) {
+                    qCWarning(lcPhosphorScreens)
+                        << "queryKdePlasmaPanels: output contained PANEL: lines but none matched parser. Raw reply:"
+                        << output;
                 }
             } else {
                 qCWarning(lcPhosphorScreens) << "queryKdePlasmaPanels D-Bus query failed:" << reply.error().message();

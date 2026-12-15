@@ -9,6 +9,7 @@
 #include "PhosphorScreens/QtPhysicalScreenSource.h"
 #include "reservationsplit.h"
 #include "screenslogging.h"
+#include "virtualidview.h"
 
 #include <PhosphorIdentity/VirtualScreenId.h>
 
@@ -24,6 +25,9 @@
 using PhosphorWayland::LayerSurface;
 
 namespace PhosphorScreens {
+
+using Detail::isVirtualView;
+using Detail::physicalIdView;
 
 ScreenManager::ScreenManager(ScreenManagerConfig cfg, QObject* parent)
     : QObject(parent)
@@ -159,7 +163,10 @@ void ScreenManager::stop()
     // global state.
     m_cachedEffectiveScreenIds.clear();
     m_effectiveScreenIdsDirty = true;
-    m_virtualGeometryCache.clear();
+    m_topology.clear();
+    m_topologyDirty = true;
+    m_pixelSizesDirty = true;
+    m_warnedVirtualGeometryMisses.clear();
 
     // Drop compositor-reported overrides — the KWin effect re-pushes a fresh
     // clientArea snapshot for every screen when it re-registers the bridge,
@@ -204,39 +211,216 @@ void ScreenManager::syncTrackedScreens()
     // snapshots never drift from the source's current view.
     m_trackedScreens = m_physicalScreenSource->screens();
     // A new tracked set can change which effective screens exist, so the
-    // cached list is rebuilt on its next read. Here rather than at each
-    // caller: the first population in start() is a resync like any other,
-    // and the cache from before it is empty.
+    // cached list and flat topology table are rebuilt on their next read.
     m_effectiveScreenIdsDirty = true;
+    m_topologyDirty = true;
+    m_pixelSizesDirty = true;
 }
 
-PhysicalScreen ScreenManager::trackedScreenByName(const QString& name) const
+int ScreenManager::trackedScreenIndexByName(QStringView name) const
 {
-    for (const auto& screen : m_trackedScreens) {
-        if (screen.name == name) {
-            return screen;
+    if (name.isEmpty()) {
+        return -1;
+    }
+    const int count = static_cast<int>(m_trackedScreens.size());
+    for (int i = 0; i < count; ++i) {
+        if (m_trackedScreens[i].name == name) {
+            return i;
         }
     }
-    return {};
+    return -1;
 }
 
-PhysicalScreen ScreenManager::trackedScreenFor(const QString& screenId) const
+int ScreenManager::trackedScreenIndexFor(QStringView screenId) const
 {
     if (screenId.isEmpty()) {
         // Empty resolves to the primary output — mirrors the historical
         // ScreenIdentity::findByIdOrName contract callers depend on.
-        return trackedScreenByName(m_physicalScreenSource->primaryScreen().name);
+        const PhysicalScreen primary = m_physicalScreenSource->primaryScreen();
+        return trackedScreenIndexByName(primary.name);
     }
     // A physical screen ID is either the EDID-aware identifier or the bare
-    // connector name; accept both. The disambiguated "base/CONNECTOR" form
-    // matches the identifier branch exactly — it is what the source
-    // stamped onto PhysicalScreen::identifier.
-    for (const auto& screen : m_trackedScreens) {
+    // connector name; accept both. Skip invalid (unnamed) entries so a
+    // matched index always refers to a valid PhysicalScreen.
+    const int count = static_cast<int>(m_trackedScreens.size());
+    for (int i = 0; i < count; ++i) {
+        const PhysicalScreen& screen = m_trackedScreens[i];
+        if (!screen.isValid()) {
+            continue;
+        }
         if (screen.identifier == screenId || screen.name == screenId) {
-            return screen;
+            return i;
         }
     }
-    return {};
+    return -1;
+}
+
+int ScreenManager::trackedScreenIndexForQScreen(const QScreen* screen) const
+{
+    if (!screen) {
+        return -1;
+    }
+    if (m_topologyDirty) {
+        ensureTopology();
+    }
+    const int count = static_cast<int>(m_topology.physQScreens.size());
+    for (int i = 0; i < count; ++i) {
+        if (m_topology.physQScreens[i] == screen && m_trackedScreens[i].isValid()) {
+            return i;
+        }
+    }
+    return trackedScreenIndexByName(screen->name());
+}
+
+PhysicalScreen ScreenManager::trackedScreenByName(const QString& name) const
+{
+    const int idx = trackedScreenIndexByName(name);
+    return idx >= 0 ? m_trackedScreens[idx] : PhysicalScreen{};
+}
+
+PhysicalScreen ScreenManager::trackedScreenFor(const QString& screenId) const
+{
+    const int idx = trackedScreenIndexFor(screenId);
+    return idx >= 0 ? m_trackedScreens[idx] : PhysicalScreen{};
+}
+
+void ScreenManager::ensureTopology() const
+{
+    if (!m_topologyDirty) {
+        return;
+    }
+
+    const int physCount = static_cast<int>(m_trackedScreens.size());
+    m_topology.physGeoms.resize(physCount);
+    m_topology.physAvailGeoms.resize(physCount);
+    m_topology.physVsOffset.resize(physCount);
+    m_topology.physVsCount.resize(physCount);
+    m_topology.physQScreens.resize(physCount);
+
+    m_topology.vsAbsGeoms.clear();
+    m_topology.vsPixelSizes.clear();
+    m_topology.vsIds.clear();
+    m_topology.vsPhysIdx.clear();
+    m_topology.vsEdges.clear();
+    m_topology.vsRegions.clear();
+    m_topology.vsIdToFlatIndex.clear();
+
+    for (int i = 0; i < physCount; ++i) {
+        const PhysicalScreen& s = m_trackedScreens[i];
+        m_topology.physGeoms[i] = s.geometry;
+        m_topology.physQScreens[i] = s.isValid() ? s.qscreen : nullptr;
+
+        const auto availIt =
+            s.isValid() ? m_availableGeometryCache.constFind(s.name) : m_availableGeometryCache.constEnd();
+        m_topology.physAvailGeoms[i] = (availIt != m_availableGeometryCache.constEnd()) ? availIt.value() : QRect();
+
+        const int offset = static_cast<int>(m_topology.vsIds.size());
+        m_topology.physVsOffset[i] = offset;
+        int vsCount = 0;
+
+        if (s.isValid() && !s.identifier.isEmpty()) {
+            const auto cfgIt = m_virtualConfigs.constFind(s.identifier);
+            if (cfgIt != m_virtualConfigs.constEnd() && cfgIt->hasSubdivisions()) {
+                vsCount = static_cast<int>(cfgIt->screens.size());
+                const int newTotal = offset + vsCount;
+                m_topology.vsAbsGeoms.reserve(newTotal);
+                m_topology.vsIds.reserve(newTotal);
+                m_topology.vsPhysIdx.reserve(newTotal);
+                m_topology.vsEdges.reserve(newTotal);
+                m_topology.vsRegions.reserve(newTotal);
+                for (const auto& vs : cfgIt->screens) {
+                    const int flatIdx = static_cast<int>(m_topology.vsIds.size());
+                    m_topology.vsAbsGeoms.append(vs.absoluteGeometry(s.geometry));
+                    m_topology.vsIds.append(vs.id);
+                    m_topology.vsPhysIdx.append(i);
+                    m_topology.vsEdges.append(vs.physicalEdges());
+                    m_topology.vsRegions.append(vs.region);
+                    m_topology.vsIdToFlatIndex.insert(vs.id, flatIdx);
+                }
+            }
+        }
+        m_topology.physVsCount[i] = vsCount;
+    }
+
+    m_topologyDirty = false;
+    m_pixelSizesDirty = true;
+}
+
+void ScreenManager::ensurePixelSizes() const
+{
+    if (m_topologyDirty) {
+        ensureTopology();
+    }
+    if (!m_pixelSizesDirty) {
+        return;
+    }
+
+    const int physCount = static_cast<int>(m_trackedScreens.size());
+    m_topology.physPixelSizes.resize(physCount);
+    m_topology.physPixelReported.resize(physCount);
+
+    for (int i = 0; i < physCount; ++i) {
+        const PhysicalScreen& s = m_trackedScreens[i];
+        QSize physical;
+        uint8_t fromReport = 0;
+        if (const auto it = m_acceptedPixelSizes.constFind(s.name); it != m_acceptedPixelSizes.constEnd()) {
+            physical = it.value();
+            fromReport = 1;
+        } else if (!s.identifier.isEmpty()) {
+            if (const auto seedIt = m_seededPixelSizes.constFind(s.identifier);
+                seedIt != m_seededPixelSizes.constEnd()) {
+                physical = seedIt.value();
+            }
+        }
+        m_topology.physPixelSizes[i] = physical;
+        m_topology.physPixelReported[i] = fromReport;
+    }
+
+    const int vsCount = static_cast<int>(m_topology.vsIds.size());
+    m_topology.vsPixelSizes.resize(vsCount);
+    for (int v = 0; v < vsCount; ++v) {
+        const QSize physical = m_topology.physPixelSizes[m_topology.vsPhysIdx[v]];
+        if (physical.isEmpty()) {
+            m_topology.vsPixelSizes[v] = QSize();
+        } else {
+            VirtualScreenDef tempDef;
+            tempDef.region = m_topology.vsRegions[v];
+            m_topology.vsPixelSizes[v] = tempDef.absoluteGeometry(QRect(QPoint(), physical)).size();
+        }
+    }
+
+    m_pixelSizesDirty = false;
+}
+
+void ScreenManager::syncCachedAvailableGeometry(QStringView screenName, const QRect& availGeom) const
+{
+    if (m_topologyDirty) {
+        return;
+    }
+    const int idx = trackedScreenIndexByName(screenName);
+    if (idx >= 0 && idx < m_topology.physAvailGeoms.size()) {
+        m_topology.physAvailGeoms[idx] = availGeom;
+    }
+}
+
+void ScreenManager::clearCachedAvailableGeometry(QStringView screenName) const
+{
+    syncCachedAvailableGeometry(screenName, QRect());
+}
+
+QRect ScreenManager::actualAvailableGeometryByIndex(int physIdx) const
+{
+    if (m_topologyDirty) {
+        ensureTopology();
+    }
+    if (physIdx < 0 || physIdx >= m_trackedScreens.size()) {
+        return QRect();
+    }
+    const QRect cached = m_topology.physAvailGeoms[physIdx];
+    if (cached.isValid()) {
+        return cached;
+    }
+    return actualAvailableGeometry(m_trackedScreens[physIdx]);
 }
 
 void ScreenManager::createGeometrySensor(const PhysicalScreen& screen)
@@ -313,6 +497,7 @@ void ScreenManager::destroyGeometrySensor(const QString& screenName)
         sensor->deleteLater();
     }
     m_availableGeometryCache.remove(screenName);
+    clearCachedAvailableGeometry(screenName);
     // A disconnected screen's compositor override is meaningless — drop it so
     // a same-connector reconnect starts from the heuristic until the effect
     // re-pushes a fresh clientArea for the new output.
@@ -322,7 +507,9 @@ void ScreenManager::destroyGeometrySensor(const QString& screenName)
     // answer its own seed until the host accepts a report for it. The
     // PENDING report stays (see setCompositorPixelSize). Not announced, as
     // nothing reads an untracked screen's size.
-    m_acceptedPixelSizes.remove(screenName);
+    if (m_acceptedPixelSizes.remove(screenName) > 0) {
+        m_pixelSizesDirty = true;
+    }
     // A sensor created for the connector later maps afresh.
     m_mappedScaleSensors.remove(screenName);
 }
@@ -476,6 +663,7 @@ void ScreenManager::calculateAvailableGeometry(const PhysicalScreen& screen)
                               << "B=" << (screenGeom.bottom() - availGeom.bottom());
 
     m_availableGeometryCache.insert(screenKey, availGeom);
+    syncCachedAvailableGeometry(screenKey, availGeom);
     Q_EMIT availableGeometryChanged(screen, availGeom);
 }
 
@@ -547,14 +735,22 @@ QRect ScreenManager::actualAvailableGeometry(const PhysicalScreen& screen) const
     if (!screen.isValid()) {
         return QRect();
     }
-    const QString screenKey = screen.name;
-    if (m_availableGeometryCache.contains(screenKey)) {
+    if (!m_topologyDirty) {
+        const int idx = trackedScreenIndexByName(screen.name);
+        if (idx >= 0 && idx < m_topology.physAvailGeoms.size()) {
+            const QRect cached = m_topology.physAvailGeoms[idx];
+            if (cached.isValid()) {
+                return cached;
+            }
+        }
+    }
+    if (const auto it = m_availableGeometryCache.constFind(screen.name); it != m_availableGeometryCache.constEnd()) {
         // No qCDebug on cache hits — this is a hot read path called from
         // every overlay-window geometry update; per-call logging floods
         // logs when QT_LOGGING_RULES=*=true is set during debug. The
         // cache-miss path below stays informational (qCInfo) since it
         // only fires once per screen at first access.
-        return m_availableGeometryCache.value(screenKey);
+        return it.value();
     }
     // No cached value — fall back to Qt's availableGeometry, with full
     // screen geometry as a final fallback. A synthetic screen (no QScreen)
@@ -563,10 +759,11 @@ QRect ScreenManager::actualAvailableGeometry(const PhysicalScreen& screen) const
     // branch on cold start.
     const QRect screenGeom = screen.geometry;
     const QRect availGeom = screen.qscreen ? screen.qscreen->availableGeometry() : screenGeom;
-    qCInfo(lcPhosphorScreens) << "actualAvailableGeometry: screen=" << screenKey
+    qCInfo(lcPhosphorScreens) << "actualAvailableGeometry: screen=" << screen.name
                               << "no cache, fallback qtAvail=" << availGeom << "fullScreen=" << screenGeom;
     if (availGeom != screenGeom && availGeom.isValid()) {
-        m_availableGeometryCache.insert(screenKey, availGeom);
+        m_availableGeometryCache.insert(screen.name, availGeom);
+        syncCachedAvailableGeometry(screen.name, availGeom);
         return availGeom;
     }
     return screenGeom;
@@ -583,8 +780,8 @@ QRect ScreenManager::actualAvailableGeometry(QScreen* screen) const
     // consistent. A live QScreen the manager has not tracked yet — a
     // hotplug race — misses the tracked set; fall back to the QScreen's own
     // availableGeometry rather than surface an empty rect.
-    const PhysicalScreen tracked = trackedScreenByName(screen->name());
-    return tracked.isValid() ? actualAvailableGeometry(tracked) : screen->availableGeometry();
+    const int idx = trackedScreenIndexForQScreen(screen);
+    return idx >= 0 ? actualAvailableGeometryByIndex(idx) : screen->availableGeometry();
 }
 
 qreal ScreenManager::logicalScale(const PhysicalScreen& screen) const
@@ -605,10 +802,15 @@ qreal ScreenManager::logicalScale(const PhysicalScreen& screen) const
     // Without the gate that value would be laundered through as though it were
     // the fractional one, which is worse than returning it from the fallback
     // below, where the coarseness is at least stated.
-    if (auto sensor = m_geometrySensors.value(screen.name); sensor && sensor->isVisible() && sensor->handle()) {
-        const qreal sensorScale = sensor->devicePixelRatio();
-        if (sensorScale > 0.0) {
-            return sensorScale;
+    if (!m_geometrySensors.isEmpty()) {
+        if (const auto it = m_geometrySensors.constFind(screen.name); it != m_geometrySensors.constEnd()) {
+            const auto& sensor = it.value();
+            if (sensor && sensor->isVisible() && sensor->handle()) {
+                const qreal sensorScale = sensor->devicePixelRatio();
+                if (sensorScale > 0.0) {
+                    return sensorScale;
+                }
+            }
         }
     }
     // No sensor (synthetic screen), or one not mapped yet. The coarse QScreen
@@ -624,8 +826,8 @@ qreal ScreenManager::logicalScale(QScreen* screen) const
     if (!screen) {
         return 1.0;
     }
-    const PhysicalScreen tracked = trackedScreenByName(screen->name());
-    return tracked.isValid() ? logicalScale(tracked) : screen->devicePixelRatio();
+    const int idx = trackedScreenIndexForQScreen(screen);
+    return idx >= 0 ? logicalScale(m_trackedScreens[idx]) : screen->devicePixelRatio();
 }
 
 bool ScreenManager::eventFilter(QObject* watched, QEvent* event)
@@ -765,7 +967,7 @@ void ScreenManager::acceptCompositorPixelSize(const QString& connectorName)
     // pending, for the host to accept once the connector's screen arrives,
     // and the accepted store holds only tracked connectors, as
     // destroyGeometrySensor keeps it.
-    if (connectorName.isEmpty() || !trackedScreenByName(connectorName).isValid()) {
+    if (connectorName.isEmpty() || trackedScreenIndexByName(connectorName) < 0) {
         return;
     }
     // A pending clear drops the accepted report, so the screen falls back to
@@ -778,11 +980,13 @@ void ScreenManager::acceptCompositorPixelSize(const QString& connectorName)
             return;
         }
         m_acceptedPixelSizes.insert(connectorName, pending.value());
+        m_pixelSizesDirty = true;
         qCInfo(lcPhosphorScreens) << "Compositor pixel size accepted for" << connectorName << "=" << pending.value();
     } else {
         if (m_acceptedPixelSizes.remove(connectorName) == 0) {
             return;
         }
+        m_pixelSizesDirty = true;
         qCInfo(lcPhosphorScreens) << "Compositor pixel size clear accepted for" << connectorName;
     }
     Q_EMIT acceptedPixelSizeChanged(connectorName);
@@ -803,18 +1007,23 @@ bool ScreenManager::hasLogicalScaleSensor(const PhysicalScreen& screen) const
     // A sensor exists from createGeometrySensor until destroyGeometrySensor,
     // mapped or not. logicalScale reads it only once it is mapped, and the
     // eventFilter announces the scale it maps with.
-    return !m_geometrySensors.value(screen.name).isNull();
+    if (m_geometrySensors.isEmpty()) {
+        return false;
+    }
+    const auto it = m_geometrySensors.constFind(screen.name);
+    return it != m_geometrySensors.constEnd() && !it.value().isNull();
 }
 
 bool ScreenManager::isLogicalScaleSensorMapped(const PhysicalScreen& screen) const
 {
     PS_SCREEN_MANAGER_ASSERT_GUI_THREAD();
-    return hasLogicalScaleSensor(screen) && m_mappedScaleSensors.contains(screen.name);
+    return !m_mappedScaleSensors.isEmpty() && hasLogicalScaleSensor(screen)
+        && m_mappedScaleSensors.contains(screen.name);
 }
 
 void ScreenManager::seedPixelSize(const QString& physicalScreenId, const QSize& pixelSize)
 {
-    if (physicalScreenId.isEmpty() || PhosphorIdentity::VirtualScreenId::isVirtual(physicalScreenId)) {
+    if (physicalScreenId.isEmpty() || isVirtualView(physicalScreenId)) {
         return;
     }
     if (!pixelSize.isEmpty()) {
@@ -825,6 +1034,7 @@ void ScreenManager::seedPixelSize(const QString& physicalScreenId, const QSize& 
     } else if (m_seededPixelSizes.remove(physicalScreenId) == 0) {
         return;
     }
+    m_pixelSizesDirty = true;
 
     // The seed answers only for a tracked screen whose connector has no
     // accepted report. Anywhere else the change is not visible through
@@ -850,51 +1060,65 @@ std::optional<QSize> ScreenManager::resolvePixelSize(const QString& screenId, bo
     if (screenId.isEmpty()) {
         return std::nullopt;
     }
-    const bool isVirtual = PhosphorIdentity::VirtualScreenId::isVirtual(screenId);
-    const QString physId = isVirtual ? PhosphorIdentity::VirtualScreenId::extractPhysicalId(screenId) : screenId;
-    const PhysicalScreen screen = trackedScreenFor(physId);
-    if (!screen.isValid()) {
+
+    ensurePixelSizes();
+
+    // Fast path: flat SoA lookup for tracked identifier-keyed virtual screens
+    // avoids scanning screenId for "/vs:" on the common hit path.
+    if (!m_topology.vsIdToFlatIndex.isEmpty()) {
+        if (const auto vsIt = m_topology.vsIdToFlatIndex.constFind(screenId);
+            vsIt != m_topology.vsIdToFlatIndex.constEnd()) {
+            const int vidx = vsIt.value();
+            const QSize vsSize = m_topology.vsPixelSizes[vidx];
+            if (vsSize.isEmpty()) {
+                return std::nullopt;
+            }
+            if (reported) {
+                *reported = (m_topology.physPixelReported[m_topology.vsPhysIdx[vidx]] != 0);
+            }
+            return vsSize;
+        }
+    }
+
+    if (isVirtualView(screenId)) {
+        // Fallback for connector-keyed virtual configs whose key differs from
+        // screen.identifier.
+        const QStringView physView = physicalIdView(screenId);
+        const int pIdx = trackedScreenIndexFor(physView);
+        if (pIdx < 0) {
+            return std::nullopt;
+        }
+        const QSize physical = m_topology.physPixelSizes[pIdx];
+        if (physical.isEmpty()) {
+            return std::nullopt;
+        }
+        const auto cfgIt = m_virtualConfigs.constFind(physView.toString());
+        if (cfgIt == m_virtualConfigs.constEnd()) {
+            return std::nullopt;
+        }
+        for (const auto& def : cfgIt->screens) {
+            if (def.id == screenId) {
+                if (reported) {
+                    *reported = (m_topology.physPixelReported[pIdx] != 0);
+                }
+                return def.absoluteGeometry(QRect(QPoint(), physical)).size();
+            }
+        }
         return std::nullopt;
     }
 
-    // The accepted report only. A pending one may describe a mode the logical
-    // geometry has not caught up with, or another monitor, until the host
-    // accepts it (setCompositorPixelSize).
-    QSize physical;
-    bool fromReport = false;
-    if (const auto it = m_acceptedPixelSizes.constFind(screen.name); it != m_acceptedPixelSizes.constEnd()) {
-        physical = it.value();
-        fromReport = true;
-    } else if (!screen.identifier.isEmpty()) {
-        physical = m_seededPixelSizes.value(screen.identifier);
+    const int pIdx = trackedScreenIndexFor(screenId);
+    if (pIdx < 0) {
+        return std::nullopt;
     }
+    const QSize physical = m_topology.physPixelSizes[pIdx];
     if (physical.isEmpty()) {
         return std::nullopt;
     }
-    if (!isVirtual) {
-        if (reported) {
-            *reported = fromReport;
-        }
-        return physical;
+    if (reported) {
+        *reported = (m_topology.physPixelReported[pIdx] != 0);
     }
-
-    // A virtual screen's share of the output's pixels, split the way its
-    // logical rect is split (rebuildVirtualGeometryCache), over the pixel
-    // rect instead. Looked up by id, never by index, for the reason
-    // getScreenInfo gives.
-    const auto cfgIt = m_virtualConfigs.constFind(physId);
-    if (cfgIt == m_virtualConfigs.constEnd()) {
-        return std::nullopt;
-    }
-    for (const auto& def : cfgIt->screens) {
-        if (def.id == screenId) {
-            if (reported) {
-                *reported = fromReport;
-            }
-            return def.absoluteGeometry(QRect(QPoint(), physical)).size();
-        }
-    }
-    return std::nullopt;
+    return physical;
 }
 
 std::optional<QSize> ScreenManager::pixelSize(const QString& screenId) const
@@ -959,6 +1183,7 @@ void ScreenManager::propagateIdentifierDrift(const QHash<QString, QString>& oldI
         if (const auto seeded = m_seededPixelSizes.constFind(oldId); seeded != m_seededPixelSizes.constEnd()) {
             m_seededPixelSizes.erase(seeded);
             m_seededPixelSizes.insert(newId, seedBefore);
+            m_pixelSizesDirty = true;
         }
         const QString connectorName = screen.name;
         const bool seedAnswerChanged =

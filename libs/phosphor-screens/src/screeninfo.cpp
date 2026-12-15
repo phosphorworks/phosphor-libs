@@ -21,23 +21,55 @@
 #include "PhosphorScreens/ScreenInfo.h"
 #include "screenslogging.h"
 
-#include <QStringList>
+#include <charconv>
 
 namespace PhosphorScreens {
 
+namespace {
+
+QString formatResolution(int width, int height)
+{
+    char wBuf[16];
+    char hBuf[16];
+    const auto [wEnd, wEc] = std::to_chars(wBuf, wBuf + sizeof(wBuf), width);
+    const auto [hEnd, hEc] = std::to_chars(hBuf, hBuf + sizeof(hBuf), height);
+    if (wEc != std::errc{} || hEc != std::errc{}) {
+        return QStringLiteral("%1×%2").arg(width).arg(height);
+    }
+    const qsizetype wLen = static_cast<qsizetype>(wEnd - wBuf);
+    const qsizetype hLen = static_cast<qsizetype>(hEnd - hBuf);
+    QString out;
+    out.reserve(wLen + 1 + hLen);
+    out.append(QLatin1StringView(wBuf, wLen));
+    out.append(QChar(0x00D7)); // '×'
+    out.append(QLatin1StringView(hBuf, hLen));
+    return out;
+}
+
+} // namespace
+
 QVariantList screenInfoListToVariantList(const QList<ScreenInfo>& screens)
 {
+    static const QString kName = QStringLiteral("name");
+    static const QString kIsPrimary = QStringLiteral("isPrimary");
+    static const QString kManufacturer = QStringLiteral("manufacturer");
+    static const QString kModel = QStringLiteral("model");
+    static const QString kWidth = QStringLiteral("width");
+    static const QString kHeight = QStringLiteral("height");
+    static const QString kResolution = QStringLiteral("resolution");
+    static const QString kX = QStringLiteral("x");
+    static const QString kY = QStringLiteral("y");
+    static const QString kScreenId = QStringLiteral("screenId");
+    static const QString kIsVirtualScreen = QStringLiteral("isVirtualScreen");
+    static const QString kVirtualIndex = QStringLiteral("virtualIndex");
+    static const QString kVirtualDisplayName = QStringLiteral("virtualDisplayName");
+    static const QString kConnectorName = QStringLiteral("connectorName");
+    static const QString kDisplayLabel = QStringLiteral("displayLabel");
+    static const QString kEmDashSep = QStringLiteral(" — ");
+    static const QString kMidDotSep = QStringLiteral(" · ");
+
     QVariantList list;
     list.reserve(screens.size());
-
-    const auto vendorModelParts = [](const ScreenInfo& info) -> QStringList {
-        QStringList parts;
-        if (!info.manufacturer.isEmpty())
-            parts.append(info.manufacturer);
-        if (!info.model.isEmpty())
-            parts.append(info.model);
-        return parts;
-    };
 
     for (const ScreenInfo& s : screens) {
         // Sanity-check the virtual identity payload. The producer
@@ -51,77 +83,127 @@ QVariantList screenInfoListToVariantList(const QList<ScreenInfo>& screens)
                                          << ") — label will report VS" << (s.virtualIndex + 1);
         }
 
+        const bool hasManuf = !s.manufacturer.isEmpty();
+        const bool hasModel = !s.model.isEmpty();
+        const bool hasVendorModel = hasManuf || hasModel;
+        const bool hasResolution = s.width > 0 && s.height > 0;
+        const QString resolutionStr = hasResolution ? formatResolution(s.width, s.height) : QString();
+
         QVariantMap map;
-        map[QStringLiteral("name")] = s.name;
-        map[QStringLiteral("isPrimary")] = s.isPrimary;
-        if (!s.manufacturer.isEmpty())
-            map[QStringLiteral("manufacturer")] = s.manufacturer;
-        if (!s.model.isEmpty())
-            map[QStringLiteral("model")] = s.model;
+        map.insert(kName, s.name);
+        map.insert(kIsPrimary, s.isPrimary);
+        if (hasManuf) {
+            map.insert(kManufacturer, s.manufacturer);
+        }
+        if (hasModel) {
+            map.insert(kModel, s.model);
+        }
         // Emit each dimension independently — the previous all-or-
         // nothing form dropped both width and height when only one
         // was positive, even though consumers binding `map.width`
         // separately can handle a sentinel zero.
-        if (s.width > 0)
-            map[QStringLiteral("width")] = s.width;
-        if (s.height > 0)
-            map[QStringLiteral("height")] = s.height;
-        if (s.width > 0 && s.height > 0)
-            map[QStringLiteral("resolution")] = QStringLiteral("%1×%2").arg(s.width).arg(s.height);
+        if (s.width > 0) {
+            map.insert(kWidth, s.width);
+        }
+        if (s.height > 0) {
+            map.insert(kHeight, s.height);
+        }
+        if (hasResolution) {
+            map.insert(kResolution, resolutionStr);
+        }
         // Position is always emitted (unlike width/height): 0,0 is a valid
         // screen-space origin, so the >0 skip used for dimensions would
         // wrongly drop a monitor sitting at the coordinate origin from a
         // multi-monitor map.
-        map[QStringLiteral("x")] = s.x;
-        map[QStringLiteral("y")] = s.y;
-        if (!s.screenId.isEmpty())
-            map[QStringLiteral("screenId")] = s.screenId;
+        map.insert(kX, s.x);
+        map.insert(kY, s.y);
+        if (!s.screenId.isEmpty()) {
+            map.insert(kScreenId, s.screenId);
+        }
         // Always emit the flag — QML consumers that test
         // `map.isVirtualScreen` would otherwise see `undefined` for
         // physical screens (a key that's absent reads as undefined,
         // not false) and have to write `=== true` instead.
-        map[QStringLiteral("isVirtualScreen")] = s.isVirtualScreen;
+        map.insert(kIsVirtualScreen, s.isVirtualScreen);
         if (s.isVirtualScreen) {
-            map[QStringLiteral("virtualIndex")] = s.virtualIndex;
-            if (!s.virtualDisplayName.isEmpty())
-                map[QStringLiteral("virtualDisplayName")] = s.virtualDisplayName;
+            map.insert(kVirtualIndex, s.virtualIndex);
+            if (!s.virtualDisplayName.isEmpty()) {
+                map.insert(kVirtualDisplayName, s.virtualDisplayName);
+            }
         }
-        if (!s.connectorName.isEmpty())
-            map[QStringLiteral("connectorName")] = s.connectorName;
+        if (!s.connectorName.isEmpty()) {
+            map.insert(kConnectorName, s.connectorName);
+        }
 
         // Pre-computed display label for QML consumers (context menus,
-        // selectors, etc.). Single source of truth — avoids duplicating
-        // label-building logic in QML.
+        // selectors, etc.). Built directly into one pre-reserved buffer to
+        // avoid temporary QStringList and formatting allocations.
+        const qsizetype vendorLen = s.manufacturer.size() + s.model.size() + (hasManuf && hasModel ? 1 : 0);
+        const qsizetype estLen =
+            (s.isVirtualScreen ? (s.virtualDisplayName.isEmpty() ? 16 : s.virtualDisplayName.size()) + 3 : 0)
+            + (hasVendorModel ? vendorLen : qMax(s.name.size(), s.connectorName.size()))
+            + (hasResolution ? resolutionStr.size() + 3 : 0)
+            + (!s.connectorName.isEmpty() ? s.connectorName.size() + 3 : 0);
         QString label;
-        const QStringList parts = vendorModelParts(s);
+        label.reserve(estLen);
+
+        auto appendVendorModel = [&]() {
+            if (hasManuf) {
+                label.append(s.manufacturer);
+            }
+            if (hasManuf && hasModel) {
+                label.append(QLatin1Char(' '));
+            }
+            if (hasModel) {
+                label.append(s.model);
+            }
+        };
+
         if (s.isVirtualScreen) {
-            const QString vsName =
-                s.virtualDisplayName.isEmpty() ? QStringLiteral("VS%1").arg(s.virtualIndex + 1) : s.virtualDisplayName;
-            const QString monitorName = parts.isEmpty() ? s.connectorName : parts.join(QLatin1Char(' '));
-            label = monitorName.isEmpty() ? vsName : vsName + QStringLiteral(" — ") + monitorName;
+            if (!s.virtualDisplayName.isEmpty()) {
+                label.append(s.virtualDisplayName);
+            } else {
+                label.append(QLatin1StringView("VS"));
+                char idxBuf[16];
+                const auto [idxEnd, idxEc] = std::to_chars(idxBuf, idxBuf + sizeof(idxBuf), s.virtualIndex + 1);
+                if (idxEc == std::errc{}) {
+                    label.append(QLatin1StringView(idxBuf, static_cast<qsizetype>(idxEnd - idxBuf)));
+                } else {
+                    label.append(QString::number(s.virtualIndex + 1));
+                }
+            }
+            if (hasVendorModel) {
+                label.append(kEmDashSep);
+                appendVendorModel();
+            } else if (!s.connectorName.isEmpty()) {
+                label.append(kEmDashSep);
+                label.append(s.connectorName);
+            }
+        } else if (hasVendorModel) {
+            appendVendorModel();
         } else {
-            label = parts.isEmpty() ? s.name : parts.join(QLatin1Char(' '));
+            label.append(s.name);
         }
-        if (s.width > 0 && s.height > 0) {
-            label += QStringLiteral(" (%1×%2)").arg(s.width).arg(s.height);
+
+        if (hasResolution) {
+            label.append(QLatin1StringView(" ("));
+            label.append(resolutionStr);
+            label.append(QLatin1Char(')'));
         }
         // Disambiguate monitors that share a make/model by appending the
         // physical connector — two "LG Ultra HD" panels become "… · DP-1" /
-        // "… · HDMI-A-1". This matters for virtual screens too: virtualIndex is
-        // per-physical-monitor (VS1/VS2 repeat on every monitor — see
-        // ScreenInfo.h), so the connector is what distinguishes "VS1 — LG Ultra
-        // HD" on DP-1 from the same on DP-2. Skip only when the connector is
-        // already the label's monitor name (no make/model): a virtual screen
-        // then reads "VS1 — DP-2" and a physical one "DP-2", so "· DP-2" would
-        // be redundant.
+        // "… · HDMI-A-1". Skip only when the connector is already the label's
+        // monitor name (no make/model).
         if (!s.connectorName.isEmpty()) {
-            const bool connectorAlreadyShown = parts.isEmpty() && (s.isVirtualScreen || s.name == s.connectorName);
-            if (!connectorAlreadyShown)
-                label += QStringLiteral(" · ") + s.connectorName;
+            const bool connectorAlreadyShown = !hasVendorModel && (s.isVirtualScreen || s.name == s.connectorName);
+            if (!connectorAlreadyShown) {
+                label.append(kMidDotSep);
+                label.append(s.connectorName);
+            }
         }
-        map[QStringLiteral("displayLabel")] = label;
+        map.insert(kDisplayLabel, std::move(label));
 
-        list.append(map);
+        list.append(std::move(map));
     }
 
     return list;

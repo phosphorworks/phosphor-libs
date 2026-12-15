@@ -8,6 +8,7 @@
 
 #include "PhosphorScreens/VirtualScreen.h"
 #include "screenslogging.h"
+#include "virtualidview.h"
 
 #include <PhosphorIdentity/VirtualScreenId.h>
 
@@ -39,9 +40,35 @@ qint64 edgeDistance(const QRect& rect, const QPoint& point)
 
 /// Exclusive-right containment: a point at x+width or y+height belongs
 /// to the next virtual screen, not this one.
-bool containsExclusive(const QRect& r, const QPoint& p)
+inline bool containsExclusive(const QRect& r, const QPoint& p) noexcept
 {
     return p.x() >= r.x() && p.x() < r.x() + r.width() && p.y() >= r.y() && p.y() < r.y() + r.height();
+}
+
+using Detail::isVirtualView;
+using Detail::physicalIdView;
+
+/// Hit-test a contiguous slice of precomputed virtual-screen rects.
+/// Returns the flat index of the containing virtual screen, or the nearest
+/// by squared edge distance when no rect contains @p globalPos.
+int findVirtualScreenInSlice(const QRect* absGeoms, int offset, int count, const QPoint& globalPos) noexcept
+{
+    const int end = offset + count;
+    for (int i = offset; i < end; ++i) {
+        if (containsExclusive(absGeoms[i], globalPos)) {
+            return i;
+        }
+    }
+    int nearestIdx = -1;
+    qint64 minDist = std::numeric_limits<qint64>::max();
+    for (int i = offset; i < end; ++i) {
+        const qint64 dist = edgeDistance(absGeoms[i], globalPos);
+        if (dist < minDist) {
+            minDist = dist;
+            nearestIdx = i;
+        }
+    }
+    return nearestIdx;
 }
 } // namespace
 
@@ -84,27 +111,47 @@ bool ScreenManager::setVirtualScreenConfig(const QString& physicalScreenId, cons
     bool regionsOnly = false;
     if (oldConfig.screens.size() == config.screens.size() && oldConfig.screens.size() >= 2) {
         regionsOnly = true;
-        QHash<QString, const VirtualScreenDef*> oldById;
-        oldById.reserve(oldConfig.screens.size());
-        for (const auto& def : oldConfig.screens) {
-            oldById.insert(def.id, &def);
-        }
-        for (const auto& newDef : config.screens) {
-            auto it = oldById.constFind(newDef.id);
-            if (it == oldById.constEnd()) {
-                regionsOnly = false;
-                break;
-            }
-            const VirtualScreenDef* oldDef = it.value();
+        const int count = static_cast<int>(config.screens.size());
+        auto matchesMetadata = [](const VirtualScreenDef& oldDef, const VirtualScreenDef& newDef) {
             // displayName deliberately participates in topology detection:
             // OSD labels and any downstream consumer that caches by
             // display name need the full virtualScreensChanged fan-out,
             // not the cheap regions-only one (see
             // testSignal_displayNameOnly_firesVirtualScreensChanged).
-            if (oldDef->displayName != newDef.displayName || oldDef->index != newDef.index
-                || oldDef->physicalScreenId != newDef.physicalScreenId) {
-                regionsOnly = false;
-                break;
+            return oldDef.displayName == newDef.displayName && oldDef.index == newDef.index
+                && oldDef.physicalScreenId == newDef.physicalScreenId;
+        };
+        if (count <= 16) {
+            for (int i = 0; i < count; ++i) {
+                const VirtualScreenDef& newDef = config.screens[i];
+                const VirtualScreenDef* oldDef = nullptr;
+                if (oldConfig.screens[i].id == newDef.id) {
+                    oldDef = &oldConfig.screens[i];
+                } else {
+                    for (int j = 0; j < count; ++j) {
+                        if (oldConfig.screens[j].id == newDef.id) {
+                            oldDef = &oldConfig.screens[j];
+                            break;
+                        }
+                    }
+                }
+                if (!oldDef || !matchesMetadata(*oldDef, newDef)) {
+                    regionsOnly = false;
+                    break;
+                }
+            }
+        } else {
+            QHash<QString, const VirtualScreenDef*> oldById;
+            oldById.reserve(count);
+            for (const auto& def : oldConfig.screens) {
+                oldById.insert(def.id, &def);
+            }
+            for (const auto& newDef : config.screens) {
+                const auto it = oldById.constFind(newDef.id);
+                if (it == oldById.constEnd() || !matchesMetadata(*it.value(), newDef)) {
+                    regionsOnly = false;
+                    break;
+                }
             }
         }
     }
@@ -173,6 +220,7 @@ QStringList ScreenManager::effectiveScreenIds() const
     }
 
     QStringList result;
+    result.reserve(m_trackedScreens.size());
     for (const auto& tracked : std::as_const(m_trackedScreens)) {
         const QString physId = tracked.identifier;
         if (physId.isEmpty()) {
@@ -205,6 +253,7 @@ QStringList ScreenManager::virtualScreenIdsFor(const QString& physicalScreenId) 
     auto it = m_virtualConfigs.constFind(physicalScreenId);
     if (it != m_virtualConfigs.constEnd() && it->hasSubdivisions()) {
         QStringList ids;
+        ids.reserve(it->screens.size());
         for (const auto& vs : it->screens) {
             ids.append(vs.id);
         }
@@ -216,17 +265,45 @@ QStringList ScreenManager::virtualScreenIdsFor(const QString& physicalScreenId) 
 QRect ScreenManager::screenGeometry(const QString& screenId) const
 {
     PS_SCREEN_MANAGER_ASSERT_GUI_THREAD();
-    if (PhosphorIdentity::VirtualScreenId::isVirtual(screenId)) {
-        if (!m_virtualGeometryCache.contains(screenId)) {
-            QString physId = PhosphorIdentity::VirtualScreenId::extractPhysicalId(screenId);
-            rebuildVirtualGeometryCache(physId);
+    ensureTopology();
+    if (!m_topology.vsIdToFlatIndex.isEmpty()) {
+        if (const auto vsIt = m_topology.vsIdToFlatIndex.constFind(screenId);
+            vsIt != m_topology.vsIdToFlatIndex.constEnd()) {
+            const QRect cached = m_topology.vsAbsGeoms[vsIt.value()];
+            if (cached.isValid()) {
+                // Resolved — clear any stale warn-once entry so a later,
+                // genuinely-new miss on this id surfaces again.
+                if (!m_warnedVirtualGeometryMisses.isEmpty()) {
+                    m_warnedVirtualGeometryMisses.remove(screenId);
+                }
+                return cached;
+            }
         }
-        QRect cached = m_virtualGeometryCache.value(screenId);
-        if (cached.isValid()) {
-            // Resolved — clear any stale warn-once entry so a later,
-            // genuinely-new miss on this id surfaces again.
-            m_warnedVirtualGeometryMisses.remove(screenId);
-            return cached;
+    }
+    if (isVirtualView(screenId)) {
+        // Fallback for connector-keyed virtual configs whose key differs from
+        // screen.identifier.
+        if (!m_virtualConfigs.isEmpty()) {
+            const QStringView physView = physicalIdView(screenId);
+            const int pIdx = trackedScreenIndexFor(physView);
+            if (pIdx >= 0) {
+                const auto cfgIt = m_virtualConfigs.constFind(physView.toString());
+                if (cfgIt != m_virtualConfigs.constEnd()) {
+                    const QRect physGeom = m_topology.physGeoms[pIdx];
+                    for (const auto& vs : cfgIt->screens) {
+                        if (vs.id == screenId) {
+                            const QRect absGeom = vs.absoluteGeometry(physGeom);
+                            if (absGeom.isValid()) {
+                                if (!m_warnedVirtualGeometryMisses.isEmpty()) {
+                                    m_warnedVirtualGeometryMisses.remove(screenId);
+                                }
+                                return absGeom;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
         }
         if (!m_warnedVirtualGeometryMisses.contains(screenId)) {
             m_warnedVirtualGeometryMisses.insert(screenId);
@@ -235,25 +312,23 @@ QRect ScreenManager::screenGeometry(const QString& screenId) const
         }
         return QRect();
     }
-    const PhysicalScreen screen = trackedScreenFor(screenId);
-    return screen.isValid() ? screen.geometry : QRect();
+    const int pIdx = trackedScreenIndexFor(screenId);
+    return pIdx >= 0 ? m_topology.physGeoms[pIdx] : QRect();
 }
 
 QRect ScreenManager::screenAvailableGeometry(const QString& screenId) const
 {
     PS_SCREEN_MANAGER_ASSERT_GUI_THREAD();
-    if (PhosphorIdentity::VirtualScreenId::isVirtual(screenId)) {
-        QRect vsGeom = screenGeometry(screenId);
+    ensureTopology();
+    auto intersectVirtual = [this, &screenId](const QRect& vsGeom, int pIdx) -> QRect {
         if (!vsGeom.isValid()) {
             return QRect();
         }
-        QString physId = PhosphorIdentity::VirtualScreenId::extractPhysicalId(screenId);
-        const PhysicalScreen screen = trackedScreenFor(physId);
-        if (!screen.isValid()) {
+        if (pIdx < 0) {
             return vsGeom;
         }
-        QRect physAvail = actualAvailableGeometry(screen);
-        QRect result = vsGeom.intersected(physAvail);
+        const QRect physAvail = actualAvailableGeometryByIndex(pIdx);
+        const QRect result = vsGeom.intersected(physAvail);
         if (!result.isValid() || result.width() < MinUsableScreenDimension
             || result.height() < MinUsableScreenDimension) {
             qCWarning(lcPhosphorScreens) << "screenAvailableGeometry: panel leaves insufficient space in virtual screen"
@@ -261,15 +336,41 @@ QRect ScreenManager::screenAvailableGeometry(const QString& screenId) const
             return vsGeom;
         }
         return result;
+    };
+
+    if (!m_topology.vsIdToFlatIndex.isEmpty()) {
+        if (const auto vsIt = m_topology.vsIdToFlatIndex.constFind(screenId);
+            vsIt != m_topology.vsIdToFlatIndex.constEnd()) {
+            const int vidx = vsIt.value();
+            const QRect vsGeom = m_topology.vsAbsGeoms[vidx];
+            if (vsGeom.isValid() && !m_warnedVirtualGeometryMisses.isEmpty()) {
+                m_warnedVirtualGeometryMisses.remove(screenId);
+            }
+            return intersectVirtual(vsGeom, m_topology.vsPhysIdx[vidx]);
+        }
+    }
+    if (isVirtualView(screenId)) {
+        const QRect vsGeom = screenGeometry(screenId);
+        const int pIdx = vsGeom.isValid() ? trackedScreenIndexFor(physicalIdView(screenId)) : -1;
+        return intersectVirtual(vsGeom, pIdx);
     }
 
-    const PhysicalScreen screen = trackedScreenFor(screenId);
-    return screen.isValid() ? actualAvailableGeometry(screen) : QRect();
+    const int pIdx = trackedScreenIndexFor(screenId);
+    return pIdx >= 0 ? actualAvailableGeometryByIndex(pIdx) : QRect();
 }
 
 PhysicalScreen ScreenManager::physicalScreenFor(const QString& screenId) const
 {
-    return trackedScreenFor(PhosphorIdentity::VirtualScreenId::extractPhysicalId(screenId));
+    PS_SCREEN_MANAGER_ASSERT_GUI_THREAD();
+    ensureTopology();
+    if (!m_topology.vsIdToFlatIndex.isEmpty()) {
+        if (const auto vsIt = m_topology.vsIdToFlatIndex.constFind(screenId);
+            vsIt != m_topology.vsIdToFlatIndex.constEnd()) {
+            return m_trackedScreens[m_topology.vsPhysIdx[vsIt.value()]];
+        }
+    }
+    const int pIdx = trackedScreenIndexFor(physicalIdView(screenId));
+    return pIdx >= 0 ? m_trackedScreens[pIdx] : PhysicalScreen{};
 }
 
 bool ScreenManager::hasVirtualScreens(const QString& physicalScreenId) const
@@ -282,11 +383,18 @@ bool ScreenManager::hasVirtualScreens(const QString& physicalScreenId) const
 VirtualScreenDef::PhysicalEdges ScreenManager::physicalEdgesFor(const QString& screenId) const
 {
     PS_SCREEN_MANAGER_ASSERT_GUI_THREAD();
-    if (!PhosphorIdentity::VirtualScreenId::isVirtual(screenId)) {
+    ensureTopology();
+    if (!m_topology.vsIdToFlatIndex.isEmpty()) {
+        if (const auto vsIt = m_topology.vsIdToFlatIndex.constFind(screenId);
+            vsIt != m_topology.vsIdToFlatIndex.constEnd()) {
+            return m_topology.vsEdges[vsIt.value()];
+        }
+    }
+    if (m_virtualConfigs.isEmpty() || !isVirtualView(screenId)) {
         return {true, true, true, true};
     }
-    QString physId = PhosphorIdentity::VirtualScreenId::extractPhysicalId(screenId);
-    auto it = m_virtualConfigs.constFind(physId);
+    const QString physId = PhosphorIdentity::VirtualScreenId::extractPhysicalId(screenId);
+    const auto it = m_virtualConfigs.constFind(physId);
     if (it == m_virtualConfigs.constEnd()) {
         return {true, true, true, true};
     }
@@ -301,8 +409,23 @@ VirtualScreenDef::PhysicalEdges ScreenManager::physicalEdgesFor(const QString& s
 QString ScreenManager::virtualScreenAt(const QPoint& globalPos, const QString& physicalScreenId) const
 {
     PS_SCREEN_MANAGER_ASSERT_GUI_THREAD();
-    const PhysicalScreen screen = trackedScreenFor(physicalScreenId);
-    return virtualScreenAtWithScreen(globalPos, physicalScreenId, screen);
+    ensureTopology();
+    if (!physicalScreenId.isEmpty()) {
+        const int physCount = static_cast<int>(m_trackedScreens.size());
+        for (int i = 0; i < physCount; ++i) {
+            if (m_trackedScreens[i].identifier == physicalScreenId) {
+                const int count = m_topology.physVsCount[i];
+                if (count > 0) {
+                    const int hit = findVirtualScreenInSlice(m_topology.vsAbsGeoms.constData(),
+                                                             m_topology.physVsOffset[i], count, globalPos);
+                    return hit >= 0 ? m_topology.vsIds[hit] : QString();
+                }
+                return {};
+            }
+        }
+    }
+    const int pIdx = trackedScreenIndexFor(physicalScreenId);
+    return pIdx >= 0 ? virtualScreenAtWithScreen(globalPos, physicalScreenId, m_trackedScreens[pIdx]) : QString();
 }
 
 QString ScreenManager::virtualScreenAtWithScreen(const QPoint& globalPos, const QString& physicalScreenId,
@@ -312,18 +435,16 @@ QString ScreenManager::virtualScreenAtWithScreen(const QPoint& globalPos, const 
     if (it == m_virtualConfigs.constEnd() || !screen.isValid()) {
         return {};
     }
-    QRect physGeom = screen.geometry;
+    const QRect physGeom = screen.geometry;
     for (const auto& vs : it->screens) {
-        QRect absGeom = vs.absoluteGeometry(physGeom);
-        if (containsExclusive(absGeom, globalPos)) {
+        if (containsExclusive(vs.absoluteGeometry(physGeom), globalPos)) {
             return vs.id;
         }
     }
     QString nearestId;
     qint64 minDist = std::numeric_limits<qint64>::max();
     for (const auto& vs : it->screens) {
-        QRect absGeom = vs.absoluteGeometry(physGeom);
-        qint64 dist = edgeDistance(absGeom, globalPos);
+        const qint64 dist = edgeDistance(vs.absoluteGeometry(physGeom), globalPos);
         if (dist < minDist) {
             minDist = dist;
             nearestId = vs.id;
@@ -335,67 +456,50 @@ QString ScreenManager::virtualScreenAtWithScreen(const QPoint& globalPos, const 
 QString ScreenManager::effectiveScreenAt(const QPoint& globalPos) const
 {
     PS_SCREEN_MANAGER_ASSERT_GUI_THREAD();
-    for (const auto& screen : m_trackedScreens) {
+    ensureTopology();
+    const int physCount = static_cast<int>(m_topology.physGeoms.size());
+    const QRect* physGeoms = m_topology.physGeoms.constData();
+    for (int i = 0; i < physCount; ++i) {
         // Exclusive-right containment (shared helper) to match VS lookup
         // semantics — a point on the boundary between two adjacent physical
         // screens belongs to the screen whose origin is that pixel, never
         // both. QRect::contains() is inclusive on all four edges, which
         // would pick the first screen in iteration order and hide layout
         // bugs where two screens share an edge.
-        if (!containsExclusive(screen.geometry, globalPos)) {
+        if (!containsExclusive(physGeoms[i], globalPos)) {
             continue;
         }
-        const QString physId = screen.identifier;
-        if (hasVirtualScreens(physId)) {
-            QString vsId = virtualScreenAtWithScreen(globalPos, physId, screen);
-            if (!vsId.isEmpty()) {
-                return vsId;
+        const int vsCount = m_topology.physVsCount[i];
+        if (vsCount > 0) {
+            const int hit = findVirtualScreenInSlice(m_topology.vsAbsGeoms.constData(), m_topology.physVsOffset[i],
+                                                     vsCount, globalPos);
+            if (hit >= 0) {
+                return m_topology.vsIds[hit];
             }
         }
-        return physId;
+        return m_trackedScreens[i].identifier;
     }
     return {};
 }
 
 void ScreenManager::invalidateVirtualGeometryCache(const QString& physicalScreenId) const
 {
+    m_topologyDirty = true;
+    m_pixelSizesDirty = true;
+    if (m_warnedVirtualGeometryMisses.isEmpty()) {
+        return;
+    }
     if (physicalScreenId.isEmpty()) {
-        m_virtualGeometryCache.clear();
         m_warnedVirtualGeometryMisses.clear();
         return;
     }
-    auto it = m_virtualGeometryCache.begin();
-    while (it != m_virtualGeometryCache.end()) {
-        if (PhosphorIdentity::VirtualScreenId::extractPhysicalId(it.key()) == physicalScreenId) {
-            it = m_virtualGeometryCache.erase(it);
-        } else {
-            ++it;
-        }
-    }
     auto wit = m_warnedVirtualGeometryMisses.begin();
     while (wit != m_warnedVirtualGeometryMisses.end()) {
-        if (PhosphorIdentity::VirtualScreenId::extractPhysicalId(*wit) == physicalScreenId) {
+        if (physicalIdView(*wit) == physicalScreenId) {
             wit = m_warnedVirtualGeometryMisses.erase(wit);
         } else {
             ++wit;
         }
-    }
-}
-
-void ScreenManager::rebuildVirtualGeometryCache(const QString& physicalScreenId) const
-{
-    auto it = m_virtualConfigs.constFind(physicalScreenId);
-    if (it == m_virtualConfigs.constEnd()) {
-        return;
-    }
-    const PhysicalScreen screen = trackedScreenFor(physicalScreenId);
-    if (!screen.isValid()) {
-        return;
-    }
-    invalidateVirtualGeometryCache(physicalScreenId);
-    QRect physGeom = screen.geometry;
-    for (const auto& vs : it->screens) {
-        m_virtualGeometryCache.insert(vs.id, vs.absoluteGeometry(physGeom));
     }
 }
 

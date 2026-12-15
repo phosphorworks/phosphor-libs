@@ -10,9 +10,13 @@
 #include <QRectF>
 #include <QSet>
 #include <QString>
+#include <QStringView>
 #include <QVector>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstdint>
 #include <utility>
 
 namespace PhosphorScreens {
@@ -201,8 +205,32 @@ struct VirtualScreenConfig
                             .arg(maxScreensPerPhysical));
         }
 
-        QSet<QString> seenIds;
-        QSet<int> seenIndices;
+        auto matchesExpectedId = [](QStringView id, QStringView physId, int index) -> bool {
+            if (physId.isEmpty() || index < 0) {
+                return false;
+            }
+            char digits[16];
+            const auto [ptr, ec] = std::to_chars(digits, digits + sizeof(digits), index);
+            if (ec != std::errc{}) {
+                return false;
+            }
+            const qsizetype digitLen = static_cast<qsizetype>(ptr - digits);
+            constexpr QLatin1String sep = PhosphorIdentity::VirtualScreenId::Separator;
+            const qsizetype expectedLen = physId.size() + sep.size() + digitLen;
+            return id.size() == expectedLen && id.startsWith(physId) && id.sliced(physId.size(), sep.size()) == sep
+                && id.sliced(physId.size() + sep.size()) == QLatin1StringView(digits, digitLen);
+        };
+
+        // Zero-allocation duplicate tracking for typical configs. Indices below
+        // 64 fit in a single register, and larger indices spill to a stack array
+        // before allocating a QSet. Because def.id == physId + "/vs:" + index
+        // is verified first, duplicate def.id and duplicate def.index are
+        // identical predicates.
+        uint64_t seenSmallMask = 0;
+        std::array<int, 16> seenLargeStack{};
+        int seenLargeStackCount = 0;
+        QSet<int> seenLargeOverflow;
+
         for (const auto& def : cfg.screens) {
             if (!def.isValid()) {
                 return fail(QStringLiteral("invalid VirtualScreenDef id='%1' region=(%2,%3 %4x%5)")
@@ -216,20 +244,37 @@ struct VirtualScreenConfig
                 return fail(QStringLiteral("def.physicalScreenId '%1' does not match config '%2' for def '%3'")
                                 .arg(def.physicalScreenId, cfg.physicalScreenId, def.id));
             }
-            const QString expectedId = PhosphorIdentity::VirtualScreenId::make(cfg.physicalScreenId, def.index);
-            if (def.id != expectedId) {
+            if (!matchesExpectedId(def.id, cfg.physicalScreenId, def.index)) {
+                const QString expectedId = PhosphorIdentity::VirtualScreenId::make(cfg.physicalScreenId, def.index);
                 return fail(QStringLiteral("def.id '%1' does not match expected '%2' for index %3")
                                 .arg(def.id, expectedId)
                                 .arg(def.index));
             }
-            if (seenIds.contains(def.id)) {
+            bool duplicate = false;
+            if (def.index < 64) {
+                const uint64_t bit = uint64_t{1} << static_cast<unsigned>(def.index);
+                duplicate = (seenSmallMask & bit) != 0;
+                seenSmallMask |= bit;
+            } else {
+                for (int k = 0; k < seenLargeStackCount; ++k) {
+                    if (seenLargeStack[static_cast<size_t>(k)] == def.index) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) {
+                    if (seenLargeStackCount < static_cast<int>(seenLargeStack.size())) {
+                        seenLargeStack[static_cast<size_t>(seenLargeStackCount++)] = def.index;
+                    } else if (seenLargeOverflow.contains(def.index)) {
+                        duplicate = true;
+                    } else {
+                        seenLargeOverflow.insert(def.index);
+                    }
+                }
+            }
+            if (duplicate) {
                 return fail(QStringLiteral("duplicate def.id %1").arg(def.id));
             }
-            seenIds.insert(def.id);
-            if (seenIndices.contains(def.index)) {
-                return fail(QStringLiteral("duplicate def.index %1").arg(def.index));
-            }
-            seenIndices.insert(def.index);
         }
 
         // Pairwise overlap check (tolerance-aware).
@@ -316,20 +361,30 @@ struct VirtualScreenConfig
     /// and silently corrupt geometry).
     bool rotateRegions(const QVector<QString>& orderedIds, bool clockwise)
     {
-        if (orderedIds.size() < 2) {
+        const int n = static_cast<int>(orderedIds.size());
+        if (n < 2) {
             return false;
         }
-        QSet<QString> seenIds;
-        seenIds.reserve(orderedIds.size());
-        QVector<int> defIndices;
-        defIndices.reserve(orderedIds.size());
-        for (const auto& id : orderedIds) {
-            if (seenIds.contains(id)) {
-                return false; // duplicate id in orderedIds
-            }
-            seenIds.insert(id);
+        constexpr int kStackCap = 16;
+        std::array<int, kStackCap> stackIndices{};
+        std::array<QRectF, kStackCap> stackRegions{};
+        QVector<int> heapIndices;
+        QVector<QRectF> heapRegions;
+        int* defIndices = stackIndices.data();
+        QRectF* regions = stackRegions.data();
+        if (n > kStackCap) {
+            heapIndices.resize(n);
+            heapRegions.resize(n);
+            defIndices = heapIndices.data();
+            regions = heapRegions.data();
+        }
+
+        uint64_t seenMask = 0;
+        const int screenCount = static_cast<int>(screens.size());
+        for (int k = 0; k < n; ++k) {
+            const QString& id = orderedIds[k];
             int found = -1;
-            for (int i = 0; i < screens.size(); ++i) {
+            for (int i = 0; i < screenCount; ++i) {
                 if (screens[i].id == id) {
                     found = i;
                     break;
@@ -338,13 +393,24 @@ struct VirtualScreenConfig
             if (found < 0) {
                 return false;
             }
-            defIndices.append(found);
-        }
-        const int n = defIndices.size();
-        QVector<QRectF> regions;
-        regions.reserve(n);
-        for (int idx : defIndices) {
-            regions.append(screens[idx].region);
+            // Same id deterministically resolves to the same first matching
+            // screen index, so tracking seen indices detects duplicate ids
+            // without allocating a QSet<QString>.
+            if (found < 64) {
+                const uint64_t bit = uint64_t{1} << static_cast<unsigned>(found);
+                if ((seenMask & bit) != 0) {
+                    return false;
+                }
+                seenMask |= bit;
+            } else {
+                for (int prev = 0; prev < k; ++prev) {
+                    if (defIndices[prev] == found) {
+                        return false;
+                    }
+                }
+            }
+            defIndices[k] = found;
+            regions[k] = screens[found].region;
         }
         for (int i = 0; i < n; ++i) {
             const int src = clockwise ? (i + 1) % n : (i - 1 + n) % n;

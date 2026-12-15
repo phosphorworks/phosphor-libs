@@ -168,6 +168,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-screens: `ScreenManager` replaces `m_virtualGeometryCache` with a flat Structure-of-Arrays topology table
+  for steady-state zero-allocation hit-testing and geometry queries. This changes the `ScreenManager` layout and breaks
+  the ABI. Rebuild code that uses `ScreenManager`. `VirtualScreenConfig::rotateRegions()` and `VirtualScreenSwapper`
+  use stack buffers up to 16 virtual screens and spill to heap storage past that limit. `VirtualScreenConfig::isValid()`
+  tracks indices below 64 in a bitmask, keeps up to 16 larger indices on the stack, and spills past 16 to a set.
+  `ScreenIdentity` uses flat contiguous caches with `QStringView` lookup, and `PlasmaPanelSource` parses script output
+  with a zero-allocation line scanner instead of `QRegularExpression`. `screenInfoListToVariantList()` reuses static
+  keys and pre-reserves each display label buffer.
 - phosphor-audio: `CavaSpectrumProvider` replaces its internal byte buffer and smoothed vector with
   `SpectrumFrameParser`, which changes its layout and breaks the ABI. Rebuild code that uses `CavaSpectrumProvider`.
 - phosphor-config: `IBackend` adds seven virtual single-key read hooks (`readGroupString()`, `readGroupInt()`,
