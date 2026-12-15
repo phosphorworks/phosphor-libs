@@ -82,9 +82,8 @@ public:
 /**
  * @brief Compositor host abstraction for shared placement handlers.
  *
- * Replaces ICompositorBridge with typed generational identities (WindowId and
- * OutputId), explicit liveness checks, flat value snapshots, and zero D-Bus or
- * QObject coupling.
+ * Provides typed generational identities (WindowId and OutputId), explicit
+ * liveness checks, flat value snapshots, and zero D-Bus or QObject coupling.
  *
  * Contracts:
  * - Const query methods MUST NOT synchronously dispatch host events or re-enter

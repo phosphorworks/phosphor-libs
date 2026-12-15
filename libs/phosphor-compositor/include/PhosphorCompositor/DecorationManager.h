@@ -5,7 +5,6 @@
 
 #include "phosphorcompositor_export.h"
 
-#include <PhosphorCompositor/ICompositorBridge.h>
 #include <PhosphorCompositor/IHost.h>
 
 #include <QHash>
@@ -28,18 +27,17 @@ namespace PhosphorCompositor {
  * (setRuleOverride / clearAllRuleOverrides); there is exactly one owner kind.
  *
  * Invariants this class centralizes:
- *  - Capability gate: userCanSetNoBorder() — false for CSD apps
- *    (GTK/Electron) and other non-toggleable windows, which are tracked as
- *    owned but never physically touched.
+ *  - Capability gate: WindowStateFlags::UserCanSetNoBorder is false for CSD
+ *    apps (GTK/Electron) and other non-toggleable windows, which are tracked
+ *    as owned but never physically touched.
  *  - Prior-state capture: a window that was already borderless when first
  *    acquired (user's own compositor rule) is restored to borderless, never
  *    force-decorated.
  *  - Geometry preservation: the compositor holds the CLIENT size constant
  *    across a decoration change, so toggling the decoration on a placed
  *    window changes the frame height by the title-bar height. Hiding a
- *    placed window therefore captures moveResizeGeometry() — NOT
- *    frameGeometry(), which lags on Wayland until the client acks the
- *    configure — toggles, and re-asserts the target.
+ *    placed window therefore captures WindowSnapshot::pendingGeometry (falling
+ *    back to frameGeometry when invalid), toggles, and re-asserts the target.
  */
 class PHOSPHORCOMPOSITOR_EXPORT DecorationManager : public QObject
 {
@@ -69,17 +67,14 @@ public:
         /// The manager only toggles the decoration.
         CallerWillPlace,
         /// The window is already at (or moving toward) its target: capture
-        /// moveResizeGeometry() → setNoBorder(true) → re-assert the target so
-        /// the content grows to fill the zone (rule changes).
+        /// WindowSnapshot::pendingGeometry (or frameGeometry), call
+        /// setNoBorder(true), and re-assert the target so the content grows to
+        /// fill the zone (rule changes).
         AlreadyPlaced,
     };
 
-    /// @p bridge must outlive the manager. Exactly one of m_bridge or m_host
-    /// is non-null for the lifetime of the manager.
-    explicit DecorationManager(ICompositorBridge& bridge, QObject* parent = nullptr);
-
-    /// Construct a DecorationManager backed by a typed IHost instead of the
-    /// legacy ICompositorBridge. @p host must outlive the manager.
+    /// Construct a DecorationManager backed by @p host. @p host must outlive
+    /// the manager.
     explicit DecorationManager(IHost& host, QObject* parent = nullptr);
 
     // ── Ownership ──────────────────────────────────────────────────────
@@ -141,7 +136,7 @@ private:
         QVector<Owner> owners; // small-N linear scan
         bool vetoed = false;
         bool evaluated = false; ///< capability/prior state captured
-        bool eligible = false; ///< userCanSetNoBorder at evaluation
+        bool eligible = false; ///< WindowStateFlags::UserCanSetNoBorder at evaluation
         bool priorNoBorder = false; ///< decoration state before our first hide
         bool physicallyHidden = false;
     };
@@ -152,14 +147,10 @@ private:
     /// Shared owner-removal epilogue: restore when the owner set emptied,
     /// then prune.
     void finishRelease(const QString& windowId, Entry& entry);
-    /// Resolve @p windowId to a handle whose CURRENT id matches exactly.
-    /// Bridge lookups may fall back to fuzzy app-level matching and resolve
-    /// a same-app sibling for a dead id — physical decoration toggles must
-    /// never act on a window other than the one the entry tracks.
-    WindowHandle resolveExact(const QString& windowId) const;
-    std::optional<WindowSnapshot> resolveExactHost(const QString& windowId) const;
-    void hideNow(WindowHandle w, Placement placement);
-    void hideNowHost(const WindowSnapshot& snap, Placement placement);
+    /// Resolve @p windowId to a snapshot whose stableId matches exactly.
+    /// Physical decoration toggles never act on another window.
+    std::optional<WindowSnapshot> resolveExact(const QString& windowId) const;
+    void hideNow(const WindowSnapshot& snap, Placement placement);
     /// @return true when a physical restore happened (and
     /// windowDecorationRestored was emitted); false when the window is gone
     /// or was never physically hidden (priorNoBorder).
@@ -168,8 +159,7 @@ private:
     void pruneIfEmpty(const QString& windowId);
 
     QHash<QString, Entry> m_windows;
-    ICompositorBridge* m_bridge = nullptr;
-    IHost* m_host = nullptr;
+    IHost& m_host;
 };
 
 } // namespace PhosphorCompositor

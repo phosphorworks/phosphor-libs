@@ -18,27 +18,6 @@ else()
     endfunction()
 endif()
 
-# The private bus matters more here than for most suites: the test owns the
-# daemon's well-known name with a fake, and on the ambient session bus it would
-# either meet the real daemon (the test then skips) or stand in for it in the
-# developer's own session.
-add_executable(pcomp_test_daemonclient
-    test_daemonclient.cpp
-)
-
-target_link_libraries(pcomp_test_daemonclient
-    PRIVATE
-        PhosphorCompositor::PhosphorCompositor
-        Qt6::DBus
-        Qt6::Test
-)
-
-add_test(NAME pcomp_test_daemonclient COMMAND pcomp_test_daemonclient)
-phosphor_apply_test_isolation(pcomp_test_daemonclient)
-set_property(TEST pcomp_test_daemonclient APPEND PROPERTY LABELS "phosphorcompositor")
-# No QT_QPA_PLATFORM=offscreen: QTEST_GUILESS_MAIN runs on a QCoreApplication,
-# so no platform plugin is ever loaded.
-
 function(pcomp_add_decision_test name source)
     add_executable(${name} ${source})
     target_link_libraries(${name}

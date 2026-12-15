@@ -132,7 +132,7 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
 | `phosphor-animation` | Motion runtime, curves, the `org.phosphor.animation` QML module, animation shaders |
 | `phosphor-audio` | Audio spectrum provider (CAVA backend) |
 | `phosphor-channel` | Ordered byte frames between two processes with backpressure (shared-memory ring, stream), no Qt |
-| `phosphor-compositor` | Compositor-plugin SDK (`ICompositorBridge`, shared types) |
+| `phosphor-compositor` | Compositor placement host SDK (`IHost`, `IPlacementTransport`, shared handlers and decision helpers) |
 | `phosphor-config` | Schema-driven config store, pluggable backends (JSON), migration runner |
 | `phosphor-control` | Qt/QML/Kirigami settings-app framework (`org.phosphor.control`) |
 | `phosphor-dbus` | Service-agnostic D-Bus client helpers |

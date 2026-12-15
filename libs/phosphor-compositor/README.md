@@ -3,152 +3,78 @@
 
 # phosphor-compositor
 
-phosphor-compositor is the SDK for compositor plugins of Phosphor **placement**. It supplies the bridge interface,
-the typed D-Bus client for the interfaces of the tiling daemon, and the state helpers that a plugin needs. With it,
-the users of a plugin get zone-based window management.
+phosphor-compositor is the SDK for compositor hosts that integrate window placement. It supplies the typed host
+interface, the asynchronous transport boundary, the shared placement handlers, and the pure decision helpers that a
+compositor host uses.
 
 ## Responsibility
 
-Phosphor has two parts. The **placement runtime** owns the placement logic, zones, layouts and settings (in a daemon
-process or embedded in-process). The **compositor host** observes windows, applies geometry and renders overlays. This
-library is the compositor side of that split, for placement only.
+Window placement has two sides. The **placement runtime** owns layouts, zones, engines, and settings (either in a
+daemon process or embedded in-process). The **compositor host** observes windows, applies geometry, and renders
+overlays. This library provides the shared compositor-side primitives for that split.
 
-The scope is what a plugin needs to place windows. `DaemonClient` speaks the `WindowTracking`, `WindowDrag`,
-`Tiling`, `LayoutRegistry`, `Screen`, `Settings` and `CompositorBridge` interfaces. The helpers cover title-bar
-ownership, float and zone caches, trigger parsing and rounding that is safe under scaling. The plugin draws all its
-visuals itself. A KWin effect, for example, renders its overlays, decorations and animations with
-`phosphor-rendering` / `phosphor-shaders` / `phosphor-animation`. This library wraps none of it.
+A compositor host performs these steps:
 
-A compositor plugin does these steps:
+1. Link `PhosphorCompositor::PhosphorCompositor`.
+2. Implement `IHost` to expose generational `WindowId` and `OutputId` handles, flat snapshots, and geometry commands.
+3. Provide an `IPlacementTransport` implementation (`DBusPlacementTransport` over D-Bus, or an in-process adapter).
+4. Wire the shared handlers (`PlacementDragTracker`, `PlacementSnapAssistHandler`, `PlacementSnapHandler`,
+   `PlacementScreenChangeHandler`, and `DecorationManager`) to the host and transport.
 
-1. It links `PhosphorCompositor`.
-2. It implements `ICompositorBridge`, the interface that maps native window handles to the terms of the daemon.
-3. It connects handler interfaces for callbacks.
-4. It lets `DaemonClient` send the calls that `DaemonClient` wraps.
-
-`DaemonClient` wraps these calls:
-
-- bridge registration
-- the notices for a window that opens, closes or activates, and for the focused window that changes screen
-- the drag round trips
-- the cursor and primary screen notices
-- the floating, snapped, pending-restore and virtual-screen queries
-- the prune of stale windows
-- the geometry, raise, activate, float and snap-assist signals, which it dispatches to the handlers
-
-`DaemonClient` is not a complete client. The plugin's own D-Bus code makes the other calls of the daemon, for
-example window metadata, frame geometry, and the `Snap`, `Scrolling` and `Control` interfaces. A plugin can also make
-all of its D-Bus calls itself and not use `DaemonClient`. The plugin never touches placement logic
-directly. The daemon decides *where*, and the plugin applies *how*.
+This library does not render visuals or own compositor-specific caches. Each host renders its own overlays and
+animations with `phosphor-rendering`, `phosphor-shaders`, and `phosphor-animation`.
 
 ## Key types
 
 | Type | Purpose |
-|------|---------|
-| `IHost` / `IHostObserver` / `HostTypes` | Typed compositor host interface with generational `WindowId`/`OutputId` handles and flat window/output snapshots |
-| `IPlacementTransport` / `TransportReply` | Asynchronous transport boundary between a compositor host and the placement runtime (D-Bus or in-process) |
-| `DBusPlacementTransport` | Session-bus D-Bus implementation of `IPlacementTransport` for out-of-process compositor hosts |
-| `PlacementDragTracker` / `IPlacementDragObserver` | Host-agnostic interactive window drag tracker over `IHost` with monotonic-clock throttling and revert detection |
-| `PlacementSnapAssistHandler` | Host-agnostic Snap Assist continuation orchestrator over `IHost` and `IPlacementTransport` |
-| `PlacementSnapHandler` | Host-agnostic snap-mode helper (focus-follows-mouse, pre-snap geometry, cancel, arrival parks, minimize-float) |
-| `PlacementScreenChangeHandler` / `IPlacementScreenChangeObserver` | Host-agnostic output-change debounce, evacuee capture, crossing deferral, and output-settle handler |
-| `ICompositorBridge` | Legacy abstract interface that a plugin implements for window lookup, identity, properties, filtering and actions |
-| `DaemonClient` | Typed D-Bus client. It handles registration, service watching, reconnection, method calls and signal dispatch |
-| `IDragHandler` | Callback interface for drag start, move, end and policy change |
-| `IGeometryHandler` | Callback interface for geometry apply, batch operations, raise and activate |
-| `ILifecycleHandler` | Callback interface for window open, close, activate and float change |
-| `TilingStateHelpers` | Pure helper functions over the per-window tiling state maps of a plugin |
-| `FloatingCache` | Compositor-side copy of the float state of the daemon |
-| `ZoneCache` | Compositor-side copy of the window-to-zone assignments |
-| `DecorationManager` | Single owner of the server-side title-bar state (acquire, release, restore of the prior state) |
-| `SnapAssistFilter` | Builds snap-assist candidates through the bridge |
-| `TriggerParser` | Matches modifier and button activation from the configuration |
-| `DebouncedScreenAction` | Debounce utility that merges screen changes |
-| `GeometryHelpers` | Rounding that is safe under fractional scaling |
+| --- | --- |
+| `IHost` / `IHostObserver` / `HostTypes` | Typed compositor host interface with generational `WindowId` and `OutputId` handles and flat window and output snapshots. |
+| `IPlacementTransport` / `TransportReply` | Asynchronous transport boundary between a compositor host and the placement runtime. |
+| `DBusPlacementTransport` | Session-bus D-Bus implementation of `IPlacementTransport` for out-of-process compositor hosts. |
+| `PlacementDragTracker` / `IPlacementDragObserver` | Host-agnostic interactive window drag tracker over `IHost` with monotonic-clock throttling and revert detection. |
+| `PlacementSnapAssistHandler` | Host-agnostic Snap Assist continuation handler over `IHost` and `IPlacementTransport`. |
+| `PlacementSnapHandler` | Host-agnostic snap-mode handler for focus-follows-mouse, pre-snap geometry, cancel, arrival parks, and minimize-float. |
+| `PlacementScreenChangeHandler` / `IPlacementScreenChangeObserver` | Host-agnostic output-change debounce, evacuee capture, crossing deferral, and output-settle handler. |
+| `DecorationManager` | Single owner of server-side title-bar state over `IHost` (acquire, release, veto, and restore). |
+| `SnapAssistFilter` | Builds Snap Assist candidate lists from `IHost` snapshots. |
+| `TilingStateHelpers` | Pure helper functions over per-window tiling state maps. |
+| `TriggerParser` | Matches modifier and pointer-button activation from configuration. |
+| `DebouncedScreenAction` | Debounce utility that merges rapid screen changes. |
+| `GeometryHelpers` | Geometry rounding helpers that stay accurate under fractional scaling. |
+| Pure decision headers | Stateless placement decisions (`CentringDecisions`, `DesktopArrivalParks`, `DesktopMoveStash`, `DragPolicyTransition`, `GestureEndDecisions`, `MinimizeFloatMarks`, `PixelSizeDecisions`, `PlacementStatement`, `PreTileDecisions`, `RunningWindowsDecisions`, `ScrollDecisions`, `StackDecisions`, `StripKeys`, `UntileDecisions`, `WindowContextEdge`, `WindowContextHold`, `WindowFlagEdges`, `WindowScreenDecisions`). |
 
 ## Use
 
 ```cpp
-#include <PhosphorCompositor/DaemonClient.h>
-#include <PhosphorCompositor/ICompositorBridge.h>
-#include <PhosphorCompositor/IGeometryHandler.h>
+#include <PhosphorCompositor/DecorationManager.h>
+#include <PhosphorCompositor/IHost.h>
+#include <PhosphorCompositor/IPlacementTransport.h>
+#include <PhosphorCompositor/PlacementDragTracker.h>
+#include <PhosphorCompositor/PlacementSnapHandler.h>
 
-class MyBridge : public PhosphorCompositor::ICompositorBridge { /* ... */ };
+class MyHost : public PhosphorCompositor::IHost { /* ... */ };
 
-class MyPlugin : public PhosphorCompositor::IGeometryHandler,
-                 public PhosphorCompositor::IDragHandler,
-                 public PhosphorCompositor::ILifecycleHandler
+void wireHost(MyHost& host, PhosphorCompositor::IPlacementTransport& transport)
 {
-    PhosphorCompositor::DaemonClient m_client;
-    MyBridge m_bridge;
-
-    void init() {
-        m_client.setGeometryHandler(this);
-        m_client.setDragHandler(this);
-        m_client.setLifecycleHandler(this);
-
-        connect(&m_client, &PhosphorCompositor::DaemonClient::daemonReady,
-                this, [this]() {
-            m_client.registerBridge(QStringLiteral("river"), PhosphorProtocol::Service::ApiVersion,
-                                    {QStringLiteral("borderless"), QStringLiteral("animation")});
-        });
-        // Report nothing before this. The daemon admits window, drag and
-        // screen reports only from the registered bridge.
-        connect(&m_client, &PhosphorCompositor::DaemonClient::bridgeRegistered,
-                this, [this]() {
-            announceExistingWindows();
-        });
-    }
-
-    // IGeometryHandler
-    void onApplyGeometry(const PhosphorCompositor::GeometryRequest& req) override {
-        auto* window = m_bridge.findWindowById(req.windowId);
-        if (window) m_bridge.moveResize(window, req.geometry);
-    }
-    // ... other handlers
-};
+    PhosphorCompositor::DecorationManager decorations(host);
+    PhosphorCompositor::PlacementDragTracker dragTracker(&host);
+    PhosphorCompositor::PlacementSnapHandler snapHandler(&host, &transport);
+}
 ```
-
-## Existing adapters
-
-| Compositor | Adapter | Location |
-|------------|---------|----------|
-| KWin 6 | `KWinCompositorBridge` | The KWin effect of the app |
 
 ## Architecture
 
 ```
-Daemon (org.phosphor_works.Placement D-Bus service)
-    ↕ D-Bus IPC
-DaemonClient (this library)
-    ↓ dispatches to
-IDragHandler / IGeometryHandler / ILifecycleHandler
-    ↓ implemented by
-Compositor Plugin
-    ↓ calls
-ICompositorBridge (plugin implements, wraps native window APIs)
+Placement Runtime (daemon over D-Bus or embedded in-process)
+    ↕ IPlacementTransport (DBusPlacementTransport or in-process adapter)
+Shared Placement Handlers and Decision Helpers (this library)
+    ↓ calls and observes
+IHost (implemented by each compositor host)
 ```
 
-The daemon always runs. The plugin keeps no placement state. It applies what the daemon tells it and reports window
-events back.
-
-### Registration comes first
-
-The daemon admits the reports of the compositor only from the bus name that registered the bridge. These reports
-are window opens, closes and activations, the drag calls, the cursor and primary screen notices, and the prune of
-stale windows. The daemon answers every other caller with `AccessDenied`. Thus a plugin must wait for
-`bridgeRegistered` before it reports anything. `DaemonClient` refuses a report that comes earlier and logs one
-warning. It does this because a fire-and-forget call never sees the refusal of the daemon. The queries are not
-gated.
-
-Only the process of the compositor can register. The daemon accepts a registration only from a bus connection that
-the process at the far end of its Wayland connection owns. When that process is `kwin_wayland_wrapper`, a direct
-child of it is also accepted. The daemon answers any other process with a `REJECTED` session, and `DaemonClient`
-reports it as `bridgeRejected`. Thus a bridge must run in the compositor, not in a separate helper process.
-
-Only one bridge is registered at a time. While the registered bridge is on the bus, a registration from another bus
-name gets a `REJECTED` session, and `DaemonClient` reports it as `bridgeRejected`. The daemon accepts a new
-registration from the same name. It also accepts any name after the old one left the bus.
+The placement runtime decides *where* windows belong. The shared handlers coordinate drag tracking, snap assist,
+screen changes, and decoration state. The compositor host implements `IHost` to observe native windows and apply
+geometry.
 
 ## Dependencies
 
