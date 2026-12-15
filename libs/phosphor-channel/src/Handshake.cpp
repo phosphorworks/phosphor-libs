@@ -202,11 +202,14 @@ bool offerRing(int socket, RingWriter& ring, int timeoutMs, std::string* error)
         return false;
     }
     const Deadline deadline(timeoutMs);
-    const std::uint32_t header[4] = {HandshakeMagic, ProtocolVersion, RingOffer, std::uint32_t(ring.codec().size())};
-    std::string message(reinterpret_cast<const char*>(header), sizeof header);
-    message += ring.codec();
+    const std::string& codec = ring.codec();
+    const std::uint32_t header[4] = {HandshakeMagic, ProtocolVersion, RingOffer, std::uint32_t(codec.size())};
+    char message[sizeof header + MaxCodecBytes];
+    std::memcpy(message, header, sizeof header);
+    std::memcpy(message + sizeof header, codec.data(), codec.size());
+    const std::size_t messageSize = sizeof header + codec.size();
     const int fds[RingFds] = {ring.m_memoryFd, ring.m_peerWakeFd};
-    iovec io{message.data(), message.size()};
+    iovec io{message, messageSize};
     alignas(cmsghdr) char control[CMSG_SPACE(sizeof fds)] = {};
     msghdr out{};
     out.msg_iov = &io;
@@ -239,8 +242,8 @@ bool offerRing(int socket, RingWriter& ring, int timeoutMs, std::string* error)
     // writer sees it go.
     ring.m_offered = true;
     ring.handedOver();
-    if (std::size_t(sent) < message.size()
-        && !sendAll(socket, message.data() + sent, message.size() - std::size_t(sent), deadline, error)) {
+    if (std::size_t(sent) < messageSize
+        && !sendAll(socket, message + sent, messageSize - std::size_t(sent), deadline, error)) {
         return false;
     }
     std::uint32_t reply[3] = {};

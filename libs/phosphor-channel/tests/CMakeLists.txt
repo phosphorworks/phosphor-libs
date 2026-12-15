@@ -39,6 +39,13 @@ endfunction()
 phosphorchannel_add_test(phosphorchannel_test_ring test_ring.cpp)
 phosphorchannel_add_test(phosphorchannel_test_handshake test_handshake.cpp)
 phosphorchannel_add_test(phosphorchannel_test_stream test_stream.cpp)
+phosphorchannel_add_test(phosphorchannel_test_benchmark test_channel_benchmark.cpp)
+set_target_properties(phosphorchannel_test_benchmark PROPERTIES UNITY_BUILD OFF)
+set_property(TEST phosphorchannel_test_benchmark APPEND PROPERTY LABELS "bench")
+
+phosphorchannel_add_test(phosphorchannel_test_dod test_channel_dod.cpp)
+target_link_libraries(phosphorchannel_test_dod PRIVATE ${CMAKE_DL_LIBS})
+set_target_properties(phosphorchannel_test_dod PROPERTIES UNITY_BUILD OFF)
 
 # The stream test throws from a callback, which the library supports, so it
 # needs exceptions, which the tree's KDECompilerSettings turn off. The tree's

@@ -8,13 +8,12 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
-#include <map>
 #include <memory>
-#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // Several channels over one connected byte stream: a stream socket, or the
 // standard input and output of a process such as ssh, which passes no file
@@ -55,6 +54,110 @@
 // order agree.
 
 namespace PhosphorChannel {
+
+namespace detail {
+
+/// Flat circular ring of frame buffers that reuses string capacity across
+/// steady-state pushes and pops without std::deque chunk churn.
+struct FrameRing
+{
+    static constexpr std::size_t InitialSlots = 8;
+    static constexpr std::size_t ShrinkThresholdSlots = 64;
+
+    std::vector<std::string> slots;
+    std::size_t head = 0;
+    std::size_t count = 0;
+    std::size_t retainedBytes = 0; ///< total heap capacity retained in idle slots
+
+    static std::size_t heapCapacity(const std::string& s)
+    {
+        const std::size_t cap = s.capacity();
+        return cap > std::string().capacity() ? cap : 0;
+    }
+
+    bool empty() const
+    {
+        return count == 0;
+    }
+
+    std::string& front()
+    {
+        return slots[head];
+    }
+
+    const std::string& front() const
+    {
+        return slots[head];
+    }
+
+    std::size_t prepareTail()
+    {
+        if (count == slots.size()) {
+            const std::size_t newCap = slots.empty() ? InitialSlots : slots.size() * 2;
+            std::vector<std::string> grown(newCap);
+            for (std::size_t i = 0; i < count; ++i) {
+                grown[i] = std::move(slots[(head + i) % slots.size()]);
+            }
+            slots = std::move(grown);
+            head = 0;
+            retainedBytes = 0;
+        }
+        return (head + count) % slots.size();
+    }
+
+    void pushBack(std::string_view data)
+    {
+        const std::size_t tail = prepareTail();
+        std::string& slot = slots[tail];
+        const std::size_t oldIdle = heapCapacity(slot);
+        slot.assign(data);
+        retainedBytes -= oldIdle;
+        ++count;
+    }
+
+    void pushBackSwap(std::string& src, std::size_t maxSlotBytes)
+    {
+        const std::size_t tail = prepareTail();
+        std::string& slot = slots[tail];
+        const std::size_t oldIdle = heapCapacity(slot);
+        slot.swap(src);
+        src.clear();
+        if (src.capacity() > maxSlotBytes) {
+            std::string().swap(src);
+        }
+        retainedBytes -= oldIdle;
+        ++count;
+    }
+
+    void popFront(std::size_t maxSlotBytes, std::size_t maxRingBytes)
+    {
+        std::string& s = slots[head];
+        s.clear();
+        const std::size_t cap = heapCapacity(s);
+        if (cap > maxSlotBytes || cap > maxRingBytes || retainedBytes > maxRingBytes - cap) {
+            std::string().swap(s);
+        } else {
+            retainedBytes += cap;
+        }
+        head = (head + 1) % slots.size();
+        --count;
+        if (count == 0 && slots.size() > ShrinkThresholdSlots) {
+            std::vector<std::string>(InitialSlots).swap(slots);
+            head = 0;
+            retainedBytes = 0;
+        }
+    }
+
+    void clearAndRelease()
+    {
+        std::vector<std::string>().swap(slots);
+        head = 0;
+        count = 0;
+        retainedBytes = 0;
+    }
+};
+
+} // namespace detail
 
 class Stream;
 
@@ -100,13 +203,14 @@ private:
     std::string m_codec;
     std::size_t m_window = 0; ///< what this end uses of the reader's grant
     std::size_t m_credit = 0; ///< what is left of it
-    std::deque<std::string> m_queue; ///< frames, the first one partly sent
+    detail::FrameRing m_queue; ///< frames, the first one partly sent
     std::size_t m_sent = 0; ///< bytes of m_queue.front() sent
     bool m_granted = false; ///< the reader granted the window
     bool m_closing = false;
     bool m_closeSent = false;
     bool m_released = false; ///< the reader read every frame: the id is free
     bool m_blocked = false; ///< a write returned WouldBlock
+    bool m_inSending = false; ///< queued in Stream::m_sending
 };
 
 /// The reading end of one channel of a stream. The stream owns it. The
@@ -142,7 +246,7 @@ private:
     Stream& m_stream;
     std::uint32_t m_id;
     std::string m_codec;
-    std::deque<std::string> m_frames;
+    detail::FrameRing m_frames;
     std::string m_partial;
     std::size_t m_peerCredit = 0; ///< what the writer may still send
     std::size_t m_unreturned = 0; ///< read, and not yet returned to the writer
@@ -150,6 +254,8 @@ private:
     bool m_inFrame = false; ///< a frame began and did not end
     bool m_closed = false; ///< the writer closed the channel
     bool m_released = false; ///< every frame was read and the writer was told
+    bool m_inCreditDue = false; ///< queued in Stream::m_creditDue
+    bool m_inReleaseDue = false; ///< queued in Stream::m_releaseDue
 };
 
 class PHOSPHORCHANNEL_EXPORT Stream
@@ -306,6 +412,18 @@ private:
     {
         return m_error.empty() && !m_outputEnded;
     }
+    bool hasPendingEvents() const
+    {
+        return m_eventHead < m_events.size();
+    }
+    StreamWriter* findWriter(std::uint32_t id) const;
+    StreamReader* findReader(std::uint32_t id) const;
+    StreamWriter* storeWriter(std::uint32_t id, std::unique_ptr<StreamWriter> writer);
+    StreamReader* storeReader(std::uint32_t id, std::unique_ptr<StreamReader> reader);
+    void markSending(StreamWriter& writer);
+    void enqueueCredit(StreamReader& reader);
+    void enqueueRelease(StreamReader& reader);
+    void pushEvent(EventKind kind, std::uint32_t id);
     void fail(std::string reason, Farewell farewell = Farewell::Send);
     void outputFailed(std::string reason);
     void refusePeer(std::string reason);
@@ -335,12 +453,15 @@ private:
     std::string m_out; ///< packets ready for the fd
     std::size_t m_outHead = 0;
     std::string m_control; ///< packets that go before the next fragment
-    std::set<std::uint32_t> m_creditDue; ///< readers with credit to send
-    std::set<std::uint32_t> m_releaseDue; ///< readers whose Release waits to go out
-    std::set<std::uint32_t> m_sending; ///< writers with a frame or a close to send
-    std::map<std::uint32_t, std::unique_ptr<StreamWriter>> m_writers;
-    std::map<std::uint32_t, std::unique_ptr<StreamReader>> m_readers;
-    std::deque<Event> m_events; ///< callbacks that wait for the end of the packets
+    std::vector<std::uint32_t> m_creditDue; ///< readers with credit to send
+    std::vector<std::uint32_t> m_releaseDue; ///< readers whose Release waits to go out
+    std::vector<std::uint32_t> m_sending; ///< sorted ids of writers with a frame or a close to send
+    std::vector<std::uint32_t> m_writerIds; ///< sorted channel ids parallel to m_writers
+    std::vector<std::unique_ptr<StreamWriter>> m_writers;
+    std::vector<std::uint32_t> m_readerIds; ///< sorted channel ids parallel to m_readers
+    std::vector<std::unique_ptr<StreamReader>> m_readers;
+    std::vector<Event> m_events; ///< callbacks that wait for the end of the packets
+    std::size_t m_eventHead = 0;
     std::shared_ptr<bool> m_alive; ///< false once the stream is destroyed
     std::uint32_t m_nextTurn = 0; ///< the writer whose fragment goes next
     std::size_t m_openReaders = 0; ///< readers not released
