@@ -82,6 +82,14 @@ target_compile_definitions(test_module_metadata_tool PRIVATE
     PHOSPHOR_CONTROL_METADATA_TOOL="$<TARGET_FILE:phosphor-control-metadata>")
 add_dependencies(test_module_metadata_tool phosphor-control-metadata)
 
+phosphorcontrol_add_test(test_control_benchmark)
+set_target_properties(test_control_benchmark PROPERTIES UNITY_BUILD OFF)
+set_property(TEST test_control_benchmark APPEND PROPERTY LABELS "bench")
+
+phosphorcontrol_add_test(test_control_dod)
+target_link_libraries(test_control_dod PRIVATE ${CMAKE_DL_LIBS})
+set_target_properties(test_control_dod PROPERTIES UNITY_BUILD OFF)
+
 # A module built into an app: the generated metadata is a resource of the
 # test, not a plugin's embedded metadata.
 phosphorcontrol_add_test(test_builtin_module)

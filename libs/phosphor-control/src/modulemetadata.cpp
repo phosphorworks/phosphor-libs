@@ -7,14 +7,15 @@
 
 #include <QHash>
 #include <QJsonArray>
-#include <QRegularExpression>
 #include <QSet>
+#include <QVarLengthArray>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
 #include <span>
+#include <type_traits>
 
 namespace PhosphorControl {
 
@@ -23,49 +24,74 @@ namespace {
 using ModuleMetadataKeys::Localizable;
 using KeyTable = std::span<const ModuleMetadataKeys::Key>;
 
-// The same rule PluginCatalog applies to the "Id" it vets, so a module id
-// that reached the host always passes here too. Anchored with
-// anchoredPattern(), not ^...$: in PCRE `$` also matches before a final
-// newline, which would let "general\n" through as an id.
-const QRegularExpression& moduleIdPattern()
+constexpr bool isAsciiAlnum(char16_t u)
 {
-    static const QRegularExpression pattern(
-        QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9][A-Za-z0-9._-]*")));
-    return pattern;
+    return (u >= u'0' && u <= u'9') || (u >= u'A' && u <= u'Z') || (u >= u'a' && u <= u'z');
 }
 
-// A page's anchor: the module id rule today, kept apart from it because the
-// two name different things and either may change on its own.
-const QRegularExpression& anchorPattern()
+constexpr bool isLowerAsciiAlnum(char16_t u)
 {
-    static const QRegularExpression pattern(
-        QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9][A-Za-z0-9._-]*")));
-    return pattern;
+    return (u >= u'0' && u <= u'9') || (u >= u'a' && u <= u'z');
 }
 
-// Page ids nest with '/', one or more segments that each start with a letter
-// or digit, so `a//b`, `a/../b` and a trailing '/' are all refused. Never
-// ':', which separates a module id from a page id in a cross-module parent.
-const QRegularExpression& pageIdPattern()
+// Matches [A-Za-z0-9][A-Za-z0-9._-]* without regex allocation.
+bool isValidModuleId(QStringView s)
 {
-    static const QRegularExpression pattern(QRegularExpression::anchoredPattern(
-        QStringLiteral("[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*")));
-    return pattern;
+    if (s.isEmpty() || !isAsciiAlnum(s.at(0).unicode())) {
+        return false;
+    }
+    for (qsizetype i = 1; i < s.size(); ++i) {
+        const char16_t u = s.at(i).unicode();
+        if (!isAsciiAlnum(u) && u != u'.' && u != u'_' && u != u'-') {
+            return false;
+        }
+    }
+    return true;
 }
 
-const QRegularExpression& categoryIdPattern()
+// Anchor rule, kept separate from module ids because either may change independently.
+bool isValidAnchor(QStringView s)
 {
-    static const QRegularExpression pattern(QRegularExpression::anchoredPattern(QStringLiteral("[a-z0-9][a-z0-9-]*")));
-    return pattern;
+    return isValidModuleId(s);
 }
 
-// The `<locale>` of a `Key[<locale>]` variant that localeVariants() can
-// produce. `Name[pt-BR]` or `Name[]` is never picked, whatever the locale.
-const QRegularExpression& localeSuffixPattern()
+// Matches [A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)* without
+// regex allocation. Rejects empty segments, leading/trailing '/', and ':'.
+bool isValidPageId(QStringView s)
 {
-    static const QRegularExpression pattern(
-        QRegularExpression::anchoredPattern(QString(ModuleMetadataKeys::LocalePattern)));
-    return pattern;
+    if (s.isEmpty()) {
+        return false;
+    }
+    bool atSegmentStart = true;
+    for (const QChar c : s) {
+        const char16_t u = c.unicode();
+        if (atSegmentStart) {
+            if (!isAsciiAlnum(u)) {
+                return false;
+            }
+            atSegmentStart = false;
+        } else if (u == u'/') {
+            atSegmentStart = true;
+        } else if (!isAsciiAlnum(u) && u != u'.' && u != u'_' && u != u'-') {
+            return false;
+        }
+    }
+    return !atSegmentStart;
+}
+
+// Matches [a-z0-9][a-z0-9-]* without regex allocation.
+bool isValidCategoryId(QStringView s)
+{
+    if (s.isEmpty() || !isLowerAsciiAlnum(s.at(0).unicode())) {
+        return false;
+    }
+    for (qsizetype i = 1; i < s.size(); ++i) {
+        const char16_t u = s.at(i).unicode();
+        if (!isLowerAsciiAlnum(u) && u != u'-') {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The locale variants to try for a key, best first: the locale's UI
@@ -91,8 +117,9 @@ QStringList stringList(const QJsonValue& value)
 {
     QStringList list;
     const QJsonArray array = value.toArray();
+    list.reserve(array.size());
     for (const QJsonValue& item : array) {
-        if (item.isString() && !item.toString().isEmpty()) {
+        if (item.isString() && !item.toStringView().isEmpty()) {
             list.append(item.toString());
         }
     }
@@ -100,14 +127,25 @@ QStringList stringList(const QJsonValue& value)
 }
 
 // The value of `key` for the locale: the first variant that holds a usable
-// value, then `key` itself. A variant that is empty or not of the key's type
-// is skipped, so an untranslated `"Name[de]": ""` falls back to `Name`
-// instead of hiding it, and a `"Name[de]": [...]` cannot replace a string. A
-// list counts as empty when it holds no non-empty string.
+// value, then `key` itself. Uses a 64-code-unit stack buffer for `key[variant]`
+// lookups and spills to the heap past 64 code units.
 QJsonValue localized(const QJsonObject& json, QLatin1String key, Localizable kind, const QStringList& variants)
 {
+    QVarLengthArray<QChar, 64> lookupBuf;
     for (const QString& variant : variants) {
-        const auto it = json.constFind(key + QLatin1Char('[') + variant + QLatin1Char(']'));
+        const qsizetype needed = key.size() + variant.size() + 2;
+        lookupBuf.resize(needed);
+        qsizetype pos = 0;
+        for (qsizetype i = 0; i < key.size(); ++i) {
+            lookupBuf[pos++] = QChar::fromLatin1(key.at(i).toLatin1());
+        }
+        lookupBuf[pos++] = QLatin1Char('[');
+        const QChar* const vData = variant.constData();
+        for (qsizetype i = 0; i < variant.size(); ++i) {
+            lookupBuf[pos++] = vData[i];
+        }
+        lookupBuf[pos] = QLatin1Char(']');
+        const auto it = json.constFind(QStringView(lookupBuf.constData(), needed));
         if (it != json.constEnd() && ModuleMetadataKeys::isUsable(*it, kind)) {
             return *it;
         }
@@ -184,12 +222,14 @@ QJsonArray arrayValue(const QJsonObject& json, QLatin1String key, const QString&
 QList<QJsonObject> objectsIn(const QJsonArray& array, QLatin1String key, QStringList* problems)
 {
     QList<QJsonObject> objects;
+    objects.reserve(array.size());
     for (qsizetype i = 0; i < array.size(); ++i) {
-        if (!array.at(i).isObject()) {
+        const QJsonValue item = array.at(i);
+        if (!item.isObject()) {
             problems->append(QStringLiteral("\"%1\"[%2] must be an object").arg(key, QString::number(i)));
             continue;
         }
-        objects.append(array.at(i).toObject());
+        objects.append(item.toObject());
     }
     return objects;
 }
@@ -218,7 +258,7 @@ bool baseKindOk(const QJsonObject& json, QLatin1String key, Localizable kind, co
 // Whether @p text holds a character a source string must not: a control
 // character other than tab and newline, U+FFFE or U+FFFF, or half of a
 // surrogate pair.
-bool hasUnfitCharacter(QStringView text)
+bool hasUnfitCharacterUtf16(QStringView text)
 {
     for (qsizetype i = 0; i < text.size(); ++i) {
         const QChar c = text.at(i);
@@ -235,6 +275,37 @@ bool hasUnfitCharacter(QStringView text)
         }
     }
     return false;
+}
+
+bool hasUnfitCharacter(QAnyStringView text)
+{
+    return text.visit([](auto view) -> bool {
+        using View = std::decay_t<decltype(view)>;
+        if constexpr (std::is_same_v<View, QStringView>) {
+            return hasUnfitCharacterUtf16(view);
+        } else if constexpr (std::is_same_v<View, QLatin1StringView>) {
+            for (const char ch : view) {
+                const auto b = static_cast<unsigned char>(ch);
+                if (b < 0x20 && b != '\t' && b != '\n') {
+                    return true;
+                }
+            }
+            return false;
+        } else {
+            const auto* const bytes = reinterpret_cast<const unsigned char*>(view.data());
+            const qsizetype len = view.size();
+            for (qsizetype i = 0; i < len; ++i) {
+                const unsigned char b = bytes[i];
+                if (b < 0x20 && b != '\t' && b != '\n') {
+                    return true;
+                }
+                if (b >= 0x80) {
+                    return hasUnfitCharacterUtf16(QString::fromUtf8(view.data(), len));
+                }
+            }
+            return false;
+        }
+    });
 }
 
 // The base values of the localizable keys in @p keys, which are the source
@@ -257,20 +328,26 @@ void checkLocalizableText(const QJsonObject& json, KeyTable keys, const QString&
                              .arg(where, key));
     };
     for (const ModuleMetadataKeys::Key& key : keys) {
-        const QJsonValue value = json.value(key.name);
-        if (key.localizable == Localizable::String && value.isString()) {
-            if (hasUnfitCharacter(value.toString())) {
+        if (key.localizable == Localizable::No) {
+            continue;
+        }
+        const auto it = json.constFind(key.name);
+        if (it == json.constEnd()) {
+            continue;
+        }
+        if (key.localizable == Localizable::String && it->isString()) {
+            if (hasUnfitCharacter(it->toStringView())) {
                 unfitProblem(key.name);
             }
-        } else if (key.localizable == Localizable::List && value.isArray()) {
-            const QJsonArray items = value.toArray();
+        } else if (key.localizable == Localizable::List && it->isArray()) {
+            const QJsonArray items = it->toArray();
             for (const QJsonValue& item : items) {
-                if (!item.isString() || item.toString().isEmpty()) {
+                if (!item.isString() || item.toStringView().isEmpty()) {
                     problems->append(
                         QStringLiteral("%1every \"%2\" entry must be a non-empty string").arg(where, key.name));
                     break;
                 }
-                if (hasUnfitCharacter(item.toString())) {
+                if (hasUnfitCharacter(item.toStringView())) {
                     unfitProblem(key.name);
                     break;
                 }
@@ -301,7 +378,7 @@ void noteUnknownKeys(const QJsonObject& json, KeyTable keys, const QString& wher
                 });
             if (localizable) {
                 const QStringView locale = QStringView(key).sliced(bracket + 1, key.size() - bracket - 2);
-                if (!localeSuffixPattern().matchView(locale).hasMatch()) {
+                if (!ModuleMetadataKeys::isValidLocaleSuffix(locale)) {
                     notes->append(QStringLiteral("%1\"%2\" is never picked: a locale is written with letters, digits "
                                                  "and '_', as in %3[pt_BR]")
                                       .arg(where, key, base));
@@ -326,11 +403,13 @@ std::optional<CrossModuleRef> crossModuleRef(const QString& ref)
     if (colon <= 0) {
         return std::nullopt;
     }
-    CrossModuleRef out{ref.left(colon), ref.mid(colon + 1)};
-    if (!moduleIdPattern().match(out.module).hasMatch() || !pageIdPattern().match(out.page).hasMatch()) {
+    const QStringView view(ref);
+    const QStringView modView = view.left(colon);
+    const QStringView pageView = view.mid(colon + 1);
+    if (!isValidModuleId(modView) || !isValidPageId(pageView)) {
         return std::nullopt;
     }
-    return out;
+    return CrossModuleRef{modView.toString(), pageView.toString()};
 }
 
 std::optional<PageRegistry::PageVisibility> visibilityFromString(const QString& text)
@@ -356,8 +435,10 @@ QStringList anchorList(const QJsonObject& object, const QString& where, QStringL
     QSet<QString> seen;
     bool reportedNonString = false;
     const QJsonArray anchors = arrayValue(object, QLatin1String("Anchors"), where, problems);
+    result.reserve(anchors.size());
+    seen.reserve(anchors.size());
     for (const QJsonValue& value : anchors) {
-        if (!value.isString() || value.toString().isEmpty()) {
+        if (!value.isString() || value.toStringView().isEmpty()) {
             if (!reportedNonString) {
                 problems->append(QStringLiteral("%1every \"Anchors\" entry must be a non-empty string").arg(where));
                 reportedNonString = true;
@@ -365,7 +446,7 @@ QStringList anchorList(const QJsonObject& object, const QString& where, QStringL
             continue;
         }
         const QString anchor = value.toString();
-        if (!anchorPattern().match(anchor).hasMatch()) {
+        if (!isValidAnchor(anchor)) {
             problems->append(QStringLiteral("%1anchor %2 must match [A-Za-z0-9][A-Za-z0-9._-]*").arg(where, anchor));
         } else if (seen.contains(anchor)) {
             problems->append(QStringLiteral("%1anchor %2 is listed twice").arg(where, anchor));
@@ -392,12 +473,13 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
     // metadata whose only name is `Name[de]` would otherwise load in German
     // and be refused in every other language, the build's C locale included.
     const auto hasBase = [](const QJsonObject& object, QLatin1String key) {
-        return !object.value(key).toString().isEmpty();
+        const auto it = object.constFind(key);
+        return it != object.constEnd() && it->isString() && !it->toStringView().isEmpty();
     };
 
     const qsizetype idProblemsBefore = problems.size();
     metadata.id = stringValue(json, QLatin1String("Id"), top, &problems);
-    if (problems.size() == idProblemsBefore && !moduleIdPattern().match(metadata.id).hasMatch()) {
+    if (problems.size() == idProblemsBefore && !isValidModuleId(metadata.id)) {
         problems.append(QStringLiteral("\"Id\" must match [A-Za-z0-9][A-Za-z0-9._-]*"));
     }
     // PluginCatalog refuses a plugin without an integer ApiVersion for the
@@ -412,12 +494,12 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
     metadata.description = localized(json, QLatin1String("Description"), Localizable::String, variants).toString();
     metadata.icon = stringValue(json, QLatin1String("Icon"), top, &problems);
     metadata.category = stringValue(json, QLatin1String("Category"), top, &problems);
-    if (!metadata.category.isEmpty() && !categoryIdPattern().match(metadata.category).hasMatch()) {
+    if (!metadata.category.isEmpty() && !isValidCategoryId(metadata.category)) {
         problems.append(QStringLiteral("\"Category\" %1 must match [a-z0-9][a-z0-9-]*").arg(metadata.category));
     }
     metadata.parent = stringValue(json, QLatin1String("Parent"), top, &problems);
     if (!metadata.parent.isEmpty()) {
-        if (!moduleIdPattern().match(metadata.parent).hasMatch()) {
+        if (!isValidModuleId(metadata.parent)) {
             problems.append(QStringLiteral("\"Parent\" %1 is not a module id").arg(metadata.parent));
         } else if (metadata.parent == metadata.id) {
             problems.append(QStringLiteral("\"Parent\" names the module itself"));
@@ -430,9 +512,11 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
     checkLocalizableText(json, ModuleMetadataKeys::Module, top, &problems);
     noteUnknownKeys(json, ModuleMetadataKeys::Module, top, &notes);
 
-    QSet<QString> categoryIds;
     const QList<QJsonObject> categories = objectsIn(arrayValue(json, QLatin1String("Categories"), top, &problems),
                                                     QLatin1String("Categories"), &problems);
+    QSet<QString> categoryIds;
+    categoryIds.reserve(categories.size());
+    metadata.categories.reserve(categories.size());
     for (const QJsonObject& object : categories) {
         ModuleCategoryMetadata category;
         const qsizetype problemsBefore = problems.size();
@@ -448,7 +532,7 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         category.order = integerValue(object, QLatin1String("Order"), 0, where, &problems);
         checkLocalizableText(object, ModuleMetadataKeys::Category, where, &problems);
         noteUnknownKeys(object, ModuleMetadataKeys::Category, where, &notes);
-        if (!categoryIdPattern().match(category.id).hasMatch()) {
+        if (!isValidCategoryId(category.id)) {
             problems.append(QStringLiteral("category id %1 must match [a-z0-9][a-z0-9-]*").arg(category.id));
             continue;
         }
@@ -476,6 +560,8 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         problems.append(QStringLiteral("\"Pages\" must list at least one page"));
     }
     const QList<QJsonObject> pages = objectsIn(pagesValue.toArray(), QLatin1String("Pages"), &problems);
+    declared.reserve(pages.size());
+    pageIds.reserve(pages.size());
     for (const QJsonObject& object : pages) {
         ModulePageMetadata page;
         const qsizetype idProblems = problems.size();
@@ -510,7 +596,7 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         page.collapsible = boolValue(object, QLatin1String("Collapsible"), where, &problems);
         checkLocalizableText(object, ModuleMetadataKeys::Page, where, &problems);
         noteUnknownKeys(object, ModuleMetadataKeys::Page, where, &notes);
-        if (!pageIdPattern().match(page.id).hasMatch()) {
+        if (!isValidPageId(page.id)) {
             problems.append(QStringLiteral("page id %1 must be one or more [A-Za-z0-9][A-Za-z0-9._-]* segments joined "
                                            "by /")
                                 .arg(page.id));
@@ -526,7 +612,7 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
             problems.append(QStringLiteral("page %1 sets both \"Parent\" and \"Category\"").arg(page.id));
             continue;
         }
-        if (!page.category.isEmpty() && !categoryIdPattern().match(page.category).hasMatch()) {
+        if (!page.category.isEmpty() && !isValidCategoryId(page.category)) {
             problems.append(
                 QStringLiteral("page %1: \"Category\" %2 must match [a-z0-9][a-z0-9-]*").arg(page.id, page.category));
             continue;
@@ -598,6 +684,7 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
     // Every declared page, the ones in a loop of local parents included, so
     // what names one of those is not also told the page does not exist.
     QHash<QString, const ModulePageMetadata*> byId;
+    byId.reserve(declared.size());
     for (const ModulePageMetadata& page : std::as_const(declared)) {
         byId.insert(page.id, &page);
     }
@@ -625,6 +712,8 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         stack.append(*it);
     }
     QSet<QString> placed;
+    placed.reserve(declared.size());
+    metadata.pages.reserve(declared.size());
     while (!stack.isEmpty()) {
         const QString id = stack.takeLast();
         placed.insert(id);
@@ -642,9 +731,11 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         }
     }
 
-    QSet<QString> pointKeys;
     const QList<QJsonObject> points = objectsIn(arrayValue(json, QLatin1String("ExtensionPoints"), top, &problems),
                                                 QLatin1String("ExtensionPoints"), &problems);
+    QSet<QString> pointKeys;
+    pointKeys.reserve(points.size());
+    metadata.extensionPoints.reserve(points.size());
     for (const QJsonObject& object : points) {
         ModuleExtensionPointMetadata point;
         const qsizetype idProblems = problems.size();
@@ -666,8 +757,7 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
                                 .arg(point.id, point.page));
             continue;
         }
-        if (!categoryIdPattern().match(point.id).hasMatch() || point.id == QLatin1String("top")
-            || point.id == QLatin1String("bottom")) {
+        if (!isValidCategoryId(point.id) || point.id == QLatin1String("top") || point.id == QLatin1String("bottom")) {
             problems.append(QStringLiteral("extension point id %1 must match [a-z0-9][a-z0-9-]* and not be top or "
                                            "bottom")
                                 .arg(point.id));
@@ -688,9 +778,11 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         metadata.extensionPoints.append(point);
     }
 
-    QSet<QString> extensionIds;
     const QList<QJsonObject> extensions = objectsIn(arrayValue(json, QLatin1String("Extensions"), top, &problems),
                                                     QLatin1String("Extensions"), &problems);
+    QSet<QString> extensionIds;
+    extensionIds.reserve(extensions.size());
+    metadata.extensions.reserve(extensions.size());
     for (const QJsonObject& object : extensions) {
         ModuleExtensionMetadata extension;
         // A key of the wrong type is reported once, by the reader below,
@@ -715,7 +807,7 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         if (problems.size() != problemsBefore) {
             continue;
         }
-        if (!moduleIdPattern().match(extension.id).hasMatch()) {
+        if (!isValidModuleId(extension.id)) {
             problems.append(QStringLiteral("extension id %1 must match [A-Za-z0-9][A-Za-z0-9._-]*").arg(extension.id));
             continue;
         }
@@ -789,9 +881,11 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         }
         return QString();
     };
-    QSet<QString> searchKeys;
     const QList<QJsonObject> search =
         objectsIn(arrayValue(json, QLatin1String("Search"), top, &problems), QLatin1String("Search"), &problems);
+    QSet<QString> searchKeys;
+    searchKeys.reserve(search.size());
+    metadata.search.reserve(search.size());
     for (const QJsonObject& object : search) {
         ModuleSearchEntryMetadata entry;
         // An entry on a section of another module's page is named by its
@@ -944,8 +1038,23 @@ int ModuleMetadata::slotVersion(const QString& pageId, const QString& slot) cons
     if (slot == QLatin1String("top") || slot == QLatin1String("bottom")) {
         return anchorsVersion;
     }
-    if (slot.startsWith(QLatin1String("before:")) || slot.startsWith(QLatin1String("after:"))) {
-        return target->anchors.contains(slot.section(QLatin1Char(':'), 1)) ? anchorsVersion : 0;
+    if (slot.startsWith(QLatin1String("before:"))) {
+        const QStringView anchor = QStringView(slot).mid(7);
+        return std::any_of(target->anchors.cbegin(), target->anchors.cend(),
+                           [anchor](const QString& candidate) {
+                               return candidate == anchor;
+                           })
+            ? anchorsVersion
+            : 0;
+    }
+    if (slot.startsWith(QLatin1String("after:"))) {
+        const QStringView anchor = QStringView(slot).mid(6);
+        return std::any_of(target->anchors.cbegin(), target->anchors.cend(),
+                           [anchor](const QString& candidate) {
+                               return candidate == anchor;
+                           })
+            ? anchorsVersion
+            : 0;
     }
     for (const ModuleExtensionPointMetadata& point : extensionPoints) {
         if (point.page == pageId && point.id == slot && point.id != QLatin1String("anchors")) {

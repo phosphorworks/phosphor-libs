@@ -33,31 +33,67 @@ QString flatTitleOf(const QString& pageId, const QString& registeredTitle, const
     return it == flatTitleOverrides.constEnd() ? registeredTitle : it.value().toString();
 }
 
-// Role keys. Declared once so a typo cannot silently produce a row the
-// delegate reads as undefined.
-constexpr QLatin1String PageIdKey{"pageId"};
-constexpr QLatin1String TitleKey{"title"};
-constexpr QLatin1String IconSourceKey{"iconSource"};
-constexpr QLatin1String HasQmlSourceKey{"hasQmlSource"};
-constexpr QLatin1String DepthKey{"_depth"};
-constexpr QLatin1String IsCollapsibleHeaderKey{"_isCollapsibleHeader"};
-constexpr QLatin1String IsDrillParentKey{"_isDrillParent"};
-constexpr QLatin1String IsExpandedKey{"_isExpanded"};
-constexpr QLatin1String IsDividerKey{"_isDivider"};
+// Role keys stored as static QStringLiteral values so QVariantMap::insert and
+// value() avoid per-row QString allocations.
+const QString& pageIdKey()
+{
+    static const QString k = QStringLiteral("pageId");
+    return k;
+}
+const QString& titleKey()
+{
+    static const QString k = QStringLiteral("title");
+    return k;
+}
+const QString& iconSourceKey()
+{
+    static const QString k = QStringLiteral("iconSource");
+    return k;
+}
+const QString& hasQmlSourceKey()
+{
+    static const QString k = QStringLiteral("hasQmlSource");
+    return k;
+}
+const QString& depthKey()
+{
+    static const QString k = QStringLiteral("_depth");
+    return k;
+}
+const QString& isCollapsibleHeaderKey()
+{
+    static const QString k = QStringLiteral("_isCollapsibleHeader");
+    return k;
+}
+const QString& isDrillParentKey()
+{
+    static const QString k = QStringLiteral("_isDrillParent");
+    return k;
+}
+const QString& isExpandedKey()
+{
+    static const QString k = QStringLiteral("_isExpanded");
+    return k;
+}
+const QString& isDividerKey()
+{
+    static const QString k = QStringLiteral("_isDivider");
+    return k;
+}
 
 QVariantMap makeRow(const QString& pageId, const QString& title, const QString& iconSource, bool hasQmlSource,
                     int depth, bool isCollapsibleHeader, bool isDrillParent, bool isExpanded, bool isDivider)
 {
     QVariantMap row;
-    row.insert(PageIdKey, pageId);
-    row.insert(TitleKey, title);
-    row.insert(IconSourceKey, iconSource);
-    row.insert(HasQmlSourceKey, hasQmlSource);
-    row.insert(DepthKey, depth);
-    row.insert(IsCollapsibleHeaderKey, isCollapsibleHeader);
-    row.insert(IsDrillParentKey, isDrillParent);
-    row.insert(IsExpandedKey, isExpanded);
-    row.insert(IsDividerKey, isDivider);
+    row.insert(pageIdKey(), pageId);
+    row.insert(titleKey(), title);
+    row.insert(iconSourceKey(), iconSource);
+    row.insert(hasQmlSourceKey(), hasQmlSource);
+    row.insert(depthKey(), depth);
+    row.insert(isCollapsibleHeaderKey(), isCollapsibleHeader);
+    row.insert(isDrillParentKey(), isDrillParent);
+    row.insert(isExpandedKey(), isExpanded);
+    row.insert(isDividerKey(), isDivider);
     return row;
 }
 
@@ -68,7 +104,7 @@ QVariantMap makeDivider(const QString& pageId, int depth)
 
 bool rowIsDivider(const QVariantMap& row)
 {
-    return row.value(IsDividerKey).toBool();
+    return row.value(isDividerKey()).toBool();
 }
 
 // Shared by the flat and tree walks: the rows a trailing seam was meant to
@@ -116,28 +152,41 @@ bool isExpanded(const QVariantMap& expandedCategories, const QString& id)
 // (The lib has no QML test harness, so two copies of this walk would ship green
 // the moment they diverged, which is exactly what happened when resolveDrillScope
 // was first written with its own copy that counted to one.)
-QList<PageRegistry::Entry> firstTwoNavigableUnder(const PageRegistry* registry, const QList<PageRegistry::Entry>& kids)
+// Compact result of probing up to two navigable descendants without heap
+// allocating a QList for the 0 / 1 / 2+ decision.
+struct NavigableProbe
 {
-    QList<PageRegistry::Entry> found;
-    const std::function<void(const QList<PageRegistry::Entry>&)> gather = [&](const QList<PageRegistry::Entry>& sub) {
-        for (const PageRegistry::Entry& g : sub) {
-            if (found.size() > 1) {
+    int count = 0;
+    PageRegistry::Entry first;
+};
+
+void gatherUpToTwoNavigable(const PageRegistry* registry, const QList<PageRegistry::Entry>& sub, NavigableProbe& probe)
+{
+    for (const PageRegistry::Entry& g : sub) {
+        if (probe.count > 1) {
+            return;
+        }
+        if (!g.qmlSource.isEmpty()) {
+            if (probe.count == 0) {
+                probe.first = g;
+            }
+            ++probe.count;
+            if (probe.count > 1) {
                 return;
             }
-            if (!g.qmlSource.isEmpty()) {
-                found.append(g);
-                if (found.size() > 1) {
-                    return;
-                }
-            }
-            const QList<PageRegistry::Entry> grandKids = registry->visibleChildPages(g.id);
-            if (!grandKids.isEmpty()) {
-                gather(grandKids);
-            }
         }
-    };
-    gather(kids);
-    return found;
+        const QList<PageRegistry::Entry> grandKids = registry->visibleChildPages(g.id);
+        if (!grandKids.isEmpty()) {
+            gatherUpToTwoNavigable(registry, grandKids, probe);
+        }
+    }
+}
+
+NavigableProbe firstTwoNavigableUnder(const PageRegistry* registry, const QList<PageRegistry::Entry>& kids)
+{
+    NavigableProbe probe;
+    gatherUpToTwoNavigable(registry, kids, probe);
+    return probe;
 }
 
 } // namespace
@@ -236,7 +285,7 @@ QVariantList SidebarRows::build(bool flattenTree, const QString& searchText, con
 
                     const QList<PageRegistry::Entry> childKids = m_registry->visibleChildPages(child.id);
                     const bool asHeader = child.qmlSource.isEmpty() && !child.isCollapsible
-                        && firstTwoNavigableUnder(m_registry, childKids).size() > 1;
+                        && firstTwoNavigableUnder(m_registry, childKids).count > 1;
                     const bool expanded = asHeader && isExpanded(expandedCategories, child.id);
                     // Whether the subtree should render at all: children
                     // exist, and a kept header is expanded (a collapsed
@@ -298,13 +347,13 @@ QVariantList SidebarRows::build(bool flattenTree, const QString& searchText, con
                         // child list the walk needs, already fetched above, so
                         // this does not repeat the subtree-descending visibility
                         // walk to re-derive it.
-                        const QList<PageRegistry::Entry> found = firstTwoNavigableUnder(m_registry, childKids);
+                        const NavigableProbe found = firstTwoNavigableUnder(m_registry, childKids);
 
-                        if (found.isEmpty()) {
+                        if (found.count == 0) {
                             continue;
                         }
-                        if (found.size() == 1) {
-                            rowPageId = found.first().id;
+                        if (found.count == 1) {
+                            rowPageId = found.first.id;
                             rowHasQml = true;
                             isDrill = false;
                         }
@@ -484,7 +533,7 @@ QString SidebarRows::resolveDrillScope(const QString& currentParentId) const
     if (!scope.qmlSource.isEmpty()) {
         return currentParentId;
     }
-    return firstTwoNavigableUnder(m_registry, kids).size() > 1 ? currentParentId : QString();
+    return firstTwoNavigableUnder(m_registry, kids).count > 1 ? currentParentId : QString();
 }
 
 QVariantMap SidebarRows::flatPageData(const QString& pageId, const QVariantMap& flatTitleOverrides) const
