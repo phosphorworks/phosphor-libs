@@ -19,24 +19,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
-<<<<<<< HEAD
+- phosphor-layout-api: add zero-allocation `QStringView` overloads in `LayoutId.h` (`isAutotile()`, `isScrolling()`,
+  `isScrollingFamily()`) and `ScreenClassification::fromString(QStringView)`, plus `extractAlgorithmIdView()` and
+  `extractTemplateIdView()`.
 - phosphor-overlay: add `OverlayShellStore`, `ShellHandle`, and `ShellHot` in `OverlayShellStore.h`, plus
   `ShellHost::store()`, `ShellHost::handleFor()`, and `ShellHost::stateForHandle()`. Per-screen overlay state now lives
   in a QObject-free generational slot map with dense parallel arrays and single-owner `std::unique_ptr<ShellState>`
   storage.
-||||||| parent of c71783463 (perf(phosphor-layout-api)!: refactor CompositeLayoutSource, AspectRatioClass, and LayoutId hot paths)
-=======
-<<<<<<< HEAD
->>>>>>> c71783463 (perf(phosphor-layout-api)!: refactor CompositeLayoutSource, AspectRatioClass, and LayoutId hot paths)
 - phosphor-service-idle: add `IdleStore`, `IdleHot`, `IdleInhibitHandle`, `IdleStageSpec`, `IdleInhibitResult`, and
   `IdleTransition` in `IdleStore.h`. The sorted stage ladder and generational idle-inhibition slot map now live in a
   QObject-free, Wayland-free store. `IdleService::store()` exposes read-only access.
-||||||| parent of 4a308d2d7 (perf(phosphor-layout-api)!: refactor CompositeLayoutSource, AspectRatioClass, and LayoutId hot paths)
-=======
-- phosphor-layout-api: add zero-allocation `QStringView` overloads in `LayoutId.h` (`isAutotile()`, `isScrolling()`,
-  `isScrollingFamily()`) and `ScreenClassification::fromString(QStringView)`, plus `extractAlgorithmIdView()` and
-  `extractTemplateIdView()`.
->>>>>>> 4a308d2d7 (perf(phosphor-layout-api)!: refactor CompositeLayoutSource, AspectRatioClass, and LayoutId hot paths)
 - phosphor-animation: split a Qt Quick-free `PhosphorAnimation::Shaders` (`PhosphorAnimationShaders`) target out of
   `PhosphorAnimation`. Extend `AnimationUniformExtension` from 672 to 704 bytes (1376-byte total animation UBO) with
   `iLayerRectInTexture`, `iWindowOpacity`, `iHasSurfaceLayer`, and `iOutputLinearColor`. This is an ABI layout change.
@@ -198,6 +190,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-channel (0.2.0): `Stream` replaces its `std::map` channel tables with sorted parallel vectors. It replaces
+  its `std::set` scheduling queues with flat vectors and intrusive flags on `StreamWriter` and `StreamReader`. It
+  replaces its `std::deque` event queue with a flat vector and read cursor. `StreamWriter` and `StreamReader` replace
+  their frame deques with circular frame rings. Each ring retains idle string buffers up to 64 KiB per slot and
+  256 KiB total. It releases larger buffers on pop and shrinks to 8 slots when empty past 64 slots. This changes the
+  `Stream`, `StreamWriter`, and `StreamReader` layouts and breaks the ABI (`SOVERSION` 0.2). Rebuild code that uses
+  `Stream`. `StreamWriter::tryWrite()` writes single-fragment frames up to `Options::fragment` directly into the output
+  buffer when idle. `Stream` and `offerRing()` assemble packet headers, credit payloads, hellos, and ring offers on the
+  stack.
 - phosphor-control: `SearchRanker::foldForSearch()` uses a zero-allocation ASCII fast path for lowercase input and
   folds uppercase ASCII in one pass. `SearchRanker::editDistance()` uses a single stack row up to 127 UTF-16 code
   units and spills to heap storage past 127. `SearchRanker::closestTitle()` applies a length-difference bound and

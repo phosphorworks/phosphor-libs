@@ -46,21 +46,27 @@ constexpr std::size_t MaxReasonBytes = 256;
 // How much of the output waits in user space in front of a new packet at
 // most, in fragments. The kernel's buffer and the transport add to it.
 constexpr std::size_t OutputFragments = 2;
+// Maximum per-slot and per-ring idle frame buffer capacity retained in
+// FrameRing after popping. Larger buffers are freed back to the allocator.
+constexpr std::size_t MaxRetainedFrameBytes = 64 * 1024;
+constexpr std::size_t MaxRetainedRingBytes = 256 * 1024;
 // What one readable() reads at most: a peer that keeps the fd full does not
 // keep the owner from its other work.
 constexpr std::size_t ReadChunk = 64 * 1024;
 constexpr int ReadRounds = 16;
 
-void put32(std::string& out, std::uint32_t v)
+void write32(char* dst, std::uint32_t v)
 {
-    for (int i = 0; i < 4; ++i)
-        out.push_back(char((v >> (8 * i)) & 0xff));
+    dst[0] = char(v & 0xff);
+    dst[1] = char((v >> 8) & 0xff);
+    dst[2] = char((v >> 16) & 0xff);
+    dst[3] = char((v >> 24) & 0xff);
 }
 
-void put64(std::string& out, std::uint64_t v)
+void write64(char* dst, std::uint64_t v)
 {
     for (int i = 0; i < 8; ++i)
-        out.push_back(char((v >> (8 * i)) & 0xff));
+        dst[i] = char((v >> (8 * i)) & 0xff);
 }
 
 std::uint32_t get32(const char* p)
@@ -81,13 +87,29 @@ std::uint64_t get64(const char* p)
 
 void packet(std::string& out, std::uint8_t type, std::uint8_t flags, std::uint32_t id, std::string_view payload)
 {
-    out.push_back(char(type));
-    out.push_back(char(flags));
-    out.push_back(0);
-    out.push_back(0);
-    put32(out, id);
-    put32(out, std::uint32_t(payload.size()));
-    out.append(payload);
+    char header[PacketHeader];
+    header[0] = char(type);
+    header[1] = char(flags);
+    header[2] = 0;
+    header[3] = 0;
+    write32(header + 4, id);
+    write32(header + 8, std::uint32_t(payload.size()));
+    out.append(header, PacketHeader);
+    if (!payload.empty())
+        out.append(payload);
+}
+
+void creditPacket(std::string& out, std::uint32_t id, std::uint64_t bytes)
+{
+    char buf[PacketHeader + 8];
+    buf[0] = char(Credit);
+    buf[1] = 0;
+    buf[2] = 0;
+    buf[3] = 0;
+    write32(buf + 4, id);
+    write32(buf + 8, 8);
+    write64(buf + PacketHeader, bytes);
+    out.append(buf, sizeof buf);
 }
 
 /// Text from the other end, made safe to show: printable ASCII only.
@@ -189,8 +211,19 @@ WriteResult StreamWriter::tryWrite(std::string_view frame)
         return WriteResult::WouldBlock;
     }
     m_credit -= frame.size() + Stream::FrameCost;
-    m_queue.emplace_back(frame);
-    m_stream.m_sending.insert(m_id);
+    // Fast path: when nothing else waits to go out and the frame fits in one
+    // fragment, append the packet straight into m_out to avoid queuing a copy.
+    if (m_queue.empty() && m_stream.m_outHead == m_stream.m_out.size() && m_stream.m_control.empty()
+        && m_stream.m_creditDue.empty() && m_stream.m_releaseDue.empty() && m_stream.m_sending.empty()
+        && frame.size() <= m_stream.m_options.fragment) {
+        m_stream.m_out.clear();
+        m_stream.m_outHead = 0;
+        packet(m_stream.m_out, Data, EndOfFrame, m_id, frame);
+        m_stream.m_nextTurn = m_id + 1;
+    } else {
+        m_queue.pushBack(frame);
+        m_stream.markSending(*this);
+    }
     // Out now when the fd takes it: the owner polls for output only while
     // wantsWrite().
     m_stream.writable();
@@ -225,7 +258,7 @@ void StreamWriter::close()
         return;
     m_closing = true;
     m_blocked = false;
-    m_stream.m_sending.insert(m_id);
+    m_stream.markSending(*this);
     m_stream.writable();
 }
 
@@ -239,8 +272,8 @@ StreamReader::StreamReader(Stream& stream, std::uint32_t id, std::string codec)
 ReadResult StreamReader::read(std::string& frame)
 {
     if (!m_frames.empty()) {
-        frame = std::move(m_frames.front());
-        m_frames.pop_front();
+        frame.swap(m_frames.front());
+        m_frames.popFront(MaxRetainedFrameBytes, MaxRetainedRingBytes);
         m_stream.returnCredit(*this, frame.size() + Stream::FrameCost);
         return ReadResult::Frame;
     }
@@ -295,11 +328,12 @@ Stream::Stream(int readFd, int writeFd, Options options)
         fail(std::string("cannot make the stream non-blocking: ") + std::strerror(errno), Farewell::Skip);
         return;
     }
-    std::string hello(HelloMagic);
-    put32(hello, ProtocolVersion);
-    put32(hello, std::uint32_t(m_options.maxChannels));
-    put32(hello, m_options.maxChannelId);
-    queueControl(Hello, 0, hello);
+    char hello[HelloBytes];
+    std::memcpy(hello, HelloMagic.data(), HelloMagic.size());
+    write32(hello + HelloMagic.size(), ProtocolVersion);
+    write32(hello + HelloMagic.size() + 4, std::uint32_t(m_options.maxChannels));
+    write32(hello + HelloMagic.size() + 8, m_options.maxChannelId);
+    queueControl(Hello, 0, std::string_view(hello, sizeof hello));
 }
 
 Stream::~Stream()
@@ -337,13 +371,99 @@ void Stream::outputFailed(std::string reason)
         fail(m_outputError, Farewell::Skip);
 }
 
+StreamWriter* Stream::findWriter(std::uint32_t id) const
+{
+    const auto it = std::lower_bound(m_writerIds.begin(), m_writerIds.end(), id);
+    if (it == m_writerIds.end() || *it != id)
+        return nullptr;
+    return m_writers[static_cast<std::size_t>(it - m_writerIds.begin())].get();
+}
+
+StreamReader* Stream::findReader(std::uint32_t id) const
+{
+    const auto it = std::lower_bound(m_readerIds.begin(), m_readerIds.end(), id);
+    if (it == m_readerIds.end() || *it != id)
+        return nullptr;
+    return m_readers[static_cast<std::size_t>(it - m_readerIds.begin())].get();
+}
+
+StreamWriter* Stream::storeWriter(std::uint32_t id, std::unique_ptr<StreamWriter> writer)
+{
+    const auto it = std::lower_bound(m_writerIds.begin(), m_writerIds.end(), id);
+    const std::size_t idx = static_cast<std::size_t>(it - m_writerIds.begin());
+    if (it != m_writerIds.end() && *it == id) {
+        m_writers[idx] = std::move(writer);
+        return m_writers[idx].get();
+    }
+    const std::size_t need = m_writerIds.size() + 1;
+    if (m_writerIds.capacity() < need)
+        m_writerIds.reserve(std::max(need, m_writerIds.capacity() * 2));
+    if (m_writers.capacity() < need)
+        m_writers.reserve(std::max(need, m_writers.capacity() * 2));
+    m_writerIds.insert(m_writerIds.begin() + static_cast<std::ptrdiff_t>(idx), id);
+    m_writers.insert(m_writers.begin() + static_cast<std::ptrdiff_t>(idx), std::move(writer));
+    return m_writers[idx].get();
+}
+
+StreamReader* Stream::storeReader(std::uint32_t id, std::unique_ptr<StreamReader> reader)
+{
+    const auto it = std::lower_bound(m_readerIds.begin(), m_readerIds.end(), id);
+    const std::size_t idx = static_cast<std::size_t>(it - m_readerIds.begin());
+    if (it != m_readerIds.end() && *it == id) {
+        m_readers[idx] = std::move(reader);
+        return m_readers[idx].get();
+    }
+    const std::size_t need = m_readerIds.size() + 1;
+    if (m_readerIds.capacity() < need)
+        m_readerIds.reserve(std::max(need, m_readerIds.capacity() * 2));
+    if (m_readers.capacity() < need)
+        m_readers.reserve(std::max(need, m_readers.capacity() * 2));
+    m_readerIds.insert(m_readerIds.begin() + static_cast<std::ptrdiff_t>(idx), id);
+    m_readers.insert(m_readers.begin() + static_cast<std::ptrdiff_t>(idx), std::move(reader));
+    return m_readers[idx].get();
+}
+
+void Stream::markSending(StreamWriter& writer)
+{
+    if (writer.m_inSending)
+        return;
+    const auto it = std::lower_bound(m_sending.begin(), m_sending.end(), writer.m_id);
+    m_sending.insert(it, writer.m_id);
+    writer.m_inSending = true;
+}
+
+void Stream::enqueueCredit(StreamReader& reader)
+{
+    if (reader.m_inCreditDue)
+        return;
+    m_creditDue.push_back(reader.m_id);
+    reader.m_inCreditDue = true;
+}
+
+void Stream::enqueueRelease(StreamReader& reader)
+{
+    if (reader.m_inReleaseDue)
+        return;
+    m_releaseDue.push_back(reader.m_id);
+    reader.m_inReleaseDue = true;
+}
+
+void Stream::pushEvent(EventKind kind, std::uint32_t id)
+{
+    if (m_eventHead == m_events.size()) {
+        m_events.clear();
+        m_eventHead = 0;
+    }
+    m_events.push_back({kind, id});
+}
+
 void Stream::announceEnd()
 {
     // Every reader now reads to its end, Closed or Corrupt: an owner that
     // reads in onReadable learns of it.
-    for (const auto& [id, reader] : m_readers) {
-        if (!reader->m_released)
-            m_events.push_back({EventKind::Readable, id});
+    for (std::size_t i = 0; i < m_readers.size(); ++i) {
+        if (!m_readers[i]->m_released)
+            pushEvent(EventKind::Readable, m_readerIds[i]);
     }
 }
 
@@ -441,11 +561,10 @@ StreamWriter* Stream::openWriter(std::uint32_t id, std::string codec, std::strin
                       + (this->error().empty() ? std::string("its output ended") : this->error()));
     if (!validCodec(codec))
         return refuse(codecRule());
-    const auto it = m_writers.find(id);
-    if (it != m_writers.end() && !it->second->m_released) {
+    if (StreamWriter* const existing = findWriter(id); existing && !existing->m_released) {
         return refuse(channel(id)
-                      + (it->second->m_closing ? " is still closing: the other end has not read all of it"
-                                               : " is open for writing"));
+                      + (existing->m_closing ? " is still closing: the other end has not read all of it"
+                                             : " is open for writing"));
     }
     if (m_peerMaxChannelId && id >= m_peerMaxChannelId)
         return refuse("the other end reads channel ids below " + std::to_string(m_peerMaxChannelId));
@@ -463,16 +582,14 @@ StreamWriter* Stream::openWriter(std::uint32_t id, std::string codec, std::strin
         return refuse("the stream cannot write: " + this->error());
     // The Open went through m_control, which needs no writer: the record comes
     // now. A writer whose channel ended goes, since its id opens again.
-    auto& writer = m_writers[id];
-    writer = std::move(made);
+    StreamWriter* const raw = storeWriter(id, std::move(made));
     ++m_openWriters;
-    return writer.get();
+    return raw;
 }
 
 StreamReader* Stream::reader(std::uint32_t id)
 {
-    const auto it = m_readers.find(id);
-    return it == m_readers.end() ? nullptr : it->second.get();
+    return findReader(id);
 }
 
 void Stream::queueControl(std::uint8_t type, std::uint32_t id, std::string_view payload)
@@ -494,7 +611,7 @@ void Stream::returnCredit(StreamReader& reader, std::size_t bytes)
     reader.m_peerCredit += reader.m_unreturned;
     reader.m_creditToSend += reader.m_unreturned;
     reader.m_unreturned = 0;
-    m_creditDue.insert(reader.m_id);
+    enqueueCredit(reader);
     writable();
 }
 
@@ -504,12 +621,20 @@ void Stream::release(StreamReader& reader)
         return;
     reader.m_released = true;
     reader.m_creditToSend = 0;
-    reader.m_partial = std::string();
+    reader.m_frames.clearAndRelease();
+    std::string().swap(reader.m_partial);
     --m_openReaders;
-    m_creditDue.erase(reader.m_id);
+    if (reader.m_inCreditDue) {
+        reader.m_inCreditDue = false;
+        const auto it = std::find(m_creditDue.begin(), m_creditDue.end(), reader.m_id);
+        if (it != m_creditDue.end()) {
+            *it = m_creditDue.back();
+            m_creditDue.pop_back();
+        }
+    }
     // One pending Release per id: an id opens again only after its Release
     // went out, so releases cannot pile up while the other end does not read.
-    m_releaseDue.insert(reader.m_id);
+    enqueueRelease(reader);
     writable();
 }
 
@@ -532,28 +657,34 @@ void Stream::schedule()
         m_control.clear();
         m_helloScheduled = true;
     }
-    for (const std::uint32_t id : m_releaseDue)
+    for (const std::uint32_t id : m_releaseDue) {
+        if (StreamReader* const r = findReader(id))
+            r->m_inReleaseDue = false;
         packet(m_out, Release, 0, id, {});
+    }
     m_releaseDue.clear();
     for (const std::uint32_t id : m_creditDue) {
-        StreamReader* const reader = this->reader(id);
-        if (!reader || reader->m_creditToSend == 0)
+        StreamReader* const reader = findReader(id);
+        if (!reader)
             continue;
-        std::string payload;
-        put64(payload, reader->m_creditToSend);
+        reader->m_inCreditDue = false;
+        if (reader->m_creditToSend == 0)
+            continue;
+        const std::uint64_t bytes = reader->m_creditToSend;
         reader->m_creditToSend = 0;
-        packet(m_out, Credit, 0, id, payload);
+        creditPacket(m_out, id, bytes);
     }
     m_creditDue.clear();
     // Then one fragment of each writer in turn, while the output is short.
     // Only the writers with something to send take part.
     const std::size_t limit = OutputFragments * (m_options.fragment + PacketHeader);
     while (m_out.size() - m_outHead < limit && !m_sending.empty()) {
-        auto it = m_sending.lower_bound(m_nextTurn);
+        std::size_t idx = static_cast<std::size_t>(std::lower_bound(m_sending.begin(), m_sending.end(), m_nextTurn)
+                                                   - m_sending.begin());
         for (std::size_t n = m_sending.size(); n > 0 && m_out.size() - m_outHead < limit; --n) {
-            if (it == m_sending.end())
-                it = m_sending.begin();
-            StreamWriter& writer = *m_writers.at(*it);
+            if (idx >= m_sending.size())
+                idx = 0;
+            StreamWriter& writer = *findWriter(m_sending[idx]);
             m_nextTurn = writer.m_id + 1;
             if (!writer.m_queue.empty()) {
                 const std::string& frame = writer.m_queue.front();
@@ -563,17 +694,20 @@ void Stream::schedule()
                        std::string_view(frame).substr(writer.m_sent, size));
                 writer.m_sent += size;
                 if (last) {
-                    writer.m_queue.pop_front();
+                    writer.m_queue.popFront(MaxRetainedFrameBytes, MaxRetainedRingBytes);
                     writer.m_sent = 0;
                 }
             } else if (writer.m_closing && !writer.m_closeSent) {
                 packet(m_out, Close, 0, writer.m_id, {});
                 writer.m_closeSent = true;
+                writer.m_queue.clearAndRelease();
             }
-            if (writer.m_queue.empty() && (!writer.m_closing || writer.m_closeSent))
-                it = m_sending.erase(it);
-            else
-                ++it;
+            if (writer.m_queue.empty() && (!writer.m_closing || writer.m_closeSent)) {
+                writer.m_inSending = false;
+                m_sending.erase(m_sending.begin() + static_cast<std::ptrdiff_t>(idx));
+            } else {
+                ++idx;
+            }
         }
     }
 }
@@ -611,7 +745,7 @@ bool Stream::readable()
     // Callbacks still waiting run first, before anything new: left by one
     // that threw, by the dispatch that this call is nested in, or by a
     // failure outside readable().
-    if (!m_events.empty() && !dispatch())
+    if (hasPendingEvents() && !dispatch())
         return false;
     if (!m_error.empty() || m_ended)
         return false;
@@ -644,9 +778,9 @@ bool Stream::readable()
         } else if (m_inHead != m_in.size()) {
             fail("the stream ended within a packet");
         } else {
-            for (const auto& [id, reader] : m_readers) {
-                if (reader->m_inFrame) {
-                    fail("the stream ended within a frame on " + channel(id));
+            for (std::size_t i = 0; i < m_readers.size(); ++i) {
+                if (m_readers[i]->m_inFrame) {
+                    fail("the stream ended within a frame on " + channel(m_readerIds[i]));
                     break;
                 }
             }
@@ -746,8 +880,8 @@ bool Stream::handleHello(std::uint8_t type, std::string_view payload)
              + std::to_string(m_peerMaxChannels) + " at a time");
         return false;
     }
-    if (!m_writers.empty() && m_writers.rbegin()->first >= m_peerMaxChannelId) {
-        fail("this end opened " + channel(m_writers.rbegin()->first) + ", and the other end reads channel ids below "
+    if (!m_writerIds.empty() && m_writerIds.back() >= m_peerMaxChannelId) {
+        fail("this end opened " + channel(m_writerIds.back()) + ", and the other end reads channel ids below "
              + std::to_string(m_peerMaxChannelId));
         return false;
     }
@@ -776,14 +910,15 @@ bool Stream::handlePacket(std::uint8_t type, std::uint8_t flags, std::uint32_t i
                        + std::to_string(m_options.maxChannelId));
             return false;
         }
-        const auto it = m_readers.find(id);
-        if (it != m_readers.end() && !it->second->m_released) {
-            refusePeer("the other end opened " + channel(id) + " twice");
-            return false;
-        }
-        if (m_releaseDue.count(id)) {
-            refusePeer("the other end opened " + channel(id) + " again before this end released it");
-            return false;
+        if (StreamReader* const existing = findReader(id)) {
+            if (!existing->m_released) {
+                refusePeer("the other end opened " + channel(id) + " twice");
+                return false;
+            }
+            if (existing->m_inReleaseDue) {
+                refusePeer("the other end opened " + channel(id) + " again before this end released it");
+                return false;
+            }
         }
         if (m_openReaders >= m_options.maxChannels) {
             refusePeer("the other end opened more than the " + std::to_string(m_options.maxChannels)
@@ -791,17 +926,17 @@ bool Stream::handlePacket(std::uint8_t type, std::uint8_t flags, std::uint32_t i
             return false;
         }
         // A channel whose id ended may open again: the old reader goes.
-        auto& reader = m_readers[id];
-        reader.reset(new StreamReader(*this, id, std::string(payload)));
+        StreamReader* const reader =
+            storeReader(id, std::unique_ptr<StreamReader>(new StreamReader(*this, id, std::string(payload))));
         reader->m_peerCredit = m_options.window;
         reader->m_creditToSend = m_options.window;
         ++m_openReaders;
-        m_creditDue.insert(id);
-        m_events.push_back({EventKind::Opened, id});
+        enqueueCredit(*reader);
+        pushEvent(EventKind::Opened, id);
         return true;
     }
     case Data: {
-        StreamReader* const reader = this->reader(id);
+        StreamReader* const reader = findReader(id);
         if (!reader || reader->m_released || reader->m_closed) {
             refusePeer("the other end sent data on " + channel(id) + ", which is not open");
             return false;
@@ -814,14 +949,15 @@ bool Stream::handlePacket(std::uint8_t type, std::uint8_t flags, std::uint32_t i
         }
         reader->m_peerCredit -= cost;
         if (flags & EndOfFrame) {
-            // A frame in one fragment goes straight to the queue.
-            if (reader->m_partial.empty())
-                reader->m_frames.emplace_back(payload);
-            else
-                reader->m_frames.push_back(std::move(reader->m_partial.append(payload)));
-            reader->m_partial = std::string();
+            // A frame in one fragment goes straight to the ring.
+            if (reader->m_partial.empty()) {
+                reader->m_frames.pushBack(payload);
+            } else {
+                reader->m_partial.append(payload);
+                reader->m_frames.pushBackSwap(reader->m_partial, MaxRetainedFrameBytes);
+            }
             reader->m_inFrame = false;
-            m_events.push_back({EventKind::Readable, id});
+            pushEvent(EventKind::Readable, id);
         } else {
             reader->m_partial.append(payload);
             reader->m_inFrame = true;
@@ -833,12 +969,12 @@ bool Stream::handlePacket(std::uint8_t type, std::uint8_t flags, std::uint32_t i
             refusePeer("the other end sent a malformed credit on " + channel(id));
             return false;
         }
-        const auto it = m_writers.find(id);
-        if (it == m_writers.end() || it->second->m_released) {
+        StreamWriter* const writerPtr = findWriter(id);
+        if (!writerPtr || writerPtr->m_released) {
             refusePeer("the other end granted credit on " + channel(id) + ", which this end does not write");
             return false;
         }
-        StreamWriter& writer = *it->second;
+        StreamWriter& writer = *writerPtr;
         const std::uint64_t bytes = get64(payload.data());
         if (!writer.m_granted) {
             // The first grant is the window. This end uses no more of it than
@@ -861,12 +997,12 @@ bool Stream::handlePacket(std::uint8_t type, std::uint8_t flags, std::uint32_t i
         }
         if (writer.m_blocked) {
             writer.m_blocked = false;
-            m_events.push_back({EventKind::Writable, id});
+            pushEvent(EventKind::Writable, id);
         }
         return true;
     }
     case Close: {
-        StreamReader* const reader = this->reader(id);
+        StreamReader* const reader = findReader(id);
         if (!payload.empty()) {
             refusePeer("the other end sent a malformed close on " + channel(id));
             return false;
@@ -884,16 +1020,16 @@ bool Stream::handlePacket(std::uint8_t type, std::uint8_t flags, std::uint32_t i
             return false;
         }
         reader->m_closed = true;
-        m_events.push_back({EventKind::Readable, id});
+        pushEvent(EventKind::Readable, id);
         return true;
     }
     case Release: {
-        const auto it = m_writers.find(id);
-        if (!payload.empty() || it == m_writers.end() || it->second->m_released || !it->second->m_closeSent) {
+        StreamWriter* const writer = findWriter(id);
+        if (!payload.empty() || !writer || writer->m_released || !writer->m_closeSent) {
             refusePeer("the other end released " + channel(id) + ", which this end did not close");
             return false;
         }
-        it->second->m_released = true;
+        writer->m_released = true;
         --m_openWriters;
         return true;
     }
@@ -914,22 +1050,25 @@ bool Stream::dispatch()
     // adds behind what still waits, so the order holds, and a callback that
     // throws leaves the rest for the next call.
     const auto alive = m_alive;
-    while (!m_events.empty()) {
-        const Event event = m_events.front();
-        m_events.pop_front();
+    while (m_eventHead < m_events.size()) {
+        const Event event = m_events[m_eventHead++];
+        if (m_eventHead == m_events.size()) {
+            m_events.clear();
+            m_eventHead = 0;
+        }
         switch (event.kind) {
         case EventKind::Opened:
-            if (StreamReader* const reader = this->reader(event.id); reader && onReader)
+            if (StreamReader* const reader = findReader(event.id); reader && onReader)
                 onReader(*reader);
             break;
         case EventKind::Readable:
-            if (StreamReader* const reader = this->reader(event.id); reader && onReadable)
+            if (StreamReader* const reader = findReader(event.id); reader && onReadable)
                 onReadable(*reader);
             break;
         case EventKind::Writable: {
-            const auto it = m_writers.find(event.id);
-            if (canWrite() && it != m_writers.end() && !it->second->m_released && onWritable)
-                onWritable(*it->second);
+            if (StreamWriter* const writer = findWriter(event.id);
+                canWrite() && writer && !writer->m_released && onWritable)
+                onWritable(*writer);
             break;
         }
         }
@@ -944,7 +1083,7 @@ bool Stream::pump(int timeoutMs)
     // Callbacks still waiting run now, without waiting for input: left by one
     // that threw, by the dispatch that this call is nested in, or by a
     // failure outside readable().
-    if (!m_events.empty()) {
+    if (hasPendingEvents()) {
         if (!dispatch())
             return false;
         return m_error.empty() && (!m_ended || wantsWrite());
