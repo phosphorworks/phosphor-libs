@@ -185,3 +185,12 @@ phosphor_install_devel(DIRECTORY include/PhosphorLayoutApi/
 phosphor_install_devel(FILES ${CMAKE_CURRENT_BINARY_DIR}/phosphorlayoutapi_export.h
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/PhosphorLayoutApi
 )
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Tests
+# ═══════════════════════════════════════════════════════════════════════════════
+
+if(CMAKE_PROJECT_NAME STREQUAL "PhosphorLayoutApi" OR PHOSPHOR_LIBS_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
