@@ -13,7 +13,6 @@
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
-#include <QRegularExpression>
 #include <QUuid>
 
 namespace PhosphorShortcuts {
@@ -44,9 +43,14 @@ QString sessionTokenFromApplication()
     if (name.isEmpty()) {
         name = QStringLiteral("phosphor_shortcuts");
     }
-    static const QRegularExpression invalid(QStringLiteral("[^A-Za-z0-9_]"));
-    name.replace(invalid, QStringLiteral("_"));
-    return name + QStringLiteral("_") + QUuid::createUuid().toString(QUuid::Id128);
+    for (QChar& c : name) {
+        const ushort u = c.unicode();
+        const bool ok = (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9') || u == '_';
+        if (!ok) {
+            c = QLatin1Char('_');
+        }
+    }
+    return name + QLatin1Char('_') + QUuid::createUuid().toString(QUuid::Id128);
 }
 
 // Per-Request handle token. Portal constructs the Request object path as
@@ -441,7 +445,7 @@ void PortalBackend::sendBindShortcuts()
     // consume it. A second sendBindShortcuts supersedes any prior snapshot —
     // the superseded Response is dropped at onAnyRequestResponse by path
     // compare, so the snapshot is safe to overwrite.
-    m_pendingBindResponse = m_pending;
+    m_pendingBindResponse = std::move(m_pending);
     m_pending.clear();
 
     // Capture the path this watcher belongs to. If a second sendBindShortcuts
@@ -561,11 +565,14 @@ void PortalBackend::handleBindShortcutsResponse(uint response, const QVariantMap
                 if (!trigger.isEmpty()) {
                     triggers.append(trigger);
                 }
-                if (m_confirmedTriggers.value(id) != triggers) {
+                const auto prevIt = m_confirmedTriggers.constFind(id);
+                const bool unchanged =
+                    (prevIt == m_confirmedTriggers.constEnd()) ? triggers.isEmpty() : (*prevIt == triggers);
+                if (!unchanged) {
                     if (triggers.isEmpty()) {
                         m_confirmedTriggers.remove(id);
                     } else {
-                        m_confirmedTriggers.insert(id, triggers);
+                        m_confirmedTriggers.insert(id, std::move(triggers));
                     }
                     changedTriggerIds.append(id);
                 }

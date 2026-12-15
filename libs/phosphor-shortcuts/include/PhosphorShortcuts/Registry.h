@@ -241,41 +241,46 @@ private Q_SLOTS:
     void onBackendReady();
 
 private:
-    struct Entry
-    {
-        Binding binding;
-        std::function<void()> callback;
-        // Last values successfully pushed to the backend. Used to decide
-        // whether flush() should re-register (default changed) or update-only
-        // (current changed), and to short-circuit no-op flushes.
-        QKeySequence lastSentDefault;
-        QKeySequence lastSentCurrent;
-        bool registered = false; // has registerShortcut been sent yet?
-        // Persistent flag last forwarded to the backend. flush() re-registers
-        // when this drifts from `persistent` so a re-bind() that flips the flag
-        // without changing the key still reaches the backend — the backend's
-        // crash-purge decision (KGlobalAccelBackend) depends on the latest
-        // value. Only meaningful once `registered` is true.
-        bool lastSentPersistent = true;
-        bool persistent = true; // surfaces in bindings(persistentOnly=true)
-        // Feature gate, see setActive(). An inactive entry keeps its sequence
-        // and its callback but holds no grab; flush() parks it through
-        // IBackend::suspendShortcut instead of unregistering it, so the
-        // platform's record of the user's own chord survives the gate.
-        bool active = true;
-        // Has flush() visited this entry at least once? Sequences applied
-        // before that are the consumer's stored config, not a user change,
-        // so they never arm storePending (see setActive()).
-        bool settled = false;
-        // currentSeq moved while the backend held no registration for the
-        // id. The platform's record still carries the old chord, so flush()
-        // writes the new one through IBackend::storeShortcut before the id is
-        // registered again (or while it stays parked).
-        bool storePending = false;
+    enum EntryFlag : quint8 {
+        FlagNone = 0,
+        FlagRegistered = 1 << 0,
+        FlagLastSentPersistent = 1 << 1,
+        FlagPersistent = 1 << 2,
+        FlagActive = 1 << 3,
+        FlagSettled = 1 << 4,
+        FlagStorePending = 1 << 5,
     };
 
+    struct SyncState
+    {
+        // Last values pushed to the backend, used to detect default/current
+        // deltas and short-circuit no-op flushes.
+        QKeySequence lastSentDefault;
+        QKeySequence lastSentCurrent;
+        // Position in m_dirtyIndices, or -1 when clean.
+        qsizetype dirtyPos = -1;
+        quint8 flags = FlagLastSentPersistent | FlagActive;
+    };
+
+    void markDirty(qsizetype idx);
+    void removeDirty(qsizetype idx);
+    void invalidateBindingsCache();
+
     QPointer<IBackend> m_backend;
-    QHash<QString, Entry> m_entries;
+    QHash<QString, qsizetype> m_indexById;
+    // Dense Structure-of-Arrays storage indexed by m_indexById.
+    // Callbacks stay separated so flush() and bindings() never pull
+    // std::function objects into cache.
+    QVector<Binding> m_bindings;
+    QVector<std::function<void()>> m_callbacks;
+    QVector<SyncState> m_sync;
+    // Indices of entries with pending state changes for the next flush().
+    QVector<qsizetype> m_dirtyIndices;
+    // Lazily sorted snapshots for bindings(false) and bindings(true).
+    mutable QVector<Binding> m_allBindingsCache;
+    mutable QVector<Binding> m_persistentBindingsCache;
+    mutable bool m_allBindingsCacheValid = false;
+    mutable bool m_persistentBindingsCacheValid = false;
 };
 
 } // namespace PhosphorShortcuts

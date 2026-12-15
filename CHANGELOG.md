@@ -172,6 +172,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-shortcuts: `Registry` replaces `m_entries` with dense Structure-of-Arrays storage, compact flag masks, a
+  dirty-index list, and lazily sorted `bindings()` caches. This changes the `Registry` layout and breaks the ABI.
+  Rebuild code that uses `Registry`. `PortalBackend` sanitizes session tokens in place without `QRegularExpression` and
+  moves pending maps on dispatch. `KGlobalAccelBackend` constructs fixed-width wire key lists in one allocation.
 - phosphor-registry: `Registry<T>` and `PathKeyedOverrides<T>` replace hash-of-value maps with dense parallel arrays
   indexed by key. `Registry<T>` takes zero-allocation snapshots in `forEach()` and compacts in one pass in
   `unregisterByOwner()`. `PathKeyedOverrides<T>::forEachInOrder()` iterates the parallel arrays directly. Both changes
