@@ -10,9 +10,12 @@
 
 #include <QJSValue>
 #include <QMutexLocker>
+#include <QStringView>
 #include <QVariant>
 
+#include <bit>
 #include <cmath>
+#include <cstdint>
 
 namespace PhosphorRendering {
 
@@ -49,42 +52,40 @@ QVariant peelQmlVariant(const QVariant& value)
 }
 
 // ============================================================================
-// Pre-built per-slot key tables for setShaderParams
+// Single-pass key decoder helpers for setShaderParams and audio clamping
 // ============================================================================
-//
-// `setShaderParams` is called per-frame on transition shaders that drive
-// the customParams uniforms from a QML binding, and per-paint on shaders
-// that re-push the texture map. Constructing 12 fresh QString objects via
-// `QString::arg("uTexture%1").arg(i)` for the texture / wrap / svgSize
-// keys on every call regardless of whether the params map references
-// them is wasted heap traffic. Pre-bake the keys into static
-// `QLatin1String` lookup tables (constexpr-constructible since Qt 6.4;
-// QT_MIN_VERSION is 6.11 — see top-level CMakeLists.txt) and index the
-// loop by slot. The keys are still rendered to the same QString lookup
-// path inside `QVariantMap::contains` / `value`, but we avoid the
-// per-call allocation when the map doesn't carry the key in the first
-// place. Sizes pinned to `kMaxUserTextureSlots` so adding a slot
-// requires growing the literal array (compile-time aggregate-init
-// failure if mis-sized) — keeps the trio in lock-step.
 namespace {
-constexpr std::array<QLatin1String, kMaxUserTextureSlots> kUserTexturePathKeys = {
-    QLatin1String("uTexture0"),
-    QLatin1String("uTexture1"),
-    QLatin1String("uTexture2"),
-    QLatin1String("uTexture3"),
-};
-constexpr std::array<QLatin1String, kMaxUserTextureSlots> kUserTextureWrapKeys = {
-    QLatin1String("uTexture0_wrap"),
-    QLatin1String("uTexture1_wrap"),
-    QLatin1String("uTexture2_wrap"),
-    QLatin1String("uTexture3_wrap"),
-};
-constexpr std::array<QLatin1String, kMaxUserTextureSlots> kUserTextureSvgSizeKeys = {
-    QLatin1String("uTexture0_svgSize"),
-    QLatin1String("uTexture1_svgSize"),
-    QLatin1String("uTexture2_svgSize"),
-    QLatin1String("uTexture3_svgSize"),
-};
+
+static_assert(kMaxCustomParams == 8, "Single-digit customParams<1..8>_<x|y|z|w> decoder assumes 8 slots");
+static_assert(kMaxCustomColors == 16, "customColor<1..16> decoder assumes 16 slots");
+static_assert(kMaxUserTextureSlots == 4, "Single-digit uTexture<0..3> decoder assumes 4 slots");
+
+constexpr float clampAudioSample(float v) noexcept
+{
+    if (!(v >= 0.0f)) {
+        return 0.0f;
+    }
+    return v <= 1.0f ? v : 1.0f;
+}
+
+QColor extractValidColor(const QVariant& val, const QColor& defaultVal)
+{
+    // QString FIRST, not last. QtGui registers a QString->QColor converter, so
+    // canConvert<QColor>() answers true for every string. Parsing QString here
+    // rejects invalid names ("", "notacolor") and keeps the prior color.
+    if (val.typeId() == QMetaType::QString) {
+        const QColor color(val.toString());
+        return color.isValid() ? color : defaultVal;
+    }
+    if (val.canConvert<QColor>()) {
+        const QColor color = val.value<QColor>();
+        if (color.isValid()) {
+            return color;
+        }
+    }
+    return defaultVal;
+}
+
 } // namespace
 
 // ============================================================================
@@ -159,236 +160,199 @@ void ShaderEffect::setShaderParams(const QVariantMap& params)
     // transitions) silently dropped every declared parameter. Now any
     // consumer that calls `setShaderParams` with translated keys lands the
     // values in the UBO via `setCustomParamAt` / `setCustomColorAt`.
-    // Single-pass key scan to short-circuit the 32 + 16 hash lookups when the
-    // payload contains no slot-keyed entries (the common case for callers that
-    // only push, e.g., uTextureN paths or shader-source URLs). Both helpers
-    // emit fixed prefixes (`customParams`, `customColor`); a single startsWith
-    // pass over the params keys is cheaper than 48 hash misses on every call.
-    bool hasParamsKey = false;
-    bool hasColorKey = false;
-    for (auto it = params.constBegin(); it != params.constEnd() && !(hasParamsKey && hasColorKey); ++it) {
+    //
+    // Pin a local CoW copy of `params` with one refcount bump and zero heap
+    // allocation. This keeps cached `const QVariant*` pointers valid if a
+    // connected slot mutates the caller's map and re-enters `setShaderParams()`.
+    const QVariantMap pinnedParams = params;
+
+    // Single-pass zero-allocation key decode over `pinnedParams`. Classifies
+    // canonical keys (`customParams<1..8>_<x|y|z|w>`, `customColor<1..16>`,
+    // `uTexture<0..3>`, `uTexture<0..3>_wrap`, `uTexture<0..3>_svgSize`)
+    // directly without constructing temporary QStrings or performing per-slot
+    // map lookups, then commits mutations in ascending slot order.
+    std::array<float, kMaxCustomParams * 4> stagedFloats = {};
+    uint32_t touchedLaneMask = 0;
+    std::array<const QVariant*, kMaxCustomColors> colorVars = {};
+    uint16_t colorMask = 0;
+    std::array<const QVariant*, kMaxUserTextures> texPathVars = {};
+    std::array<const QVariant*, kMaxUserTextures> texWrapVars = {};
+    std::array<const QVariant*, kMaxUserTextures> texSvgSizeVars = {};
+    uint8_t texMask = 0;
+
+    for (auto it = pinnedParams.constBegin(); it != pinnedParams.constEnd(); ++it) {
         const QString& key = it.key();
-        if (!hasParamsKey && key.startsWith(QLatin1String("customParams"))) {
-            hasParamsKey = true;
-        } else if (!hasColorKey && key.startsWith(QLatin1String("customColor"))) {
-            hasColorKey = true;
+        const qsizetype len = key.size();
+        if (len < 9) {
+            continue;
         }
-    }
-
-    if (hasParamsKey) {
-        auto extractFloat = [&params](const QString& key, float defaultVal) -> float {
-            const auto it = params.constFind(key);
-            if (it == params.constEnd()) {
-                return defaultVal;
-            }
-            bool ok = false;
-            const float val = it->toFloat(&ok);
-            return ok ? val : defaultVal;
-        };
-
-        for (int i = 0; i < kMaxCustomParams; ++i) {
-            const QVector4D before = customParamAt(i);
-            QVector4D cp = before;
-            cp.setX(extractFloat(PhosphorShaders::CustomParams::slotKey(i, 'x'), cp.x()));
-            cp.setY(extractFloat(PhosphorShaders::CustomParams::slotKey(i, 'y'), cp.y()));
-            cp.setZ(extractFloat(PhosphorShaders::CustomParams::slotKey(i, 'z'), cp.z()));
-            cp.setW(extractFloat(PhosphorShaders::CustomParams::slotKey(i, 'w'), cp.w()));
-            if (cp != before) {
-                setCustomParamAt(i, cp);
-                anyMutation = true;
-            }
-        }
-    }
-
-    if (hasColorKey) {
-        auto extractColor = [&params](const QString& key, const QColor& defaultVal) -> QColor {
-            const auto it = params.constFind(key);
-            if (it == params.constEnd()) {
-                return defaultVal;
-            }
-            const QVariant& val = *it;
-            // QString FIRST, not last. QtGui registers a QString→QColor
-            // converter, so `canConvert<QColor>()` answers true for EVERY
-            // string — which made the string branch below unreachable and,
-            // worse, handed an unparseable name ("", "notacolor") straight
-            // through as an INVALID QColor that then got stored and uploaded.
-            // Parsing here and falling back on failure is what that branch was
-            // always meant to do.
-            if (val.typeId() == QMetaType::QString) {
-                const QColor color(val.toString());
-                return color.isValid() ? color : defaultVal;
-            }
-            if (val.canConvert<QColor>()) {
-                // Same invalid-result guard for the generic path: a converter
-                // that fails still yields a default-constructed (invalid)
-                // QColor rather than signaling the failure.
-                const QColor color = val.value<QColor>();
-                if (color.isValid()) {
-                    return color;
+        const char16_t first = key.at(0).unicode();
+        if (first == u'c') {
+            if (len == 15 && key.startsWith(QLatin1String("customParams"))) {
+                const char16_t slotCh = key.at(12).unicode();
+                if (slotCh >= u'1' && slotCh <= u'8' && key.at(13) == u'_') {
+                    const int vec = static_cast<int>(slotCh - u'1');
+                    int comp = -1;
+                    switch (key.at(14).unicode()) {
+                    case u'x':
+                        comp = 0;
+                        break;
+                    case u'y':
+                        comp = 1;
+                        break;
+                    case u'z':
+                        comp = 2;
+                        break;
+                    case u'w':
+                        comp = 3;
+                        break;
+                    default:
+                        break;
+                    }
+                    if (comp >= 0) {
+                        bool ok = false;
+                        const float val = it.value().toFloat(&ok);
+                        if (ok) {
+                            const int lane = vec * 4 + comp;
+                            stagedFloats[static_cast<std::size_t>(lane)] = val;
+                            touchedLaneMask |= (uint32_t{1} << static_cast<unsigned>(lane));
+                        }
+                    }
+                }
+            } else if ((len == 12 || len == 13) && key.startsWith(QLatin1String("customColor"))) {
+                int slot = -1;
+                if (len == 12) {
+                    const char16_t c0 = key.at(11).unicode();
+                    if (c0 >= u'1' && c0 <= u'9') {
+                        slot = static_cast<int>(c0 - u'1');
+                    }
+                } else {
+                    const char16_t c0 = key.at(11).unicode();
+                    const char16_t c1 = key.at(12).unicode();
+                    if (c0 == u'1' && c1 >= u'0' && c1 <= u'6') {
+                        slot = 9 + static_cast<int>(c1 - u'0');
+                    }
+                }
+                if (slot >= 0) {
+                    colorVars[static_cast<std::size_t>(slot)] = &it.value();
+                    colorMask |= static_cast<uint16_t>(1U << slot);
                 }
             }
-            return defaultVal;
-        };
-
-        for (int i = 0; i < kMaxCustomColors; ++i) {
-            const QColor before = customColorAt(i);
-            const QColor next = extractColor(PhosphorShaders::CustomColors::colorKey(i), before);
-            if (next != before) {
-                setCustomColorAt(i, next);
-                anyMutation = true;
+        } else if (first == u'u' && key.startsWith(QLatin1String("uTexture"))) {
+            const char16_t slotCh = key.at(8).unicode();
+            if (slotCh >= u'0' && slotCh <= u'3') {
+                const int slot = static_cast<int>(slotCh - u'0');
+                const std::size_t idx = static_cast<std::size_t>(slot);
+                if (len == 9) {
+                    texPathVars[idx] = &it.value();
+                    texMask |= static_cast<uint8_t>(1U << slot);
+                } else if (len == 14 && QStringView(key).sliced(9) == u"_wrap") {
+                    texWrapVars[idx] = &it.value();
+                    texMask |= static_cast<uint8_t>(1U << slot);
+                } else if (len == 17 && QStringView(key).sliced(9) == u"_svgSize") {
+                    texSvgSizeVars[idx] = &it.value();
+                    texMask |= static_cast<uint8_t>(1U << slot);
+                }
             }
+        }
+    }
+
+    for (int i = 0; i < kMaxCustomParams; ++i) {
+        const uint32_t vecMask = (touchedLaneMask >> static_cast<unsigned>(i * 4)) & 0xFU;
+        if (vecMask == 0U) {
+            continue;
+        }
+        // Read live m_customParams[i] at commit time so untouched lanes keep
+        // any edits made by slots connected to earlier customParamsChanged()
+        // emissions.
+        const QVector4D before = m_customParams[static_cast<std::size_t>(i)];
+        QVector4D next = before;
+        const std::size_t base = static_cast<std::size_t>(i * 4);
+        if ((vecMask & 1U) != 0U) {
+            next.setX(stagedFloats[base]);
+        }
+        if ((vecMask & 2U) != 0U) {
+            next.setY(stagedFloats[base + 1]);
+        }
+        if ((vecMask & 4U) != 0U) {
+            next.setZ(stagedFloats[base + 2]);
+        }
+        if ((vecMask & 8U) != 0U) {
+            next.setW(stagedFloats[base + 3]);
+        }
+        if (next != before) {
+            setCustomParamAt(i, next);
+            anyMutation = true;
+        }
+    }
+
+    for (uint16_t mask = colorMask; mask != 0U;) {
+        const int i = std::countr_zero(mask);
+        mask &= static_cast<uint16_t>(mask - 1U);
+        const QColor before = customColorAt(i);
+        const QColor next = extractValidColor(*colorVars[static_cast<std::size_t>(i)], before);
+        if (next != before) {
+            setCustomColorAt(i, next);
+            anyMutation = true;
         }
     }
 
     // ── User textures (uTexture0..3, uTexture0_wrap, uTexture0_svgSize) ──
-    //
-    // Single shared path for both runtimes that drive a ShaderEffect:
-    //   • Overlay zone backgrounds (ZoneShaderItem inherits this class)
-    //   • Animation overlay-surface transitions (SurfaceAnimator runs the
-    //     animation shader through a ShaderEffect on a layer-enabled
-    //     anchor; pack-bundled textures from metadata.json arrive in
-    //     `params` after AnimationShaderRegistry merges them with any
-    //     per-leg runtime overrides)
-    //
-    // Format mirrors the params keys ZoneShaderItem already accepted
-    // before unification:
-    //   • `uTextureN`       — file path (relative paths are NOT resolved
-    //                         here; the caller hands us absolute paths so
-    //                         the loader stays caller-agnostic)
-    //   • `uTextureN_wrap`  — "clamp" / "repeat" / "mirror" (empty defaults
-    //                         to the runtime's clamp behavior)
-    //   • `uTextureN_svgSize` — SVG rasterize max-axis dimension in logical
-    //                         pixels (clamped 64..2048; ignored for bitmap
-    //                         formats)
-    //
-    // Path-change detection: we track the last-resolved path per slot and
-    // skip the file load when the path is unchanged. SVG-size changes
-    // force a re-rasterize of the same path so a slider can drive
-    // resolution live without the consumer having to re-emit the path.
-    //
-    // Slot-key strings come from the pre-baked tables at the top of this
-    // file — `kUserTextureSvgSizeKeys`, `kUserTexturePathKeys`, and
-    // `kUserTextureWrapKeys` — to skip the per-call `QString::arg(i)`
-    // parse that the previous `arg`-formatted lookup paid on every
-    // iteration regardless of which (if any) of the keys the params map
-    // references. A lookup still synthesises a temporary `QString` from the
-    // QLatin1String, so we bind it to a local `QString` once per slot per key,
-    // and we probe with a single `constFind` whose iterator carries the value
-    // — one hash lookup per key instead of the contains+value pair, matching
-    // the float / color extractors above. The tables are declared with
-    // `PhosphorRendering::kMaxUserTextureSlots` (itself
-    // `Bindings::kUserTextureCount`, so the binding table is the one source),
-    // and the loop bound is `kMaxUserTextures`; the static_assert in
-    // shadereffect.cpp pins those two to each other. Neither is the ANIMATION
-    // contract's kMaxUserTextureSlots, which is 3, because that one counts a
-    // pack's declarable slots while these count the samplers the node binds.
-    for (int i = 0; i < kMaxUserTextures; ++i) {
-        const QString sizeKey(kUserTextureSvgSizeKeys[i]);
+    for (uint8_t mask = texMask; mask != 0U;) {
+        const int i = std::countr_zero(mask);
+        mask &= static_cast<uint8_t>(mask - 1U);
+        const std::size_t idx = static_cast<std::size_t>(i);
+
         bool svgSizeChanged = false;
-        // STAGED, not committed. The size drives the re-rasterize below and is
-        // written back only once that has produced an image, for the same
-        // reason the path is: committing here and letting the failure arm fall
-        // through advanced the key past a rasterize that never happened, so
-        // needsReload never fired for that size again and the slot was pinned
-        // at the OLD resolution permanently.
-        int pendingSvgSize = m_userTextureSvgSizes[i];
-        const auto sizeIt = params.constFind(sizeKey);
-        if (sizeIt != params.constEnd()) {
-            // Use the `bool ok` parse pattern (matches the float / color
-            // extractors above). Without it, a non-numeric or missing-but-
-            // present QVariant returns 0 from toInt, then qBound(64, 0, max)
-            // = 64 — silently substituting the floor for any malformed
-            // value rather than retaining the prior, possibly user-tuned
-            // size. Skip the assignment entirely on parse failure so the
-            // prior value persists and a malformed setting can't downgrade
-            // the rasterize resolution.
+        // Staged, not committed until rasterization succeeds.
+        int pendingSvgSize = m_userTextureSvgSizes[idx];
+        if (const QVariant* sizeVar = texSvgSizeVars[idx]) {
             bool ok = false;
-            // One hash lookup per key, reusing the iterator for the value —
-            // matches the `constFind` form the float / color extractors above
-            // already use instead of a contains+value pair.
-            const int v = sizeIt->toInt(&ok);
+            const int v = sizeVar->toInt(&ok);
             if (ok) {
                 const int clamped = qBound(kMinSvgDimension, v, kMaxSvgDimension);
-                if (m_userTextureSvgSizes[i] != clamped) {
+                if (m_userTextureSvgSizes[idx] != clamped) {
                     pendingSvgSize = clamped;
                     svgSizeChanged = true;
                 }
             }
         }
 
-        // Same single-lookup `constFind` form as `sizeIt` above.
-        const QString texKey(kUserTexturePathKeys[i]);
-        const auto texIt = params.constFind(texKey);
-        const bool hasTexKey = (texIt != params.constEnd());
-        const QString incomingPath = hasTexKey ? texIt->toString() : m_userTexturePaths[i];
-        const bool pathChanged = hasTexKey && (m_userTexturePaths[i] != incomingPath);
-        const bool needsReload = pathChanged || (svgSizeChanged && !m_userTexturePaths[i].isEmpty());
+        const QVariant* texVar = texPathVars[idx];
+        const bool hasTexKey = (texVar != nullptr);
+        const QString incomingPath = hasTexKey ? texVar->toString() : m_userTexturePaths[idx];
+        const bool pathChanged = hasTexKey && (m_userTexturePaths[idx] != incomingPath);
+        const bool needsReload = pathChanged || (svgSizeChanged && !m_userTexturePaths[idx].isEmpty());
 
         if (needsReload) {
-            // COMMIT THE PATH ONLY ON SUCCESS. It used to be written here, before
-            // the load below, and the failure arm only warns — so a slot whose
-            // file was missing kept the failed path, and the next identical push
-            // saw pathChanged false, needsReload false and never retried. With
-            // the identical-params early return at the top of this function that
-            // is permanent: the slot reads as resolved for the rest of the
-            // session while holding no image, so a slot that never had one stays
-            // on the 1x1 transparent fallback for good and a transient hiccup
-            // becomes a permanent loss rather than the temporary one the
-            // keep-prior-image branch below is written for. Same shape as
-            // loadVertexShader, which loads into a local and commits after.
-            const QString path = pathChanged ? incomingPath : m_userTexturePaths[i];
-            // Drop the preceding `QFile::exists()` check: it's a TOCTOU
-            // race against the load below (file can vanish between the
-            // two calls), so it cannot serve as a true gate. The
-            // QImage / QSvgRenderer constructors already produce a null
-            // result on missing-file, and the keep-prior-image branch
-            // below (where `loaded.isNull()` falls through to the
-            // existing `m_userTextureImages[i]`) handles that case
-            // correctly. The exists() call only added a redundant
-            // stat() per setShaderParams call.
+            // Commit path and SVG size only after a successful load so a
+            // transient failure retries on the next push.
+            const QString& path = pathChanged ? incomingPath : m_userTexturePaths[idx];
             const int maxDim = qBound(kMinSvgDimension, pendingSvgSize, kMaxSvgDimension);
             QImage loaded = path.isEmpty() ? QImage() : loadUserTextureFile(path, maxDim);
-            // Empty path → intentional clear (sampler reads transparent black).
-            // Non-empty path that produced a null image → load failure (file
-            // missing, parse error, OOM). In the failure case, KEEP the prior
-            // image so a transient FS hiccup or a half-written replacement
-            // file doesn't drop a previously-valid texture mid-session;
-            // log a warning so the author notices.
             if (path.isEmpty() || !loaded.isNull()) {
                 if (pathChanged) {
-                    m_userTexturePaths[i] = path;
+                    m_userTexturePaths[idx] = path;
                     anyMutation = true;
                 }
                 if (svgSizeChanged) {
-                    m_userTextureSvgSizes[i] = pendingSvgSize;
+                    m_userTextureSvgSizes[idx] = pendingSvgSize;
                     anyMutation = true;
                 }
-                if (m_userTextureImages[i].cacheKey() != loaded.cacheKey()) {
-                    m_userTextureImages[i] = loaded;
+                if (m_userTextureImages[idx].cacheKey() != loaded.cacheKey()) {
+                    m_userTextureImages[idx] = loaded;
                     anyMutation = true;
                 }
             } else {
-                // NEITHER m_userTexturePaths[i] NOR m_userTextureSvgSizes[i] is
-                // advanced: leaving both at their prior values is what lets an
-                // identical re-push come back through pathChanged or
-                // svgSizeChanged and try again once the file is readable.
                 qCWarning(lcShaderNode) << "ShaderEffect: failed to load user texture slot" << i << "from" << path
                                         << "— keeping the previously-loaded image, and the slot will retry";
             }
         }
 
-        // Same single-lookup `constFind` form as `sizeIt` / `texIt` above.
-        const QString wrapKey(kUserTextureWrapKeys[i]);
-        const auto wrapIt = params.constFind(wrapKey);
-        if (wrapIt != params.constEnd()) {
-            // Normalize-then-guard, mirroring setUserTextureWrap below: a raw
-            // store lets two spellings that normalize identically ("" vs
-            // "clamp") defeat the equality guard and fire a spurious update()
-            // per push. The registries currently emit only canonical tokens,
-            // so this is consistency hardening, not a live-producer fix.
-            const QString incomingWrap = ShaderNodeRhi::normalizeWrapMode(wrapIt->toString());
-            if (m_userTextureWraps[i] != incomingWrap) {
-                m_userTextureWraps[i] = incomingWrap;
+        if (const QVariant* wrapVar = texWrapVars[idx]) {
+            const QString incomingWrap = ShaderNodeRhi::normalizeWrapMode(wrapVar->toString());
+            if (m_userTextureWraps[idx] != incomingWrap) {
+                m_userTextureWraps[idx] = incomingWrap;
                 anyMutation = true;
             }
         }
@@ -700,39 +664,64 @@ void ShaderEffect::setAudioSpectrumVariant(const QVariant& spectrum)
         return;
     }
 
-    // Slow path: QVariantList from QML (JS array)
+    // Slow path: QVariantList from QML (JS array). Compare clamped values in
+    // place before mutating m_audioSpectrum so unchanged frames allocate nothing.
     const QVariantList list = unwrapped.toList();
-    QVector<float> vec;
-    vec.reserve(list.size());
-    for (const QVariant& v : list) {
+    const qsizetype count = list.size();
+    if (m_audioSpectrum.size() == count) {
+        bool equal = true;
+        for (qsizetype i = 0; i < count; ++i) {
+            bool ok = false;
+            const float f = list.at(i).toFloat(&ok);
+            const float clamped = ok ? clampAudioSample(f) : 0.0f;
+            if (m_audioSpectrum.at(i) != clamped) {
+                equal = false;
+                break;
+            }
+        }
+        if (equal) {
+            return;
+        }
+    }
+    m_audioSpectrum.resize(count);
+    float* dst = m_audioSpectrum.data();
+    for (qsizetype i = 0; i < count; ++i) {
         bool ok = false;
-        const float f = v.toFloat(&ok);
-        vec.append(ok ? qBound(0.0f, f, 1.0f) : 0.0f);
+        const float f = list.at(i).toFloat(&ok);
+        dst[i] = ok ? clampAudioSample(f) : 0.0f;
     }
-    if (m_audioSpectrum == vec) {
-        return;
-    }
-    m_audioSpectrum = std::move(vec);
     Q_EMIT audioSpectrumChanged();
     update();
 }
 
 void ShaderEffect::setAudioSpectrum(const QVector<float>& spectrum)
 {
-    // Build the clamped vector first so the value-changed guard reflects
-    // the post-clamp state actually pushed to the GPU. Comparing the raw
-    // input against the cached (always-clamped) member would falsely
-    // diff for two unclamped inputs that clamp to the same result and
-    // emit + repaint redundantly.
-    QVector<float> clamped;
-    clamped.reserve(spectrum.size());
-    for (const float v : spectrum) {
-        clamped.append(qBound(0.0f, v, 1.0f));
+    setAudioSpectrumSpan(std::span<const float>(spectrum.constData(), static_cast<std::size_t>(spectrum.size())));
+}
+
+void ShaderEffect::setAudioSpectrumSpan(std::span<const float> spectrum)
+{
+    // Compare post-clamp values in place before mutating so unchanged or
+    // identically clamped frames perform zero heap allocations, and reuse
+    // m_audioSpectrum capacity when uniquely owned.
+    const qsizetype count = static_cast<qsizetype>(spectrum.size());
+    if (m_audioSpectrum.size() == count) {
+        bool equal = true;
+        for (qsizetype i = 0; i < count; ++i) {
+            if (m_audioSpectrum.at(i) != clampAudioSample(spectrum[static_cast<std::size_t>(i)])) {
+                equal = false;
+                break;
+            }
+        }
+        if (equal) {
+            return;
+        }
     }
-    if (m_audioSpectrum == clamped) {
-        return;
+    m_audioSpectrum.resize(count);
+    float* dst = m_audioSpectrum.data();
+    for (qsizetype i = 0; i < count; ++i) {
+        dst[i] = clampAudioSample(spectrum[static_cast<std::size_t>(i)]);
     }
-    m_audioSpectrum = std::move(clamped);
     Q_EMIT audioSpectrumChanged();
     update();
 }

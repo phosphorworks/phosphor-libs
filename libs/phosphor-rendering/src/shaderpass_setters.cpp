@@ -10,6 +10,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTextStream>
+
+#include <algorithm>
 #include <cmath>
 
 namespace PhosphorRendering {
@@ -309,22 +311,28 @@ bool ShaderPass::setExtraBinding(int binding, QRhiTexture* texture, QRhiSampler*
     // consumers that re-push the same pointers every frame (common during
     // steady-state rendering) would trigger a full pipeline rebuild on every
     // frame.
-    auto it = m_extraBindings.find(binding);
-    if (it != m_extraBindings.end() && it->second.texture == texture && it->second.sampler == sampler) {
+    const uint32_t bit = uint32_t{1} << static_cast<unsigned>(binding);
+    ExtraBinding& slot = m_extraBindings[static_cast<std::size_t>(binding)];
+    if ((m_extraBindingsMask & bit) != 0 && slot.texture == texture && slot.sampler == sampler) {
         return true;
     }
-    m_extraBindings[binding] = ExtraBinding{texture, sampler};
+    slot = ExtraBinding{texture, sampler};
+    m_extraBindingsMask |= bit;
     resetAllBindingsAndPipelines();
     return true;
 }
 
 bool ShaderPass::removeExtraBinding(int binding)
 {
-    auto it = m_extraBindings.find(binding);
-    if (it == m_extraBindings.end()) {
+    if (!isConsumerBinding(binding)) {
         return false;
     }
-    m_extraBindings.erase(it);
+    const uint32_t bit = uint32_t{1} << static_cast<unsigned>(binding);
+    if ((m_extraBindingsMask & bit) == 0) {
+        return false;
+    }
+    m_extraBindingsMask &= ~bit;
+    m_extraBindings[static_cast<std::size_t>(binding)] = ExtraBinding{};
     resetAllBindingsAndPipelines();
     return true;
 }
@@ -356,10 +364,20 @@ void ShaderPass::setGridSubdivisions(int subdivisions)
 
 void ShaderPass::setAudioSpectrum(const QVector<float>& spectrum)
 {
-    if (m_audioSpectrum == spectrum) {
+    setAudioSpectrumSpan(std::span<const float>(spectrum.constData(), static_cast<std::size_t>(spectrum.size())));
+}
+
+void ShaderPass::setAudioSpectrumSpan(std::span<const float> spectrum)
+{
+    const qsizetype count = static_cast<qsizetype>(spectrum.size());
+    if (m_audioSpectrum.size() == count
+        && std::equal(m_audioSpectrum.cbegin(), m_audioSpectrum.cend(), spectrum.begin())) {
         return;
     }
-    m_audioSpectrum = spectrum;
+    m_audioSpectrum.resize(count);
+    if (count > 0) {
+        std::copy_n(spectrum.data(), static_cast<std::size_t>(count), m_audioSpectrum.data());
+    }
     m_audioSpectrumDirty = true;
     m_uniformsDirty = true;
     m_sceneDataDirty = true; // iAudioSpectrumSize lives in scene-header region
@@ -490,15 +508,22 @@ void ShaderPass::invalidateBufferShaders()
 
 void ShaderPass::setBufferShaderPath(const QString& path)
 {
-    setBufferShaderPaths(path.isEmpty() ? QStringList() : QStringList{path});
+    if (path.isEmpty()) {
+        if (m_bufferPaths.isEmpty()) {
+            return;
+        }
+        setBufferShaderPaths({});
+        return;
+    }
+    if (m_bufferPaths.size() == 1 && m_bufferPaths.constFirst() == path) {
+        return;
+    }
+    setBufferShaderPaths(QStringList{path});
 }
 
 void ShaderPass::setBufferShaderPaths(const QStringList& paths)
 {
-    QStringList trimmed;
-    for (int i = 0; i < qMin(paths.size(), static_cast<qsizetype>(kMaxBufferPasses)); ++i) {
-        trimmed.append(paths.at(i));
-    }
+    qsizetype effectiveCount = qMin(paths.size(), static_cast<qsizetype>(kMaxBufferPasses));
     // Drop only TRAILING empties (the common pad-to-kMaxBufferPasses case). An
     // INTERIOR empty must keep its slot: m_bufferWraps / m_bufferFilters are
     // indexed positionally against this list, so compacting an interior gap
@@ -509,14 +534,26 @@ void ShaderPass::setBufferShaderPaths(const QStringList& paths)
     // bakeBufferShaders clears allOk and breaks on the first empty source, so
     // the multi-buffer bake fails, retries once and gives up. That is the
     // right outcome, and it is a louder one than "per slot" suggested.
-    while (!trimmed.isEmpty() && trimmed.constLast().isEmpty()) {
-        trimmed.removeLast();
+    while (effectiveCount > 0 && paths.at(effectiveCount - 1).isEmpty()) {
+        --effectiveCount;
     }
-    if (m_bufferPaths == trimmed) {
-        return;
+    if (m_bufferPaths.size() == effectiveCount) {
+        bool equal = true;
+        for (qsizetype i = 0; i < effectiveCount; ++i) {
+            if (m_bufferPaths.at(i) != paths.at(i)) {
+                equal = false;
+                break;
+            }
+        }
+        if (equal) {
+            return;
+        }
     }
-    m_bufferPaths = trimmed;
-    m_bufferPath = trimmed.isEmpty() ? QString() : trimmed.constFirst();
+    m_bufferPaths.resize(effectiveCount);
+    for (qsizetype i = 0; i < effectiveCount; ++i) {
+        m_bufferPaths[i] = paths.at(i);
+    }
+    m_bufferPath = m_bufferPaths.isEmpty() ? QString() : m_bufferPaths.constFirst();
 
     qCDebug(lcShaderPass) << "ShaderPass setBufferShaderPaths count=" << m_bufferPaths.size()
                           << "multiBufferMode=" << (m_bufferPaths.size() > 1);

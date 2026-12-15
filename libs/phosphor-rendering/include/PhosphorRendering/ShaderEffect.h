@@ -27,6 +27,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 
 QT_BEGIN_NAMESPACE
 class QSGNode;
@@ -623,6 +624,8 @@ public:
     void setAudioSpectrumVariant(const QVariant& spectrum);
     /** Direct setter from C++ avoiding QVariantList round-trip. */
     void setAudioSpectrum(const QVector<float>& spectrum);
+    /** Direct span setter avoiding QVector allocation or CoW sharing. */
+    void setAudioSpectrumSpan(std::span<const float> spectrum);
 
     /**
      * Set a user texture (slots 0-3, bindings 11-14) directly from a QImage,

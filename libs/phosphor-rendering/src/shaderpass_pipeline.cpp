@@ -3,6 +3,8 @@
 
 #include "core_internal.h"
 
+#include <bit>
+
 namespace PhosphorRendering {
 
 // ============================================================================
@@ -1142,9 +1144,14 @@ void ShaderPass::appendDepthBinding(QVector<QRhiShaderResourceBinding>& bindings
 
 void ShaderPass::appendExtraBindings(QVector<QRhiShaderResourceBinding>& bindings) const
 {
-    for (const auto& [binding, extra] : m_extraBindings) {
-        if (!extra.texture || !extra.sampler)
+    uint32_t mask = m_extraBindingsMask;
+    while (mask != 0U) {
+        const int binding = std::countr_zero(mask);
+        mask &= (mask - 1U);
+        const ExtraBinding& extra = m_extraBindings[static_cast<std::size_t>(binding)];
+        if (!extra.texture || !extra.sampler) {
             continue;
+        }
         bindings.append(QRhiShaderResourceBinding::sampledTexture(binding, QRhiShaderResourceBinding::FragmentStage,
                                                                   extra.texture, extra.sampler));
     }
