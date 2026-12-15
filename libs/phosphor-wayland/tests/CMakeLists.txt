@@ -37,6 +37,10 @@ function(phosphorwayland_add_test _name)
 endfunction()
 
 phosphorwayland_add_test(test_backgroundeffect)
+phosphorwayland_add_test(test_wayland_dod)
+target_link_libraries(test_wayland_dod PRIVATE ${CMAKE_DL_LIBS})
+phosphorwayland_add_test(test_wayland_benchmark)
+set_property(TEST test_wayland_benchmark APPEND PROPERTY LABELS "bench")
 
 # The QPA plugin against a newer build of this library: links
 # PhosphorWaylandGrownLayout (see ../CMakeLists.txt) in place of

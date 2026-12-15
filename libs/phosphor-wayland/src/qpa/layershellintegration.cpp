@@ -9,7 +9,6 @@
 #include <PhosphorWayland/LayerSurface.h>
 #include <PhosphorWayland/LockSurface.h>
 
-#include <algorithm>
 #include <cstring>
 #include <utility>
 #include <QLoggingCategory>
@@ -504,11 +503,16 @@ LayerShellIntegration::CallbackId LayerShellIntegration::addGlobalRemovedCallbac
 
 void LayerShellIntegration::removeGlobalRemovedCallback(CallbackId id)
 {
-    m_globalRemovedCallbacks.erase(std::remove_if(m_globalRemovedCallbacks.begin(), m_globalRemovedCallbacks.end(),
-                                                  [id](const auto& entry) {
-                                                      return entry.first == id;
-                                                  }),
-                                   m_globalRemovedCallbacks.end());
+    for (std::size_t i = 0; i < m_globalRemovedCallbacks.size(); ++i) {
+        if (m_globalRemovedCallbacks[i].first == id) {
+            GlobalRemovedCallback removed = std::move(m_globalRemovedCallbacks[i].second);
+            if (i + 1 < m_globalRemovedCallbacks.size()) {
+                m_globalRemovedCallbacks[i] = std::move(m_globalRemovedCallbacks.back());
+            }
+            m_globalRemovedCallbacks.pop_back();
+            return;
+        }
+    }
 }
 
 } // namespace PhosphorWayland

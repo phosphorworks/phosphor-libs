@@ -3,6 +3,7 @@
 
 #include <PhosphorWayland/CompositorLost.h>
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -12,12 +13,6 @@
 namespace PhosphorWayland {
 
 namespace {
-
-struct Entry
-{
-    CompositorLostCookie cookie;
-    CompositorLostCallback cb;
-};
 
 // File-scope broadcaster. Independent of the QPA plugin singleton so that
 // callbacks survive plugin reload (Qt may construct/destroy the integration
@@ -29,6 +24,10 @@ struct Entry
 // register/remove/fire and the callback list snapshot is invoked outside the
 // lock so re-entrant calls from inside a callback (e.g. a callback that
 // removes itself) don't deadlock.
+//
+// Stores cookies and callbacks in parallel arrays (SoA).
+// remove() scans contiguous 8-byte cookies and removes matches with swap-and-pop
+// without striding over std::function objects or shifting tail entries.
 class Broadcaster
 {
 public:
@@ -36,6 +35,18 @@ public:
     {
         static Broadcaster b;
         return b;
+    }
+
+    ~Broadcaster()
+    {
+        // Drain leftover callbacks under the lock and destroy them outside
+        // m_mutex so a callback destructor that re-enters remove() cannot deadlock.
+        std::vector<CompositorLostCallback> leftover;
+        {
+            QMutexLocker lock(&m_mutex);
+            m_cookies.clear();
+            leftover.swap(m_callbacks);
+        }
     }
 
     CompositorLostCookie add(CompositorLostCallback cb)
@@ -51,7 +62,14 @@ public:
             if (m_fired) {
                 fireNow = true;
             } else {
-                m_entries.push_back(Entry{cookie, std::move(cb)});
+                if (m_cookies.size() == m_cookies.capacity() || m_callbacks.size() == m_callbacks.capacity()) {
+                    const std::size_t currentCap = std::max(m_cookies.capacity(), m_callbacks.capacity());
+                    const std::size_t nextCap = currentCap == 0 ? 4 : currentCap * 2;
+                    m_cookies.reserve(nextCap);
+                    m_callbacks.reserve(nextCap);
+                }
+                m_cookies.push_back(cookie);
+                m_callbacks.push_back(std::move(cb));
             }
         }
         if (fireNow) {
@@ -65,37 +83,52 @@ public:
         if (cookie == 0) {
             return;
         }
-        QMutexLocker lock(&m_mutex);
-        for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
-            if (it->cookie == cookie) {
-                m_entries.erase(it);
-                return;
+        // Swap the removed callback out under the lock so its destructor runs
+        // after m_mutex is released (prevents deadlock on re-entrant cleanup).
+        CompositorLostCallback removed;
+        {
+            QMutexLocker lock(&m_mutex);
+            const std::size_t count = m_cookies.size();
+            for (std::size_t i = 0; i < count; ++i) {
+                if (m_cookies[i] == cookie) {
+                    removed.swap(m_callbacks[i]);
+                    const std::size_t last = count - 1;
+                    if (i != last) {
+                        m_cookies[i] = m_cookies[last];
+                        m_callbacks[i].swap(m_callbacks[last]);
+                    }
+                    m_cookies.pop_back();
+                    m_callbacks.pop_back();
+                    break;
+                }
             }
         }
     }
 
     void fire()
     {
-        std::vector<Entry> snapshot;
+        std::vector<CompositorLostCallback> snapshot;
         {
             QMutexLocker lock(&m_mutex);
             if (m_fired) {
                 return;
             }
             m_fired = true;
-            snapshot.swap(m_entries);
+            m_cookies.clear();
+            snapshot.swap(m_callbacks);
         }
         // Invoke outside the mutex: callbacks may re-enter add()/remove().
-        for (auto& e : snapshot) {
-            if (e.cb) {
-                e.cb();
+        for (auto& cb : snapshot) {
+            if (cb) {
+                cb();
             }
         }
     }
 
 private:
     QMutex m_mutex;
-    std::vector<Entry> m_entries;
+    std::vector<CompositorLostCookie> m_cookies;
+    std::vector<CompositorLostCallback> m_callbacks;
     CompositorLostCookie m_nextCookie = 0;
     bool m_fired = false;
 };

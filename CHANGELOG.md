@@ -172,6 +172,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-wayland: `BackgroundEffect` tracks blurred windows in a flat lookup table and skips redundant protocol
+  updates when the blur region is unchanged. `ForeignToplevel` packs state and dirty flags into 8-bit bitmasks, and
+  `ForeignToplevelManager` stores toplevels in dense parallel arrays for zero-allocation `toplevels()` snapshots and
+  O(1) removal. `CompositorLost` stores callback cookies and callbacks in parallel arrays with swap-and-pop removal and
+  destroys removed callbacks outside the mutex. `ClipboardDevice` and `LayerShellIntegration` remove finished I/O
+  contexts and callbacks with swap-and-pop.
 - phosphor-fsloader: `MetadataPackScanStrategy<Payload>` caches sorted `m_sortedPacks` and `m_sortedPackIds`
   snapshots for zero-allocation `packs()` and `packIds()` queries. Its scan sorts and deduplicates watch lists in place
   and formats SHA-1 numeric fields on the stack. `WatchedFileSet` replaces `QHash<QString, Fingerprint>` with a dense

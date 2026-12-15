@@ -443,18 +443,27 @@ void ClipboardDevice::Private::startRead(const QString& mimeType, int readFd)
             const ssize_t n = ::read(raw->fd, chunk, sizeof(chunk));
             if (n > 0) {
                 if (raw->buffer.size() + n > kMaxReadBytes) {
-                    qCWarning(lcClipboardDevice) << "clipboard payload for" << raw->mimeType << "exceeds"
-                                                 << kMaxReadBytes << "bytes; dropping the selection";
-                    Q_EMIT owner->dataReceived(raw->mimeType, QByteArray());
+                    const QString mime = raw->mimeType;
+                    QPointer<ClipboardDevice> deviceGuard(owner);
+                    qCWarning(lcClipboardDevice) << "clipboard payload for" << mime << "exceeds" << kMaxReadBytes
+                                                 << "bytes; dropping the selection";
                     finishRead(raw);
+                    if (deviceGuard) {
+                        Q_EMIT deviceGuard->dataReceived(mime, QByteArray());
+                    }
                     return;
                 }
                 raw->buffer.append(chunk, static_cast<int>(n));
                 continue;
             }
             if (n == 0) { // EOF: the producer closed its end
-                Q_EMIT owner->dataReceived(raw->mimeType, raw->buffer);
+                const QString mime = raw->mimeType;
+                const QByteArray payload = std::move(raw->buffer);
+                QPointer<ClipboardDevice> deviceGuard(owner);
                 finishRead(raw);
+                if (deviceGuard) {
+                    Q_EMIT deviceGuard->dataReceived(mime, payload);
+                }
                 return;
             }
             if (errno == EINTR)
@@ -462,9 +471,14 @@ void ClipboardDevice::Private::startRead(const QString& mimeType, int readFd)
             if (errno == EAGAIN) // == EWOULDBLOCK on Linux
                 return; // wait for the next readiness edge
             // Hard error: deliver what we have as a failure.
-            qCWarning(lcClipboardDevice) << "clipboard read failed for" << raw->mimeType << ":" << strerror(errno);
-            Q_EMIT owner->dataReceived(raw->mimeType, QByteArray());
+            const int err = errno;
+            const QString mime = raw->mimeType;
+            QPointer<ClipboardDevice> deviceGuard(owner);
+            qCWarning(lcClipboardDevice) << "clipboard read failed for" << mime << ":" << strerror(err);
             finishRead(raw);
+            if (deviceGuard) {
+                Q_EMIT deviceGuard->dataReceived(mime, QByteArray());
+            }
             return;
         }
     });
@@ -476,9 +490,13 @@ void ClipboardDevice::Private::finishRead(ReadContext* ctx)
     if (!ctx)
         return;
     finalizeIo(ctx->fd, ctx->notifier);
-    for (auto it = reads.begin(); it != reads.end(); ++it) {
-        if (it->get() == ctx) {
-            reads.erase(it);
+    for (std::size_t i = 0; i < reads.size(); ++i) {
+        if (reads[i].get() == ctx) {
+            std::unique_ptr<ReadContext> removed = std::move(reads[i]);
+            if (i + 1 < reads.size()) {
+                reads[i] = std::move(reads.back());
+            }
+            reads.pop_back();
             return;
         }
     }
@@ -517,9 +535,13 @@ void ClipboardDevice::Private::finishWrite(WriteContext* ctx)
     if (!ctx)
         return;
     finalizeIo(ctx->fd, ctx->notifier);
-    for (auto it = writes.begin(); it != writes.end(); ++it) {
-        if (it->get() == ctx) {
-            writes.erase(it);
+    for (std::size_t i = 0; i < writes.size(); ++i) {
+        if (writes[i].get() == ctx) {
+            std::unique_ptr<WriteContext> removed = std::move(writes[i]);
+            if (i + 1 < writes.size()) {
+                writes[i] = std::move(writes.back());
+            }
+            writes.pop_back();
             return;
         }
     }
