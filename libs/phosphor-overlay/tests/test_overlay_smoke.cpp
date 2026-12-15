@@ -32,12 +32,16 @@
 #include "mocks/mocktransport.h"
 #include "mocks/testroles.h"
 
+#include <QCoreApplication>
 #include <QObject>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QString>
 #include <QStringLiteral>
 #include <QtTest/QtTest>
+
+#include <array>
+#include <thread>
 
 class TestOverlaySmoke : public QObject
 {
@@ -76,6 +80,10 @@ private Q_SLOTS:
 
     // syncSurfaceState keyboard axis, over a mock-transport-backed surface
     void syncSurfaceStateDrivesKeyboardInteractivity();
+    void liveRekeyPreservesPointerHandleAndFirstFrameWatch();
+    void preDestroyCallbackMayRemoveStateSafely();
+    void queuedStaleFrameSwappedAcrossRemapAndRebuildIsIgnored();
+    void callbacksMayDeleteHostOrReenterSafely();
 };
 
 void TestOverlaySmoke::shellHostConstructsAndDestructs()
@@ -418,6 +426,276 @@ void TestOverlaySmoke::syncSurfaceStateDrivesKeyboardInteractivity()
     QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::Exclusive);
     host.destroyShell(screenId);
     QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::None);
+}
+
+void TestOverlaySmoke::liveRekeyPreservesPointerHandleAndFirstFrameWatch()
+{
+    using namespace PhosphorLayer;
+
+    Testing::MockTransport transport;
+    Testing::MockScreenProvider screens;
+    SurfaceFactory factory(Testing::makeDeps(&transport, &screens));
+
+    PhosphorOverlay::ShellHost host;
+    host.setSurfaceFactory([&](const QString&, QScreen* physScreen) -> Surface* {
+        SurfaceConfig cfg;
+        cfg.role = Testing::makeHudRole();
+        cfg.contentItem = std::make_unique<QQuickItem>();
+        cfg.screen = physScreen;
+        cfg.animateRoot = false;
+        cfg.debugName = QStringLiteral("rekey-live");
+        auto* surface = factory.create(std::move(cfg));
+        surface->warmUp();
+        return surface;
+    });
+
+    const QString oldKey = QStringLiteral("DP-1");
+    const QString newKey = QStringLiteral("DP-1-renamed");
+    auto* state = host.ensureShell(oldKey, screens.primary());
+    QVERIFY(state != nullptr);
+    const PhosphorOverlay::ShellHandle handle = host.handleFor(oldKey);
+    QVERIFY(handle.isValid());
+
+    host.syncSurfaceState(oldKey, {.visible = true, .inputGrabbing = false, .keyboardGrabbing = true});
+    QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::None);
+
+    // Rekey while awaiting first frame. Pointer, handle, and watch must survive.
+    QVERIFY(host.rekey(oldKey, newKey));
+    QCOMPARE(host.stateFor(newKey), state);
+    QCOMPARE(host.handleFor(newKey), handle);
+    QCOMPARE(host.stateForHandle(handle), state);
+    QVERIFY(!host.hasState(oldKey));
+
+    QVERIFY(state->shellWindow() != nullptr);
+    Q_EMIT state->shellWindow()->frameSwapped();
+    QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::Exclusive);
+}
+
+void TestOverlaySmoke::preDestroyCallbackMayRemoveStateSafely()
+{
+    using namespace PhosphorLayer;
+
+    Testing::MockTransport transport;
+    Testing::MockScreenProvider screens;
+    SurfaceFactory factory(Testing::makeDeps(&transport, &screens));
+
+    PhosphorOverlay::ShellHost host;
+    host.setSurfaceFactory([&](const QString&, QScreen* physScreen) -> Surface* {
+        SurfaceConfig cfg;
+        cfg.role = Testing::makeHudRole();
+        cfg.contentItem = std::make_unique<QQuickItem>();
+        cfg.screen = physScreen;
+        cfg.animateRoot = false;
+        cfg.debugName = QStringLiteral("predestroy-remove");
+        auto* surface = factory.create(std::move(cfg));
+        surface->warmUp();
+        return surface;
+    });
+
+    const QString screenId = QStringLiteral("DP-1");
+    QVERIFY(host.ensureShell(screenId, screens.primary()) != nullptr);
+
+    int callbackCalls = 0;
+    bool rekeyDuringDestroy = true;
+    host.setPreDestroyCallback([&](const QString& sid) {
+        ++callbackCalls;
+        if (callbackCalls == 1) {
+            rekeyDuringDestroy = host.rekey(sid, QStringLiteral("DP-2"));
+            host.syncSurfaceState(sid, {.visible = true, .inputGrabbing = true, .keyboardGrabbing = true});
+            host.removeState(sid);
+        }
+    });
+
+    host.destroyShell(screenId);
+    QCOMPARE(callbackCalls, 1);
+    QVERIFY(!rekeyDuringDestroy);
+    QVERIFY(!host.hasState(screenId));
+    QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::None);
+}
+
+void TestOverlaySmoke::queuedStaleFrameSwappedAcrossRemapAndRebuildIsIgnored()
+{
+    using namespace PhosphorLayer;
+
+    Testing::MockTransport transport;
+    Testing::MockScreenProvider screens;
+    SurfaceFactory factory(Testing::makeDeps(&transport, &screens));
+
+    PhosphorOverlay::ShellHost host;
+    host.setSurfaceFactory([&](const QString&, QScreen* physScreen) -> Surface* {
+        SurfaceConfig cfg;
+        cfg.role = Testing::makeHudRole();
+        cfg.contentItem = std::make_unique<QQuickItem>();
+        cfg.screen = physScreen;
+        cfg.animateRoot = false;
+        cfg.debugName = QStringLiteral("stale-frame");
+        auto* surface = factory.create(std::move(cfg));
+        surface->warmUp();
+        return surface;
+    });
+
+    const QString screenId = QStringLiteral("DP-1");
+    auto* state = host.ensureShell(screenId, screens.primary());
+    QVERIFY(state != nullptr);
+    QVERIFY(state->shellWindow() != nullptr);
+    QQuickWindow* window1 = state->shellWindow();
+
+    // Case 1: queued render-thread frameSwapped arrives after hide + remap.
+    host.syncSurfaceState(screenId, {.visible = true, .inputGrabbing = false, .keyboardGrabbing = false});
+    int staleQueuedDelivered = 0;
+    const QMetaObject::Connection probe1 = QObject::connect(window1, &QQuickWindow::frameSwapped, &host, [&]() {
+        ++staleQueuedDelivered;
+    });
+    std::thread([window1]() {
+        Q_EMIT window1->frameSwapped();
+    }).join();
+    host.syncSurfaceState(screenId, {.visible = false, .inputGrabbing = false, .keyboardGrabbing = false});
+    host.syncSurfaceState(screenId, {.visible = true, .inputGrabbing = false, .keyboardGrabbing = true});
+    QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::None);
+
+    // Deliver only queued MetaCall events on host so offscreen QPA does not
+    // synthesize a real frame for the new map.
+    QCoreApplication::sendPostedEvents(&host, QEvent::MetaCall);
+    QObject::disconnect(probe1);
+    QCOMPARE(staleQueuedDelivered, 1);
+    QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::None);
+
+    // The fresh frame for the new map grants Exclusive.
+    Q_EMIT window1->frameSwapped();
+    QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::Exclusive);
+
+    // Case 2: queued render-thread frameSwapped from a destroyed surface arrives after rebuild on the same handle.
+    host.syncSurfaceState(screenId, {.visible = false, .inputGrabbing = false, .keyboardGrabbing = false});
+    host.syncSurfaceState(screenId, {.visible = true, .inputGrabbing = false, .keyboardGrabbing = false});
+    staleQueuedDelivered = 0;
+    const QMetaObject::Connection probe2 = QObject::connect(window1, &QQuickWindow::frameSwapped, &host, [&]() {
+        ++staleQueuedDelivered;
+    });
+    std::thread([window1]() {
+        Q_EMIT window1->frameSwapped();
+    }).join();
+    host.destroyShell(screenId);
+
+    auto* rebuilt = host.ensureShell(screenId, screens.primary());
+    QVERIFY(rebuilt != nullptr);
+    QVERIFY(rebuilt->shellWindow() != nullptr);
+    QQuickWindow* window2 = rebuilt->shellWindow();
+    host.syncSurfaceState(screenId, {.visible = true, .inputGrabbing = false, .keyboardGrabbing = true});
+    QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::None);
+
+    QCoreApplication::sendPostedEvents(&host, QEvent::MetaCall);
+    QObject::disconnect(probe2);
+    QCOMPARE(staleQueuedDelivered, 1);
+    QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::None);
+
+    Q_EMIT window2->frameSwapped();
+    QCOMPARE(transport.m_lastHandle->m_keyboard, KeyboardInteractivity::Exclusive);
+    QCoreApplication::processEvents();
+}
+
+void TestOverlaySmoke::callbacksMayDeleteHostOrReenterSafely()
+{
+    using namespace PhosphorLayer;
+
+    Testing::MockTransport transport;
+    Testing::MockScreenProvider screens;
+    SurfaceFactory factory(Testing::makeDeps(&transport, &screens));
+
+    auto makeSurface = [&](QScreen* physScreen) -> Surface* {
+        SurfaceConfig cfg;
+        cfg.role = Testing::makeHudRole();
+        cfg.contentItem = std::make_unique<QQuickItem>();
+        cfg.screen = physScreen;
+        cfg.animateRoot = false;
+        cfg.debugName = QStringLiteral("reenter");
+        auto* surface = factory.create(std::move(cfg));
+        surface->warmUp();
+        return surface;
+    };
+
+    const QString screenId = QStringLiteral("DP-1");
+
+    // PostCreateCallback calling removeState causes ensureShell to return nullptr safely.
+    {
+        PhosphorOverlay::ShellHost host;
+        host.setSurfaceFactory([&](const QString&, QScreen* physScreen) {
+            return makeSurface(physScreen);
+        });
+        host.setPostCreateCallback([&](const QString& sid, PhosphorOverlay::ShellState&) {
+            host.removeState(sid);
+        });
+        QCOMPARE(host.ensureShell(screenId, screens.primary()), nullptr);
+        QVERIFY(!host.hasState(screenId));
+    }
+
+    // PreDestroyCallback replacing the surface via destroyShell + ensureShell keeps the replacement alive.
+    {
+        PhosphorOverlay::ShellHost host;
+        host.setSurfaceFactory([&](const QString&, QScreen* physScreen) {
+            return makeSurface(physScreen);
+        });
+        auto* initial = host.ensureShell(screenId, screens.primary());
+        QVERIFY(initial != nullptr);
+        Surface* firstSurface = initial->shellSurface();
+        QVERIFY(firstSurface != nullptr);
+
+        bool replaced = false;
+        host.setPreDestroyCallback([&](const QString& sid) {
+            if (!replaced) {
+                replaced = true;
+                host.destroyShell(sid);
+                QVERIFY(host.ensureShell(sid, screens.primary()) != nullptr);
+            }
+        });
+
+        host.removeState(screenId);
+        QVERIFY(replaced);
+        const auto* after = host.stateFor(screenId);
+        QVERIFY(after != nullptr);
+        QVERIFY(after->shellSurface() != nullptr);
+        QVERIFY(after->shellSurface() != firstSurface);
+    }
+
+    // Deleting ShellHost inside SurfaceFactory, PostCreateCallback, and PreDestroyCallback stays memory-safe.
+    // Capture a large payload by value so std::function allocates its state on the heap.
+    const std::array<int, 16> sentinel{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    {
+        auto host = std::make_unique<PhosphorOverlay::ShellHost>();
+        host->setSurfaceFactory([&host, &makeSurface, sentinel](const QString&, QScreen* physScreen) -> Surface* {
+            auto* s = makeSurface(physScreen);
+            host.reset();
+            return sentinel[15] == 16 ? s : nullptr;
+        });
+        QCOMPARE(host->ensureShell(screenId, screens.primary()), nullptr);
+        QVERIFY(!host);
+    }
+    {
+        auto host = std::make_unique<PhosphorOverlay::ShellHost>();
+        host->setSurfaceFactory([&](const QString&, QScreen* physScreen) {
+            return makeSurface(physScreen);
+        });
+        host->setPostCreateCallback([&host, sentinel](const QString&, PhosphorOverlay::ShellState&) {
+            host.reset();
+            QCOMPARE(sentinel[15], 16);
+        });
+        QCOMPARE(host->ensureShell(screenId, screens.primary()), nullptr);
+        QVERIFY(!host);
+    }
+    {
+        auto host = std::make_unique<PhosphorOverlay::ShellHost>();
+        host->setSurfaceFactory([&](const QString&, QScreen* physScreen) {
+            return makeSurface(physScreen);
+        });
+        QVERIFY(host->ensureShell(screenId, screens.primary()) != nullptr);
+        host->setPreDestroyCallback([&host, sentinel](const QString&) {
+            host.reset();
+            QCOMPARE(sentinel[15], 16);
+        });
+        host->destroyShell(screenId);
+        QVERIFY(!host);
+    }
+
+    QCoreApplication::processEvents();
 }
 
 QTEST_MAIN(TestOverlaySmoke)

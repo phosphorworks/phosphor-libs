@@ -3,27 +3,20 @@
 
 #pragma once
 
-// ShellHost - owns the per-screen layer-shell shell-state map and the
-// lifecycle bookkeeping (create / destroy / rekey / sync) that any
-// multi-slot overlay consumer needs.
-//
-// Phase 2 foundation: the type holds a `QHash<QString, ShellState>`
-// keyed by effective screen id plus a sticky creation-failure set
-// (spam-guard for compositors that refuse a shell on a given screen).
-// Method moves from OverlayService land in subsequent Phase 2 commits;
-// this commit pins the shape of the public type and its accessors so
-// the daemon can construct a ShellHost as a member alongside its
-// existing per-screen state.
+// ShellHost owns the per-screen OverlayShellStore and the lifecycle methods
+// (create, destroy, rekey, sync) that multi-slot overlay consumers need.
+// OverlayShellStore stores dense parallel screen ids, hot flags, and
+// std::unique_ptr<ShellState> entries indexed by generational ShellHandle
+// slots, plus a dense creation-failure list.
 
+#include <PhosphorOverlay/OverlayShellStore.h>
 #include <PhosphorOverlay/ShellState.h>
 #include <PhosphorOverlay/phosphoroverlay_export.h>
 
 #include <PhosphorAnimation/SurfaceAnimator.h>
 #include <PhosphorLayer/Role.h>
 
-#include <QHash>
 #include <QObject>
-#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QStringView>
@@ -144,13 +137,12 @@ public:
     /// @c ensureShell call's value, and @c shellWindow() is re-read from
     /// @c Surface::window() alongside it.
     ///
-    /// The PostCreateCallback runs with the state's mechanism fields already
-    /// populated, and its return value is the pointer this function hands
-    /// back. It may call @ref destroyShell for the same screen — the daemon
-    /// does exactly that to tear down a half-wired shell — in which case the
-    /// returned state is non-null with @c shellSurface() == nullptr. It must
-    /// NOT call @ref removeState or @ref rekey for that screen, since both
-    /// delete the object the caller is about to receive.
+    /// The PostCreateCallback runs after the host populates the mechanism
+    /// fields. The callback may call @ref destroyShell to tear down a
+    /// half-wired shell, in which case this function returns the state with
+    /// @c shellSurface() == nullptr. The callback may also call @ref rekey
+    /// (which keeps the handle and pointer valid) or @ref removeState (after
+    /// which this function re-resolves the handle and returns nullptr).
     ShellState* ensureShell(const QString& screenId, QScreen* physScreen);
 
     /// Tear down the shell for @p screenId. Fires the pre-destroy
@@ -332,8 +324,8 @@ public:
     /// pathway is expected to schedule that via deleteLater first.
     void removeState(const QString& screenId);
 
-    /// Enumerate every screen id with a ShellState entry (in arbitrary
-    /// QHash iteration order).
+    /// Return every screen id with a ShellState entry in dense
+    /// OverlayShellStore order.
     QStringList screenIds() const;
 
     /// Sticky per-screen creation-failure flag. Once set, subsequent
@@ -344,6 +336,19 @@ public:
     void clearFailure(const QString& screenId);
     bool hasFailure(const QString& screenId) const;
 
+    /// Direct read-only access to the QObject-free generational shell store.
+    [[nodiscard]] const OverlayShellStore& store() const noexcept
+    {
+        return m_store;
+    }
+
+    /// Look up the generational handle for @p screenId, or an invalid handle if absent.
+    [[nodiscard]] ShellHandle handleFor(QStringView screenId) const noexcept;
+
+    /// Resolve a generational handle to its ShellState, or nullptr if stale or invalid.
+    [[nodiscard]] ShellState* stateForHandle(ShellHandle handle) noexcept;
+    [[nodiscard]] const ShellState* stateForHandle(ShellHandle handle) const noexcept;
+
     /// Snapshot of every screen id currently flagged as failed. Used by
     /// hot-plug cleanup paths that need to clear sentinels by consumer-
     /// specific id schemes (e.g. clear every virtual-screen id rooted on
@@ -352,24 +357,7 @@ public:
     QStringList failureScreenIds() const;
 
 private:
-    /// State entries are heap-allocated raw owning pointers so the
-    /// @c ShellState* values returned by @ref getOrCreateStateFor / @ref ensureShell
-    /// stay valid across QHash rehashes (QHash holds @c ShellState* by
-    /// value, but the pointed-to objects are stable). Consumers cache
-    /// these pointers on parallel per-screen state and need them stable.
-    /// The host's destructor, @ref removeState, and @ref rekey (which drops a
-    /// stale entry standing at its target key) delete the pointed-to objects.
-    /// Those three are the whole list, and a consumer holding a borrowed
-    /// pointer must drop it at each of them; the host publishes no destroyed
-    /// signal, so the PreDestroyCallback and the consumer's own call site are
-    /// the only notifications.
-    ///
-    /// @c std::unique_ptr cannot live in @c QHash (Qt 6's hash requires
-    /// copy-constructible values), and @c std::shared_ptr would add
-    /// reference-counting overhead the lib does not need - there is one
-    /// owner (the host) and any number of borrowed observers.
-    QHash<QString, ShellState*> m_states;
-    QSet<QString> m_creationFailed;
+    OverlayShellStore m_store;
     SurfaceFactory m_surfaceFactory;
     PostCreateCallback m_postCreateCallback;
     PreDestroyCallback m_preDestroyCallback;

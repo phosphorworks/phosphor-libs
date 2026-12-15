@@ -72,10 +72,12 @@ endif()
 # ═══════════════════════════════════════════════════════════════════════════════
 
 set(phosphoroverlay_SRCS
+    src/overlayshellstore.cpp
     src/shellhost.cpp
 )
 
 set(phosphoroverlay_public_HDRS
+    include/PhosphorOverlay/OverlayShellStore.h
     include/PhosphorOverlay/PhosphorOverlay.h
     include/PhosphorOverlay/ShellHost.h
     include/PhosphorOverlay/ShellState.h

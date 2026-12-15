@@ -24,7 +24,10 @@ callbacks.
 
 | Type | Purpose |
 |------|---------|
-| `PhosphorOverlay::ShellHost`             | Owns the `ShellState` map of the screens, the lifecycle methods and the animator wiring |
+| `PhosphorOverlay::ShellHost`             | Owns the per-screen `OverlayShellStore`, the lifecycle methods, and the animator wiring |
+| `PhosphorOverlay::OverlayShellStore`     | QObject-free generational slot-map store with dense parallel screen, flag, and unique-pointer state tables |
+| `PhosphorOverlay::ShellHandle`           | 64-bit generational handle (`index`, `generation`) referencing one screen entry in `OverlayShellStore` |
+| `PhosphorOverlay::ShellHot`              | 1-byte per-screen hot bitmask (`FlagLive`, `FlagAwaitingFirstFrame`, `FlagKeyboardGrabDeferred`, `FlagDestroying`) |
 | `PhosphorOverlay::ShellState`            | Mechanism state for one screen: layer-shell surface, QQuickWindow, physical screen, slot map |
 | `PhosphorOverlay::SlotEntry`             | One slot entry: `QPointer<QQuickItem> item` + `PhosphorLayer::Role role` |
 | `PhosphorOverlay::makePerInstanceRole()` | Builds a Role for one instance. It appends `-{screenId}-{generation}` to a base scope prefix |
@@ -64,14 +67,13 @@ host.destroyShell(screenId);
 
 ## Design notes
 
-- **Raw owning pointers give stable pointers.** Each `ShellState` entry is on the heap, and the host stores
-  `QHash<QString, ShellState*>`. Consumers keep the `ShellState*` that `ensureShell` / `stateFor` returns in their
-  own state for each screen. They rely on the pointer to stay valid when the hash grows.
-  `QHash<QString, std::unique_ptr<ShellState>>` would move the pointee but still rehash the bucket array, so the
-  references that consumers keep are stable only through the indirection. `std::shared_ptr` would add a reference
-  count that the library does not need: there is one owner, the host, and any number of borrowed observers.
-  `ShellState` is not copyable and not movable. This prevents an accidental `auto copy = host.stateFor(id)` (note
-  the missing `&`), which would make a shallow copy of the mechanism pointers and the slot map.
+- **Generational slot map with single-owner `std::unique_ptr` storage.** `OverlayShellStore` owns each `ShellState`
+  in a dense parallel vector of `std::unique_ptr<ShellState>` indexed through generational `ShellHandle` slots.
+  Consumers keep the `ShellState*` that `ensureShell()` or `stateFor()` returns, and the address stays valid across
+  inserts, swap-and-pop removals of other screens, and `rekey()` moves. Screen and failure snapshots live directly in
+  `QStringList` members so `screenIds()` and `failureScreenIds()` return implicitly shared copies with zero
+  steady-state allocations. `ShellState` is not copyable and not movable so callers cannot make accidental shallow
+  copies.
 - **Callbacks set the content boundary.** Three function-object hooks (`SurfaceFactory`, `PostCreateCallback`,
   `PreDestroyCallback`) carry every decision that is specific to the consumer:
   - the role and qmlSource of the surface
