@@ -10,7 +10,6 @@
 
 #include <QHash>
 #include <QPointer>
-#include <QStringList>
 
 namespace PhosphorCompositor {
 
@@ -71,22 +70,56 @@ void PlacementSnapAssistHandler::asyncShow(const QString& excludeWindowId, const
         return;
     }
     m_transport->callAsync(
-        &m_replyGuard, PhosphorProtocol::Service::Interface::WindowTracking, QStringLiteral("getSnappedWindows"), {},
-        [this, excludeWindowId, screenId, emptyZones, requireSnappedWindowId](const TransportReply& reply) {
+        &m_replyGuard, PhosphorProtocol::Service::Interface::WindowTracking, QStringLiteral("getSnapAssistCandidates"),
+        {screenId, excludeWindowId, requireSnappedWindowId}, [this, screenId, emptyZones](const TransportReply& reply) {
             if (!isReady() || !reply.ok) {
                 return;
             }
-            QSet<QString> snappedWindowIds;
-            const QStringList snappedList = reply.argAt<QStringList>(0);
-            snappedWindowIds.reserve(snappedList.size());
-            for (const QString& id : snappedList) {
-                snappedWindowIds.insert(id);
-            }
-            if (!requireSnappedWindowId.isEmpty() && !snappedWindowIds.contains(requireSnappedWindowId)) {
+            PhosphorProtocol::SnapAssistCandidateList candidates =
+                reply.argAt<PhosphorProtocol::SnapAssistCandidateList>(0);
+            if (candidates.isEmpty()) {
                 return;
             }
-            PhosphorProtocol::SnapAssistCandidateList candidates =
-                buildCandidates(excludeWindowId, screenId, snappedWindowIds);
+            if ((m_handleResolver || m_windowFilter) && m_host) {
+                const QVector<WindowId> order = m_host->stackingOrder();
+                QVector<WindowSnapshot> snapshots;
+                m_host->fillWindowSnapshots(order, snapshots);
+
+                QHash<QString, const WindowSnapshot*> byStableId;
+                QHash<QString, const WindowSnapshot*> bySuffix;
+                byStableId.reserve(snapshots.size());
+                bySuffix.reserve(snapshots.size());
+                for (const WindowSnapshot& snap : std::as_const(snapshots)) {
+                    if (snap.stableId.isEmpty()) {
+                        continue;
+                    }
+                    byStableId.insert(snap.stableId, &snap);
+                    const qsizetype pipe = snap.stableId.lastIndexOf(QLatin1Char('|'));
+                    const QString suffix =
+                        (pipe >= 0 && pipe + 1 < snap.stableId.size()) ? snap.stableId.mid(pipe + 1) : snap.stableId;
+                    bySuffix.insert(suffix, &snap);
+                }
+
+                PhosphorProtocol::SnapAssistCandidateList filtered;
+                filtered.reserve(candidates.size());
+                for (auto& c : candidates) {
+                    const WindowSnapshot* snap = byStableId.value(c.windowId, nullptr);
+                    if (!snap) {
+                        const qsizetype pipe = c.windowId.lastIndexOf(QLatin1Char('|'));
+                        const QString suffix =
+                            (pipe >= 0 && pipe + 1 < c.windowId.size()) ? c.windowId.mid(pipe + 1) : c.windowId;
+                        snap = bySuffix.value(suffix, nullptr);
+                    }
+                    if (m_windowFilter && (!snap || !m_windowFilter(*snap))) {
+                        continue;
+                    }
+                    if (m_handleResolver && snap && c.compositorHandle.isEmpty()) {
+                        c.compositorHandle = m_handleResolver(*snap);
+                    }
+                    filtered.push_back(std::move(c));
+                }
+                candidates = std::move(filtered);
+            }
             if (candidates.isEmpty() || !isReady()) {
                 return;
             }

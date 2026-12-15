@@ -19,7 +19,7 @@ A compositor host performs these steps:
 2. Implement `IHost` to expose generational `WindowId` and `OutputId` handles, flat snapshots, and geometry commands.
 3. Provide an `IPlacementTransport` implementation (`DBusPlacementTransport` over D-Bus, or an in-process adapter).
 4. Wire the shared handlers (`PlacementDragTracker`, `PlacementSnapAssistHandler`, `PlacementSnapHandler`,
-   `PlacementScreenChangeHandler`, and `DecorationManager`) to the host and transport.
+   `PlacementScreenChangeHandler`, `PlacementTilingHandler`, and `DecorationManager`) to the host and transport.
 
 This library does not render visuals or own compositor-specific caches. Each host renders its own overlays and
 animations with `phosphor-rendering`, `phosphor-shaders`, and `phosphor-animation`.
@@ -35,6 +35,7 @@ animations with `phosphor-rendering`, `phosphor-shaders`, and `phosphor-animatio
 | `PlacementSnapAssistHandler` | Host-agnostic Snap Assist continuation handler over `IHost` and `IPlacementTransport`. |
 | `PlacementSnapHandler` | Host-agnostic snap-mode handler for focus-follows-mouse, pre-snap geometry, cancel, arrival parks, and minimize-float. |
 | `PlacementScreenChangeHandler` / `IPlacementScreenChangeObserver` | Host-agnostic output-change debounce, evacuee capture, crossing deferral, and output-settle handler. |
+| `PlacementTilingHandler` / `TilingBatchPlanner` | Host-agnostic tiling coordinator and `windowsTileRequested` batch planner over `IHost` and `IPlacementTransport`. |
 | `DecorationManager` | Single owner of server-side title-bar state over `IHost` (acquire, release, veto, and restore). |
 | `SnapAssistFilter` | Builds Snap Assist candidate lists from `IHost` snapshots. |
 | `TilingStateHelpers` | Pure helper functions over per-window tiling state maps. |

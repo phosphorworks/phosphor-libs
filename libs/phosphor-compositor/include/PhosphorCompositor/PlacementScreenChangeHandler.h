@@ -143,8 +143,8 @@ public:
     settleDragCrossing(WindowId windowId, GestureEndDecisions::DropAnswer answer, bool trackedByTiling,
                        QString* outStartScreen = nullptr, QString* outLandedScreen = nullptr);
 
-    /// Report a completed user crossing to WindowTracking (windowScreenChanged or
-    /// windowCrossedScreens depending on whether either end is managed).
+    /// Report a completed user crossing to WindowTracking.reportWindowScreenCrossing
+    /// so the engine normalizes screen identifiers and routes the crossing.
     void reportCrossing(WindowId windowId, const QString& oldScreenId, const QString& newScreenId);
 
     /// Build OutputSettleRow entries comparing current window snapshots against baseline/S0.

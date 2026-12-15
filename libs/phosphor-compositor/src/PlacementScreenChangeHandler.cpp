@@ -245,17 +245,9 @@ void PlacementScreenChangeHandler::reportCrossing(WindowId windowId, const QStri
     if (!snap.has_value() || snap->stableId.isEmpty()) {
         return;
     }
-    const bool oldManaged = m_isManagedScreen && m_isManagedScreen(oldScreenId);
-    const bool newManaged = m_isManagedScreen && m_isManagedScreen(newScreenId);
-    if (!oldManaged && !newManaged) {
-        m_transport->callFireAndForget(m_replyGuard.get(), PhosphorProtocol::Service::Interface::WindowTracking,
-                                       QStringLiteral("windowScreenChanged"), {snap->stableId, newScreenId},
-                                       QStringLiteral("cross-screen move"));
-        return;
-    }
     m_transport->callFireAndForget(m_replyGuard.get(), PhosphorProtocol::Service::Interface::WindowTracking,
-                                   QStringLiteral("windowCrossedScreens"), {snap->stableId, oldScreenId, newScreenId},
-                                   QStringLiteral("cross-screen move"));
+                                   QStringLiteral("reportWindowScreenCrossing"),
+                                   {snap->stableId, oldScreenId, newScreenId}, QStringLiteral("cross-screen move"));
 }
 
 PhosphorProtocol::OutputSettleRowList

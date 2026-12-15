@@ -19,6 +19,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-compositor: add `TilingBatchPlanner` (`PlacementTilingPlan.h`) and `PlacementTilingHandler`
+  (`PlacementTilingHandler.h`) for shared tiling batch planning, managed-screen tracking, cross-output transfers, and
+  untile reconciliation. Both operate over `IHost` and `IPlacementTransport`.
+- phosphor-compositor: route `PlacementScreenChangeHandler::reportCrossing()` through
+  `WindowTracking.reportWindowScreenCrossing` and `PlacementSnapAssistHandler::asyncShow()` through
+  `WindowTracking.getSnapAssistCandidates`.
 - phosphor-rendering: add `setAudioSpectrumSpan(std::span<const float>)` on `ShaderPass`, `ShaderNodeRhi`, and
   `ShaderEffect`, and `ZoneUniformExtension::updateFromZonesSpan(std::span<const ZoneData>)`.
 - phosphor-audio: add `SpectrumFrameParser` in `SpectrumFrameParser.h` for QObject-free streaming ASCII bar parsing

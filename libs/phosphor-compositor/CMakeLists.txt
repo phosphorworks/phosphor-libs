@@ -57,6 +57,8 @@ add_library(PhosphorCompositor SHARED
     include/PhosphorCompositor/PlacementScreenChangeHandler.h
     include/PhosphorCompositor/PlacementSnapAssistHandler.h
     include/PhosphorCompositor/PlacementSnapHandler.h
+    include/PhosphorCompositor/PlacementTilingHandler.h
+    include/PhosphorCompositor/PlacementTilingPlan.h
     include/PhosphorCompositor/TilingState.h
     include/PhosphorCompositor/DecorationDefaults.h
     include/PhosphorCompositor/DecorationManager.h
@@ -88,6 +90,8 @@ add_library(PhosphorCompositor SHARED
     src/PlacementScreenChangeHandler.cpp
     src/PlacementSnapAssistHandler.cpp
     src/PlacementSnapHandler.cpp
+    src/PlacementTilingHandler.cpp
+    src/PlacementTilingPlan.cpp
     src/SnapAssistFilter.cpp
     src/TriggerParser.cpp
 )
