@@ -32,8 +32,9 @@ public:
     virtual ~IGroupPathResolver() = default;
 
     /// Map an external group name to its JSON path segments.
-    /// Return @c std::nullopt to decline — the backend will use dot-path rules.
-    /// Return an empty list to signal "malformed, refuse to read or write".
+    /// Return @c std::nullopt to decline so the backend uses dot-path rules.
+    /// Return an empty list to signal a malformed name and refuse reads or
+    /// writes. The mapping must be deterministic while attached to a backend.
     virtual std::optional<QStringList> toJsonPath(const QString& groupName) const = 0;
 
     /// Extra top-level JSON keys that this resolver owns. Excluded from the

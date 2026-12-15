@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHashFunctions>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
@@ -19,9 +20,13 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QStringList>
+#include <QStringView>
 #include <QTimer>
 
+#include <algorithm>
+#include <array>
 #include <limits>
+#include <vector>
 
 namespace PhosphorConfig {
 
@@ -38,23 +43,90 @@ constexpr int MaxDotPathDepth = 8;
 /// real corruption.
 constexpr int MaxWarnOnceEntries = 1024;
 
+/// Split a dot-path group name into stack QStringView segments with depth enforcement.
+/// Returns 0 if the group name resolves to no segments or exceeds MaxDotPathDepth.
+int splitDotPathViews(QStringView groupName, std::array<QStringView, MaxDotPathDepth>& out, const char* caller)
+{
+    if (groupName.isEmpty()) {
+        qWarning("PhosphorConfig::JsonBackend (%s): empty group name", caller);
+        return 0;
+    }
+    const qsizetype firstDot = groupName.indexOf(QLatin1Char('.'));
+    if (firstDot < 0) {
+        out[0] = groupName;
+        return 1;
+    }
+
+    int count = 0;
+    qsizetype pos = 0;
+    const qsizetype len = groupName.size();
+    while (pos < len) {
+        qsizetype nextDot = groupName.indexOf(QLatin1Char('.'), pos);
+        if (nextDot < 0) {
+            nextDot = len;
+        }
+        const QStringView seg = groupName.sliced(pos, nextDot - pos);
+        if (!seg.isEmpty()) {
+            if (count >= MaxDotPathDepth) {
+                int totalSegments = count + 1;
+                qsizetype scan = nextDot + 1;
+                while (scan < len) {
+                    qsizetype d = groupName.indexOf(QLatin1Char('.'), scan);
+                    if (d < 0) {
+                        d = len;
+                    }
+                    if (d > scan) {
+                        ++totalSegments;
+                    }
+                    scan = d + 1;
+                }
+                qWarning(
+                    "PhosphorConfig::JsonBackend (%s): group '%s' exceeds MaxDotPathDepth (%d segments, max %d) — "
+                    "rejecting",
+                    caller, qPrintable(groupName.toString()), totalSegments, MaxDotPathDepth);
+                return 0;
+            }
+            out[static_cast<size_t>(count++)] = seg;
+        }
+        pos = nextDot + 1;
+    }
+    if (count == 0) {
+        qWarning("PhosphorConfig::JsonBackend (%s): group '%s' resolved to no segments", caller,
+                 qPrintable(groupName.toString()));
+    }
+    return count;
+}
+
 /// Split a dot-path group name into segments with depth enforcement.
 /// Returns empty list if the group name resolves to no segments, or if it
 /// exceeds @c MaxDotPathDepth.
 QStringList splitDotPath(const QString& groupName, const char* caller)
 {
-    QStringList segments = groupName.split(QLatin1Char('.'), Qt::SkipEmptyParts);
-    if (segments.isEmpty()) {
-        qWarning("PhosphorConfig::JsonBackend (%s): group '%s' resolved to no segments", caller, qPrintable(groupName));
-        return segments;
-    }
-    if (segments.size() > MaxDotPathDepth) {
-        qWarning(
-            "PhosphorConfig::JsonBackend (%s): group '%s' exceeds MaxDotPathDepth (%lld segments, max %d) — rejecting",
-            caller, qPrintable(groupName), static_cast<long long>(segments.size()), MaxDotPathDepth);
-        return {};
+    std::array<QStringView, MaxDotPathDepth> views;
+    const int count = splitDotPathViews(groupName, views, caller);
+    QStringList segments;
+    segments.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        segments.append(views[static_cast<size_t>(i)].toString());
     }
     return segments;
+}
+
+/// Navigate a path of QStringView segments without heap allocations.
+QJsonObject navigatePathViews(const QJsonObject& root, const QStringView* segments, int count)
+{
+    if (count <= 0) {
+        return {};
+    }
+    QJsonObject current = root;
+    for (int i = 0; i < count; ++i) {
+        const auto it = current.constFind(segments[i]);
+        if (it == current.constEnd() || !it->isObject()) {
+            return {};
+        }
+        current = it->toObject();
+    }
+    return current;
 }
 
 /// Build a chain of existing JSON objects along the given path.
@@ -76,8 +148,39 @@ QJsonObject navigatePath(const QJsonObject& root, const QStringList& segments)
     if (segments.isEmpty()) {
         return {};
     }
-    const auto chain = buildDotPathChain(root, segments);
-    return chain.last();
+    QJsonObject current = root;
+    for (const QString& seg : segments) {
+        const auto it = current.constFind(seg);
+        if (it == current.constEnd() || !it->isObject()) {
+            return {};
+        }
+        current = it->toObject();
+    }
+    return current;
+}
+
+/// Write @p leaf into @p root along the segmented path using stack storage.
+bool writeAtPathViews(QJsonObject& root, const QStringView* segments, int count, const QJsonObject& leaf)
+{
+    if (count <= 0 || count > MaxDotPathDepth) {
+        return false;
+    }
+    std::array<QJsonObject, MaxDotPathDepth> chain;
+    for (int i = 0; i < count; ++i) {
+        const QJsonObject& parent = (i == 0) ? root : chain[static_cast<size_t>(i - 1)];
+        chain[static_cast<size_t>(i)] = parent.value(segments[i]).toObject();
+    }
+    if (chain[static_cast<size_t>(count - 1)] == leaf) {
+        return false;
+    }
+    QJsonObject current = leaf;
+    for (int i = count - 1; i >= 1; --i) {
+        QJsonObject parent = chain[static_cast<size_t>(i - 1)];
+        parent.insert(segments[i], current);
+        current = parent;
+    }
+    root.insert(segments[0], current);
+    return true;
 }
 
 /// Write @p leaf into @p root along the segmented path. Takes a pre-built
@@ -144,6 +247,31 @@ QJsonObject mergedOver(QJsonObject base, const QJsonObject& over)
 /// overlay has nothing the file's object is returned untouched; and a non-object
 /// overlay value along the path replaces the group, exactly as the full merge
 /// would, so the group reads as empty.
+QJsonObject overlaidGroupObjectViews(const QJsonObject& root, const QJsonObject& overlay, const QStringView* segments,
+                                     int count)
+{
+    if (count <= 0) {
+        return {};
+    }
+    if (overlay.isEmpty()) {
+        return navigatePathViews(root, segments, count);
+    }
+    QJsonObject file = root;
+    QJsonObject over = overlay;
+    for (int i = 0; i < count; ++i) {
+        const auto overIt = over.constFind(segments[i]);
+        if (overIt == over.constEnd()) {
+            return navigatePathViews(file, segments + i, count - i);
+        }
+        if (!overIt->isObject()) {
+            return {};
+        }
+        over = overIt->toObject();
+        file = file.value(segments[i]).toObject();
+    }
+    return mergedOver(file, over);
+}
+
 QJsonObject overlaidGroupObject(const QJsonObject& root, const QJsonObject& overlay, const QStringList& segments)
 {
     if (segments.isEmpty()) {
@@ -155,17 +283,59 @@ QJsonObject overlaidGroupObject(const QJsonObject& root, const QJsonObject& over
     QJsonObject file = root;
     QJsonObject over = overlay;
     for (qsizetype i = 0; i < segments.size(); ++i) {
-        const QJsonValue overValue = over.value(segments[i]);
-        if (overValue.isUndefined()) {
-            return navigatePath(file, segments.mid(i));
+        const auto overIt = over.constFind(segments[i]);
+        if (overIt == over.constEnd()) {
+            QJsonObject cur = file;
+            for (qsizetype j = i; j < segments.size(); ++j) {
+                const auto it = cur.constFind(segments[j]);
+                if (it == cur.constEnd() || !it->isObject()) {
+                    return {};
+                }
+                cur = it->toObject();
+            }
+            return cur;
         }
-        if (!overValue.isObject()) {
+        if (!overIt->isObject()) {
             return {};
         }
-        over = overValue.toObject();
+        over = overIt->toObject();
         file = file.value(segments[i]).toObject();
     }
     return mergedOver(file, over);
+}
+
+void removeAtPathViews(QJsonObject& root, const QStringView* segments, int count)
+{
+    if (count <= 0 || count > MaxDotPathDepth) {
+        return;
+    }
+    if (count == 1) {
+        root.remove(segments[0]);
+        return;
+    }
+    std::array<QJsonObject, MaxDotPathDepth> chain;
+    for (int i = 0; i < count; ++i) {
+        const QJsonObject& parent = (i == 0) ? root : chain[static_cast<size_t>(i - 1)];
+        chain[static_cast<size_t>(i)] = parent.value(segments[i]).toObject();
+    }
+    const int parentIdx = count - 2;
+    QJsonObject parentObj = chain[static_cast<size_t>(parentIdx)];
+    parentObj.remove(segments[count - 1]);
+
+    for (int i = parentIdx; i >= 1; --i) {
+        QJsonObject grandparent = chain[static_cast<size_t>(i - 1)];
+        if (parentObj.isEmpty()) {
+            grandparent.remove(segments[i]);
+        } else {
+            grandparent.insert(segments[i], parentObj);
+        }
+        parentObj = grandparent;
+    }
+    if (parentObj.isEmpty()) {
+        root.remove(segments[0]);
+    } else {
+        root.insert(segments[0], parentObj);
+    }
 }
 
 void removeAtPath(QJsonObject& root, const QStringList& segments)
@@ -317,6 +487,87 @@ QJsonObject mergeChanges(const QJsonObject& base, const QJsonObject& ours, const
 
 // ─── JsonBackend::Data ──────────────────────────────────────────────────────
 
+/// Bounded flat open-addressing cache mapping groupName to its resolved
+/// QJsonObject. A generation counter invalidates entries whenever the JSON
+/// root, overlay, or path resolver changes. At kMaxEntries (256 entries),
+/// insert() clears all entries so the cache stays bounded.
+struct GroupObjectCache
+{
+    static constexpr uint32_t kInvalid = std::numeric_limits<uint32_t>::max();
+    static constexpr uint32_t kMaxEntries = 256;
+
+    struct Bucket
+    {
+        size_t hash = 0;
+        uint32_t index = kInvalid;
+    };
+
+    uint64_t stamp = 0;
+    size_t seed = QHashSeed::globalSeed();
+    std::vector<QString> keys;
+    std::vector<QJsonObject> values;
+    std::vector<Bucket> buckets;
+
+    void reset(uint64_t newStamp) noexcept
+    {
+        stamp = newStamp;
+        if (!keys.empty()) {
+            keys.clear();
+            values.clear();
+            std::fill(buckets.begin(), buckets.end(), Bucket{});
+        }
+    }
+
+    const QJsonObject* find(const QString& key, uint64_t currentStamp, size_t& outHash) const noexcept
+    {
+        outHash = qHash(key, seed);
+        if (stamp != currentStamp || keys.empty() || buckets.empty()) {
+            return nullptr;
+        }
+        const size_t mask = buckets.size() - 1U;
+        size_t pos = outHash & mask;
+        while (buckets[pos].index != kInvalid) {
+            if (buckets[pos].hash == outHash && keys[buckets[pos].index] == key) {
+                return &values[buckets[pos].index];
+            }
+            pos = (pos + 1U) & mask;
+        }
+        return nullptr;
+    }
+
+    const QJsonObject& insert(const QString& key, size_t hash, QJsonObject obj, uint64_t currentStamp)
+    {
+        if (stamp != currentStamp || keys.size() >= kMaxEntries) {
+            reset(currentStamp);
+        }
+        const size_t nextSize = keys.size() + 1U;
+        if (buckets.empty() || nextSize * 2U > buckets.size()) {
+            const size_t newCap = buckets.empty() ? 32U : (buckets.size() * 2U);
+            std::vector<Bucket> grown(newCap);
+            const size_t mask = newCap - 1U;
+            for (uint32_t i = 0; i < static_cast<uint32_t>(keys.size()); ++i) {
+                const size_t h = qHash(keys[i], seed);
+                size_t p = h & mask;
+                while (grown[p].index != kInvalid) {
+                    p = (p + 1U) & mask;
+                }
+                grown[p] = Bucket{h, i};
+            }
+            buckets = std::move(grown);
+        }
+        const uint32_t idx = static_cast<uint32_t>(keys.size());
+        keys.push_back(key);
+        values.push_back(std::move(obj));
+        const size_t mask = buckets.size() - 1U;
+        size_t pos = hash & mask;
+        while (buckets[pos].index != kInvalid) {
+            pos = (pos + 1U) & mask;
+        }
+        buckets[pos] = Bucket{hash, idx};
+        return values.back();
+    }
+};
+
 struct JsonBackend::Data
 {
     QString filePath;
@@ -332,6 +583,13 @@ struct JsonBackend::Data
     /// Read-only layer over @c root (see @c setOverlay). Kept apart from it so
     /// nothing that writes, syncs or snapshots @c root can ever carry it.
     QJsonObject overlay;
+    uint64_t rootVersion = 1;
+    uint64_t effectiveVersion = 1;
+    mutable GroupObjectCache storedCache;
+    mutable GroupObjectCache effectiveCache;
+
+    const QJsonObject& cachedStoredGroup(const QString& groupName, const char* caller) const;
+    const QJsonObject& cachedEffectiveGroup(const QString& groupName, const char* caller) const;
     bool dirty = false;
     /// The most recent load, or the check a flush makes when the file has
     /// changed since, found a file it could not read (open failure, parse
@@ -454,66 +712,58 @@ bool JsonGroup::refuseWrite(const char* op) const
     return true;
 }
 
-QJsonObject JsonGroup::groupObject() const
+namespace {
+
+QJsonObject resolveEffectiveGroupObject(const QJsonObject& root, const QJsonObject& overlay,
+                                        const std::shared_ptr<IGroupPathResolver>& resolver, const QString& groupName,
+                                        const char* caller)
 {
-    if (m_view == View::Persisted) {
-        return storedGroupObject();
+    if (resolver) {
+        if (auto custom = resolver->toJsonPath(groupName)) {
+            return overlaidGroupObject(root, overlay, *custom);
+        }
     }
-    // Resolved against the backend's CURRENT overlay on every read, never
-    // cached, so a setOverlay() while this view is alive is seen at once.
-    const auto segments = resolvePath(m_backend->d->resolver, m_groupName, "JsonGroup::groupObject");
-    return overlaidGroupObject(m_root, m_backend->d->overlay, segments);
+    std::array<QStringView, MaxDotPathDepth> views;
+    const int count = splitDotPathViews(groupName, views, caller);
+    return overlaidGroupObjectViews(root, overlay, views.data(), count);
 }
 
-QJsonObject JsonGroup::storedGroupObject() const
+QJsonObject resolveStoredGroupObject(const QJsonObject& root, const std::shared_ptr<IGroupPathResolver>& resolver,
+                                     const QString& groupName, const char* caller)
 {
-    const auto segments = resolvePath(m_backend->d->resolver, m_groupName, "JsonGroup::storedGroupObject");
-    return navigatePath(m_root, segments);
+    if (resolver) {
+        if (auto custom = resolver->toJsonPath(groupName)) {
+            return navigatePath(root, *custom);
+        }
+    }
+    std::array<QStringView, MaxDotPathDepth> views;
+    const int count = splitDotPathViews(groupName, views, caller);
+    return navigatePathViews(root, views.data(), count);
 }
 
-void JsonGroup::setGroupObject(const QJsonObject& obj)
+QString extractJsonString(const QJsonObject& obj, const QString& key, const QString& defaultValue)
 {
-    const auto segments = resolvePath(m_backend->d->resolver, m_groupName, "JsonGroup::setGroupObject");
-    if (segments.isEmpty()) {
-        qWarning("PhosphorConfig::JsonGroup: refusing write to malformed group '%s'", qPrintable(m_groupName));
-        return;
-    }
-    // Walk the path once, share the chain between the equality-skip and the
-    // write-back. A consumer's flush loop can hit this hundreds of times per
-    // save and a redundant traversal is pure waste.
-    const auto chain = buildDotPathChain(m_root, segments);
-    if (chain.last() == obj) {
-        return;
-    }
-    writeAtPathWithChain(m_root, segments, chain, obj);
-    m_backend->markDirty();
-}
-
-QString JsonGroup::readString(const QString& key, const QString& defaultValue) const
-{
-    const QJsonObject obj = groupObject();
-    if (!obj.contains(key)) {
+    const auto it = obj.constFind(key);
+    if (it == obj.constEnd()) {
         return defaultValue;
     }
-    return jsonValueToString(obj.value(key), defaultValue);
+    return jsonValueToString(it.value(), defaultValue);
 }
 
-int JsonGroup::readInt(const QString& key, int defaultValue) const
+int extractJsonInt(const QJsonObject& obj, const QString& key, int defaultValue,
+                   bool (*warnFn)(void*, const char*, const QString&), void* warnCtx)
 {
-    const QJsonObject obj = groupObject();
-    if (!obj.contains(key)) {
+    const auto it = obj.constFind(key);
+    if (it == obj.constEnd()) {
         return defaultValue;
     }
-    const QJsonValue val = obj.value(key);
+    const QJsonValue val = it.value();
     if (val.isDouble()) {
         const double d = val.toDouble();
         if (d >= static_cast<double>(std::numeric_limits<int>::min())
             && d <= static_cast<double>(std::numeric_limits<int>::max())) {
             const int result = static_cast<int>(d);
-            // Truncating a non-integer double silently would hide a bad
-            // hand-edit; warning on every read would flood the log for a
-            // key read many times per session. Warn once per key per backend.
-            if (d != static_cast<double>(result) && m_backend->shouldWarnOnce("readInt.trunc", key)) {
+            if (d != static_cast<double>(result) && warnFn(warnCtx, "readInt.trunc", key)) {
                 qWarning(
                     "PhosphorConfig::JsonGroup: key '%s' contains non-integer double %g, truncating to %d "
                     "(further truncations on this key will be suppressed)",
@@ -521,7 +771,7 @@ int JsonGroup::readInt(const QString& key, int defaultValue) const
             }
             return result;
         }
-        if (m_backend->shouldWarnOnce("readInt.oor", key)) {
+        if (warnFn(warnCtx, "readInt.oor", key)) {
             qWarning(
                 "PhosphorConfig::JsonGroup: key '%s' contains double %g outside int range, using default %d "
                 "(further out-of-range reads on this key will be suppressed)",
@@ -537,24 +787,27 @@ int JsonGroup::readInt(const QString& key, int defaultValue) const
     return defaultValue;
 }
 
-bool JsonGroup::readBool(const QString& key, bool defaultValue) const
+bool extractJsonBool(const QJsonObject& obj, const QString& key, bool defaultValue)
 {
-    const QJsonObject obj = groupObject();
-    if (!obj.contains(key)) {
+    const auto it = obj.constFind(key);
+    if (it == obj.constEnd()) {
         return defaultValue;
     }
-    const QJsonValue val = obj.value(key);
+    const QJsonValue val = it.value();
     if (val.isBool()) {
         return val.toBool();
     }
     if (val.isString()) {
-        const QString s = val.toString().toLower();
-        if (s == QLatin1String("true") || s == QLatin1String("1") || s == QLatin1String("yes")
-            || s == QLatin1String("on")) {
+        const QString s = val.toString();
+        const QStringView sv(s);
+        if (sv.compare(QLatin1StringView("true"), Qt::CaseInsensitive) == 0 || sv == QLatin1StringView("1")
+            || sv.compare(QLatin1StringView("yes"), Qt::CaseInsensitive) == 0
+            || sv.compare(QLatin1StringView("on"), Qt::CaseInsensitive) == 0) {
             return true;
         }
-        if (s == QLatin1String("false") || s == QLatin1String("0") || s == QLatin1String("no")
-            || s == QLatin1String("off")) {
+        if (sv.compare(QLatin1StringView("false"), Qt::CaseInsensitive) == 0 || sv == QLatin1StringView("0")
+            || sv.compare(QLatin1StringView("no"), Qt::CaseInsensitive) == 0
+            || sv.compare(QLatin1StringView("off"), Qt::CaseInsensitive) == 0) {
             return false;
         }
     }
@@ -570,13 +823,13 @@ bool JsonGroup::readBool(const QString& key, bool defaultValue) const
     return defaultValue;
 }
 
-double JsonGroup::readDouble(const QString& key, double defaultValue) const
+double extractJsonDouble(const QJsonObject& obj, const QString& key, double defaultValue)
 {
-    const QJsonObject obj = groupObject();
-    if (!obj.contains(key)) {
+    const auto it = obj.constFind(key);
+    if (it == obj.constEnd()) {
         return defaultValue;
     }
-    const QJsonValue val = obj.value(key);
+    const QJsonValue val = it.value();
     if (val.isDouble()) {
         return val.toDouble();
     }
@@ -588,32 +841,46 @@ double JsonGroup::readDouble(const QString& key, double defaultValue) const
     return defaultValue;
 }
 
-QColor JsonGroup::readColor(const QString& key, const QColor& defaultValue) const
+QColor extractJsonColor(const QJsonObject& obj, const QString& key, const QColor& defaultValue)
 {
-    const QJsonObject obj = groupObject();
-    if (!obj.contains(key)) {
+    const auto it = obj.constFind(key);
+    if (it == obj.constEnd()) {
         return defaultValue;
     }
-    const QString s = obj.value(key).toString();
+    const QString s = it.value().toString();
     if (s.isEmpty()) {
         return defaultValue;
     }
-
     if (s.startsWith(QLatin1Char('#'))) {
         QColor c(s);
         return c.isValid() ? c : defaultValue;
     }
 
-    // KConfig r,g,b[,a] comma format
-    const QStringList parts = s.split(QLatin1Char(','));
-    if (parts.size() >= 3) {
-        bool okR = false, okG = false, okB = false;
-        int r = parts[0].trimmed().toInt(&okR);
-        int g = parts[1].trimmed().toInt(&okG);
-        int b = parts[2].trimmed().toInt(&okB);
+    // KConfig r,g,b[,a] comma format parsed without allocating QStringList.
+    const QStringView view(s);
+    std::array<QStringView, 4> parts;
+    int partCount = 0;
+    qsizetype pos = 0;
+    const qsizetype len = view.size();
+    while (pos <= len && partCount < 4) {
+        const qsizetype comma = view.indexOf(QLatin1Char(','), pos);
+        const qsizetype end = (comma < 0) ? len : comma;
+        parts[static_cast<size_t>(partCount++)] = view.sliced(pos, end - pos);
+        if (comma < 0) {
+            break;
+        }
+        pos = comma + 1;
+    }
+    if (partCount >= 3) {
+        bool okR = false;
+        bool okG = false;
+        bool okB = false;
+        const int r = parts[0].trimmed().toInt(&okR);
+        const int g = parts[1].trimmed().toInt(&okG);
+        const int b = parts[2].trimmed().toInt(&okB);
         if (okR && okG && okB) {
             int a = 255;
-            if (parts.size() >= 4) {
+            if (partCount >= 4) {
                 bool okA = false;
                 a = parts[3].trimmed().toInt(&okA);
                 if (!okA) {
@@ -625,6 +892,118 @@ QColor JsonGroup::readColor(const QString& key, const QColor& defaultValue) cons
         }
     }
     return defaultValue;
+}
+
+QJsonValue extractJsonValue(const QJsonObject& obj, const QString& key, const QJsonValue& defaultValue)
+{
+    const auto it = obj.constFind(key);
+    if (it == obj.constEnd()) {
+        return defaultValue;
+    }
+    return it.value();
+}
+
+} // namespace
+
+const QJsonObject& JsonBackend::Data::cachedStoredGroup(const QString& groupName, const char* caller) const
+{
+    size_t hash = 0;
+    if (const QJsonObject* cached = storedCache.find(groupName, rootVersion, hash)) {
+        return *cached;
+    }
+    return storedCache.insert(groupName, hash, resolveStoredGroupObject(root, resolver, groupName, caller),
+                              rootVersion);
+}
+
+const QJsonObject& JsonBackend::Data::cachedEffectiveGroup(const QString& groupName, const char* caller) const
+{
+    if (overlay.isEmpty()) {
+        return cachedStoredGroup(groupName, caller);
+    }
+    size_t hash = 0;
+    if (const QJsonObject* cached = effectiveCache.find(groupName, effectiveVersion, hash)) {
+        return *cached;
+    }
+    return effectiveCache.insert(
+        groupName, hash, resolveEffectiveGroupObject(root, overlay, resolver, groupName, caller), effectiveVersion);
+}
+
+QJsonObject JsonGroup::groupObject() const
+{
+    if (m_view == View::Persisted) {
+        return storedGroupObject();
+    }
+    if (&m_root == &m_backend->d->root) {
+        return m_backend->d->cachedEffectiveGroup(m_groupName, "JsonGroup::groupObject");
+    }
+    return resolveEffectiveGroupObject(m_root, m_backend->d->overlay, m_backend->d->resolver, m_groupName,
+                                       "JsonGroup::groupObject");
+}
+
+QJsonObject JsonGroup::storedGroupObject() const
+{
+    if (&m_root == &m_backend->d->root) {
+        return m_backend->d->cachedStoredGroup(m_groupName, "JsonGroup::storedGroupObject");
+    }
+    return resolveStoredGroupObject(m_root, m_backend->d->resolver, m_groupName, "JsonGroup::storedGroupObject");
+}
+
+void JsonGroup::setGroupObject(const QJsonObject& obj)
+{
+    if (m_backend->d->resolver) {
+        if (auto custom = m_backend->d->resolver->toJsonPath(m_groupName)) {
+            if (custom->isEmpty()) {
+                qWarning("PhosphorConfig::JsonGroup: refusing write to malformed group '%s'", qPrintable(m_groupName));
+                return;
+            }
+            const auto chain = buildDotPathChain(m_root, *custom);
+            if (chain.last() == obj) {
+                return;
+            }
+            writeAtPathWithChain(m_root, *custom, chain, obj);
+            m_backend->markDirty();
+            return;
+        }
+    }
+    std::array<QStringView, MaxDotPathDepth> views;
+    const int count = splitDotPathViews(m_groupName, views, "JsonGroup::setGroupObject");
+    if (count == 0) {
+        qWarning("PhosphorConfig::JsonGroup: refusing write to malformed group '%s'", qPrintable(m_groupName));
+        return;
+    }
+    if (writeAtPathViews(m_root, views.data(), count, obj)) {
+        m_backend->markDirty();
+    }
+}
+
+QString JsonGroup::readString(const QString& key, const QString& defaultValue) const
+{
+    return extractJsonString(groupObject(), key, defaultValue);
+}
+
+int JsonGroup::readInt(const QString& key, int defaultValue) const
+{
+    return extractJsonInt(
+        groupObject(), key, defaultValue,
+        [](void* ctx, const char* tag, const QString& k) {
+            return static_cast<JsonBackend*>(ctx)->shouldWarnOnce(tag, k);
+        },
+        m_backend);
+}
+
+bool JsonGroup::readBool(const QString& key, bool defaultValue) const
+{
+    return extractJsonBool(groupObject(), key, defaultValue);
+}
+
+double JsonGroup::readDouble(const QString& key, double defaultValue) const
+{
+    return extractJsonDouble(groupObject(), key, defaultValue);
+}
+
+QColor JsonGroup::readColor(const QString& key, const QColor& defaultValue) const
+{
+    return extractJsonColor(groupObject(), key, defaultValue);
 }
 
 void JsonGroup::writeString(const QString& key, const QString& value)
@@ -653,12 +1032,7 @@ void JsonGroup::writeJson(const QString& key, const QJsonValue& value)
 
 QJsonValue JsonGroup::readJson(const QString& key, const QJsonValue& defaultValue) const
 {
-    const QJsonObject obj = groupObject();
-    const auto it = obj.constFind(key);
-    if (it == obj.constEnd()) {
-        return defaultValue;
-    }
-    return it.value();
+    return extractJsonValue(groupObject(), key, defaultValue);
 }
 
 void JsonGroup::writeInt(const QString& key, int value)
@@ -728,9 +1102,20 @@ void JsonGroup::deleteKey(const QString& key)
     if (obj.isEmpty()) {
         // Prune the group itself rather than leaving a {} husk on disk,
         // matching removeAtPath's empty-parent pruning behavior.
-        const auto segments = resolvePath(m_backend->d->resolver, m_groupName, "JsonGroup::deleteKey");
-        if (!segments.isEmpty()) {
-            removeAtPath(m_root, segments);
+        if (m_backend->d->resolver) {
+            if (auto custom = m_backend->d->resolver->toJsonPath(m_groupName)) {
+                if (!custom->isEmpty()) {
+                    removeAtPath(m_root, *custom);
+                    m_backend->markDirty();
+                    return;
+                }
+                return;
+            }
+        }
+        std::array<QStringView, MaxDotPathDepth> views;
+        const int count = splitDotPathViews(m_groupName, views, "JsonGroup::deleteKey");
+        if (count > 0) {
+            removeAtPathViews(m_root, views.data(), count);
             m_backend->markDirty();
             return;
         }
@@ -822,6 +1207,10 @@ void JsonBackend::loadFromDisk(QString* problem)
         break;
     }
     d->base = d->root;
+    ++d->rootVersion;
+    ++d->effectiveVersion;
+    d->storedCache.reset(d->rootVersion);
+    d->effectiveCache.reset(d->effectiveVersion);
 }
 
 void JsonBackend::setOverwriteUnreadable(bool overwrite)
@@ -842,6 +1231,10 @@ bool JsonBackend::blankFile() const
 void JsonBackend::markDirty()
 {
     d->dirty = true;
+    ++d->rootVersion;
+    ++d->effectiveVersion;
+    d->storedCache.reset(d->rootVersion);
+    d->effectiveCache.reset(d->effectiveVersion);
 }
 
 void JsonBackend::incActiveGroupCount()
@@ -881,9 +1274,53 @@ std::unique_ptr<IGroup> JsonBackend::persistedGroup(const QString& name)
     return std::make_unique<JsonGroup>(d->root, name, this, JsonGroup::View::Persisted);
 }
 
+QString JsonBackend::readGroupString(const QString& groupName, const QString& key, const QString& defaultValue)
+{
+    return extractJsonString(d->cachedEffectiveGroup(groupName, "JsonBackend::readGroupString"), key, defaultValue);
+}
+
+int JsonBackend::readGroupInt(const QString& groupName, const QString& key, int defaultValue)
+{
+    return extractJsonInt(
+        d->cachedEffectiveGroup(groupName, "JsonBackend::readGroupInt"), key, defaultValue,
+        [](void* ctx, const char* tag, const QString& k) {
+            return static_cast<JsonBackend*>(ctx)->shouldWarnOnce(tag, k);
+        },
+        this);
+}
+
+bool JsonBackend::readGroupBool(const QString& groupName, const QString& key, bool defaultValue)
+{
+    return extractJsonBool(d->cachedEffectiveGroup(groupName, "JsonBackend::readGroupBool"), key, defaultValue);
+}
+
+double JsonBackend::readGroupDouble(const QString& groupName, const QString& key, double defaultValue)
+{
+    return extractJsonDouble(d->cachedEffectiveGroup(groupName, "JsonBackend::readGroupDouble"), key, defaultValue);
+}
+
+QColor JsonBackend::readGroupColor(const QString& groupName, const QString& key, const QColor& defaultValue)
+{
+    return extractJsonColor(d->cachedEffectiveGroup(groupName, "JsonBackend::readGroupColor"), key, defaultValue);
+}
+
+QJsonValue JsonBackend::readGroupJson(const QString& groupName, const QString& key, const QJsonValue& defaultValue)
+{
+    return extractJsonValue(d->cachedEffectiveGroup(groupName, "JsonBackend::readGroupJson"), key, defaultValue);
+}
+
+bool JsonBackend::groupHasKey(const QString& groupName, const QString& key)
+{
+    return d->cachedEffectiveGroup(groupName, "JsonBackend::groupHasKey").contains(key);
+}
+
 void JsonBackend::setOverlay(const QJsonObject& overlay)
 {
     d->overlay = overlay;
+    ++d->effectiveVersion;
+    if (d->overlay.isEmpty()) {
+        d->effectiveCache.reset(d->effectiveVersion);
+    }
 }
 
 QJsonObject JsonBackend::overlay() const
@@ -1025,6 +1462,8 @@ bool JsonBackend::flushNow()
     }
 
     applyVersionStamp(d->root);
+    ++d->rootVersion;
+    ++d->effectiveVersion;
     applyVersionStamp(merged);
 
     // writeJsonAtomically already logs on failure; leave dirty=true so the
@@ -1190,13 +1629,9 @@ void JsonBackend::deleteGroup(const QString& name)
 
 QString JsonBackend::readRootString(const QString& key, const QString& defaultValue) const
 {
-    const QJsonObject general = overlaidGroupObject(d->root, d->overlay, QStringList{d->rootGroupName});
-    if (!general.contains(key)) {
-        return defaultValue;
-    }
-    // Same coercion as JsonGroup::readString — a root key holding a bool,
-    // number, array or object reads back exactly as it would under a group.
-    return jsonValueToString(general.value(key), defaultValue);
+    const QStringView rootSeg(d->rootGroupName);
+    const QJsonObject general = overlaidGroupObjectViews(d->root, d->overlay, &rootSeg, 1);
+    return extractJsonString(general, key, defaultValue);
 }
 
 // writeRootString / removeRootKey deliberately carry NO active-group guard
@@ -1314,6 +1749,8 @@ QStringList JsonBackend::groupList() const
 void JsonBackend::setPathResolver(std::shared_ptr<IGroupPathResolver> resolver)
 {
     d->resolver = std::move(resolver);
+    ++d->rootVersion;
+    ++d->effectiveVersion;
 }
 
 std::shared_ptr<IGroupPathResolver> JsonBackend::pathResolver() const
@@ -1394,6 +1831,10 @@ void JsonBackend::replaceRoot(QJsonObject root)
     // the next flush stays the document of the last load or flush (see the
     // header).
     d->dirty = true;
+    ++d->rootVersion;
+    ++d->effectiveVersion;
+    d->storedCache.reset(d->rootVersion);
+    d->effectiveCache.reset(d->effectiveVersion);
 }
 
 bool JsonBackend::applyMigration(const Schema& schema)

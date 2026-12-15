@@ -5,6 +5,8 @@
 
 #include "phosphorconfig_export.h"
 
+#include <PhosphorConfig/CompiledSchema.h>
+
 #include <QColor>
 #include <QJsonObject>
 #include <QObject>
@@ -94,6 +96,21 @@ public:
                       "PhosphorConfig::Store::read<T> is only implemented for QString, int, bool, double, "
                       "QColor, QVariantMap, QVariantList — extend store.cpp with a new specialization to add "
                       "another type.");
+        return T();
+    }
+
+    /// Resolve (@p group, @p key) to a generational @ref KeyHandle in O(1).
+    /// Returns an invalid handle when the key is not declared in the schema.
+    [[nodiscard]] KeyHandle keyHandle(const QString& group, const QString& key) const noexcept;
+
+    /// Read a declared key by generational handle, skipping the (group, key) hash lookup.
+    /// Returns a value-initialized @c T when @p handle is invalid or stale.
+    template<typename T>
+    T read(KeyHandle /*handle*/) const
+    {
+        static_assert(sizeof(T) == 0,
+                      "PhosphorConfig::Store::read<T>(KeyHandle) is only implemented for QString, int, bool, double, "
+                      "QColor, QVariantMap, QVariantList.");
         return T();
     }
 
@@ -210,6 +227,9 @@ public:
     /// The schema the store was constructed with.
     const Schema& schema() const;
 
+    /// Read-only access to the compiled Structure-of-Arrays schema index.
+    [[nodiscard]] const CompiledSchema& compiledSchema() const noexcept;
+
 Q_SIGNALS:
     /// Emitted after any successful @c write() or @c reset() operation.
     /// Connect to refresh dependent UI.
@@ -241,5 +261,20 @@ template<>
 PHOSPHORCONFIG_EXPORT QVariantMap Store::read<QVariantMap>(const QString&, const QString&) const;
 template<>
 PHOSPHORCONFIG_EXPORT QVariantList Store::read<QVariantList>(const QString&, const QString&) const;
+
+template<>
+PHOSPHORCONFIG_EXPORT QString Store::read<QString>(KeyHandle) const;
+template<>
+PHOSPHORCONFIG_EXPORT int Store::read<int>(KeyHandle) const;
+template<>
+PHOSPHORCONFIG_EXPORT bool Store::read<bool>(KeyHandle) const;
+template<>
+PHOSPHORCONFIG_EXPORT double Store::read<double>(KeyHandle) const;
+template<>
+PHOSPHORCONFIG_EXPORT QColor Store::read<QColor>(KeyHandle) const;
+template<>
+PHOSPHORCONFIG_EXPORT QVariantMap Store::read<QVariantMap>(KeyHandle) const;
+template<>
+PHOSPHORCONFIG_EXPORT QVariantList Store::read<QVariantList>(KeyHandle) const;
 
 } // namespace PhosphorConfig

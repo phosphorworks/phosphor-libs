@@ -53,6 +53,7 @@ set(phosphorconfig_public_HDRS
     include/PhosphorConfig/JsonBackend.h
     include/PhosphorConfig/QSettingsBackend.h
     include/PhosphorConfig/Schema.h
+    include/PhosphorConfig/CompiledSchema.h
     include/PhosphorConfig/MigrationRunner.h
     include/PhosphorConfig/Store.h
     include/PhosphorConfig/HostDirectory.h
@@ -61,6 +62,7 @@ set(phosphorconfig_public_HDRS
 set(phosphorconfig_SRCS
     src/jsonbackend.cpp
     src/qsettingsbackend.cpp
+    src/compiledschema.cpp
     src/migrationrunner.cpp
     src/store.cpp
     src/hostdirectory.cpp

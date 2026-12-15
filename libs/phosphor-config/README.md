@@ -32,6 +32,7 @@ list), and each one has a default and validation. The library supplies these par
 | `PhosphorConfig::JsonBackend`       | JSON on disk. The consumer chooses the path (for example `$XDG_CONFIG_HOME/<app>/config.json`). `setOverlay()` puts read-only in-memory values over the file |
 | `PhosphorConfig::QSettingsBackend`  | Read-only reader for a legacy KConfig-style INI file, for migration to `JsonBackend` |
 | `PhosphorConfig::Schema`            | Declarative struct: groups of `KeyDef` (default, expected type, validator), version, migration chain |
+| `PhosphorConfig::CompiledSchema`    | Flat Structure-of-Arrays schema index with O(1) lookup, precomputed defaults, and generational `KeyHandle` and `GroupHandle` types |
 | `PhosphorConfig::MigrationRunner`   | Runs the `MigrationStep` chain of the schema, one step for each schema bump |
 | `PhosphorConfig::IGroupPathResolver`| Maps a group name to a backend key |
 | `PhosphorConfig::HostDirectory`     | Finds the settings file that a settings module edits when more than one host can serve one API. It reads the installed descriptors and the record of the running host, and chooses between them |
