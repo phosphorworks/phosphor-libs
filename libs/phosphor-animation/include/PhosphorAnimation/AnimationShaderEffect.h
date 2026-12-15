@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationshaders_export.h>
 
 #include <PhosphorShaders/CustomParamsKey.h>
 #include <PhosphorShaders/ShaderPresetParse.h>
@@ -43,7 +43,7 @@ namespace PhosphorAnimationShaders {
  * Each effect declares named parameters with type, default, min/max.
  * Per-event parameter overrides live on `ShaderProfile`, not here.
  */
-struct PHOSPHORANIMATION_EXPORT AnimationShaderEffect
+struct PHOSPHORANIMATIONSHADERS_EXPORT AnimationShaderEffect
 {
     /// Stable identifier — lookup key in the registry.
     QString id;
@@ -344,7 +344,8 @@ struct PHOSPHORANIMATION_EXPORT AnimationShaderEffect
 /// gates whether a path can run ANY shader. Both the settings picker (to dim incompatible
 /// effects) and any future runtime verification consult this one predicate
 /// so the policy has a single source of truth.
-PHOSPHORANIMATION_EXPORT bool shaderEffectAppliesToEventPath(const AnimationShaderEffect& effect, const QString& path);
+PHOSPHORANIMATIONSHADERS_EXPORT bool shaderEffectAppliesToEventPath(const AnimationShaderEffect& effect,
+                                                                    const QString& path);
 
 /// True iff @p effect can ONLY execute on the compositor (kwin-effect)
 /// runtime and never on the daemon's overlay-surface path.
@@ -369,7 +370,7 @@ PHOSPHORANIMATION_EXPORT bool shaderEffectAppliesToEventPath(const AnimationShad
 ///     qsb target);
 ///   • daemon-target bake tests and the pack validator skip them. The
 ///     compile coverage of the kwin path is a test of the app.
-PHOSPHORANIMATION_EXPORT bool shaderEffectIsCompositorOnly(const AnimationShaderEffect& effect);
+PHOSPHORANIMATIONSHADERS_EXPORT bool shaderEffectIsCompositorOnly(const AnimationShaderEffect& effect);
 
 } // namespace PhosphorAnimationShaders
 

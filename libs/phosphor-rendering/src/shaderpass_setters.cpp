@@ -445,6 +445,101 @@ void ShaderPass::setExternalSourceTexture(QRhiTexture* texture)
     }
 }
 
+void ShaderPass::setExternalUserTexture(int slot, QRhiTexture* texture, QRhiSampler* sampler)
+{
+    if (slot < 0 || slot >= kMaxUserTextures) {
+        return;
+    }
+    const size_t idx = static_cast<size_t>(slot);
+    const bool wasActive = m_externalUserTextureActive[idx];
+    m_externalUserTextureActive[idx] = true;
+    m_pendingExternalUserTextures[idx] = texture;
+    m_pendingExternalUserSamplers[idx] = sampler;
+    const bool textureChangedFromLive =
+        m_lastExternalUserTextures[idx] != nullptr && texture != m_lastExternalUserTextures[idx];
+    const bool samplerChangedFromLive =
+        m_lastExternalUserSamplers[idx] != nullptr && sampler != m_lastExternalUserSamplers[idx];
+    if (!wasActive || textureChangedFromLive || samplerChangedFromLive) {
+        m_lastExternalUserTextures[idx] = nullptr;
+        m_lastExternalUserSamplers[idx] = nullptr;
+        resetAllBindingsAndPipelines();
+        m_uniformsDirty = true;
+        m_sceneDataDirty = true;
+    }
+}
+
+void ShaderPass::clearExternalUserTexture(int slot)
+{
+    if (slot < 0 || slot >= kMaxUserTextures) {
+        return;
+    }
+    const size_t idx = static_cast<size_t>(slot);
+    if (!m_externalUserTextureActive[idx]) {
+        return;
+    }
+    m_externalUserTextureActive[idx] = false;
+    m_pendingExternalUserTextures[idx] = nullptr;
+    m_pendingExternalUserSamplers[idx] = nullptr;
+    m_lastExternalUserTextures[idx] = nullptr;
+    m_lastExternalUserSamplers[idx] = nullptr;
+    m_warnedExternalUserForeignRhi[idx] = false;
+    resetAllBindingsAndPipelines();
+    m_uniformsDirty = true;
+    m_sceneDataDirty = true;
+}
+
+bool ShaderPass::hasExternalUserTexture(int slot) const
+{
+    if (slot < 0 || slot >= kMaxUserTextures) {
+        return false;
+    }
+    return m_externalUserTextureActive[static_cast<size_t>(slot)];
+}
+
+void ShaderPass::setExternalBackdropTexture(QRhiTexture* texture, QRhiSampler* sampler)
+{
+    const bool wasActive = m_externalBackdropActive;
+    m_externalBackdropActive = true;
+    m_pendingExternalBackdropTexture = texture;
+    m_pendingExternalBackdropSampler = sampler;
+    const bool textureChangedFromLive =
+        m_lastExternalBackdropTexture != nullptr && texture != m_lastExternalBackdropTexture;
+    const bool samplerChangedFromLive =
+        m_lastExternalBackdropSampler != nullptr && sampler != m_lastExternalBackdropSampler;
+    if (!wasActive || textureChangedFromLive || samplerChangedFromLive) {
+        m_lastExternalBackdropTexture = nullptr;
+        m_lastExternalBackdropSampler = nullptr;
+        resetAllBindingsAndPipelines();
+        m_uniformsDirty = true;
+        m_sceneDataDirty = true;
+    }
+}
+
+void ShaderPass::clearExternalBackdropTexture()
+{
+    if (!m_externalBackdropActive) {
+        return;
+    }
+    m_externalBackdropActive = false;
+    m_pendingExternalBackdropTexture = nullptr;
+    m_pendingExternalBackdropSampler = nullptr;
+    m_lastExternalBackdropTexture = nullptr;
+    m_lastExternalBackdropSampler = nullptr;
+    m_warnedExternalBackdropForeignRhi = false;
+    resetAllBindingsAndPipelines();
+    m_uniformsDirty = true;
+    m_sceneDataDirty = true;
+}
+
+void ShaderPass::setBlendMode(BlendMode mode)
+{
+    if (m_blendMode == mode) {
+        return;
+    }
+    m_blendMode = mode;
+    m_pipeline.reset();
+}
+
 void ShaderPass::setWallpaperTexture(const QImage& image)
 {
     if (m_wallpaperImage.cacheKey() == image.cacheKey()) {
@@ -491,15 +586,22 @@ bool ShaderPass::setUseDepthBuffer(bool use)
 
 void ShaderPass::invalidateBufferShaders()
 {
+    const bool wasUsingBaked = m_usingBakedBufferShaders;
+    m_usingBakedBufferShaders = false;
+    m_bakedBufferPassCount = 0;
     m_bufferShaderDirty = true;
     m_bufferShaderReady = false;
     m_bufferShaderRetries = 0;
     m_bufferFragmentShaderSource.clear();
+    m_bufferFragmentShader = QShader();
     m_multiBufferShadersReady = false;
     m_multiBufferShaderDirty = true;
     m_multiBufferShaderRetries = 0;
     for (int i = 0; i < kMaxBufferPasses; ++i) {
         m_multiBufferFragmentShaders[i] = QShader();
+    }
+    if (wasUsingBaked) {
+        resetBufferTargets();
     }
     // The retry counters go back to zero with the rest. A pass that exhausted its
     // budget against a source that has since been fixed on disk has to get the
@@ -509,13 +611,13 @@ void ShaderPass::invalidateBufferShaders()
 void ShaderPass::setBufferShaderPath(const QString& path)
 {
     if (path.isEmpty()) {
-        if (m_bufferPaths.isEmpty()) {
+        if (m_bufferPaths.isEmpty() && !m_usingBakedBufferShaders) {
             return;
         }
         setBufferShaderPaths({});
         return;
     }
-    if (m_bufferPaths.size() == 1 && m_bufferPaths.constFirst() == path) {
+    if (!m_usingBakedBufferShaders && m_bufferPaths.size() == 1 && m_bufferPaths.constFirst() == path) {
         return;
     }
     setBufferShaderPaths(QStringList{path});
@@ -537,7 +639,7 @@ void ShaderPass::setBufferShaderPaths(const QStringList& paths)
     while (effectiveCount > 0 && paths.at(effectiveCount - 1).isEmpty()) {
         --effectiveCount;
     }
-    if (m_bufferPaths.size() == effectiveCount) {
+    if (!m_usingBakedBufferShaders && m_bufferPaths.size() == effectiveCount) {
         bool equal = true;
         for (qsizetype i = 0; i < effectiveCount; ++i) {
             if (m_bufferPaths.at(i) != paths.at(i)) {
@@ -549,6 +651,8 @@ void ShaderPass::setBufferShaderPaths(const QStringList& paths)
             return;
         }
     }
+    m_usingBakedBufferShaders = false;
+    m_bakedBufferPassCount = 0;
     m_bufferPaths.resize(effectiveCount);
     for (qsizetype i = 0; i < effectiveCount; ++i) {
         m_bufferPaths[i] = paths.at(i);
@@ -562,6 +666,7 @@ void ShaderPass::setBufferShaderPaths(const QStringList& paths)
     m_bufferShaderReady = false;
     m_bufferShaderRetries = 0;
     m_bufferFragmentShaderSource.clear();
+    m_bufferFragmentShader = QShader();
     m_multiBufferShadersReady = false;
     m_multiBufferShaderDirty = true;
     m_multiBufferShaderRetries = 0;
@@ -710,6 +815,26 @@ void ShaderPass::setHalfFloatBuffers(bool enable)
     // The format is baked into every buffer texture AND its render-pass
     // descriptor (pipelines are compiled against the pass format), so a flip
     // rebuilds the same set a size change does.
+    resetBufferTargets();
+}
+
+void ShaderPass::setBufferTextureFormat(QRhiTexture::Format format)
+{
+    if (m_bufferTextureFormatOverride.has_value() && *m_bufferTextureFormatOverride == format) {
+        return;
+    }
+    m_bufferTextureFormatOverride = format;
+    m_bufferFormatUnsupportedWarned = false;
+    resetBufferTargets();
+}
+
+void ShaderPass::clearBufferTextureFormat()
+{
+    if (!m_bufferTextureFormatOverride.has_value()) {
+        return;
+    }
+    m_bufferTextureFormatOverride.reset();
+    m_bufferFormatUnsupportedWarned = false;
     resetBufferTargets();
 }
 
@@ -878,6 +1003,7 @@ bool ShaderPass::loadVertexShader(const QString& path)
     // Fingerprint now, while the includes are the ones just read — see the
     // member doc for the bake-time TOCTOU this closes.
     m_vertexIncludeFp = includeFingerprint(std::move(includedPaths));
+    m_usingBakedShaders = false;
     m_shaderDirty = true;
     return true;
 }
@@ -920,6 +1046,7 @@ bool ShaderPass::loadFragmentShader(const QString& path)
     m_fragmentPath = path;
     m_fragmentMtime = mtime;
     m_fragmentIncludeFp = includeFingerprint(std::move(includedPaths));
+    m_usingBakedShaders = false;
     m_shaderDirty = true;
     return true;
 }
@@ -936,12 +1063,15 @@ void ShaderPass::setEntryScaffold(const QString& prologue, const QList<PhosphorS
     // This flag is the NODE's, not the item's, so it does not by itself cause a
     // reload. Callers must pair the call with one, which every in-tree caller
     // does by setting the scaffold inside the item's own reload block.
-    m_shaderDirty = true;
+    if (!m_usingBakedShaders) {
+        m_shaderDirty = true;
+    }
 }
 
 void ShaderPass::setVertexShaderSource(const QString& source)
 {
-    if (m_vertexShaderSource != source) {
+    if (m_usingBakedShaders || m_vertexShaderSource != source) {
+        m_usingBakedShaders = false;
         m_vertexShaderSource = source;
         // Cleared for INLINE source too, not only for an empty one. All three are
         // part of the bake-cache key, so leaving the path and mtime standing from
@@ -958,7 +1088,8 @@ void ShaderPass::setVertexShaderSource(const QString& source)
 
 void ShaderPass::setFragmentShaderSource(const QString& source)
 {
-    if (m_fragmentShaderSource != source) {
+    if (m_usingBakedShaders || m_fragmentShaderSource != source) {
+        m_usingBakedShaders = false;
         m_fragmentShaderSource = source;
         // Same reason as the vertex twin above: path and mtime are cache-key
         // material and must not survive a switch to inline source.
@@ -967,6 +1098,114 @@ void ShaderPass::setFragmentShaderSource(const QString& source)
         m_fragmentIncludeFp.clear();
         m_shaderDirty = true;
     }
+}
+
+bool ShaderPass::setBakedShaders(const QShader& vertexShader, const QShader& fragmentShader)
+{
+    if (!vertexShader.isValid() || vertexShader.stage() != QShader::VertexStage) {
+        qCWarning(lcShaderPass) << "setBakedShaders: rejecting invalid or non-vertex QShader";
+        return false;
+    }
+    if (!fragmentShader.isValid() || fragmentShader.stage() != QShader::FragmentStage) {
+        qCWarning(lcShaderPass) << "setBakedShaders: rejecting invalid or non-fragment QShader";
+        return false;
+    }
+    if (m_usingBakedShaders && m_shaderReady && m_vertexShader == vertexShader && m_fragmentShader == fragmentShader) {
+        m_shaderError.clear();
+        return true;
+    }
+    m_vertexShader = vertexShader;
+    m_fragmentShader = fragmentShader;
+    m_vertexShaderSource.clear();
+    m_fragmentShaderSource.clear();
+    m_vertexPath.clear();
+    m_fragmentPath.clear();
+    m_vertexMtime = 0;
+    m_fragmentMtime = 0;
+    m_vertexIncludeFp.clear();
+    m_fragmentIncludeFp.clear();
+    m_usingBakedShaders = true;
+    m_shaderReady = true;
+    m_shaderDirty = false;
+    m_shaderError.clear();
+    resetAllBindingsAndPipelines();
+    return true;
+}
+
+bool ShaderPass::setBakedBufferShaders(const QList<QShader>& bufferFragmentShaders)
+{
+    if (bufferFragmentShaders.isEmpty()) {
+        if (!m_usingBakedBufferShaders && m_bufferPaths.isEmpty()) {
+            m_shaderError.clear();
+            return true;
+        }
+        m_bufferPaths.clear();
+        m_bufferPath.clear();
+        invalidateBufferShaders();
+        resetBufferTargets();
+        m_shaderError.clear();
+        return true;
+    }
+    if (bufferFragmentShaders.size() > kMaxBufferPasses) {
+        qCWarning(lcShaderPass) << "setBakedBufferShaders: rejecting list of" << bufferFragmentShaders.size()
+                                << "shaders exceeding kMaxBufferPasses (" << kMaxBufferPasses << ")";
+        return false;
+    }
+    for (qsizetype i = 0; i < bufferFragmentShaders.size(); ++i) {
+        const QShader& shader = bufferFragmentShaders.at(i);
+        if (!shader.isValid() || shader.stage() != QShader::FragmentStage) {
+            qCWarning(lcShaderPass) << "setBakedBufferShaders: rejecting invalid or non-fragment QShader at index" << i;
+            return false;
+        }
+    }
+    const int count = static_cast<int>(bufferFragmentShaders.size());
+    if (m_usingBakedBufferShaders && m_bakedBufferPassCount == count) {
+        bool equal = false;
+        if (count == 1) {
+            equal = m_bufferShaderReady && m_bufferFragmentShader == bufferFragmentShaders.at(0);
+        } else if (m_multiBufferShadersReady) {
+            equal = true;
+            for (int i = 0; i < count; ++i) {
+                if (m_multiBufferFragmentShaders[i] != bufferFragmentShaders.at(i)) {
+                    equal = false;
+                    break;
+                }
+            }
+        }
+        if (equal) {
+            m_shaderError.clear();
+            return true;
+        }
+    }
+    m_bufferPaths.clear();
+    m_bufferPath.clear();
+    m_bufferFragmentShaderSource.clear();
+    m_usingBakedBufferShaders = true;
+    m_bakedBufferPassCount = count;
+    m_bufferShaderRetries = 0;
+    m_multiBufferShaderRetries = 0;
+    if (m_bakedBufferPassCount == 1) {
+        m_bufferFragmentShader = bufferFragmentShaders.at(0);
+        m_bufferShaderReady = true;
+        m_bufferShaderDirty = false;
+        m_multiBufferShadersReady = false;
+        m_multiBufferShaderDirty = false;
+        for (int i = 0; i < kMaxBufferPasses; ++i) {
+            m_multiBufferFragmentShaders[i] = QShader();
+        }
+    } else {
+        m_bufferFragmentShader = QShader();
+        m_bufferShaderReady = false;
+        m_bufferShaderDirty = false;
+        m_multiBufferShadersReady = true;
+        m_multiBufferShaderDirty = false;
+        for (int i = 0; i < kMaxBufferPasses; ++i) {
+            m_multiBufferFragmentShaders[i] = (i < m_bakedBufferPassCount) ? bufferFragmentShaders.at(i) : QShader();
+        }
+    }
+    m_shaderError.clear();
+    resetBufferTargets();
+    return true;
 }
 
 bool ShaderPass::isShaderReady() const
@@ -981,11 +1220,15 @@ QString ShaderPass::shaderError() const
 
 void ShaderPass::invalidateShader()
 {
+    m_usingBakedShaders = false;
     m_shaderDirty = true;
 }
 
 void ShaderPass::clearBakedShader()
 {
+    m_usingBakedShaders = false;
+    m_vertexShader = QShader();
+    m_fragmentShader = QShader();
     m_shaderReady = false;
     m_shaderError.clear();
     // An empty source has nothing to bake — cancel the rebake the source
@@ -993,6 +1236,7 @@ void ShaderPass::clearBakedShader()
     // fragment shader source is empty" against a state the item reported
     // deliberately (Error from a failed load, or Null from a cleared source).
     m_shaderDirty = false;
+    resetAllBindingsAndPipelines();
 }
 
 void ShaderPass::invalidateUniforms()
@@ -1032,7 +1276,9 @@ void ShaderPass::setShaderIncludePaths(const QStringList& paths)
     // this changes nothing for them — it is here so a future caller that sets
     // them WITHOUT a reload still gets a re-bake rather than a silently stale
     // pipeline.
-    m_shaderDirty = true;
+    if (!m_usingBakedShaders) {
+        m_shaderDirty = true;
+    }
 }
 
 void ShaderPass::setParamPreamble(const QString& preamble)
@@ -1050,7 +1296,9 @@ void ShaderPass::setParamPreamble(const QString& preamble)
     // at bake time while the FRAGMENT still carries the preamble spliced at its
     // last load, and stores that mixed pair under a key that folds the NEW
     // preamble, so a later correctly-spliced load takes the poisoned hit.
-    m_shaderDirty = true;
+    if (!m_usingBakedShaders) {
+        m_shaderDirty = true;
+    }
 }
 
 // ============================================================================

@@ -98,6 +98,20 @@ private:
     mutable int m_writes = 0;
 };
 
+class SpyProfile final : public PhosphorShaders::BaseUniformProfile
+{
+public:
+    void fill(const PhosphorShaders::UboFrameState& state) override
+    {
+        lastState = state;
+        ++fillCount;
+        PhosphorShaders::BaseUniformProfile::fill(state);
+    }
+
+    PhosphorShaders::UboFrameState lastState{};
+    int fillCount = 0;
+};
+
 struct NullRhiFixture
 {
     std::unique_ptr<QRhi> rhi;
@@ -122,6 +136,55 @@ struct NullRhiFixture
         return rt->create();
     }
 };
+
+struct OffscreenFrameGuard
+{
+    QRhi* rhi = nullptr;
+    bool active = false;
+    ~OffscreenFrameGuard()
+    {
+        if (active && rhi) {
+            rhi->endOffscreenFrame();
+        }
+    }
+    QRhi::FrameOpResult end()
+    {
+        if (!active || !rhi) {
+            return QRhi::FrameOpError;
+        }
+        active = false;
+        return rhi->endOffscreenFrame();
+    }
+};
+
+bool runPassFrame(NullRhiFixture& fx, PhosphorRendering::ShaderPass& pass, const QRectF& rect, QString* outError)
+{
+    QRhiCommandBuffer* cb = nullptr;
+    if (fx.rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess || !cb) {
+        if (outError) {
+            *outError = QStringLiteral("beginOffscreenFrame failed");
+        }
+        return false;
+    }
+    OffscreenFrameGuard guard{fx.rhi.get(), true};
+    pass.prepare(fx.rhi.get(), cb, fx.rt.get(), rect, 1.0f);
+    if (!pass.isReadyToRender()) {
+        if (outError) {
+            *outError = QStringLiteral("pass not ready: ") + pass.shaderError();
+        }
+        return false;
+    }
+    cb->beginPass(fx.rt.get(), Qt::black, {1.0f, 0});
+    pass.render(cb, fx.rt.get(), rect);
+    cb->endPass();
+    if (guard.end() != QRhi::FrameOpSuccess) {
+        if (outError) {
+            *outError = QStringLiteral("endOffscreenFrame failed");
+        }
+        return false;
+    }
+    return true;
+}
 
 } // namespace
 
@@ -353,6 +416,230 @@ private Q_SLOTS:
 
         // Verify frame 0 actually created the buffer targets and cleared feedback.
         QVERIFY(frameRequests >= 2);
+
+        pass.releaseResources();
+        PhosphorRendering::ShaderCompiler::clearCache();
+    }
+
+    void externalUserAndBackdropTextures()
+    {
+        NullRhiFixture fx;
+        QVERIFY(fx.init(QSize(64, 64)));
+
+        NullRhiFixture foreignFx;
+        QVERIFY(foreignFx.init(QSize(32, 32)));
+
+        std::unique_ptr<QRhiTexture> slot0Tex(fx.rhi->newTexture(QRhiTexture::RGBA8, QSize(120, 80)));
+        std::unique_ptr<QRhiTexture> slot2Tex(fx.rhi->newTexture(QRhiTexture::RGBA8, QSize(48, 24)));
+        std::unique_ptr<QRhiSampler> customSam(fx.rhi->newSampler(
+            QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::None, QRhiSampler::Repeat, QRhiSampler::Repeat));
+        std::unique_ptr<QRhiTexture> backdropTex(fx.rhi->newTexture(QRhiTexture::RGBA8, QSize(64, 64)));
+        std::unique_ptr<QRhiTexture> foreignTex(foreignFx.rhi->newTexture(QRhiTexture::RGBA8, QSize(16, 16)));
+        QVERIFY(slot0Tex->create());
+        QVERIFY(slot2Tex->create());
+        QVERIFY(customSam->create());
+        QVERIFY(backdropTex->create());
+        QVERIFY(foreignTex->create());
+
+        auto profile = std::make_unique<SpyProfile>();
+        SpyProfile* spy = profile.get();
+
+        PhosphorRendering::ShaderPass pass(std::move(profile));
+        pass.setVertexShaderSource(QString::fromLatin1(kSimpleVert));
+        pass.setFragmentShaderSource(QString::fromLatin1(kSimpleFrag));
+
+        QVERIFY(!pass.hasExternalUserTexture(-1));
+        QVERIFY(!pass.hasExternalUserTexture(PhosphorRendering::kMaxUserTextures));
+        QVERIFY(!pass.hasExternalUserTexture(0));
+        QVERIFY(!pass.hasExternalBackdropTexture());
+
+        pass.setExternalUserTexture(0, slot0Tex.get());
+        pass.setExternalUserTexture(2, slot2Tex.get(), customSam.get());
+        pass.setExternalBackdropTexture(backdropTex.get(), customSam.get());
+        QVERIFY(pass.hasExternalUserTexture(0));
+        QVERIFY(pass.hasExternalUserTexture(2));
+        QVERIFY(pass.hasExternalBackdropTexture());
+
+        QString err;
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        QCOMPARE(spy->lastState.textureResolution[0][0], 120.0f);
+        QCOMPARE(spy->lastState.textureResolution[0][1], 80.0f);
+        QCOMPARE(spy->lastState.textureResolution[2][0], 48.0f);
+        QCOMPARE(spy->lastState.textureResolution[2][1], 24.0f);
+        QCOMPARE(spy->lastState.hasBackdrop, 1.0f);
+
+        // Detach live external textures and destroy them immediately before next prepare().
+        pass.setExternalUserTexture(0, nullptr);
+        pass.setExternalBackdropTexture(nullptr);
+        QVERIFY(!pass.isReadyToRender());
+        slot0Tex.reset();
+        backdropTex.reset();
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        QCOMPARE(spy->lastState.textureResolution[0][0], 1.0f);
+        QCOMPARE(spy->lastState.textureResolution[0][1], 1.0f);
+        QCOMPARE(spy->lastState.hasBackdrop, 0.0f);
+
+        // Foreign-RHI textures are rejected and fall back to (1, 1) / hasBackdrop == 0.
+        pass.setExternalUserTexture(2, foreignTex.get());
+        pass.setExternalBackdropTexture(foreignTex.get());
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        QCOMPARE(spy->lastState.textureResolution[2][0], 1.0f);
+        QCOMPARE(spy->lastState.textureResolution[2][1], 1.0f);
+        QCOMPARE(spy->lastState.hasBackdrop, 0.0f);
+
+        pass.clearExternalUserTexture(0);
+        pass.clearExternalUserTexture(2);
+        pass.clearExternalBackdropTexture();
+        QVERIFY(!pass.hasExternalUserTexture(0));
+        QVERIFY(!pass.hasExternalUserTexture(2));
+        QVERIFY(!pass.hasExternalBackdropTexture());
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        QCOMPARE(spy->lastState.hasBackdrop, 0.0f);
+
+        pass.releaseResources();
+    }
+
+    void prebakedShadersAndBufferPasses()
+    {
+        auto vertRes = PhosphorRendering::ShaderCompiler::compile(QByteArray(kSimpleVert), QShader::VertexStage);
+        auto fragRes = PhosphorRendering::ShaderCompiler::compile(QByteArray(kSimpleFrag), QShader::FragmentStage);
+        auto bufRes0 = PhosphorRendering::ShaderCompiler::compile(QByteArray(kBufferFrag), QShader::FragmentStage);
+        auto bufRes1 = PhosphorRendering::ShaderCompiler::compile(QByteArray(kBufferFrag), QShader::FragmentStage);
+        QVERIFY2(vertRes.shader.isValid(), qPrintable(vertRes.error));
+        QVERIFY2(fragRes.shader.isValid(), qPrintable(fragRes.error));
+        QVERIFY2(bufRes0.shader.isValid(), qPrintable(bufRes0.error));
+        QVERIFY2(bufRes1.shader.isValid(), qPrintable(bufRes1.error));
+
+        NullRhiFixture fx;
+        QVERIFY(fx.init(QSize(64, 64)));
+
+        auto profile = std::make_unique<SpyProfile>();
+        SpyProfile* spy = profile.get();
+
+        PhosphorRendering::ShaderPass pass(std::move(profile));
+        // Invalid and wrong-stage shaders are rejected without mutating shaderError().
+        QVERIFY(!pass.setBakedShaders(QShader(), fragRes.shader));
+        QVERIFY(!pass.setBakedShaders(fragRes.shader, fragRes.shader));
+        QVERIFY(!pass.setBakedShaders(vertRes.shader, vertRes.shader));
+        QVERIFY(!pass.isShaderReady());
+        QVERIFY(pass.shaderError().isEmpty());
+
+        QVERIFY(pass.setBakedShaders(vertRes.shader, fragRes.shader));
+        QVERIFY(pass.isShaderReady());
+        QVERIFY(pass.shaderError().isEmpty());
+
+        // Reject invalid / wrong-stage / oversized buffer lists without mutating state.
+        QVERIFY(!pass.setBakedBufferShaders({QShader()}));
+        QVERIFY(!pass.setBakedBufferShaders({vertRes.shader}));
+        QList<QShader> tooMany(PhosphorRendering::kMaxBufferPasses + 1, bufRes0.shader);
+        QVERIFY(!pass.setBakedBufferShaders(tooMany));
+        QVERIFY(pass.shaderError().isEmpty());
+
+        // Single prebaked buffer pass with feedback.
+        QVERIFY(pass.setBakedBufferShaders({bufRes0.shader}));
+        QVERIFY(pass.shaderError().isEmpty());
+        pass.setBufferFeedback(true);
+
+        QString err;
+        pass.setFrame(0);
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        pass.setFrame(1);
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+
+        // Idempotent re-push of identical prebaked shaders must not tear down pipeline/SRB.
+        QVERIFY(pass.setBakedShaders(vertRes.shader, fragRes.shader));
+        QVERIFY(pass.setBakedBufferShaders({bufRes0.shader}));
+        QVERIFY(pass.isReadyToRender());
+
+        // Source-compilation settings (include paths, preamble, entry scaffold)
+        // must not arm a source-compile error against prebaked shaders.
+        pass.setShaderIncludePaths({QStringLiteral("/nonexistent/include")});
+        pass.setParamPreamble(QStringLiteral("#define p_test 1.0\n"));
+        pass.setEntryScaffold(QStringLiteral("// prologue\n"), {});
+        pass.setFrame(2);
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        QVERIFY(pass.shaderError().isEmpty());
+
+        // Two-pass prebaked multi-buffer mode.
+        pass.setBufferFeedback(false);
+        QVERIFY(pass.setBakedBufferShaders({bufRes0.shader, bufRes1.shader}));
+        pass.setFrame(3);
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        pass.setFrame(4);
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        QCOMPARE(spy->lastState.channelResolution[0][0], 64.0f);
+        QCOMPARE(spy->lastState.channelResolution[1][0], 64.0f);
+
+        // invalidateBufferShaders() after prebaked buffer passes tears down targets
+        // and clears advertised channel resolutions cleanly.
+        pass.invalidateBufferShaders();
+        QVERIFY(!pass.isReadyToRender());
+        pass.setFrame(5);
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        QCOMPARE(spy->lastState.channelResolution[0][0], 1.0f);
+        QCOMPARE(spy->lastState.channelResolution[1][0], 1.0f);
+
+        // Re-install two-pass prebaked buffers and verify releaseResources() recovery.
+        QVERIFY(pass.setBakedBufferShaders({bufRes0.shader, bufRes1.shader}));
+        pass.releaseResources();
+        QVERIFY(!pass.isReadyToRender());
+        pass.setFrame(6);
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+
+        // Clearing prebaked buffer passes and main shaders works cleanly.
+        QVERIFY(pass.setBakedBufferShaders({}));
+        QVERIFY(pass.shaderError().isEmpty());
+        pass.setFrame(7);
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        pass.clearBakedShader();
+        QVERIFY(!pass.isShaderReady());
+        QVERIFY(!pass.isReadyToRender());
+        pass.releaseResources();
+        PhosphorRendering::ShaderCompiler::clearCache();
+    }
+
+    void blendModeAndBufferFormatOverrides()
+    {
+        QTest::failOnWarning();
+
+        auto vertRes = PhosphorRendering::ShaderCompiler::compile(QByteArray(kSimpleVert), QShader::VertexStage);
+        auto fragRes = PhosphorRendering::ShaderCompiler::compile(QByteArray(kSimpleFrag), QShader::FragmentStage);
+        auto bufRes = PhosphorRendering::ShaderCompiler::compile(QByteArray(kBufferFrag), QShader::FragmentStage);
+        QVERIFY(vertRes.shader.isValid());
+        QVERIFY(fragRes.shader.isValid());
+        QVERIFY(bufRes.shader.isValid());
+
+        NullRhiFixture fx;
+        QVERIFY(fx.init(QSize(64, 64)));
+
+        PhosphorRendering::ShaderPass pass;
+        QCOMPARE(pass.blendMode(), PhosphorRendering::ShaderPass::BlendMode::PremultipliedAlpha);
+        QVERIFY(!pass.bufferTextureFormat().has_value());
+
+        QVERIFY(pass.setBakedShaders(vertRes.shader, fragRes.shader));
+        QVERIFY(pass.setBakedBufferShaders({bufRes.shader}));
+        pass.setBlendMode(PhosphorRendering::ShaderPass::BlendMode::OpaqueReplace);
+        QCOMPARE(pass.blendMode(), PhosphorRendering::ShaderPass::BlendMode::OpaqueReplace);
+        pass.setBufferTextureFormat(QRhiTexture::RGBA8);
+        QCOMPARE(pass.bufferTextureFormat(), std::optional<QRhiTexture::Format>(QRhiTexture::RGBA8));
+
+        QString err;
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+
+        // Changing blend mode invalidates pipeline and rebuilds cleanly.
+        pass.setBlendMode(PhosphorRendering::ShaderPass::BlendMode::PremultipliedAlpha);
+        QVERIFY(!pass.isReadyToRender());
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+
+        // Changing or clearing buffer format resets targets and rebuilds cleanly.
+        pass.setBufferTextureFormat(QRhiTexture::RGBA16F);
+        QVERIFY(!pass.isReadyToRender());
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+
+        pass.clearBufferTextureFormat();
+        QVERIFY(!pass.bufferTextureFormat().has_value());
+        QVERIFY(!pass.isReadyToRender());
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
 
         pass.releaseResources();
         PhosphorRendering::ShaderCompiler::clearCache();

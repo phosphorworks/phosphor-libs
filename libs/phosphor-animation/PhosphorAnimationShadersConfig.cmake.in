@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Phosphor Works Team
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+find_dependency(Qt6 @PHOSPHORANIMATION_QT_MIN@ COMPONENTS Core Gui)
+find_dependency(PhosphorAnimationCore @PHOSPHORANIMATION_VERSION@)
+find_dependency(PhosphorRegistry 0.1.0)
+find_dependency(PhosphorFsLoader 0.1.0)
+find_dependency(PhosphorShaders)
+
+include("${CMAKE_CURRENT_LIST_DIR}/PhosphorAnimationShadersTargets.cmake")
+
+check_required_components(PhosphorAnimationShaders)

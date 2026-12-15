@@ -298,8 +298,9 @@ void ShaderPass::prepare(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRenderTarget* rt,
                 userTexturesOk = false;
                 break;
             }
-            m_userTextureSamplers[i].reset(rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
-                                                           QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+            const QRhiSampler::AddressMode addr = wrapModeToRhiAddress(m_userTextureWraps[i]);
+            m_userTextureSamplers[i].reset(
+                rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None, addr, addr));
             if (!m_userTextureSamplers[i]->create()) {
                 m_shaderError = QStringLiteral("Failed to create user texture sampler ") + QString::number(i);
                 userTexturesOk = false;
@@ -330,7 +331,7 @@ void ShaderPass::prepare(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRenderTarget* rt,
         m_initialized = true;
     }
 
-    if (m_shaderDirty) {
+    if (m_shaderDirty && !m_usingBakedShaders) {
         m_shaderDirty = false;
         m_shaderReady = false;
         m_shaderError.clear();
@@ -508,7 +509,8 @@ void ShaderPass::prepare(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRenderTarget* rt,
     uploadDirtyTextures(rhi, cb, rt);
 
     // Create buffer targets before the image pass SRB
-    const bool multiBufferMode = m_bufferPaths.size() > 1;
+    const int passCount = bufferPassCount();
+    const bool multiBufferMode = isMultiBufferMode();
     const bool bufferReady = multiBufferMode ? m_multiBufferShadersReady : m_bufferShaderReady;
     // m_bufferPaths, not m_bufferPath: a leading empty entry leaves the latter
     // empty while the list is multi-entry. See bakeBufferShaders for the whole
@@ -517,7 +519,7 @@ void ShaderPass::prepare(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRenderTarget* rt,
     // IDENTICAL gate used to sit here; only the DEFENSIVE arms below can differ, and no reachable
     // state for either was found, so the unconditional tail call is what carries this.
     // Late pipeline recovery
-    if (!m_bufferPaths.isEmpty() && bufferReady) {
+    if (passCount > 0 && bufferReady) {
         if (!multiBufferMode && m_bufferRenderTarget && !m_bufferRenderPassDescriptor
             && !m_bufferRenderTarget->renderPassDescriptor()) {
             m_bufferPipeline.reset();
@@ -559,7 +561,7 @@ void ShaderPass::prepare(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRenderTarget* rt,
     // ========================================================================
     // Multipass buffer passes recorded in prepare()
     // ========================================================================
-    const bool multipassSingle = !multiBufferMode && !m_bufferPaths.isEmpty() && m_bufferShaderReady && m_bufferPipeline
+    const bool multipassSingle = !multiBufferMode && passCount > 0 && m_bufferShaderReady && m_bufferPipeline
         && m_bufferSrb && m_bufferRenderTarget && m_bufferTexture;
     const bool multipassMulti =
         multiBufferMode && m_multiBufferShadersReady && m_multiBufferTextures[0] && m_multiBufferPipelines[0];
@@ -593,7 +595,7 @@ void ShaderPass::prepare(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRenderTarget* rt,
             }
         }
         if (multiBufferMode) {
-            const int n = static_cast<int>(qMin(m_bufferPaths.size(), static_cast<qsizetype>(kMaxBufferPasses)));
+            const int n = passCount;
             for (int i = 0; i < n; ++i) {
                 if (!m_multiBufferTextures[i] || !m_multiBufferRenderTargets[i] || !m_multiBufferPipelines[i]
                     || !m_multiBufferSrbs[i]) {
@@ -770,8 +772,9 @@ void ShaderPass::render(QRhiCommandBuffer* cb, QRhiRenderTarget* rt, const DrawV
     cb->setViewport(QRhiViewport(vp.viewport.x(), vp.viewport.y(), vp.viewport.width(), vp.viewport.height()));
     cb->setScissor(QRhiScissor(vp.scissor.x(), vp.scissor.y(), vp.scissor.width(), vp.scissor.height()));
 
-    const bool multiBufferMode = m_bufferPaths.size() > 1;
-    const bool multipassSingle = !multiBufferMode && !m_bufferPaths.isEmpty() && m_bufferShaderReady && m_bufferPipeline
+    const int passCount = bufferPassCount();
+    const bool multiBufferMode = isMultiBufferMode();
+    const bool multipassSingle = !multiBufferMode && passCount > 0 && m_bufferShaderReady && m_bufferPipeline
         && m_bufferRenderTarget && m_bufferTexture;
     const int imageWriteIndex = multipassSingle && m_bufferFeedback ? (m_frame % 2) : 0;
     QRhiShaderResourceBindings* imageSrb =

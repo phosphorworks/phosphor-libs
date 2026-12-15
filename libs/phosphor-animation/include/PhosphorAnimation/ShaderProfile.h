@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationshaders_export.h>
 
 #include <QJsonObject>
 #include <QMutex>
@@ -46,7 +46,7 @@ namespace PhosphorAnimationShaders {
  * with motion only, no transition shader. This lets a child disable a
  * parent's shader without disabling the parent's motion profile.
  */
-class PHOSPHORANIMATION_EXPORT ShaderProfile
+class PHOSPHORANIMATIONSHADERS_EXPORT ShaderProfile
 {
 public:
     /// Which animation shader effect to apply. Resolved by id from
@@ -210,7 +210,7 @@ public:
 /// compositor, and four further animation consumers never flattened at all.
 /// Anything resolving an animation profile should call this rather than
 /// re-deriving it.
-PHOSPHORANIMATION_EXPORT ShaderProfile withPresetsResolved(const ShaderProfile& profile,
-                                                           const PhosphorShaders::ShaderPresetRegistry& presets);
+PHOSPHORANIMATIONSHADERS_EXPORT ShaderProfile withPresetsResolved(const ShaderProfile& profile,
+                                                                  const PhosphorShaders::ShaderPresetRegistry& presets);
 
 } // namespace PhosphorAnimationShaders

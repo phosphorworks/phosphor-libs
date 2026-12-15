@@ -115,14 +115,9 @@ void ShaderPass::syncBaseUniforms(QRhi* rhi, QRhiRenderTarget* rt)
     }
 
     // iChannelResolution — resolved node-side (needs live RHI textures).
-    const bool multiBufferMode = m_bufferPaths.size() > 1;
-    // The cast is explicit because the qMin answers a qsizetype and this is an
-    // int. It cannot lose anything, since the same qMin bounds it by
-    // kMaxBufferPasses, but an implicit narrowing here is indistinguishable at a
-    // glance from one that can.
-    const int numChannels = multiBufferMode
-        ? static_cast<int>(qMin(m_bufferPaths.size(), static_cast<qsizetype>(kMaxBufferPasses)))
-        : (m_bufferShaderReady && m_bufferTexture ? 1 : 0);
+    const int passCount = bufferPassCount();
+    const bool multiBufferMode = isMultiBufferMode();
+    const int numChannels = multiBufferMode ? passCount : (m_bufferShaderReady && m_bufferTexture ? 1 : 0);
     for (int i = 0; i < PhosphorShaders::Bindings::kChannelResolutionSlots; ++i) {
         if (i < numChannels) {
             if (multiBufferMode && m_multiBufferTextures[i]) {
@@ -187,7 +182,17 @@ void ShaderPass::syncBaseUniforms(QRhi* rhi, QRhiRenderTarget* rt)
     // the old one, and that loop's success path raises no dirty flag and requests no frame, so an
     // under-reported value would never be republished.
     for (int i = 0; i < kMaxUserTextures; ++i) {
-        if (m_userTextures[i] && !m_userTextureImages[i].isNull()) {
+        if (m_externalUserTextureActive[static_cast<size_t>(i)]) {
+            QRhiTexture* extTex = m_lastExternalUserTextures[static_cast<size_t>(i)];
+            const QSize extSize = extTex ? extTex->pixelSize() : QSize();
+            if (!extSize.isEmpty()) {
+                state.textureResolution[i][0] = static_cast<float>(extSize.width());
+                state.textureResolution[i][1] = static_cast<float>(extSize.height());
+            } else {
+                state.textureResolution[i][0] = 1.0f;
+                state.textureResolution[i][1] = 1.0f;
+            }
+        } else if (m_userTextures[i] && !m_userTextureImages[i].isNull()) {
             const QSize imgSize = m_userTextureImages[i].size();
             const int wpx = textureSizeMax > 0 ? qMin(imgSize.width(), textureSizeMax) : imgSize.width();
             const int hpx = textureSizeMax > 0 ? qMin(imgSize.height(), textureSizeMax) : imgSize.height();
@@ -198,20 +203,21 @@ void ShaderPass::syncBaseUniforms(QRhi* rhi, QRhiRenderTarget* rt)
             state.textureResolution[i][1] = 1.0f;
         }
     }
-    // SLOT 0 FOLLOWS ITS BINDING, which the loop above cannot see. When a
-    // source-texture provider is set, appendUserTextureBindings binds
-    // m_lastSourceRhiTexture at uTexture0 and never consults
-    // m_userTextureImages[0], so the loop wrote the (1, 1) fallback for a slot
-    // that is sampling a live surface. On the daemon animation path the
-    // override is always in play, and the registry maps a pack's declared image
-    // parameter at slot N to uTexture<N>, so [0] was the fallback on every frame.
-    // Read the size off the bound texture instead, and keep the fallback only
-    // for the transient where the provider has nothing resolved yet.
-    if (m_sourceTextureOverride && m_lastSourceRhiTexture) {
-        const QSize sourceSize = m_lastSourceRhiTexture->pixelSize();
-        if (!sourceSize.isEmpty()) {
-            state.textureResolution[0][0] = static_cast<float>(sourceSize.width());
-            state.textureResolution[0][1] = static_cast<float>(sourceSize.height());
+    // SLOT 0 FOLLOWS ITS BINDING, which the loop above cannot see when
+    // setSourceTextureOverride(true) takes precedence.
+    if (m_sourceTextureOverride) {
+        if (m_lastSourceRhiTexture) {
+            const QSize sourceSize = m_lastSourceRhiTexture->pixelSize();
+            if (!sourceSize.isEmpty()) {
+                state.textureResolution[0][0] = static_cast<float>(sourceSize.width());
+                state.textureResolution[0][1] = static_cast<float>(sourceSize.height());
+            } else {
+                state.textureResolution[0][0] = 1.0f;
+                state.textureResolution[0][1] = 1.0f;
+            }
+        } else {
+            state.textureResolution[0][0] = 1.0f;
+            state.textureResolution[0][1] = 1.0f;
         }
     }
 
@@ -283,9 +289,13 @@ void ShaderPass::uploadExtensionToUbo(QRhiResourceUpdateBatch* batch)
 //                        setCustomColor, setAudioSpectrum, setUserTexture,
 //                        setIsReversed, setLegSeed, setWallpaperTexture, setUseWallpaper,
 //                        setBackdropRect, setSourceTextureOverride (the
-//                        override-cleared arm), setExternalSourceTexture, and the
-//                        surface-contract setters (setSurfaceOpacity, setSurfaceScale,
-//                        setSurfaceFocused, setSurfaceSize, setSurfaceFrameTopLeft,
+//                        override-cleared arm), setExternalSourceTexture,
+//                        setExternalUserTexture, clearExternalUserTexture,
+//                        setExternalBackdropTexture, clearExternalBackdropTexture,
+//                        the external-texture resolution branches in
+//                        uploadDirtyTextures(), and the surface-contract setters
+//                        (setSurfaceOpacity, setSurfaceScale, setSurfaceFocused,
+//                        setSurfaceSize, setSurfaceFrameTopLeft,
 //                        setSurfaceFrameSize)
 //   m_appFieldsDirty  ← setAppField0, setAppField1, invalidateUniforms,
 //                        releaseRhiResources. EVERY writer gates on
@@ -342,10 +352,77 @@ void ShaderPass::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRende
         }
     }
 
-    // Lazy 1x1 transparent fallback texture for slot 0 when the override is
+    // Resolve external user texture overrides (slots 0..3) and external
+    // backdrop override (binding 15) BEFORE syncBaseUniforms() reads their
+    // pixelSize() and wallpaperBindingLive().
+    bool needTransparentFallback = m_sourceTextureOverride && !m_lastSourceRhiTexture;
+    for (int i = 0; i < kMaxUserTextures; ++i) {
+        const size_t idx = static_cast<size_t>(i);
+        if (!m_externalUserTextureActive[idx]) {
+            continue;
+        }
+        QRhiTexture* resolvedTex = m_pendingExternalUserTextures[idx];
+        if (resolvedTex && resolvedTex->rhi() != rhi) {
+            if (!m_warnedExternalUserForeignRhi[idx]) {
+                m_warnedExternalUserForeignRhi[idx] = true;
+                qCWarning(lcShaderPass) << "External user QRhiTexture at slot" << i
+                                        << "belongs to a foreign QRhi. Slot will use the transparent fallback.";
+            }
+            resolvedTex = nullptr;
+        }
+        QRhiSampler* resolvedSam = m_pendingExternalUserSamplers[idx];
+        if (resolvedSam && resolvedSam->rhi() != rhi) {
+            if (!m_warnedExternalUserForeignRhi[idx]) {
+                m_warnedExternalUserForeignRhi[idx] = true;
+                qCWarning(lcShaderPass) << "External user QRhiSampler at slot" << i
+                                        << "belongs to a foreign QRhi. Falling back to internal slot sampler.";
+            }
+            resolvedSam = nullptr;
+        }
+        if (resolvedTex != m_lastExternalUserTextures[idx] || resolvedSam != m_lastExternalUserSamplers[idx]) {
+            m_lastExternalUserTextures[idx] = resolvedTex;
+            m_lastExternalUserSamplers[idx] = resolvedSam;
+            resetAllBindingsAndPipelines();
+            m_uniformsDirty = true;
+            m_sceneDataDirty = true;
+        }
+        if (!m_lastExternalUserTextures[idx]) {
+            needTransparentFallback = true;
+        }
+    }
+
+    if (m_externalBackdropActive) {
+        QRhiTexture* resolvedTex = m_pendingExternalBackdropTexture;
+        if (resolvedTex && resolvedTex->rhi() != rhi) {
+            if (!m_warnedExternalBackdropForeignRhi) {
+                m_warnedExternalBackdropForeignRhi = true;
+                qCWarning(lcShaderPass) << "External backdrop QRhiTexture belongs to a foreign QRhi."
+                                        << "Binding 15 will use the transparent fallback.";
+            }
+            resolvedTex = nullptr;
+        }
+        QRhiSampler* resolvedSam = m_pendingExternalBackdropSampler;
+        if (resolvedSam && resolvedSam->rhi() != rhi) {
+            if (!m_warnedExternalBackdropForeignRhi) {
+                m_warnedExternalBackdropForeignRhi = true;
+                qCWarning(lcShaderPass) << "External backdrop QRhiSampler belongs to a foreign QRhi."
+                                        << "Falling back to internal backdrop sampler.";
+            }
+            resolvedSam = nullptr;
+        }
+        if (resolvedTex != m_lastExternalBackdropTexture || resolvedSam != m_lastExternalBackdropSampler) {
+            m_lastExternalBackdropTexture = resolvedTex;
+            m_lastExternalBackdropSampler = resolvedSam;
+            resetAllBindingsAndPipelines();
+            m_uniformsDirty = true;
+            m_sceneDataDirty = true;
+        }
+    }
+
+    // Lazy 1x1 transparent fallback texture when an external slot override is
     // active but its external QRhiTexture is not yet ready (or rejected by the
     // foreign-rhi guard above).
-    if (m_sourceTextureOverride && !m_lastSourceRhiTexture && !m_transparentFallbackTexture) {
+    if (needTransparentFallback && !m_transparentFallbackTexture) {
         m_transparentFallbackTexture.reset(rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
         if (m_transparentFallbackTexture->create()) {
             m_transparentFallbackTextureNeedsUpload = true;
@@ -353,8 +430,8 @@ void ShaderPass::uploadDirtyTextures(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRende
         } else {
             if (!m_transparentFallbackWarned) {
                 m_transparentFallbackWarned = true;
-                qCWarning(lcShaderPass) << "transparent fallback texture create() failed. The source-override "
-                                           "slot will sample unit 0 until it succeeds (reported once)";
+                qCWarning(lcShaderPass) << "transparent fallback texture create() failed. External texture slots "
+                                           "will use the fallback texture binding until it succeeds (reported once)";
             }
             m_transparentFallbackTexture.reset();
         }
@@ -881,6 +958,16 @@ void ShaderPass::releaseRhiResources()
     m_sourceSampler.reset();
     m_pendingSourceTexture = nullptr;
     m_lastSourceRhiTexture = nullptr;
+    m_pendingExternalUserTextures.fill(nullptr);
+    m_pendingExternalUserSamplers.fill(nullptr);
+    m_lastExternalUserTextures.fill(nullptr);
+    m_lastExternalUserSamplers.fill(nullptr);
+    m_warnedExternalUserForeignRhi.fill(false);
+    m_pendingExternalBackdropTexture = nullptr;
+    m_pendingExternalBackdropSampler = nullptr;
+    m_lastExternalBackdropTexture = nullptr;
+    m_lastExternalBackdropSampler = nullptr;
+    m_warnedExternalBackdropForeignRhi = false;
     m_sourceSamplerFailed = false; // re-attempt sampler creation on next prepare()
     m_warnedForeignRhi = false; // re-warn (once) after device reset
     m_warnedAudioTruncated = false;
@@ -891,6 +978,7 @@ void ShaderPass::releaseRhiResources()
     m_dummyCreateRetries = 0;
     m_mipmapFallbackWarned = false;
     m_halfFloatUnsupportedWarned = false;
+    m_bufferFormatUnsupportedWarned = false;
     m_bufferTargetCreateWarned = false;
     m_bufferSamplerCreateWarned = false;
     m_userTextureSamplerWarned.fill(false);
@@ -920,11 +1008,15 @@ void ShaderPass::releaseRhiResources()
     // A latched create failure belongs to the lost device — the rebuilt one
     // deserves a fresh attempt at the same density.
     m_gridBuffersFailed = false;
-    m_vertexShader = QShader();
-    m_fragmentShader = QShader();
-    m_bufferFragmentShader = QShader();
-    for (int i = 0; i < kMaxBufferPasses; ++i) {
-        m_multiBufferFragmentShaders[i] = QShader();
+    if (!m_usingBakedShaders) {
+        m_vertexShader = QShader();
+        m_fragmentShader = QShader();
+    }
+    if (!m_usingBakedBufferShaders) {
+        m_bufferFragmentShader = QShader();
+        for (int i = 0; i < kMaxBufferPasses; ++i) {
+            m_multiBufferFragmentShaders[i] = QShader();
+        }
     }
     m_renderPassFormat.clear();
     m_initialized = false;
@@ -935,13 +1027,20 @@ void ShaderPass::releaseRhiResources()
     // already re-covers qt_Matrix, so the retarget detector must not fire a
     // stale comparison against pre-reset state.
     m_lastTargetWasTexture.reset();
-    m_shaderReady = false;
-    m_shaderDirty = true;
-    m_bufferShaderReady = false;
-    m_bufferShaderDirty = true;
+    m_shaderReady = m_usingBakedShaders && m_vertexShader.isValid() && m_fragmentShader.isValid();
+    m_shaderDirty = !m_usingBakedShaders;
+    if (m_usingBakedBufferShaders) {
+        m_bufferShaderReady = (m_bakedBufferPassCount == 1) && m_bufferFragmentShader.isValid();
+        m_bufferShaderDirty = false;
+        m_multiBufferShadersReady = (m_bakedBufferPassCount > 1);
+        m_multiBufferShaderDirty = false;
+    } else {
+        m_bufferShaderReady = false;
+        m_bufferShaderDirty = true;
+        m_multiBufferShadersReady = false;
+        m_multiBufferShaderDirty = true;
+    }
     m_bufferShaderRetries = 0;
-    m_multiBufferShadersReady = false;
-    m_multiBufferShaderDirty = true;
     m_multiBufferShaderRetries = 0;
     // Beside its two siblings: the depth objects are released below, so a failure recorded
     // against the old ones must not spend the retry budget of the next set.
@@ -972,6 +1071,9 @@ void ShaderPass::releaseRhiResources()
 // side without the other makes the validator pass sources that fail live.
 void ShaderPass::bakeBufferShaders()
 {
+    if (m_usingBakedBufferShaders) {
+        return;
+    }
     // The LIST, not its first entry. setBufferShaderPaths strips only TRAILING
     // empties (an interior one keeps its slot so bufferWraps / bufferFilters stay
     // positionally aligned), so a pack whose FIRST entry is empty leaves

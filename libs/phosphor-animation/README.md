@@ -143,18 +143,20 @@ QVariantMap params  = sp.parameters.value_or(QVariantMap{});
   visual effect, or change the effect and keep the curve.
 - **`optional` means inherit.** `ProfileTree` and `ShaderProfileTree` both read a `nullopt` field from the parent.
   Engaged fields win. Thus an override can change one parameter and keep the rest of the bundle.
-- **`PhosphorAnimation::Core` splits the motion runtime from Qt Quick.** Consumers that need only `AnimatedValue`,
-  `Curve`, `Spring`, `MotionSpec`, `IMotionClock`, `Profile`, `ProfileTree`, `CurveLoader`, and `ProfileLoader` link
-  `PhosphorAnimation::Core` (`find_package(PhosphorAnimationCore)`). It links only `QtCore`, `QtGui`,
-  `PhosphorRegistry`, and `PhosphorFsLoader`. `PhosphorAnimation::PhosphorAnimation` adds the shader transitions,
-  `SurfaceAnimator`, and optional `QtQuickClock` (`PHOSPHOR_ANIMATION_QUICK`).
+- **`PhosphorAnimation::Core` and `PhosphorAnimation::Shaders` split the runtime from Qt Quick.** Consumers that need
+  only `AnimatedValue`, `Curve`, `Spring`, `MotionSpec`, `IMotionClock`, `Profile`, `ProfileTree`, `CurveLoader`, and
+  `ProfileLoader` link `PhosphorAnimation::Core` (`find_package(PhosphorAnimationCore)`). Consumers that also load
+  animation shader packs, shader profiles, and `AnimationUniformExtension` without Qt Quick link
+  `PhosphorAnimation::Shaders` (`find_package(PhosphorAnimationShaders)`). `PhosphorAnimation::PhosphorAnimation` adds
+  `SurfaceAnimator`, `AnimationShaderItemConfig`, and optional `QtQuickClock` (`PHOSPHOR_ANIMATION_QUICK`).
 
 ## Dependencies
 
 - `PhosphorAnimation::Core`: `QtCore`, `QtGui`, [`phosphor-registry`](../phosphor-registry/README.md), and
   [`phosphor-fsloader`](../phosphor-fsloader/README.md)
-- `PhosphorAnimation::PhosphorAnimation`: adds `QtQuick`, `QtQml`, [`phosphor-shaders`](../phosphor-shaders/README.md),
-  [`phosphor-layer`](../phosphor-layer/README.md), and [`phosphor-rendering`](../phosphor-rendering/README.md)
+- `PhosphorAnimation::Shaders`: adds [`phosphor-shaders`](../phosphor-shaders/README.md)
+- `PhosphorAnimation::PhosphorAnimation`: adds `QtQuick`, `QtQml`, [`phosphor-layer`](../phosphor-layer/README.md), and
+  [`phosphor-rendering`](../phosphor-rendering/README.md)
 
 ## See also
 

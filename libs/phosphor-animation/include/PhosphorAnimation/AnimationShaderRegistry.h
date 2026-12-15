@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/AnimationShaderEffect.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationshaders_export.h>
 
 #include <PhosphorRegistry/IFactoryBase.h>
 #include <PhosphorRegistry/MetadataPackLoader.h>
@@ -76,7 +76,7 @@ namespace PhosphorAnimationShaders {
  * *from* a worker thread concurrently with a GUI-thread mutation is a
  * data race; snapshot on the GUI thread first.
  */
-class PHOSPHORANIMATION_EXPORT AnimationShaderRegistry : public QObject
+class PHOSPHORANIMATIONSHADERS_EXPORT AnimationShaderRegistry : public QObject
 {
     Q_OBJECT
 
