@@ -3,9 +3,26 @@
 
 #include <PhosphorLayoutApi/CompositeLayoutSource.h>
 
+#include <QVarLengthArray>
+
 #include <algorithm>
+#include <utility>
 
 namespace PhosphorLayout {
+
+namespace {
+
+void disconnectAll(const QVector<QMetaObject::Connection>& changed, const QVector<QMetaObject::Connection>& destroyed)
+{
+    for (const QMetaObject::Connection& conn : changed) {
+        QObject::disconnect(conn);
+    }
+    for (const QMetaObject::Connection& conn : destroyed) {
+        QObject::disconnect(conn);
+    }
+}
+
+} // namespace
 
 CompositeLayoutSource::CompositeLayoutSource(QObject* parent)
     : ILayoutSource(parent)
@@ -14,54 +31,33 @@ CompositeLayoutSource::CompositeLayoutSource(QObject* parent)
 
 CompositeLayoutSource::~CompositeLayoutSource() = default;
 
-void CompositeLayoutSource::connectSource(ILayoutSource* source)
+void CompositeLayoutSource::appendConnectedSource(ILayoutSource* source)
 {
-    // Forward child's contentsChanged so callers only need to listen at
-    // the composite level. AutoConnection — direct within the same thread,
-    // which is the only supported topology for ILayoutSource today.
+    // Connect both signals before appending so connectNotify() never observes
+    // m_sources and the connection arrays at mismatched lengths.
     QMetaObject::Connection changed =
         connect(source, &ILayoutSource::contentsChanged, this, &ILayoutSource::contentsChanged);
     // Auto-drop the entry if the caller deletes the source without calling
-    // removeSource() first. The documented contract says callers keep
-    // sources alive, but a dangling raw pointer here would turn a caller
-    // bug into a UAF on the next availableLayouts() — too steep a cost
-    // for a one-line safety net. The QObject is partially destroyed at this
-    // point, so compare by pointer identity without dereferencing through
-    // the ILayoutSource subobject.
+    // removeSource() first. The QObject is partially destroyed at this point,
+    // so compare by pointer identity without dereferencing through the
+    // ILayoutSource subobject.
     QMetaObject::Connection destroyed = connect(source, &QObject::destroyed, this, [this](QObject* obj) {
-        const auto before = m_sources.size();
-        m_sources.erase(std::remove_if(m_sources.begin(), m_sources.end(),
-                                       [obj](ILayoutSource* s) {
-                                           return static_cast<QObject*>(s) == obj;
-                                       }),
-                        m_sources.end());
-        // Drop the connection-handles entry too — key compared by pointer
-        // identity, QObject subobject not dereferenced.
-        for (auto it = m_connections.begin(); it != m_connections.end();) {
-            if (static_cast<QObject*>(it.key()) == obj) {
-                it = m_connections.erase(it);
-            } else {
-                ++it;
+        bool removed = false;
+        for (qsizetype i = m_sources.size() - 1; i >= 0; --i) {
+            if (static_cast<QObject*>(m_sources.at(i)) == obj) {
+                m_sources.removeAt(i);
+                m_changedConnections.removeAt(i);
+                m_destroyedConnections.removeAt(i);
+                removed = true;
             }
         }
-        if (m_sources.size() != before) {
+        if (removed) {
             Q_EMIT contentsChanged();
         }
     });
-    m_connections.insert(source, {changed, destroyed});
-}
-
-void CompositeLayoutSource::disconnectSource(ILayoutSource* source)
-{
-    auto it = m_connections.find(source);
-    if (it == m_connections.end()) {
-        return;
-    }
-    // Handle-based disconnect is safe on mid-destruction objects — Qt tracks
-    // the connection internally without needing to dereference `source`.
-    QObject::disconnect(it.value().first);
-    QObject::disconnect(it.value().second);
-    m_connections.erase(it);
+    m_sources.append(source);
+    m_changedConnections.append(changed);
+    m_destroyedConnections.append(destroyed);
 }
 
 void CompositeLayoutSource::addSource(ILayoutSource* source)
@@ -69,8 +65,7 @@ void CompositeLayoutSource::addSource(ILayoutSource* source)
     if (!source || m_sources.contains(source)) {
         return;
     }
-    m_sources.append(source);
-    connectSource(source);
+    appendConnectedSource(source);
     Q_EMIT contentsChanged();
 }
 
@@ -79,44 +74,47 @@ void CompositeLayoutSource::removeSource(ILayoutSource* source)
     if (!source) {
         return;
     }
-    disconnectSource(source);
-    if (m_sources.removeAll(source) > 0) {
-        Q_EMIT contentsChanged();
+    const qsizetype idx = m_sources.indexOf(source);
+    if (idx < 0) {
+        return;
     }
+    // Extract handles and remove from all three arrays before disconnecting so
+    // any re-entrant call from disconnectNotify() sees consistent state.
+    m_sources.removeAt(idx);
+    const QMetaObject::Connection changed = m_changedConnections.takeAt(idx);
+    const QMetaObject::Connection destroyed = m_destroyedConnections.takeAt(idx);
+    QObject::disconnect(changed);
+    QObject::disconnect(destroyed);
+    Q_EMIT contentsChanged();
 }
 
 void CompositeLayoutSource::setSources(QVector<ILayoutSource*> sources)
 {
-    // Filter the candidate set to its de-duplicated, non-null shape so we can
-    // diff against the current m_sources. Skipping the contentsChanged emit
-    // on a true no-op honors the project-wide "only emit when value changes"
-    // rule (CLAUDE.md) and keeps consumers from spuriously rebuilding their
-    // mirrors when a caller re-passes the same vector.
-    QVector<ILayoutSource*> filtered;
-    filtered.reserve(sources.size());
-    for (ILayoutSource* source : sources) {
-        if (!source || filtered.contains(source)) {
+    // Filter up to 8 deduplicated non-null sources on the stack, spilling to
+    // heap storage past 8 sources, so a no-op call allocates nothing.
+    QVarLengthArray<ILayoutSource*, 8> filtered;
+    for (ILayoutSource* source : std::as_const(sources)) {
+        if (!source || std::find(filtered.cbegin(), filtered.cend(), source) != filtered.cend()) {
             continue;
         }
         filtered.append(source);
     }
-    if (filtered == m_sources) {
+    if (filtered.size() == m_sources.size() && std::equal(filtered.cbegin(), filtered.cend(), m_sources.cbegin())) {
         return;
     }
 
-    // Tear down every existing connection first — incremental disconnect +
-    // append would emit one signal per step, which is exactly what this
-    // batch API exists to avoid.
-    for (ILayoutSource* source : std::as_const(m_sources)) {
-        if (source) {
-            disconnectSource(source);
-        }
-    }
+    // Move out old connection handles and clear m_sources before disconnecting
+    // so disconnectNotify() cannot observe stale entries.
+    const QVector<QMetaObject::Connection> oldChanged = std::exchange(m_changedConnections, {});
+    const QVector<QMetaObject::Connection> oldDestroyed = std::exchange(m_destroyedConnections, {});
     m_sources.clear();
+    disconnectAll(oldChanged, oldDestroyed);
 
+    m_sources.reserve(filtered.size());
+    m_changedConnections.reserve(filtered.size());
+    m_destroyedConnections.reserve(filtered.size());
     for (ILayoutSource* source : filtered) {
-        m_sources.append(source);
-        connectSource(source);
+        appendConnectedSource(source);
     }
     Q_EMIT contentsChanged();
 }
@@ -126,44 +124,53 @@ void CompositeLayoutSource::clearSources()
     if (m_sources.isEmpty()) {
         return;
     }
-    for (ILayoutSource* source : std::as_const(m_sources)) {
-        if (source) {
-            disconnectSource(source);
-        }
-    }
+    const QVector<QMetaObject::Connection> oldChanged = std::exchange(m_changedConnections, {});
+    const QVector<QMetaObject::Connection> oldDestroyed = std::exchange(m_destroyedConnections, {});
     m_sources.clear();
+    disconnectAll(oldChanged, oldDestroyed);
     Q_EMIT contentsChanged();
 }
 
 void CompositeLayoutSource::clearSourcesSilent()
 {
-    // Mirror clearSources() without the terminal Q_EMIT. Intended for
-    // teardown paths (LayoutSourceBundle's destructor) where the composite
-    // is about to be destroyed and firing contentsChanged into observers
-    // whose own destructors may have begun is undesirable. Callers that
-    // need the notification should use clearSources() instead.
+    // Mirror clearSources() without emitting contentsChanged() for teardown
+    // paths where observers may already be destroying.
     if (m_sources.isEmpty()) {
         return;
     }
-    for (ILayoutSource* source : std::as_const(m_sources)) {
-        if (source) {
-            disconnectSource(source);
-        }
-    }
+    const QVector<QMetaObject::Connection> oldChanged = std::exchange(m_changedConnections, {});
+    const QVector<QMetaObject::Connection> oldDestroyed = std::exchange(m_destroyedConnections, {});
     m_sources.clear();
+    disconnectAll(oldChanged, oldDestroyed);
 }
 
 QVector<LayoutPreview> CompositeLayoutSource::availableLayouts() const
 {
+    if (m_sources.isEmpty()) {
+        return {};
+    }
+    if (m_sources.size() == 1) {
+        ILayoutSource* only = m_sources.at(0);
+        return only ? only->availableLayouts() : QVector<LayoutPreview>{};
+    }
     QVector<LayoutPreview> result;
     for (ILayoutSource* source : m_sources) {
         if (!source) {
             continue;
         }
-        const auto previews = source->availableLayouts();
+        QVector<LayoutPreview> previews = source->availableLayouts();
+        if (previews.isEmpty()) {
+            continue;
+        }
         result.reserve(result.size() + previews.size());
-        for (const auto& preview : previews) {
-            result.append(preview);
+        if (previews.isDetached()) {
+            for (LayoutPreview& preview : previews) {
+                result.append(std::move(preview));
+            }
+        } else {
+            for (const LayoutPreview& preview : std::as_const(previews)) {
+                result.append(preview);
+            }
         }
     }
     return result;
@@ -171,10 +178,6 @@ QVector<LayoutPreview> CompositeLayoutSource::availableLayouts() const
 
 LayoutPreview CompositeLayoutSource::previewAt(const QString& id, int windowCount, const QSize& canvas)
 {
-    // Empty input id can't match any child's id; short-circuit before
-    // walking the source list. Per ILayoutSource contract empty input
-    // is well-formed (each child would also bail), so this is a small
-    // O(1) win on miss-the-cache callers.
     if (id.isEmpty()) {
         return {};
     }
@@ -182,9 +185,6 @@ LayoutPreview CompositeLayoutSource::previewAt(const QString& id, int windowCoun
         if (!source) {
             continue;
         }
-        // Each child returns an empty preview when it doesn't recognize the
-        // id (per ILayoutSource contract); we walk in order and accept the
-        // first non-empty match.
         LayoutPreview preview = source->previewAt(id, windowCount, canvas);
         if (!preview.id.isEmpty()) {
             return preview;

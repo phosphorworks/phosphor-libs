@@ -5,6 +5,7 @@
 
 #include <QLatin1String>
 #include <QString>
+#include <QStringView>
 #include <QtGlobal>
 
 namespace PhosphorLayout {
@@ -36,18 +37,43 @@ inline constexpr QLatin1String AutotilePrefix{"autotile:"};
 /// visitors (exactly like the bare "autotile:" shape the KCM writes).
 inline constexpr QLatin1String ScrollingId{"scrolling:"};
 
-inline bool isAutotile(const QString& id)
+inline bool isAutotile(QStringView id) noexcept
 {
     return id.startsWith(AutotilePrefix);
 }
 
-inline bool isScrolling(const QString& id)
+inline bool isAutotile(const QString& id) noexcept
+{
+    return isAutotile(QStringView(id));
+}
+
+inline bool isScrolling(QStringView id) noexcept
 {
     // Exact compare, not startsWith: unlike AutotilePrefix, this sentinel
     // carries no payload — "scrolling:foo" is NOT a valid id, and prefix
     // matching would classify it as Scrolling while silently dropping the
     // "foo" in every consumer.
     return id == ScrollingId;
+}
+
+inline bool isScrolling(const QString& id) noexcept
+{
+    return isScrolling(QStringView(id));
+}
+
+/// Zero-allocation view of the algorithm id inside an autotile preview id.
+/// The returned view borrows storage from @p id and must not outlive it.
+inline QStringView extractAlgorithmIdView(QStringView id)
+{
+    if (!isAutotile(id)) {
+        qWarning("PhosphorLayout::LayoutId::extractAlgorithmIdView called with non-autotile id: %s",
+                 qUtf8Printable(id.toString()));
+        return {};
+    }
+    if (id.size() <= AutotilePrefix.size()) {
+        return {};
+    }
+    return id.sliced(AutotilePrefix.size());
 }
 
 /// Extract the algorithm id portion from an autotile preview id.
@@ -109,9 +135,29 @@ inline QString makeAutotileId(const QString& algorithmId)
 /// Prefix test over the whole scrolling family: the bare sentinel AND the
 /// prefixed template stamp. This is the RULES-SIDE classifier; assignment
 /// classification stays with the exact-compare @c isScrolling above.
-inline bool isScrollingFamily(const QString& id)
+inline bool isScrollingFamily(QStringView id) noexcept
 {
     return id.startsWith(ScrollingId);
+}
+
+inline bool isScrollingFamily(const QString& id) noexcept
+{
+    return isScrollingFamily(QStringView(id));
+}
+
+/// Zero-allocation view of the template UUID inside a scrolling-family id.
+/// The returned view borrows storage from @p id and must not outlive it.
+inline QStringView extractTemplateIdView(QStringView id)
+{
+    if (!isScrollingFamily(id)) {
+        qWarning("PhosphorLayout::LayoutId::extractTemplateIdView called with non-scrolling id: %s",
+                 qUtf8Printable(id.toString()));
+        return {};
+    }
+    if (id.size() <= ScrollingId.size()) {
+        return {};
+    }
+    return id.sliced(ScrollingId.size());
 }
 
 /// Build the rules-visible template stamp. An empty @p templateLayoutId

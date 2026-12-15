@@ -3,8 +3,11 @@
 
 #pragma once
 
+#include <QAnyStringView>
 #include <QJsonValue>
+#include <QLatin1StringView>
 #include <QString>
+#include <QStringView>
 
 #include <cmath>
 
@@ -86,21 +89,35 @@ inline QString toString(AspectRatioClass cls)
     return QStringLiteral("any");
 }
 
-inline AspectRatioClass fromString(const QString& str)
+namespace detail {
+
+inline AspectRatioClass fromAnyStringView(QAnyStringView str) noexcept
 {
-    if (str == QLatin1String("standard")) {
+    if (str == QLatin1StringView("standard")) {
         return AspectRatioClass::Standard;
     }
-    if (str == QLatin1String("ultrawide")) {
+    if (str == QLatin1StringView("ultrawide")) {
         return AspectRatioClass::Ultrawide;
     }
-    if (str == QLatin1String("super-ultrawide")) {
+    if (str == QLatin1StringView("super-ultrawide")) {
         return AspectRatioClass::SuperUltrawide;
     }
-    if (str == QLatin1String("portrait")) {
+    if (str == QLatin1StringView("portrait")) {
         return AspectRatioClass::Portrait;
     }
     return AspectRatioClass::Any;
+}
+
+} // namespace detail
+
+inline AspectRatioClass fromString(QStringView str) noexcept
+{
+    return detail::fromAnyStringView(str);
+}
+
+inline AspectRatioClass fromString(const QString& str) noexcept
+{
+    return detail::fromAnyStringView(QStringView(str));
 }
 
 /**
@@ -115,10 +132,10 @@ inline AspectRatioClass fromString(const QString& str)
  * unknown string, or an int outside the enum range — reads as Any, so callers
  * need no @c contains() pre-check.
  */
-inline AspectRatioClass fromJsonValue(const QJsonValue& value)
+inline AspectRatioClass fromJsonValue(const QJsonValue& value) noexcept
 {
     if (value.isString()) {
-        return fromString(value.toString());
+        return detail::fromAnyStringView(value.toStringView());
     }
     if (value.isDouble()) {
         const int cls = value.toInt(static_cast<int>(AspectRatioClass::Any));

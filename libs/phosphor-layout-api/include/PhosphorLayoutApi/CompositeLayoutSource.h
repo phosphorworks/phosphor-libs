@@ -7,10 +7,7 @@
 
 #include <PhosphorLayoutApi/ILayoutSource.h>
 
-#include <QHash>
 #include <QVector>
-
-#include <utility>
 
 namespace PhosphorLayout {
 
@@ -82,24 +79,18 @@ public:
                             const QSize& canvas = {}) override;
 
 private:
-    /// Install the per-source change + destroyed connections and record
-    /// their handles in @c m_connections so @c removeSource can tear down
-    /// exactly the pair it added. Precondition: @p source is non-null and
-    /// not already present.
-    void connectSource(ILayoutSource* source);
-
-    /// Disconnect the two handles recorded for @p source (if any) and drop
-    /// the map entry. Safe to call on sources that are mid-destruction —
-    /// the handle-based disconnect doesn't dereference the subobject.
-    void disconnectSource(ILayoutSource* source);
+    /// Connect a child's change and destroyed signals, then append the source
+    /// and both handles together so all three parallel arrays stay aligned.
+    /// Precondition: @p source is non-null and not already present.
+    void appendConnectedSource(ILayoutSource* source);
 
     QVector<ILayoutSource*> m_sources;
 
-    /// Handles for the two connections @c addSource / @c connectSource
-    /// install on each child (forwarded @c contentsChanged + @c destroyed
-    /// auto-drop). Stored so @c removeSource tears down only those two
-    /// connections rather than nuking every connection made on @c source.
-    QHash<ILayoutSource*, std::pair<QMetaObject::Connection, QMetaObject::Connection>> m_connections;
+    /// Parallel handles for the two connections @c appendConnectedSource
+    /// installs on each child (forwarded @c contentsChanged and @c destroyed
+    /// auto-drop), aligned by index with @c m_sources.
+    QVector<QMetaObject::Connection> m_changedConnections;
+    QVector<QMetaObject::Connection> m_destroyedConnections;
 };
 
 } // namespace PhosphorLayout

@@ -19,13 +19,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+<<<<<<< HEAD
 - phosphor-overlay: add `OverlayShellStore`, `ShellHandle`, and `ShellHot` in `OverlayShellStore.h`, plus
   `ShellHost::store()`, `ShellHost::handleFor()`, and `ShellHost::stateForHandle()`. Per-screen overlay state now lives
   in a QObject-free generational slot map with dense parallel arrays and single-owner `std::unique_ptr<ShellState>`
   storage.
+||||||| parent of c71783463 (perf(phosphor-layout-api)!: refactor CompositeLayoutSource, AspectRatioClass, and LayoutId hot paths)
+=======
+<<<<<<< HEAD
+>>>>>>> c71783463 (perf(phosphor-layout-api)!: refactor CompositeLayoutSource, AspectRatioClass, and LayoutId hot paths)
 - phosphor-service-idle: add `IdleStore`, `IdleHot`, `IdleInhibitHandle`, `IdleStageSpec`, `IdleInhibitResult`, and
   `IdleTransition` in `IdleStore.h`. The sorted stage ladder and generational idle-inhibition slot map now live in a
   QObject-free, Wayland-free store. `IdleService::store()` exposes read-only access.
+||||||| parent of 4a308d2d7 (perf(phosphor-layout-api)!: refactor CompositeLayoutSource, AspectRatioClass, and LayoutId hot paths)
+=======
+- phosphor-layout-api: add zero-allocation `QStringView` overloads in `LayoutId.h` (`isAutotile()`, `isScrolling()`,
+  `isScrollingFamily()`) and `ScreenClassification::fromString(QStringView)`, plus `extractAlgorithmIdView()` and
+  `extractTemplateIdView()`.
+>>>>>>> 4a308d2d7 (perf(phosphor-layout-api)!: refactor CompositeLayoutSource, AspectRatioClass, and LayoutId hot paths)
 - phosphor-animation: split a Qt Quick-free `PhosphorAnimation::Shaders` (`PhosphorAnimationShaders`) target out of
   `PhosphorAnimation`. Extend `AnimationUniformExtension` from 672 to 704 bytes (1376-byte total animation UBO) with
   `iLayerRectInTexture`, `iWindowOpacity`, `iHasSurfaceLayer`, and `iOutputLinearColor`. This is an ABI layout change.
@@ -187,6 +198,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-layout-api: `CompositeLayoutSource` replaces its `QHash` of connection pairs with parallel connection arrays
+  aligned with `m_sources`. This changes the `CompositeLayoutSource` layout and breaks the ABI. Rebuild code that uses
+  `CompositeLayoutSource`. `CompositeLayoutSource::setSources()` filters up to 8 deduplicated sources on the stack and
+  spills past 8 sources to heap storage. `CompositeLayoutSource::availableLayouts()` returns single-source results
+  directly and moves detached previews during multi-source aggregation without detaching shared vectors.
+  `ScreenClassification::fromJsonValue()` reads JSON strings through `QAnyStringView` without allocating a `QString`.
 - phosphor-overlay: `ShellHost` replaces raw owning `QHash<QString, ShellState*>` and `QSet<QString>` members with
   `OverlayShellStore`, and moves `ShellState`'s first-frame and keyboard-grab flags into `ShellHot`. This changes the
   `ShellHost` and `ShellState` layouts and breaks the ABI. Rebuild code that uses `ShellHost` or `ShellState`.
