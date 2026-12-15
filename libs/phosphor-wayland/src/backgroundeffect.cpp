@@ -9,7 +9,9 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QGlobalStatic>
 #include <QGuiApplication>
+#include <QHash>
 #include <QLoggingCategory>
 #include <QPlatformSurfaceEvent>
 #include <QPointer>
@@ -32,6 +34,13 @@ QPointer<BackgroundEffect> s_instance;
 // What blurSupportedChanged last said, so a capabilities event that changes
 // nothing about blur (a future capability bit) emits nothing.
 bool s_reportedSupport = false;
+
+class WindowBlur;
+// GUI-thread-only flat lookup table mapping windows to their active WindowBlur
+// helpers. Avoids QObject::findChild() linear child walks on every blurRegion()
+// and setBlurRegion() call, and limits capability updates to blurred windows.
+using WindowBlurRegistry = QHash<const QWindow*, WindowBlur*>;
+Q_GLOBAL_STATIC(WindowBlurRegistry, s_windowBlurs)
 
 ext_background_effect_manager_v1* blurManager()
 {
@@ -61,18 +70,24 @@ public:
         : QObject(window)
         , m_window(window)
     {
+        if (!s_windowBlurs.isDestroyed()) {
+            s_windowBlurs->insert(window, this);
+        }
         window->installEventFilter(this);
         hookPlatformWindow();
     }
 
     ~WindowBlur() override
     {
+        if (s_windowBlurs.exists()) {
+            s_windowBlurs->remove(m_window);
+        }
         destroyEffect();
     }
 
     static WindowBlur* of(const QWindow* window)
     {
-        return window->findChild<WindowBlur*>(QString(), Qt::FindDirectChildrenOnly);
+        return s_windowBlurs.exists() ? s_windowBlurs->value(window, nullptr) : nullptr;
     }
 
     QRegion region() const
@@ -82,6 +97,27 @@ public:
 
     void setRegion(const QRegion& region)
     {
+        if (m_region == region) {
+            if (!m_window->handle() && !m_effect) {
+                return;
+            }
+            hookPlatformWindow();
+            ::wl_surface* surface = currentSurface();
+            if (!surface) {
+                if (!m_effect) {
+                    return;
+                }
+            } else {
+                const bool wantEffect = !m_region.isEmpty() && blurManager() != nullptr;
+                if (!wantEffect && m_effect == nullptr) {
+                    return;
+                }
+                if (wantEffect && m_effect != nullptr && m_effectSurface == surface && m_waylandWindow
+                    && m_appliedMargins == m_waylandWindow->windowContentMargins()) {
+                    return;
+                }
+            }
+        }
         m_region = region;
         apply();
     }
@@ -125,6 +161,7 @@ public:
         }
         ext_background_effect_surface_v1_set_blur_region(m_effect, wlRegion);
         wl_region_destroy(wlRegion);
+        m_appliedMargins = margins;
         qCDebug(lcBackgroundEffect) << "blur region" << m_region << "for" << m_window;
         // The region is double-buffered surface state: it takes effect on the
         // next commit, which the next frame makes.
@@ -191,10 +228,12 @@ private:
         ext_background_effect_surface_v1_destroy(m_effect);
         m_effect = nullptr;
         m_effectSurface = nullptr;
+        m_appliedMargins = QMargins();
     }
 
     QWindow* m_window;
     QRegion m_region;
+    QMargins m_appliedMargins;
     QPointer<QtWaylandClient::QWaylandWindow> m_waylandWindow;
     QMetaObject::Connection m_surfaceCreated;
     QMetaObject::Connection m_surfaceDestroyed;
@@ -234,7 +273,7 @@ bool BackgroundEffect::isBlurSupported() const
 
 void BackgroundEffect::setBlurRegion(QWindow* window, const QRegion& region)
 {
-    if (!window) {
+    if (!window || s_windowBlurs.isDestroyed()) {
         return;
     }
     WindowBlur* blur = WindowBlur::of(window);
@@ -261,11 +300,18 @@ void backgroundEffectCapabilitiesChanged()
     }
     // Resent rather than trusted to survive: a compositor that drops the
     // capability stops applying the effect, and the protocol does not say
-    // that regaining it restores the old regions.
-    const QWindowList windows = QGuiApplication::allWindows();
-    for (QWindow* window : windows) {
-        if (WindowBlur* blur = WindowBlur::of(window)) {
-            blur->apply();
+    // that regaining it restores the old regions. Only windows with an active
+    // WindowBlur helper need updates.
+    if (s_windowBlurs.exists()) {
+        QList<QPointer<WindowBlur>> blurs;
+        blurs.reserve(s_windowBlurs->size());
+        for (WindowBlur* blur : std::as_const(*s_windowBlurs)) {
+            blurs.append(blur);
+        }
+        for (const QPointer<WindowBlur>& blur : std::as_const(blurs)) {
+            if (blur) {
+                blur->apply();
+            }
         }
     }
     const bool supported = s_instance->isBlurSupported();

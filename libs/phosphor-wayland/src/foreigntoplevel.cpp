@@ -10,6 +10,7 @@
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QScreen>
+#include <QVarLengthArray>
 #include <QWindow>
 
 // Private Qt Wayland: no public API gives the wl_output of a QScreen, the wl_surface of a QWindow or Qt's seats.
@@ -29,6 +30,23 @@ namespace PhosphorWayland {
 class ForeignToplevel::Private
 {
 public:
+    enum StateFlag : uint8_t {
+        StateNone = 0,
+        StateMaximized = 1u << 0,
+        StateMinimized = 1u << 1,
+        StateActivated = 1u << 2,
+        StateFullscreen = 1u << 3,
+        StateClosed = 1u << 4,
+    };
+    enum DirtyFlag : uint8_t {
+        DirtyNone = 0,
+        DirtyTitle = 1u << 0,
+        DirtyAppId = 1u << 1,
+        DirtyState = 1u << 2,
+        DirtyOutputs = 1u << 3,
+        DirtyParent = 1u << 4,
+    };
+
     ForeignToplevel* owner = nullptr;
     QPointer<ForeignToplevelManager> manager;
     struct zwlr_foreign_toplevel_handle_v1* handle = nullptr;
@@ -37,32 +55,19 @@ public:
     // Committed state — what callers see via the property accessors.
     QString title;
     QString appId;
-    bool maximized = false;
-    bool minimized = false;
-    bool activated = false;
-    bool fullscreen = false;
     QList<QPointer<QScreen>> outputs;
     QPointer<ForeignToplevel> parentToplevel;
-    bool closed = false;
 
-    // Pending state — what we're collecting between protocol events. The
-    // protocol batches updates with a `done` event; we promote pending → live
-    // and emit signals only at `done`. Mirrors xdg_toplevel's configure
-    // semantics and matches what taskbars want (one repaint per logical
-    // change, not per protocol event).
+    // Pending state collected between protocol events.
+    // The protocol batches updates with a done event, so handleDone() commits pending state and emits signals.
     QString pendingTitle;
     QString pendingAppId;
-    bool pendingMaximized = false;
-    bool pendingMinimized = false;
-    bool pendingActivated = false;
-    bool pendingFullscreen = false;
     QList<QPointer<QScreen>> pendingOutputs;
     QPointer<ForeignToplevel> pendingParent;
-    bool titleDirty = false;
-    bool appIdDirty = false;
-    bool stateDirty = false;
-    bool outputsDirty = false;
-    bool parentDirty = false;
+
+    uint8_t stateFlags = StateNone;
+    uint8_t pendingStateFlags = StateNone;
+    uint8_t dirtyFlags = DirtyNone;
 
     static QScreen* screenForOutput(struct wl_output* output);
     static struct wl_output* outputForScreen(QScreen* screen);
@@ -84,7 +89,7 @@ public:
         const QString s = QString::fromUtf8(title);
         if (self->pendingTitle != s) {
             self->pendingTitle = s;
-            self->titleDirty = true;
+            self->dirtyFlags |= DirtyTitle;
         }
     }
 
@@ -97,7 +102,7 @@ public:
         const QString s = QString::fromUtf8(appId);
         if (self->pendingAppId != s) {
             self->pendingAppId = s;
-            self->appIdDirty = true;
+            self->dirtyFlags |= DirtyAppId;
         }
     }
 
@@ -114,9 +119,9 @@ public:
         // Sync pendingOutputs from current outputs on first dirty mutation
         // this batch — pending must reflect "current state + this batch's
         // changes" so a remove-only batch doesn't accidentally re-add.
-        if (!self->outputsDirty) {
+        if ((self->dirtyFlags & DirtyOutputs) == 0) {
             self->pendingOutputs = self->outputs;
-            self->outputsDirty = true;
+            self->dirtyFlags |= DirtyOutputs;
         }
         for (const auto& s : self->pendingOutputs) {
             if (s.data() == screen) {
@@ -136,9 +141,9 @@ public:
         if (!screen) {
             return;
         }
-        if (!self->outputsDirty) {
+        if ((self->dirtyFlags & DirtyOutputs) == 0) {
             self->pendingOutputs = self->outputs;
-            self->outputsDirty = true;
+            self->dirtyFlags |= DirtyOutputs;
         }
         self->pendingOutputs.removeIf([screen](const QPointer<QScreen>& s) {
             return s.data() == screen;
@@ -151,7 +156,7 @@ public:
             return;
         }
         auto* self = static_cast<Private*>(data);
-        bool max = false, min = false, act = false, full = false;
+        uint8_t nextState = StateNone;
         // Defensive: a misbehaving compositor can send a wl_array whose
         // size isn't a multiple of sizeof(uint32_t) — walk only complete
         // entries to avoid reading past the buffer end.
@@ -164,28 +169,24 @@ public:
         for (size_t i = 0; i < count; ++i) {
             switch (values[i]) {
             case ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MAXIMIZED:
-                max = true;
+                nextState |= StateMaximized;
                 break;
             case ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED:
-                min = true;
+                nextState |= StateMinimized;
                 break;
             case ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED:
-                act = true;
+                nextState |= StateActivated;
                 break;
             case ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_FULLSCREEN:
-                full = true;
+                nextState |= StateFullscreen;
                 break;
             default:
                 break;
             }
         }
-        if (max != self->pendingMaximized || min != self->pendingMinimized || act != self->pendingActivated
-            || full != self->pendingFullscreen) {
-            self->pendingMaximized = max;
-            self->pendingMinimized = min;
-            self->pendingActivated = act;
-            self->pendingFullscreen = full;
-            self->stateDirty = true;
+        if (nextState != self->pendingStateFlags) {
+            self->pendingStateFlags = nextState;
+            self->dirtyFlags |= DirtyState;
         }
     }
 
@@ -200,32 +201,29 @@ public:
             return;
         }
         auto* self = static_cast<Private*>(data);
-        if (self->titleDirty) {
+        if ((self->dirtyFlags & DirtyTitle) != 0) {
             self->title = self->pendingTitle;
-            self->titleDirty = false;
+            self->dirtyFlags &= static_cast<uint8_t>(~DirtyTitle);
             Q_EMIT self->owner->titleChanged();
         }
-        if (self->appIdDirty) {
+        if ((self->dirtyFlags & DirtyAppId) != 0) {
             self->appId = self->pendingAppId;
-            self->appIdDirty = false;
+            self->dirtyFlags &= static_cast<uint8_t>(~DirtyAppId);
             Q_EMIT self->owner->appIdChanged();
         }
-        if (self->stateDirty) {
-            self->maximized = self->pendingMaximized;
-            self->minimized = self->pendingMinimized;
-            self->activated = self->pendingActivated;
-            self->fullscreen = self->pendingFullscreen;
-            self->stateDirty = false;
+        if ((self->dirtyFlags & DirtyState) != 0) {
+            self->stateFlags = static_cast<uint8_t>((self->stateFlags & StateClosed) | self->pendingStateFlags);
+            self->dirtyFlags &= static_cast<uint8_t>(~DirtyState);
             Q_EMIT self->owner->stateChanged();
         }
-        if (self->outputsDirty) {
+        if ((self->dirtyFlags & DirtyOutputs) != 0) {
             self->outputs = self->pendingOutputs;
-            self->outputsDirty = false;
+            self->dirtyFlags &= static_cast<uint8_t>(~DirtyOutputs);
             Q_EMIT self->owner->outputsChanged();
         }
-        if (self->parentDirty) {
+        if ((self->dirtyFlags & DirtyParent) != 0) {
             self->parentToplevel = self->pendingParent;
-            self->parentDirty = false;
+            self->dirtyFlags &= static_cast<uint8_t>(~DirtyParent);
             Q_EMIT self->owner->parentToplevelChanged();
         }
     }
@@ -240,7 +238,53 @@ class ForeignToplevelManager::Private
 public:
     ForeignToplevelManager* owner = nullptr;
     bool stopped = false;
-    QHash<struct zwlr_foreign_toplevel_handle_v1*, ForeignToplevel*> toplevels;
+    // Dense storage indexed by handle for O(1) CoW toplevels() snapshots and
+    // O(1) swap-and-pop removal on close.
+    QList<ForeignToplevel*> toplevelList;
+    QList<struct zwlr_foreign_toplevel_handle_v1*> handleList;
+    QHash<struct zwlr_foreign_toplevel_handle_v1*, qsizetype> indexByHandle;
+
+    void addToplevel(struct zwlr_foreign_toplevel_handle_v1* handle, ForeignToplevel* tl)
+    {
+        const auto it = indexByHandle.find(handle);
+        if (it != indexByHandle.end()) {
+            toplevelList[it.value()] = tl;
+            return;
+        }
+        const qsizetype idx = toplevelList.size();
+        toplevelList.append(tl);
+        handleList.append(handle);
+        indexByHandle.insert(handle, idx);
+    }
+
+    ForeignToplevel* findToplevel(struct zwlr_foreign_toplevel_handle_v1* handle) const
+    {
+        const auto it = indexByHandle.constFind(handle);
+        return (it != indexByHandle.constEnd()) ? toplevelList.at(it.value()) : nullptr;
+    }
+
+    void removeToplevel(struct zwlr_foreign_toplevel_handle_v1* handle)
+    {
+        const auto it = indexByHandle.find(handle);
+        if (it == indexByHandle.end()) {
+            return;
+        }
+        const qsizetype idx = it.value();
+        indexByHandle.erase(it);
+        Q_ASSERT(idx >= 0 && idx < toplevelList.size());
+        Q_ASSERT(toplevelList.size() == handleList.size());
+        if (idx < 0 || idx >= toplevelList.size() || toplevelList.size() != handleList.size()) {
+            return;
+        }
+        const qsizetype last = toplevelList.size() - 1;
+        if (idx != last) {
+            toplevelList[idx] = toplevelList.at(last);
+            handleList[idx] = handleList.at(last);
+            indexByHandle[handleList.at(idx)] = idx;
+        }
+        toplevelList.pop_back();
+        handleList.pop_back();
+    }
 
     static void handleToplevel(void* data, struct zwlr_foreign_toplevel_manager_v1*,
                                struct zwlr_foreign_toplevel_handle_v1* handle)
@@ -287,7 +331,7 @@ public:
         };
         zwlr_foreign_toplevel_handle_v1_add_listener(handle, &listener, raw);
 
-        self->toplevels.insert(handle, tl);
+        self->addToplevel(handle, tl);
         Q_EMIT self->owner->toplevelAdded(tl);
     }
 
@@ -359,11 +403,11 @@ void ForeignToplevel::Private::handleParent(void* data, struct zwlr_foreign_topl
     auto* self = static_cast<Private*>(data);
     ForeignToplevel* parentObj = nullptr;
     if (parent && self->manager) {
-        parentObj = self->manager->d->toplevels.value(parent, nullptr);
+        parentObj = self->manager->d->findToplevel(parent);
     }
     if (self->pendingParent.data() != parentObj) {
         self->pendingParent = parentObj;
-        self->parentDirty = true;
+        self->dirtyFlags |= DirtyParent;
     }
 }
 
@@ -373,65 +417,55 @@ void ForeignToplevel::Private::handleClosed(void* data, struct zwlr_foreign_topl
         return;
     }
     auto* self = static_cast<Private*>(data);
-    self->closed = true;
-    // Detach from manager FIRST so any closedChanged listener iterating
-    // manager->toplevels() does not still see this entry (consistent
-    // observer state). Manager pointer is QPointer-guarded — it may have
-    // been destroyed mid-event-dispatch during teardown.
-    if (self->manager) {
-        self->manager->d->toplevels.remove(self->handle);
+    QPointer<ForeignToplevel> ownerGuard(self->owner);
+    QPointer<ForeignToplevelManager> managerGuard = self->manager;
+    self->stateFlags |= StateClosed;
 
-        // Notify any sibling toplevel whose parentToplevel referenced us.
-        // QPointer<ForeignToplevel> in pendingParent / parentToplevel will
-        // auto-clear once the deleteLater() below actually runs, but QML
-        // bindings can still see the stale pointer between now and that
-        // event-loop pass — eagerly clearing + emitting parentToplevelChanged
-        // closes the gap.
-        //
-        // Snapshot the toplevel set before the loop so emitting
-        // parentToplevelChanged on a sibling can't synchronously mutate
-        // the source hash mid-iteration (a slot might call manager->stop()
-        // or destruct the manager from a Q_INVOKABLE chain). Wayland is
-        // single-threaded by Qt's dispatcher so no concurrent mutation,
-        // but synchronous re-entry from QML JS slots is allowed.
-        //
-        // Edge case worth noting but not fixing: pendingParent can point
-        // to us if a reparent batch hasn't yet hit `done`. We clear
-        // pendingParent and reset parentDirty, which DROPS that in-flight
-        // batch. That's the correct outcome — the parent (us) is gone, so
-        // promoting pendingParent at done would just bind the sibling to
-        // a deleteLater'd object. The compositor is expected to issue
-        // `done` after a coherent reparent, so a closed event arriving
-        // mid-batch implies the batch was already invalidated.
-        const auto siblings = self->manager->d->toplevels.values();
-        for (ForeignToplevel* sibling : siblings) {
+    QVarLengthArray<QPointer<ForeignToplevel>, 4> reparentedSiblings;
+    // Detach from manager first so any listener iterating manager->toplevels()
+    // does not see this entry.
+    if (managerGuard) {
+        managerGuard->d->removeToplevel(self->handle);
+
+        // Phase 1: clear parent links in place before emitting any signals.
+        for (ForeignToplevel* sibling : std::as_const(managerGuard->d->toplevelList)) {
             if (!sibling) {
                 continue;
             }
             auto& sd = *sibling->d;
-            bool changed = false;
             if (sd.parentToplevel.data() == self->owner) {
                 sd.parentToplevel.clear();
-                changed = true;
+                reparentedSiblings.append(QPointer<ForeignToplevel>(sibling));
             }
             if (sd.pendingParent.data() == self->owner) {
                 sd.pendingParent.clear();
-                sd.parentDirty = false;
-            }
-            if (changed) {
-                Q_EMIT sibling->parentToplevelChanged();
+                sd.dirtyFlags &= static_cast<uint8_t>(~DirtyParent);
             }
         }
     }
     if (self->handle) {
+        wl_proxy_set_user_data(reinterpret_cast<wl_proxy*>(self->handle), nullptr);
         zwlr_foreign_toplevel_handle_v1_destroy(self->handle);
         self->handle = nullptr;
     }
-    Q_EMIT self->owner->closedChanged();
-    if (self->manager) {
-        Q_EMIT self->manager->toplevelRemoved(self->owner);
+
+    // Phase 2: emit parentToplevelChanged() through QPointer guards in case a
+    // slot destroys the manager or sibling toplevels.
+    for (const QPointer<ForeignToplevel>& sibling : std::as_const(reparentedSiblings)) {
+        if (sibling) {
+            Q_EMIT sibling->parentToplevelChanged();
+        }
     }
-    self->owner->deleteLater();
+
+    if (ownerGuard) {
+        Q_EMIT ownerGuard->closedChanged();
+    }
+    if (managerGuard && ownerGuard) {
+        Q_EMIT managerGuard->toplevelRemoved(ownerGuard.data());
+    }
+    if (ownerGuard) {
+        ownerGuard->deleteLater();
+    }
 }
 
 // =====================================================================
@@ -502,11 +536,13 @@ ForeignToplevelManager::~ForeignToplevelManager()
     // Each QPointer auto-clears the moment the QObject is destroyed,
     // so we delete only entries that are still alive.
     QList<QPointer<ForeignToplevel>> snapshot;
-    snapshot.reserve(d->toplevels.size());
-    for (ForeignToplevel* tl : std::as_const(d->toplevels)) {
+    snapshot.reserve(d->toplevelList.size());
+    for (ForeignToplevel* tl : std::as_const(d->toplevelList)) {
         snapshot.append(QPointer<ForeignToplevel>(tl));
     }
-    d->toplevels.clear();
+    d->toplevelList.clear();
+    d->handleList.clear();
+    d->indexByHandle.clear();
     for (auto& tlp : snapshot) {
         ForeignToplevel* tl = tlp.data();
         if (!tl) {
@@ -535,7 +571,7 @@ bool ForeignToplevelManager::isSupported()
 
 QList<ForeignToplevel*> ForeignToplevelManager::toplevels() const
 {
-    return d->toplevels.values();
+    return d->toplevelList;
 }
 
 void ForeignToplevelManager::stop()
@@ -567,6 +603,7 @@ ForeignToplevel::ForeignToplevel(std::unique_ptr<Private> p)
 ForeignToplevel::~ForeignToplevel()
 {
     if (d->handle) {
+        wl_proxy_set_user_data(reinterpret_cast<wl_proxy*>(d->handle), nullptr);
         zwlr_foreign_toplevel_handle_v1_destroy(d->handle);
         d->handle = nullptr;
     }
@@ -584,22 +621,22 @@ QString ForeignToplevel::appId() const
 
 bool ForeignToplevel::isMaximized() const
 {
-    return d->maximized;
+    return (d->stateFlags & Private::StateMaximized) != 0;
 }
 
 bool ForeignToplevel::isMinimized() const
 {
-    return d->minimized;
+    return (d->stateFlags & Private::StateMinimized) != 0;
 }
 
 bool ForeignToplevel::isActivated() const
 {
-    return d->activated;
+    return (d->stateFlags & Private::StateActivated) != 0;
 }
 
 bool ForeignToplevel::isFullscreen() const
 {
-    return d->fullscreen;
+    return (d->stateFlags & Private::StateFullscreen) != 0;
 }
 
 QList<QScreen*> ForeignToplevel::outputs() const
@@ -621,7 +658,7 @@ ForeignToplevel* ForeignToplevel::parentToplevel() const
 
 bool ForeignToplevel::isClosed() const
 {
-    return d->closed;
+    return (d->stateFlags & Private::StateClosed) != 0;
 }
 
 void ForeignToplevel::activate()
