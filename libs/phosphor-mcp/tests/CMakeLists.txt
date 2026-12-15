@@ -85,3 +85,9 @@ if(EXISTS "${_phosphormcp_example_source}")
 else()
     message(STATUS "phosphor-mcp: test_phosphor_mcp_example is not built: no examples/phosphor-mcp in this tree")
 endif()
+
+phosphormcp_add_test(test_phosphor_mcp_benchmark)
+set_property(TEST test_phosphor_mcp_benchmark APPEND PROPERTY LABELS "bench")
+
+phosphormcp_add_test(test_phosphor_mcp_dod)
+target_link_libraries(test_phosphor_mcp_dod PRIVATE ${CMAKE_DL_LIBS})

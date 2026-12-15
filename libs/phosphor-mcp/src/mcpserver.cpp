@@ -9,6 +9,7 @@
 #include "mcpschema.h"
 #include "mcpsignals.h"
 
+#include <QAnyStringView>
 #include <QCborValue>
 #include <QCoreApplication>
 #include <QHash>
@@ -18,12 +19,14 @@
 #include <QLatin1StringView>
 #include <QMetaObject>
 #include <QPointer>
+#include <QStringView>
 #include <QTimer>
 
 #include <cerrno>
 #include <cmath>
 #include <csignal>
 #include <cstring>
+#include <type_traits>
 #include <utility>
 
 #include <unistd.h>
@@ -54,6 +57,30 @@ constexpr qsizetype MaxNonFiniteReported = 16;
 // The longest property name that a reported place spells out.
 constexpr qsizetype MaxPointerToken = 128;
 
+// Returns true when all bytes in `line` are ASCII whitespace, without
+// allocating a trimmed copy.
+bool isBlankLine(const QByteArray& line) noexcept
+{
+    for (const char ch : line) {
+        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\f' && ch != '\v') {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Returns true when `view` holds no unpaired UTF-16 surrogate. Only UTF-16
+// views can hold one, so Latin-1 and UTF-8 views return true at once.
+bool isValidTextView(QAnyStringView view) noexcept
+{
+    return view.visit([](auto text) noexcept {
+        if constexpr (std::is_same_v<decltype(text), QStringView>) {
+            return text.isValidUtf16();
+        }
+        return true;
+    });
+}
+
 // The three methods the server offers.
 bool isServerMethod(const QString& method)
 {
@@ -69,8 +96,7 @@ bool isServerMethod(const QString& method)
 bool isValidId(const QJsonValue& id)
 {
     if (id.isString()) {
-        const QString text = id.toString();
-        return QStringView(text).isValidUtf16();
+        return isValidTextView(id.toStringView());
     }
     if (!id.isDouble()) {
         return false;
@@ -82,18 +108,36 @@ bool isValidId(const QJsonValue& id)
     return std::isfinite(value) && std::trunc(value) == value && value >= -0x1p63 && value < 0x1p63;
 }
 
-// A key that tells a string id from a number id with the same text. A valid
-// number id is an integer that a qint64 holds, and keeps all its digits
-// here: through a double, ids past 2^53 would share a key
-// (9007199254740992 and ...993).
-QString idKey(const QJsonValue& id)
+// A tagged key that separates string ids from integer ids without formatting
+// integer ids to QString. A valid number id keeps all 64 bits intact.
+struct RequestIdKey
+{
+    bool isString = false;
+    qint64 integer = 0;
+    QString text;
+
+    bool operator==(const RequestIdKey& other) const noexcept
+    {
+        if (isString != other.isString) {
+            return false;
+        }
+        return isString ? text == other.text : integer == other.integer;
+    }
+};
+
+size_t qHash(const RequestIdKey& key, size_t seed = 0) noexcept
+{
+    return key.isString ? qHashMulti(seed, true, key.text) : qHashMulti(seed, false, key.integer);
+}
+
+RequestIdKey idKey(const QJsonValue& id)
 {
     if (id.isString()) {
-        return QLatin1Char('s') + id.toString();
+        return RequestIdKey{true, 0, id.toString()};
     }
     const QCborValue number = QCborValue::fromJsonValue(id);
     const qint64 value = number.isInteger() ? number.toInteger() : static_cast<qint64>(id.toDouble());
-    return QLatin1Char('n') + QString::number(value);
+    return RequestIdKey{false, value, {}};
 }
 
 // Each capability that `required` names must be declared as an object, as
@@ -155,6 +199,33 @@ QString capabilityThatIsNotAnObject(const QJsonObject& required, const QString& 
         }
     }
     return QString();
+}
+
+// Zero-allocation fast-path scan that checks whether `value` contains any
+// non-finite number before building JSON pointer strings for error reporting.
+bool hasNonFinite(const QJsonValue& value)
+{
+    if (value.isDouble()) {
+        return !std::isfinite(value.toDouble());
+    }
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype i = 0; i < array.size(); ++i) {
+            if (hasNonFinite(array.at(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (value.isObject()) {
+        const QJsonObject object = value.toObject();
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            if (hasNonFinite(it.value())) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // Appends to `found` the places in `value` of the numbers that are not
@@ -220,8 +291,7 @@ bool hasLoneSurrogateKey(const QJsonValue& value)
     if (value.isObject()) {
         const QJsonObject object = value.toObject();
         for (auto it = object.begin(); it != object.end(); ++it) {
-            const QString key = it.key();
-            if (!QStringView(key).isValidUtf16() || hasLoneSurrogateKey(it.value())) {
+            if (!isValidTextView(it.keyView()) || hasLoneSurrogateKey(it.value())) {
                 return true;
             }
         }
@@ -306,7 +376,7 @@ struct ToolEntry
 struct PendingCall
 {
     QJsonValue id;
-    QString idKey;
+    RequestIdKey idKey;
     qsizetype tool = 0;
     QJsonValue progressToken;
     std::optional<double> lastProgress;
@@ -355,30 +425,42 @@ struct McpServer::Private
     QHash<quint64, PendingCall> calls;
     // The calls that run (not canceled), by request id, for the check of a
     // reused id and for a cancel.
-    QHash<QString, quint64> running;
+    QHash<RequestIdKey, quint64> running;
     quint64 nextToken = 1;
 
     std::unique_ptr<McpTerminationSignals> terminationSignals;
+
+    mutable QString cachedMetaName;
+    mutable QString cachedMetaVersion;
+    mutable QJsonObject cachedResultMeta;
+    mutable bool hasCachedResultMeta = false;
 
     QJsonObject resultMeta() const
     {
         // The application's name is never empty while a server runs:
         // QCoreApplication gives it the executable's name by default.
+        const QString serverName = name.isEmpty() ? QCoreApplication::applicationName() : name;
         QString serverVersion = version.isEmpty() ? QCoreApplication::applicationVersion() : version;
         if (serverVersion.isEmpty()) {
             serverVersion = QStringLiteral("0");
         }
-        return QJsonObject{
-            {MetaServerInfo,
-             QJsonObject{
-                 {QLatin1StringView("name"), name.isEmpty() ? QCoreApplication::applicationName() : name},
-                 {QLatin1StringView("version"), serverVersion},
-             }},
-        };
+        if (!hasCachedResultMeta || cachedMetaName != serverName || cachedMetaVersion != serverVersion) {
+            cachedMetaName = serverName;
+            cachedMetaVersion = serverVersion;
+            cachedResultMeta = QJsonObject{
+                {MetaServerInfo,
+                 QJsonObject{
+                     {QLatin1StringView("name"), serverName},
+                     {QLatin1StringView("version"), serverVersion},
+                 }},
+            };
+            hasCachedResultMeta = true;
+        }
+        return cachedResultMeta;
     }
 
     // The running call with this request id, or 0.
-    quint64 activeCall(const QString& key) const
+    quint64 activeCall(const RequestIdKey& key) const
     {
         return running.value(key, 0);
     }
@@ -653,7 +735,7 @@ void McpServer::onLine(const QByteArray& line)
     if (d->ending) {
         return;
     }
-    if (line.trimmed().isEmpty()) {
+    if (isBlankLine(line)) {
         return;
     }
     // A JSON value, not a document: a line that is JSON but not an object
@@ -675,15 +757,19 @@ void McpServer::onLine(const QByteArray& line)
         return;
     }
     const QJsonObject message = document.toObject();
-    const bool hasId = message.contains(QLatin1StringView("id"));
-    const QJsonValue id = message.value(QLatin1StringView("id"));
+    const auto idIt = message.constFind(QLatin1StringView("id"));
+    const bool hasId = idIt != message.constEnd();
+    const QJsonValue id = hasId ? *idIt : QJsonValue(QJsonValue::Undefined);
     const QJsonValue replyId = hasId && isValidId(id) ? id : NoId;
 
-    if (message.value(QLatin1StringView("jsonrpc")) != QJsonValue(QStringLiteral("2.0"))) {
+    const auto jsonrpcIt = message.constFind(QLatin1StringView("jsonrpc"));
+    if (jsonrpcIt == message.constEnd() || !jsonrpcIt->isString()
+        || jsonrpcIt->toStringView() != QLatin1StringView("2.0")) {
         sendError(replyId, ErrorCode::InvalidRequest, QStringLiteral("Invalid Request: jsonrpc must be \"2.0\""));
         return;
     }
-    if (!message.contains(QLatin1StringView("method"))) {
+    const auto methodIt = message.constFind(QLatin1StringView("method"));
+    if (methodIt == message.constEnd()) {
         if (message.contains(QLatin1StringView("result")) || message.contains(QLatin1StringView("error"))) {
             // The server sends no requests, so no response is awaited.
             qCDebug(lcMcp).noquote() << "McpServer: dropped a response, since the server sends no requests";
@@ -692,14 +778,14 @@ void McpServer::onLine(const QByteArray& line)
         sendError(replyId, ErrorCode::InvalidRequest, QStringLiteral("Invalid Request: no method"));
         return;
     }
-    const QJsonValue method = message.value(QLatin1StringView("method"));
-    if (!method.isString()) {
+    if (!methodIt->isString()) {
         sendError(replyId, ErrorCode::InvalidRequest, QStringLiteral("Invalid Request: method must be a string"));
         return;
     }
-    const QString name = method.toString();
-    const bool hasParams = message.contains(QLatin1StringView("params"));
-    const QJsonValue params = message.value(QLatin1StringView("params"));
+    const QString name = methodIt->toString();
+    const auto paramsIt = message.constFind(QLatin1StringView("params"));
+    const bool hasParams = paramsIt != message.constEnd();
+    const QJsonValue params = hasParams ? *paramsIt : QJsonValue(QJsonValue::Undefined);
     if (!hasId) {
         // A notification is never answered, not even when its params are
         // wrong.
@@ -792,7 +878,7 @@ bool McpServer::checkMeta(const QJsonValue& id, const QJsonObject& params)
     }
     // Before the other keys: a client of another revision may require other
     // keys, and what it needs to learn is the version.
-    if (version.toString() != ProtocolVersion) {
+    if (version.toStringView() != ProtocolVersion) {
         sendError(id, ErrorCode::UnsupportedProtocolVersion, QStringLiteral("Unsupported protocol version"),
                   versionData(version));
         return false;
@@ -802,7 +888,8 @@ bool McpServer::checkMeta(const QJsonValue& id, const QJsonObject& params)
                   QStringLiteral("Invalid params: params._meta[\"%1\"] is required").arg(MetaClientCapabilities));
         return false;
     }
-    if (metaObject.contains(MetaProgressToken) && !isValidId(metaObject.value(MetaProgressToken))) {
+    const auto progressIt = metaObject.constFind(MetaProgressToken);
+    if (progressIt != metaObject.constEnd() && !isValidId(*progressIt)) {
         sendError(id, ErrorCode::InvalidParams,
                   QStringLiteral("Invalid params: params._meta.progressToken must be a string of valid UTF-16 or an "
                                  "integer of at most 64 bits"));
@@ -871,14 +958,15 @@ void McpServer::handleToolsCall(const QJsonValue& id, const QJsonObject& params)
         return;
     }
 
-    const QString key = idKey(id);
+    const RequestIdKey key = idKey(id);
     if (d->activeCall(key) != 0) {
         sendError(id, ErrorCode::InvalidRequest, QStringLiteral("Invalid Request: a call with this id is running"));
         return;
     }
 
-    const bool hasArguments = params.contains(QLatin1StringView("arguments"));
-    const QJsonValue argumentsValue = params.value(QLatin1StringView("arguments"));
+    const auto argumentsIt = params.constFind(QLatin1StringView("arguments"));
+    const bool hasArguments = argumentsIt != params.constEnd();
+    const QJsonValue argumentsValue = hasArguments ? *argumentsIt : QJsonValue(QJsonValue::Undefined);
     if (hasArguments && !argumentsValue.isObject()) {
         sendError(id, ErrorCode::InvalidParams, QStringLiteral("Invalid params: arguments must be an object"));
         return;
@@ -898,15 +986,17 @@ void McpServer::handleToolsCall(const QJsonValue& id, const QJsonObject& params)
     }
 
     const quint64 token = d->nextToken++;
+    const auto progressTokenIt = meta.constFind(MetaProgressToken);
+    const bool hasProgressToken = progressTokenIt != meta.constEnd();
     PendingCall pending;
     pending.id = id;
     pending.idKey = key;
     pending.tool = index;
-    pending.progressToken = meta.value(MetaProgressToken);
+    pending.progressToken = hasProgressToken ? *progressTokenIt : QJsonValue(QJsonValue::Undefined);
     d->calls.insert(token, std::move(pending));
     d->running.insert(key, token);
 
-    entry.handler(McpCall(this, token, name, arguments, id, meta, meta.contains(MetaProgressToken)));
+    entry.handler(McpCall(this, token, name, arguments, id, meta, hasProgressToken));
 }
 
 bool McpServer::sendResult(const QJsonValue& id, QJsonObject result)
@@ -1149,7 +1239,7 @@ bool McpServer::finishCall(quint64 token, const McpResult& result)
             // The check refuses a number that is not finite itself, at its
             // place, before it checks anything else.
             errors = entry.output->validate(result.structuredContent());
-        } else {
+        } else if (hasNonFinite(result.structuredContent())) {
             findNonFinite(result.structuredContent(), QString(), errors);
         }
     } else if (entry.output && !result.isError()) {

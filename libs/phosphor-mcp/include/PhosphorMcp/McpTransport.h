@@ -179,14 +179,18 @@ private:
     QSocketNotifier* m_readNotifier = nullptr;
     QSocketNotifier* m_writeNotifier = nullptr;
 
-    // Input not yet sent out as lines, and how far it holds no newline.
+    // Input not yet sent out as lines, its unread start cursor, and how far it
+    // holds no newline.
     QByteArray m_input;
+    qint64 m_inputOffset = 0;
     qint64 m_scanned = 0;
     // Dropping input up to the next newline, after a line over the limit.
     bool m_discarding = false;
 
     QList<QByteArray> m_queue;
-    // Bytes of m_queue.first() already written.
+    // Index of the first unwritten entry in m_queue.
+    qsizetype m_queueHead = 0;
+    // Bytes of m_queue.at(m_queueHead) already written.
     qint64 m_queueOffset = 0;
     qint64 m_queuedBytes = 0;
 };

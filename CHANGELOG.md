@@ -180,6 +180,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-mcp: `McpTransport` adds read and write-queue cursors (`m_inputOffset`, `m_queueHead`) to avoid per-line
+  buffer shifts. It retains input buffer capacity up to 256 KiB and releases larger buffers after draining. This
+  changes the `McpTransport` layout and breaks the ABI. Rebuild code that uses `McpTransport`. `McpTool::isValidName()`
+  checks ASCII characters directly without `QRegularExpression`. `McpServer` uses zero-allocation blank-line,
+  text-validity, and non-finite pre-scans, stores active request ids in a tagged `RequestIdKey`, and caches
+  `resultMeta()`.
 - phosphor-ipc: `IpcRouter` caches per-target `QMetaMethod` tables, coerces call arguments on the stack, and tracks
   dispatch sockets in flat arrays. This changes the `IpcRouter` layout and breaks the ABI. Rebuild code that uses
   `IpcRouter`. `broadcastEvent()` snapshots up to 16 subscribers on the stack, spills to heap storage past 16
