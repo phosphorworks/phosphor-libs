@@ -61,6 +61,13 @@ relative to a `GenericDataLocation` directory, for example `phosphor-works/shade
 | Declared parameters | 48 | `PointerShaderContract::kMaxDeclaredParameters` |
 | Minimum gap between ring samples | 8 ms | `PointerHistory::kMinSampleGapMs` |
 
+## Design notes
+
+- **Flat per-frame pointer ring.** `PointerHistory` stores trail coordinates, timestamps, and speeds in contiguous
+  Structure-of-Arrays buffers with 32-bit slot masks and cached filter blend factors. Per-frame sampling
+  (`notePointer()`, `noteButtons()`, `frameState()`, `isLive()`, `damageRect()`, and `reset()`) and
+  `PointerUniformExtension::apply()` allocate no heap memory.
+
 ## Dependencies
 
 - `Qt6::Core`, `Qt6::Gui`

@@ -168,6 +168,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-pointer: `PointerHistory` replaces its array of padded `Sample` structs with Structure-of-Arrays ring
+  buffers, 32-bit flag masks, and cached exponential blend factors. `PointerUniformExtension` adds active trail-count
+  tracking to zero only previously populated tail slots. Both changes alter member layouts and break the ABI. Rebuild
+  code that uses `PointerHistory` or `PointerUniformExtension`. `PointerShaderRegistry::translatePointerParams()` uses
+  static `uTexture<N>` key tables and a `QStringView` path-traversal check with a `".."` fast path instead of
+  `QRegularExpression`.
 - phosphor-screens: `ScreenManager` replaces `m_virtualGeometryCache` with a flat Structure-of-Arrays topology table
   for steady-state zero-allocation hit-testing and geometry queries. This changes the `ScreenManager` layout and breaks
   the ABI. Rebuild code that uses `ScreenManager`. `VirtualScreenConfig::rotateRegions()` and `VirtualScreenSwapper`

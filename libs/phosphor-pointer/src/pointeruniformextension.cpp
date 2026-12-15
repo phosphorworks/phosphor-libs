@@ -9,6 +9,7 @@
 #include <QMutexLocker>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace PhosphorPointerShaders {
@@ -46,65 +47,67 @@ void PointerUniformExtension::clearDirty()
     m_dirty.store(false, std::memory_order_release);
 }
 
-void PointerUniformExtension::setVec4Locked(float (&dst)[4], float x, float y, float z, float w)
+bool PointerUniformExtension::setVec4Locked(float (&dst)[4], float x, float y, float z, float w)
 {
     if (dst[0] == x && dst[1] == y && dst[2] == z && dst[3] == w) {
-        return;
+        return false;
     }
     dst[0] = x;
     dst[1] = y;
     dst[2] = z;
     dst[3] = w;
-    m_dirty.store(true, std::memory_order_release);
+    return true;
 }
 
-void PointerUniformExtension::setVelocityLocked(const QVector2D& velocity, double filteredSpeed)
+bool PointerUniformExtension::setVelocityLocked(const QVector2D& velocity, double filteredSpeed)
 {
-    setVec4Locked(m_data.uPointerVelocity, velocity.x(), velocity.y(), velocity.length(),
-                  static_cast<float>(filteredSpeed));
+    const float vx = velocity.x();
+    const float vy = velocity.y();
+    const float speed = std::sqrt(vx * vx + vy * vy);
+    return setVec4Locked(m_data.uPointerVelocity, vx, vy, speed, static_cast<float>(filteredSpeed));
 }
 
-void PointerUniformExtension::setPressLocked(const QPointF& pos, double secondsSince, int button)
+bool PointerUniformExtension::setPressLocked(const QPointF& pos, double secondsSince, int button)
 {
-    setVec4Locked(m_data.uPointerPress, static_cast<float>(pos.x()), static_cast<float>(pos.y()),
-                  static_cast<float>(secondsSince), static_cast<float>(button));
+    return setVec4Locked(m_data.uPointerPress, static_cast<float>(pos.x()), static_cast<float>(pos.y()),
+                         static_cast<float>(secondsSince), static_cast<float>(button));
 }
 
-void PointerUniformExtension::setReleaseLocked(const QPointF& pos, double secondsSince, int button)
+bool PointerUniformExtension::setReleaseLocked(const QPointF& pos, double secondsSince, int button)
 {
-    setVec4Locked(m_data.uPointerRelease, static_cast<float>(pos.x()), static_cast<float>(pos.y()),
-                  static_cast<float>(secondsSince), static_cast<float>(button));
+    return setVec4Locked(m_data.uPointerRelease, static_cast<float>(pos.x()), static_cast<float>(pos.y()),
+                         static_cast<float>(secondsSince), static_cast<float>(button));
 }
 
-void PointerUniformExtension::setStateLocked(int buttonsMask, double idleSeconds, double scale)
+bool PointerUniformExtension::setStateLocked(int buttonsMask, double idleSeconds, double scale)
 {
     // .w is the trail count, owned by setTrail; keep it.
-    setVec4Locked(m_data.uPointerState, static_cast<float>(buttonsMask), static_cast<float>(idleSeconds),
-                  static_cast<float>(scale), m_data.uPointerState[3]);
+    return setVec4Locked(m_data.uPointerState, static_cast<float>(buttonsMask), static_cast<float>(idleSeconds),
+                         static_cast<float>(scale), m_data.uPointerState[3]);
 }
 
-void PointerUniformExtension::setCursorRectLocked(const QRectF& rect)
+bool PointerUniformExtension::setCursorRectLocked(const QRectF& rect)
 {
-    setVec4Locked(m_data.uCursorRect, static_cast<float>(rect.x()), static_cast<float>(rect.y()),
-                  static_cast<float>(rect.width()), static_cast<float>(rect.height()));
+    return setVec4Locked(m_data.uCursorRect, static_cast<float>(rect.x()), static_cast<float>(rect.y()),
+                         static_cast<float>(rect.width()), static_cast<float>(rect.height()));
 }
 
-void PointerUniformExtension::setFlagsLocked(bool hasSprite, double scale, float pressSeed, float releaseSeed)
+bool PointerUniformExtension::setFlagsLocked(bool hasSprite, double scale, float pressSeed, float releaseSeed)
 {
     // Every flag lane in one write: the sprite flag from the frame, the reach
     // from the pack, scaled by the frame's canvas scale, and the seeds of the
     // last press and release.
     const float s = scale > 0.0 ? static_cast<float>(scale) : 1.0f;
-    setVec4Locked(m_data.uPointerFlags, hasSprite ? 1.0f : 0.0f, static_cast<float>(m_reachLogicalPx) * s,
-                  PhosphorShaders::clampLegSeed(pressSeed), PhosphorShaders::clampLegSeed(releaseSeed));
+    return setVec4Locked(m_data.uPointerFlags, hasSprite ? 1.0f : 0.0f, static_cast<float>(m_reachLogicalPx) * s,
+                         PhosphorShaders::clampLegSeed(pressSeed), PhosphorShaders::clampLegSeed(releaseSeed));
 }
 
-void PointerUniformExtension::setTrailLocked(std::span<const QVector4D> trail)
+bool PointerUniformExtension::setTrailLocked(std::span<const QVector4D> trail)
 {
     const int count = static_cast<int>(std::min<size_t>(trail.size(), PointerShaderContract::kMaxTrailPoints));
     bool changed = false;
-    for (int i = 0; i < PointerShaderContract::kMaxTrailPoints; ++i) {
-        const QVector4D v = i < count ? trail[static_cast<size_t>(i)] : QVector4D();
+    for (int i = 0; i < count; ++i) {
+        const QVector4D& v = trail[static_cast<size_t>(i)];
         float* dst = m_data.uPointerTrail[i];
         if (dst[0] != v.x() || dst[1] != v.y() || dst[2] != v.z() || dst[3] != v.w()) {
             dst[0] = v.x();
@@ -114,53 +117,71 @@ void PointerUniformExtension::setTrailLocked(std::span<const QVector4D> trail)
             changed = true;
         }
     }
+    if (count < m_activeTrailCount) {
+        // Zero only previously populated tail slots rather than scanning all 32 entries.
+        std::memset(m_data.uPointerTrail + count, 0,
+                    static_cast<size_t>(m_activeTrailCount - count) * sizeof(m_data.uPointerTrail[0]));
+        changed = true;
+    }
+    m_activeTrailCount = count;
+
     const float countF = static_cast<float>(count);
     if (m_data.uPointerState[3] != countF) {
         m_data.uPointerState[3] = countF;
         changed = true;
     }
-    if (changed) {
-        m_dirty.store(true, std::memory_order_release);
-    }
+    return changed;
 }
 
 void PointerUniformExtension::setVelocity(const QVector2D& velocity, double filteredSpeed)
 {
     QMutexLocker lock(&m_mutex);
-    setVelocityLocked(velocity, filteredSpeed);
+    if (setVelocityLocked(velocity, filteredSpeed)) {
+        m_dirty.store(true, std::memory_order_release);
+    }
 }
 
 void PointerUniformExtension::setPress(const QPointF& pos, double secondsSince, int button)
 {
     QMutexLocker lock(&m_mutex);
-    setPressLocked(pos, secondsSince, button);
+    if (setPressLocked(pos, secondsSince, button)) {
+        m_dirty.store(true, std::memory_order_release);
+    }
 }
 
 void PointerUniformExtension::setRelease(const QPointF& pos, double secondsSince, int button)
 {
     QMutexLocker lock(&m_mutex);
-    setReleaseLocked(pos, secondsSince, button);
+    if (setReleaseLocked(pos, secondsSince, button)) {
+        m_dirty.store(true, std::memory_order_release);
+    }
 }
 
 void PointerUniformExtension::setState(int buttonsMask, double idleSeconds, double scale)
 {
     QMutexLocker lock(&m_mutex);
-    setStateLocked(buttonsMask, idleSeconds, scale);
+    if (setStateLocked(buttonsMask, idleSeconds, scale)) {
+        m_dirty.store(true, std::memory_order_release);
+    }
 }
 
 void PointerUniformExtension::setCursorRect(const QRectF& rect)
 {
     QMutexLocker lock(&m_mutex);
-    setCursorRectLocked(rect);
+    if (setCursorRectLocked(rect)) {
+        m_dirty.store(true, std::memory_order_release);
+    }
 }
 
 void PointerUniformExtension::setHasCursorSprite(bool has)
 {
     QMutexLocker lock(&m_mutex);
     // .y is the reach, owned by setReachLogicalPx / apply, and .zw the seeds,
-    // owned by apply — keep them.
-    setVec4Locked(m_data.uPointerFlags, has ? 1.0f : 0.0f, m_data.uPointerFlags[1], m_data.uPointerFlags[2],
-                  m_data.uPointerFlags[3]);
+    // owned by apply. Keep them.
+    if (setVec4Locked(m_data.uPointerFlags, has ? 1.0f : 0.0f, m_data.uPointerFlags[1], m_data.uPointerFlags[2],
+                      m_data.uPointerFlags[3])) {
+        m_dirty.store(true, std::memory_order_release);
+    }
 }
 
 void PointerUniformExtension::setReachLogicalPx(double reach)
@@ -170,14 +191,18 @@ void PointerUniformExtension::setReachLogicalPx(double reach)
     // Re-derive the device value against the scale already in the state lane
     // so a reach change lands this frame rather than on the next apply.
     const float scale = m_data.uPointerState[2] > 0.0f ? m_data.uPointerState[2] : 1.0f;
-    setVec4Locked(m_data.uPointerFlags, m_data.uPointerFlags[0], static_cast<float>(m_reachLogicalPx) * scale,
-                  m_data.uPointerFlags[2], m_data.uPointerFlags[3]);
+    if (setVec4Locked(m_data.uPointerFlags, m_data.uPointerFlags[0], static_cast<float>(m_reachLogicalPx) * scale,
+                      m_data.uPointerFlags[2], m_data.uPointerFlags[3])) {
+        m_dirty.store(true, std::memory_order_release);
+    }
 }
 
 void PointerUniformExtension::setTrail(std::span<const QVector4D> trail)
 {
     QMutexLocker lock(&m_mutex);
-    setTrailLocked(trail);
+    if (setTrailLocked(trail)) {
+        m_dirty.store(true, std::memory_order_release);
+    }
 }
 
 void PointerUniformExtension::apply(const PointerFrameState& state)
@@ -186,14 +211,18 @@ void PointerUniformExtension::apply(const PointerFrameState& state)
     // render thread can never copy a tail with this frame's velocity and the
     // previous frame's trail: the frame lands atomically or not at all.
     QMutexLocker lock(&m_mutex);
-    setVelocityLocked(state.velocity, state.filteredSpeed);
-    setPressLocked(state.pressPos, state.pressSecondsSince, state.pressButton);
-    setReleaseLocked(state.releasePos, state.releaseSecondsSince, state.releaseButton);
-    setStateLocked(state.buttons, state.idleSeconds, state.scale);
-    setCursorRectLocked(state.cursorRect);
-    setFlagsLocked(state.hasSprite, state.scale, state.pressSeed, state.releaseSeed);
+    bool changed = false;
+    changed |= setVelocityLocked(state.velocity, state.filteredSpeed);
+    changed |= setPressLocked(state.pressPos, state.pressSecondsSince, state.pressButton);
+    changed |= setReleaseLocked(state.releasePos, state.releaseSecondsSince, state.releaseButton);
+    changed |= setStateLocked(state.buttons, state.idleSeconds, state.scale);
+    changed |= setCursorRectLocked(state.cursorRect);
+    changed |= setFlagsLocked(state.hasSprite, state.scale, state.pressSeed, state.releaseSeed);
     const int count = std::clamp(state.trailCount, 0, PointerShaderContract::kMaxTrailPoints);
-    setTrailLocked(std::span<const QVector4D>(state.trail.data(), static_cast<size_t>(count)));
+    changed |= setTrailLocked(std::span<const QVector4D>(state.trail.data(), static_cast<size_t>(count)));
+    if (changed) {
+        m_dirty.store(true, std::memory_order_release);
+    }
 }
 
 } // namespace PhosphorPointerShaders

@@ -13,6 +13,7 @@
 #include <Qt>
 
 #include <array>
+#include <cstdint>
 #include <optional>
 
 namespace PhosphorPointerShaders {
@@ -93,6 +94,10 @@ namespace PhosphorPointerShaders {
 /// the chain is live while an event is younger than `trailSeconds`, and the
 /// damage rect includes a point while it is younger than `trailSeconds`. At
 /// exactly the bound the window has closed.
+///
+/// Threading: `PointerHistory` is not thread-safe. Call every method,
+/// including `frameState() const`, from one thread because lazy filter caches
+/// are unsynchronized.
 class PHOSPHORPOINTER_EXPORT PointerHistory
 {
 public:
@@ -227,35 +232,23 @@ public:
     void reset();
 
 private:
-    struct Sample
-    {
-        QPointF pos;
-        qint64 timeMs = 0;
-        /// When this slot was appended. An in-place refresh moves timeMs but
-        /// not this, so the interval is measured from the append and the ring
-        /// keeps filling while the pointer moves.
-        qint64 anchorMs = 0;
-        double speed = 0.0;
-        /// False for a slot appended while the pointer rested (the interval
-        /// passed with no movement of a pixel): it holds the ring's minimum
-        /// sampling rate but is not motion, so the filter skips it.
-        bool motion = true;
-        /// True when the event that appended or refreshed this slot came
-        /// after a park (`kVelocityHoldMs` or more since the previous
-        /// accepted event): the stroke the filter walks begins here.
-        bool strokeStart = false;
-    };
+    static_assert((kCapacity & (kCapacity - 1)) == 0, "kCapacity must be a power of two for bitmask ring indexing");
+    static_assert(kCapacity <= 32, "ring flag bitmasks require kCapacity <= 32");
 
-    const Sample& sampleAt(int newestFirstIndex) const;
-    static double secondsBetween(qint64 laterMs, qint64 earlierMs);
+    [[nodiscard]] int slotAt(int newestFirstIndex) const noexcept
+    {
+        return (m_head - newestFirstIndex) & (kCapacity - 1);
+    }
+    static double secondsBetween(qint64 laterMs, qint64 earlierMs) noexcept;
     /// Speed of a move from @p earlier to @p devicePx at @p nowMs, or 0 when
     /// the pair is not a usable pairing (see the header comment).
-    static double speedOver(const QPointF& earlierPos, qint64 earlierMs, const QPointF& devicePx, qint64 nowMs);
+    static double speedOver(const QPointF& earlierPos, qint64 earlierMs, const QPointF& devicePx,
+                            qint64 nowMs) noexcept;
     /// Record @p devicePx at @p nowMs as the newest accepted motion event,
     /// with the previous one (if @p hasPrev) as its velocity pairing and
     /// @p speed as the speed scored over that pairing.
     void acceptEvent(const QPointF& devicePx, qint64 nowMs, double speed, bool hasPrev, const QPointF& prevPos,
-                     qint64 prevMs);
+                     qint64 prevMs) noexcept;
     /// The exponentially filtered speed over the current stroke (see the
     /// header comment), in device px/s.
     [[nodiscard]] double filteredSpeed() const;
@@ -263,7 +256,29 @@ private:
     double m_trailSeconds = 0.0;
     qint64 m_sampleIntervalMs = kMinSampleGapMs;
 
-    std::array<Sample, kCapacity> m_ring{};
+    // Structure-of-Arrays ring buffers let each hot consumer (frameState,
+    // damageRect, filteredSpeed) read only the columns it needs. Per-slot flags
+    // pack into 32-bit masks instead of padded booleans.
+    std::array<double, kCapacity> m_posX{};
+    std::array<double, kCapacity> m_posY{};
+    std::array<qint64, kCapacity> m_timeMs{};
+    /// When each slot was appended. An in-place refresh moves m_timeMs but not
+    /// m_anchorMs, so the interval is measured from the append and the ring
+    /// keeps filling while the pointer moves.
+    std::array<qint64, kCapacity> m_anchorMs{};
+    std::array<double, kCapacity> m_speed{};
+    /// Cached exponential blend factor `1 - exp(-dt / kSpeedFilterTauSeconds)`
+    /// per slot, valid when the matching bit in m_blendValidMask is set.
+    mutable std::array<double, kCapacity> m_blendA{};
+    /// Bit s is 1 when slot s carries motion (false for rest or seeded slots).
+    uint32_t m_motionMask = 0;
+    /// Bit s is 1 when slot s starts a new stroke after a park or clock step.
+    uint32_t m_strokeStartMask = 0;
+    /// Bit s is 1 when m_blendA[s] is valid for slot s and its prior motion slot.
+    mutable uint32_t m_blendValidMask = 0;
+    mutable double m_cachedFilteredSpeed = 0.0;
+    mutable bool m_filteredSpeedDirty = false;
+
     int m_head = 0; ///< index of the newest sample (valid when m_count > 0)
     int m_count = 0;
 

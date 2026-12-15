@@ -5,7 +5,6 @@
 
 #include <PhosphorShaders/BaseUniforms.h>
 
-#include <QLineF>
 #include <QVector2D>
 #include <QVector4D>
 
@@ -60,14 +59,9 @@ Qt::MouseButton firstOf(Qt::MouseButtons set)
 
 PointerHistory::PointerHistory() = default;
 
-double PointerHistory::secondsBetween(qint64 laterMs, qint64 earlierMs)
+double PointerHistory::secondsBetween(qint64 laterMs, qint64 earlierMs) noexcept
 {
     return static_cast<double>(laterMs - earlierMs) / 1000.0;
-}
-
-const PointerHistory::Sample& PointerHistory::sampleAt(int newestFirstIndex) const
-{
-    return m_ring[static_cast<size_t>((m_head - newestFirstIndex + kCapacity) % kCapacity)];
 }
 
 void PointerHistory::setTrailSeconds(double seconds)
@@ -85,7 +79,8 @@ void PointerHistory::setTrailSeconds(double seconds)
     m_sampleIntervalMs = std::max(kMinSampleGapMs, spread);
 }
 
-double PointerHistory::speedOver(const QPointF& earlierPos, qint64 earlierMs, const QPointF& devicePx, qint64 nowMs)
+double PointerHistory::speedOver(const QPointF& earlierPos, qint64 earlierMs, const QPointF& devicePx,
+                                 qint64 nowMs) noexcept
 {
     // Speed only over a usable pairing. A gap at or past the hold is the
     // pointer coming back from parked, and dividing over the idle time would
@@ -99,18 +94,19 @@ double PointerHistory::speedOver(const QPointF& earlierPos, qint64 earlierMs, co
         return 0.0;
     }
     const double dt = std::max(secondsBetween(nowMs, earlierMs), kVelocityMinDtSeconds);
-    return QLineF(earlierPos, devicePx).length() / dt;
+    const double dx = devicePx.x() - earlierPos.x();
+    const double dy = devicePx.y() - earlierPos.y();
+    return std::sqrt(dx * dx + dy * dy) / dt;
 }
 
 void PointerHistory::notePointer(const QPointF& devicePx, qint64 nowMs)
 {
     // Exported API, so the position is validated the way setTrailSeconds
-    // validates its own argument. A non-finite coordinate is not merely
-    // useless: QLineF::length() on it is not >= kMinSampleDistancePx, so it
-    // would be read as "did not move" and land as a rest slot, and from there
-    // it reaches the shader as a NaN vertex that poisons every span whose
-    // tangent touches it. Neither shipped host can produce one; the point is
-    // that this is the boundary where that is guaranteed.
+    // validates its own argument. Without the finiteness guard, NaN fails the
+    // squared-distance threshold and lands as a rest slot, while infinity
+    // passes the threshold and poisons shader vertices and tangents. Neither
+    // shipped host produces non-finite coordinates, and this boundary rejects
+    // them unconditionally.
     if (!std::isfinite(devicePx.x()) || !std::isfinite(devicePx.y())) {
         return;
     }
@@ -162,14 +158,17 @@ void PointerHistory::notePointer(const QPointF& devicePx, qint64 nowMs)
         acceptEvent(devicePx, nowMs, speed, hasPrev, prevPos, prevMs);
     };
     if (m_count > 0) {
-        Sample& newest = m_ring[static_cast<size_t>(m_head)];
+        const auto headSlot = static_cast<size_t>(m_head);
         // Measured against the last ACCEPTED event rather than the head slot:
         // a creep of under a pixel per sample interval would otherwise leave
         // stationary appends at each drifted position, never counting as
         // motion while the pointer was plainly moving. Against the event the
         // drift accumulates and is a move once it reaches a pixel.
-        const QPointF motionOrigin = hasPrev ? prevPos : newest.pos;
-        const bool moved = QLineF(motionOrigin, devicePx).length() >= kMinSampleDistancePx;
+        const double originX = hasPrev ? prevPos.x() : m_posX[headSlot];
+        const double originY = hasPrev ? prevPos.y() : m_posY[headSlot];
+        const double dx = devicePx.x() - originX;
+        const double dy = devicePx.y() - originY;
+        const bool moved = (dx * dx + dy * dy) >= (kMinSampleDistancePx * kMinSampleDistancePx);
         // Measured from the append, not the last refresh, or a continuously
         // moving pointer would refresh forever and never fill the ring. A
         // gap of zero or less is inside the interval too: the compositor's
@@ -177,19 +176,11 @@ void PointerHistory::notePointer(const QPointF& devicePx, qint64 nowMs)
         // in the append's own millisecond, so letting those append would
         // hand each one a slot and fill the ring the interval exists to
         // spread.
-        const qint64 gapMs = nowMs - newest.anchorMs;
+        const qint64 gapMs = nowMs - m_anchorMs[headSlot];
         // A clock step leaves the head's anchor on the OLD timeline, so the
         // gap reads negative and every following event looks like it landed
-        // inside the interval — the head would refresh forever and the ring
-        // would never advance again. The discontinuity forces the append, and
-        // the new slot re-anchors the ring the way accepting the event
-        // re-anchors the pairing.
-        //
-        // Under a STATIONARY pointer the append below is a rest slot, which
-        // does not accept the event, so the pairing and the idle clock stay on
-        // the old timeline until the first real move re-anchors them. That
-        // self-heals and reads as live throughout, because a frozen anchor
-        // after a backwards step sits in the future.
+        // inside the interval. The discontinuity forces the append, and the
+        // new slot re-anchors the ring.
         if (!clockStepped && gapMs < m_sampleIntervalMs) {
             // Inside the sample interval. The slot is not appended to, or the
             // ring would fill with a few ms of motion and the tail could never
@@ -202,17 +193,23 @@ void PointerHistory::notePointer(const QPointF& devicePx, qint64 nowMs)
                 return;
             }
             const double speed = scoreSpeed();
-            newest.pos = devicePx;
+            const uint32_t headBit = uint32_t{1} << static_cast<unsigned>(m_head);
+            m_posX[headSlot] = devicePx.x();
+            m_posY[headSlot] = devicePx.y();
             // Never backwards, for the same reason accept() guards the idle
             // clock: a stepped-back stamp must not put the head's age behind
             // the slot after it and invert the newest-first age ordering the
             // contract promises.
-            newest.timeMs = std::max(newest.timeMs, nowMs);
-            newest.speed = speed;
-            newest.motion = true;
+            m_timeMs[headSlot] = std::max(m_timeMs[headSlot], nowMs);
+            m_speed[headSlot] = speed;
+            m_motionMask |= headBit;
             // A stroke can begin on a refresh too: a park shorter than the
             // interval but past the hold lands in the same slot.
-            newest.strokeStart = newest.strokeStart || strokeStart;
+            if (strokeStart) {
+                m_strokeStartMask |= headBit;
+            }
+            m_blendValidMask &= ~headBit;
+            m_filteredSpeedDirty = true;
             accept(speed);
             return;
         }
@@ -223,21 +220,45 @@ void PointerHistory::notePointer(const QPointF& devicePx, qint64 nowMs)
             // running, the pairing stays put and the filter skips it, so a
             // resting pointer reads the same on the preview, which feeds
             // every tick, as on the compositor, which feeds nothing.
-            m_head = (m_head + 1) % kCapacity;
-            m_ring[static_cast<size_t>(m_head)] = Sample{devicePx, nowMs, nowMs, 0.0, false, false};
+            m_head = (m_head + 1) & (kCapacity - 1);
+            const auto slot = static_cast<size_t>(m_head);
+            const uint32_t bit = uint32_t{1} << static_cast<unsigned>(m_head);
+            m_posX[slot] = devicePx.x();
+            m_posY[slot] = devicePx.y();
+            m_timeMs[slot] = nowMs;
+            m_anchorMs[slot] = nowMs;
+            m_speed[slot] = 0.0;
+            m_motionMask &= ~bit;
+            m_strokeStartMask &= ~bit;
+            m_blendValidMask &= ~bit;
             m_count = std::min(m_count + 1, kCapacity);
+            m_filteredSpeedDirty = true;
             return;
         }
     }
     const double speed = scoreSpeed();
-    m_head = m_count > 0 ? (m_head + 1) % kCapacity : 0;
-    m_ring[static_cast<size_t>(m_head)] = Sample{devicePx, nowMs, nowMs, speed, true, strokeStart};
+    m_head = m_count > 0 ? ((m_head + 1) & (kCapacity - 1)) : 0;
+    const auto slot = static_cast<size_t>(m_head);
+    const uint32_t bit = uint32_t{1} << static_cast<unsigned>(m_head);
+    m_posX[slot] = devicePx.x();
+    m_posY[slot] = devicePx.y();
+    m_timeMs[slot] = nowMs;
+    m_anchorMs[slot] = nowMs;
+    m_speed[slot] = speed;
+    m_motionMask |= bit;
+    if (strokeStart) {
+        m_strokeStartMask |= bit;
+    } else {
+        m_strokeStartMask &= ~bit;
+    }
+    m_blendValidMask &= ~bit;
     m_count = std::min(m_count + 1, kCapacity);
+    m_filteredSpeedDirty = true;
     accept(speed);
 }
 
 void PointerHistory::acceptEvent(const QPointF& devicePx, qint64 nowMs, double speed, bool hasPrev,
-                                 const QPointF& prevPos, qint64 prevMs)
+                                 const QPointF& prevPos, qint64 prevMs) noexcept
 {
     m_hasPrevEvent = hasPrev;
     m_prevEventPos = prevPos;
@@ -251,39 +272,51 @@ void PointerHistory::acceptEvent(const QPointF& devicePx, qint64 nowMs, double s
 
 double PointerHistory::filteredSpeed() const
 {
+    if (!m_filteredSpeedDirty) {
+        return m_cachedFilteredSpeed;
+    }
+    m_filteredSpeedDirty = false;
+    if (m_motionMask == 0 || m_count <= 0) {
+        m_cachedFilteredSpeed = 0.0;
+        return 0.0;
+    }
     // The newest MOTION sample: slots appended while the pointer rested sit
     // in front of it and are skipped, so a rest neither decays nor resets
     // the figure on either host.
     int newest = 0;
-    while (newest < m_count && !sampleAt(newest).motion) {
+    while (newest < m_count) {
+        const int slot = slotAt(newest);
+        if ((m_motionMask & (uint32_t{1} << static_cast<unsigned>(slot))) != 0) {
+            break;
+        }
         ++newest;
     }
     if (newest >= m_count) {
+        m_cachedFilteredSpeed = 0.0;
         return 0.0;
     }
     // Back to the stroke's start, marked at the event that followed a park.
     int oldest = newest;
     for (int i = newest; i < m_count; ++i) {
-        if (!sampleAt(i).motion) {
+        const int slot = slotAt(i);
+        const uint32_t bit = uint32_t{1} << static_cast<unsigned>(slot);
+        if ((m_motionMask & bit) == 0) {
             continue;
         }
         oldest = i;
-        if (sampleAt(i).strokeStart) {
+        if ((m_strokeStartMask & bit) != 0) {
             break;
         }
     }
     // The stroke's first sample is scored 0 at the event that started the
-    // stroke (it has no usable pairing: it is the first event, or the one
-    // after a park), so an UNSCORED start is the boundary but not the seed.
-    // The seed is the oldest sample with a scored speed, or a short stroke
-    // would read as a fraction of its speed (a three-sample nudge after a
-    // park at 71 percent of it). A start slot that a later in-interval event
-    // refreshed in place carries that event's scored speed and seeds. Only
-    // when an unscored start is the single motion sample is its 0 the answer.
+    // stroke, so an unscored start is the boundary but not the seed.
     int seed = oldest;
-    if (seed > newest && sampleAt(seed).strokeStart && sampleAt(seed).speed <= 0.0) {
+    const int oldestSlot = slotAt(seed);
+    const uint32_t oldestBit = uint32_t{1} << static_cast<unsigned>(oldestSlot);
+    if (seed > newest && (m_strokeStartMask & oldestBit) != 0 && m_speed[static_cast<size_t>(oldestSlot)] <= 0.0) {
         for (int i = seed - 1; i >= newest; --i) {
-            if (sampleAt(i).motion) {
+            const int slot = slotAt(i);
+            if ((m_motionMask & (uint32_t{1} << static_cast<unsigned>(slot))) != 0) {
                 seed = i;
                 break;
             }
@@ -291,21 +324,32 @@ double PointerHistory::filteredSpeed() const
     }
     // An exponential filter with a TIME constant, seeded from that sample
     // rather than 0 so a short stroke is not biased toward standing still.
-    // Each sample's weight comes from the gap it actually spans, so the
-    // response is the same whatever the trail window spaced the ring at; see
-    // kSpeedFilterTauSeconds for why that matters.
-    double filtered = sampleAt(seed).speed;
-    qint64 prevMs = sampleAt(seed).timeMs;
+    // Each slot caches its blend factor once computed against its unchanging
+    // preceding motion slot, so steady motion costs at most one std::exp().
+    const auto seedSlot = static_cast<size_t>(slotAt(seed));
+    double filtered = m_speed[seedSlot];
+    qint64 prevMs = m_timeMs[seedSlot];
     for (int i = seed - 1; i >= newest; --i) {
-        if (!sampleAt(i).motion) {
+        const int slot = slotAt(i);
+        const uint32_t bit = uint32_t{1} << static_cast<unsigned>(slot);
+        if ((m_motionMask & bit) == 0) {
             continue;
         }
-        const double dt = std::max(secondsBetween(sampleAt(i).timeMs, prevMs), 0.0);
-        const double a = 1.0 - std::exp(-dt / kSpeedFilterTauSeconds);
-        filtered = filtered * (1.0 - a) + sampleAt(i).speed * a;
-        prevMs = sampleAt(i).timeMs;
+        const auto s = static_cast<size_t>(slot);
+        double a = 0.0;
+        if ((m_blendValidMask & bit) != 0) {
+            a = m_blendA[s];
+        } else {
+            const double dt = std::max(secondsBetween(m_timeMs[s], prevMs), 0.0);
+            a = 1.0 - std::exp(-dt / kSpeedFilterTauSeconds);
+            m_blendA[s] = a;
+            m_blendValidMask |= bit;
+        }
+        filtered = filtered * (1.0 - a) + m_speed[s] * a;
+        prevMs = m_timeMs[s];
     }
-    return std::max(filtered, 0.0);
+    m_cachedFilteredSpeed = std::max(filtered, 0.0);
+    return m_cachedFilteredSpeed;
 }
 
 void PointerHistory::seedPosition(const QPointF& devicePx, qint64 nowMs)
@@ -322,7 +366,16 @@ void PointerHistory::seedPosition(const QPointF& devicePx, qint64 nowMs)
     // every tick. Seeding through notePointer would have made a click after
     // a reset count as a move on the compositor alone.
     m_head = 0;
-    m_ring[0] = Sample{devicePx, nowMs, nowMs, 0.0, false, false};
+    m_posX[0] = devicePx.x();
+    m_posY[0] = devicePx.y();
+    m_timeMs[0] = nowMs;
+    m_anchorMs[0] = nowMs;
+    m_speed[0] = 0.0;
+    m_motionMask = 0;
+    m_strokeStartMask = 0;
+    m_blendValidMask = 0;
+    m_cachedFilteredSpeed = 0.0;
+    m_filteredSpeedDirty = false;
     m_count = 1;
 }
 
@@ -388,10 +441,11 @@ PointerFrameState PointerHistory::frameState(qint64 nowMs, double scale) const
     // capacity, which the ring never exceeds, so no allocation per frame.
     s.trailCount = m_count;
     for (int i = 0; i < m_count; ++i) {
-        const Sample& sample = sampleAt(i);
-        s.trail[static_cast<size_t>(i)] = QVector4D(
-            static_cast<float>(sample.pos.x()), static_cast<float>(sample.pos.y()),
-            static_cast<float>(std::max(0.0, secondsBetween(nowMs, sample.timeMs))), static_cast<float>(sample.speed));
+        const auto slot = static_cast<size_t>(slotAt(i));
+        s.trail[static_cast<size_t>(i)] =
+            QVector4D(static_cast<float>(m_posX[slot]), static_cast<float>(m_posY[slot]),
+                      static_cast<float>(std::max(0.0, secondsBetween(nowMs, m_timeMs[slot]))),
+                      static_cast<float>(m_speed[slot]));
     }
     return s;
 }
@@ -414,32 +468,37 @@ QRectF PointerHistory::damageRect(double reachDevicePx, qint64 nowMs, double tra
     double minY = 0.0;
     double maxX = 0.0;
     double maxY = 0.0;
-    const auto include = [&](const QPointF& p) {
+    const auto includeXY = [&](double x, double y) {
         if (!any) {
-            minX = maxX = p.x();
-            minY = maxY = p.y();
+            minX = maxX = x;
+            minY = maxY = y;
             any = true;
             return;
         }
-        minX = std::min(minX, p.x());
-        minY = std::min(minY, p.y());
-        maxX = std::max(maxX, p.x());
-        maxY = std::max(maxY, p.y());
+        minX = std::min(minX, x);
+        minY = std::min(minY, y);
+        maxX = std::max(maxX, x);
+        maxY = std::max(maxY, y);
     };
-    std::array<QPointF, kCapacity> live{};
+    std::array<double, kCapacity> liveX{};
+    std::array<double, kCapacity> liveY{};
     int liveCount = 0;
     for (int i = 0; i < m_count; ++i) {
-        const Sample& sample = sampleAt(i);
-        if (secondsBetween(nowMs, sample.timeMs) < trailSeconds) {
-            include(sample.pos);
-            live[static_cast<size_t>(liveCount++)] = sample.pos;
+        const auto slot = static_cast<size_t>(slotAt(i));
+        if (secondsBetween(nowMs, m_timeMs[slot]) < trailSeconds) {
+            const double x = m_posX[slot];
+            const double y = m_posY[slot];
+            includeXY(x, y);
+            liveX[static_cast<size_t>(liveCount)] = x;
+            liveY[static_cast<size_t>(liveCount)] = y;
+            ++liveCount;
         }
     }
     if (m_hasPress && secondsBetween(nowMs, m_pressMs) < trailSeconds) {
-        include(m_pressPos);
+        includeXY(m_pressPos.x(), m_pressPos.y());
     }
     if (m_hasRelease && secondsBetween(nowMs, m_releaseMs) < trailSeconds) {
-        include(m_releasePos);
+        includeXY(m_releasePos.x(), m_releasePos.y());
     }
     if (!any) {
         // Defensive only: isLive() above means the newest sample, the press
@@ -447,31 +506,23 @@ QRectF PointerHistory::damageRect(double reachDevicePx, qint64 nowMs, double tra
         // by the tests above, so this cannot be reached.
         return {};
     }
-    // Every path pack strokes a Catmull-Rom curve through the SMOOTHED
-    // samples, not the straight chords between the raw ones this box is built
-    // from, and that curve is allowed to bulge outside them. The packs already
-    // pay for the overshoot in their own reject boxes (pointerCurveBulge in
-    // data/pointer/shared/pointer_lib.glsl); without the same allowance here
-    // the host repaints a rect the packs are entitled to paint outside of, and
-    // the stroke is cut flat at the damage edge on a fast curved sweep. It
-    // bites hardest on the packs whose paint limit IS the reach, which have no
-    // slack to absorb it.
-    //
-    // The bound: the curve leaves the box of its span's endpoints by at most
-    // tension/3 of the longer neighbor chord, |c2 - c0| or |c3 - c1|. Those
-    // are SMOOTHED points, and a smoothed point is a convex blend of three
-    // consecutive raw samples, so both chords lie inside the diameter of the
-    // five raw samples one span can reach -- indices no more than four apart.
-    // Taking the widest such pair holds for every smoothing setting, which is
-    // why this needs no knowledge of the packs' own parameters.
-    double widestSpan = 0.0;
+    // Path packs stroke a Catmull-Rom curve through 3-point smoothed samples.
+    // That curve bulges past the chord box by at most tension / 3 of the widest
+    // 5-sample span. Match pointerCurveBulge in pointer_lib.glsl across indices
+    // up to i + 4. Track squared distances inside the loop and apply std::sqrt
+    // once after the loop.
+    double widestSpanSq = 0.0;
     for (int i = 0; i < liveCount; ++i) {
+        const double ix = liveX[static_cast<size_t>(i)];
+        const double iy = liveY[static_cast<size_t>(i)];
         const int last = std::min(i + 4, liveCount - 1);
         for (int j = i + 1; j <= last; ++j) {
-            widestSpan =
-                std::max(widestSpan, QLineF(live[static_cast<size_t>(i)], live[static_cast<size_t>(j)]).length());
+            const double dx = liveX[static_cast<size_t>(j)] - ix;
+            const double dy = liveY[static_cast<size_t>(j)] - iy;
+            widestSpanSq = std::max(widestSpanSq, dx * dx + dy * dy);
         }
     }
+    const double widestSpan = std::sqrt(widestSpanSq);
     const double curveAllowance = PointerShaderContract::kPointerCurveTension * (1.0 / 3.0) * widestSpan;
     const double r = std::max(0.0, reachDevicePx) + curveAllowance;
     return QRectF(QPointF(minX, minY), QPointF(maxX, maxY)).adjusted(-r, -r, r, r);
@@ -479,14 +530,39 @@ QRectF PointerHistory::damageRect(double reachDevicePx, qint64 nowMs, double tra
 
 void PointerHistory::reset()
 {
-    // The window and the seed generator are host configuration, not pointer
-    // state: a reset on an output crossing must not drop the sampler back to
-    // the 8 ms floor, nor a reference render back to the global generator.
-    const double trail = m_trailSeconds;
-    std::optional<QRandomGenerator> generator = std::move(m_seedGenerator);
-    *this = PointerHistory();
-    setTrailSeconds(trail);
-    m_seedGenerator = std::move(generator);
+    // Keep m_trailSeconds, m_sampleIntervalMs, and m_seedGenerator intact
+    // because they are host configuration, not pointer state.
+    m_motionMask = 0;
+    m_strokeStartMask = 0;
+    m_blendValidMask = 0;
+    m_cachedFilteredSpeed = 0.0;
+    m_filteredSpeedDirty = false;
+    m_head = 0;
+    m_count = 0;
+
+    m_lastMotionMs = 0;
+    m_hasMotion = false;
+
+    m_lastEventPos = QPointF();
+    m_lastEventMs = 0;
+    m_lastEventSpeed = 0.0;
+    m_prevEventPos = QPointF();
+    m_prevEventMs = 0;
+    m_hasPrevEvent = false;
+
+    m_pressPos = QPointF();
+    m_pressMs = 0;
+    m_pressButton = 0;
+    m_pressSeed = 0.0f;
+    m_hasPress = false;
+
+    m_releasePos = QPointF();
+    m_releaseMs = 0;
+    m_releaseButton = 0;
+    m_releaseSeed = 0.0f;
+    m_hasRelease = false;
+
+    m_buttonsMask = 0;
 }
 
 void PointerHistory::setSeedGenerator(quint32 seed)
