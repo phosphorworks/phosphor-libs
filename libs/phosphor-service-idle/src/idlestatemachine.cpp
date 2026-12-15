@@ -3,60 +3,87 @@
 
 #include "idlestatemachine.h"
 
+#include <QPointer>
+
 #include <algorithm>
 #include <utility>
 
 namespace PhosphorServiceIdle {
 
 IdleStateMachine::IdleStateMachine(IdleSourceFactory factory, QObject* parent)
-    : QObject(parent)
-    , m_factory(std::move(factory))
+    : IdleStateMachine(std::move(factory), nullptr, parent)
 {
 }
 
-IdleStateMachine::~IdleStateMachine() = default;
+IdleStateMachine::IdleStateMachine(IdleSourceFactory factory, IdleStore* externalStore, QObject* parent)
+    : QObject(parent)
+    , m_factory(std::move(factory))
+    , m_store(externalStore ? externalStore : &m_ownedStore)
+{
+}
+
+IdleStateMachine::~IdleStateMachine()
+{
+    clearSources();
+}
+
+void IdleStateMachine::clearSources()
+{
+    std::vector<IIdleSource::Ptr> oldSources;
+    oldSources.swap(m_sources);
+    for (const IIdleSource::Ptr& source : oldSources) {
+        if (source) {
+            source->disconnect(this);
+        }
+    }
+    oldSources.clear();
+}
+
+void IdleStateMachine::emitCurrentStageChanged()
+{
+    ++m_stageChangedEmitCount;
+    Q_EMIT currentStageChanged();
+}
 
 void IdleStateMachine::setStages(const QList<IdleStage>& stages)
 {
-    // Drop stages that could never arm (the facade already filters these, but the
-    // machine is the reusable unit and a direct C++ caller might not).
-    QList<IdleStage> next;
-    next.reserve(stages.size());
+    const QPointer<IdleStateMachine> selfGuard(this);
+    m_scratchSpecs.clear();
+    m_scratchSpecs.reserve(static_cast<size_t>(stages.size()));
     for (const IdleStage& stage : stages) {
-        if (stage.timeout.count() > 0)
-            next.push_back(stage);
+        m_scratchSpecs.push_back(IdleStageSpec{stage.name, static_cast<int64_t>(stage.timeout.count())});
     }
-    // Sort by ascending timeout so the current-stage index is monotonic in
-    // inactivity: source i (and thus stage i+1) always fires before source i+1.
-    std::stable_sort(next.begin(), next.end(), [](const IdleStage& a, const IdleStage& b) {
-        return a.timeout < b.timeout;
-    });
+    std::vector<IdleStageSpec> specs;
+    specs.swap(m_scratchSpecs);
+    setStageSpecs(std::span<const IdleStageSpec>(specs));
+    if (selfGuard && specs.capacity() > m_scratchSpecs.capacity()) {
+        specs.clear();
+        m_scratchSpecs.swap(specs);
+    }
+}
 
-    // A redundant reconfigure must not tear down the live compositor sources or
-    // emit a spurious change.
-    if (next == m_stages)
+void IdleStateMachine::setStageSpecs(std::span<const IdleStageSpec> stages)
+{
+    const QPointer<IdleStateMachine> selfGuard(this);
+    const IdleTransition tx = m_store->setStages(stages);
+    if (!tx.accepted) {
         return;
+    }
 
-    m_stages = std::move(next);
-    rebuild();
-    Q_EMIT stagesChanged();
+    rebuild(tx);
+    if (selfGuard && m_store->stageRevision() == tx.stageRevision) {
+        Q_EMIT stagesChanged();
+    }
 }
 
 bool IdleStateMachine::isArmed() const
 {
-    // INHIBITED is not FAILED. An inhibition tears the sources down on purpose (rebuild()
-    // creates none while monitoring is off), so an all-of over an empty source list would
-    // report exactly what a compositor that refused to arm reports — and the one caller that
-    // reads this answer responds to false by REBUILDING the ladder and, when its retries run
-    // out, disabling idle detection for the whole session. It would have done that to a
-    // perfectly healthy ladder that something had merely paused.
-    //
-    // "Is anything wrong" and "is anything watching" are two different questions. This
-    // answers the first.
-    if (!m_monitoringEnabled) {
+    // INHIBITED is not FAILED. An inhibition tears the sources down on purpose
+    // (rebuild() creates none while monitoring is off).
+    if (!m_store->isMonitoringEnabled()) {
         return true;
     }
-    if (m_sources.empty()) {
+    if (m_store->stageCount() <= 0 || m_sources.size() != static_cast<size_t>(m_store->stageCount())) {
         return false;
     }
     return std::all_of(m_sources.cbegin(), m_sources.cend(), [](const IIdleSource::Ptr& source) {
@@ -66,93 +93,131 @@ bool IdleStateMachine::isArmed() const
 
 QList<IdleStage> IdleStateMachine::stages() const
 {
-    return m_stages;
+    const auto names = m_store->stageNames();
+    const auto timeouts = m_store->stageTimeoutsMs();
+    QList<IdleStage> result;
+    result.reserve(static_cast<qsizetype>(names.size()));
+    for (size_t i = 0; i < names.size(); ++i) {
+        result.push_back(IdleStage{names[i], std::chrono::milliseconds(timeouts[i])});
+    }
+    return result;
 }
 
 int IdleStateMachine::currentStage() const
 {
-    return m_currentStage;
+    return m_store->currentStage();
 }
 
 bool IdleStateMachine::isIdle() const
 {
-    return m_currentStage > 0;
+    return m_store->isIdle();
 }
 
 QString IdleStateMachine::currentStageName() const
 {
-    if (m_currentStage <= 0 || m_currentStage > m_stages.size())
-        return {};
-    return m_stages.at(m_currentStage - 1).name;
+    return m_store->currentStageName();
 }
 
 void IdleStateMachine::setMonitoringEnabled(bool enabled)
 {
-    if (enabled == m_monitoringEnabled)
+    const IdleTransition tx = m_store->setMonitoringEnabled(enabled);
+    if (!tx.accepted) {
         return;
-    m_monitoringEnabled = enabled;
-    // rebuild() arms the sources when enabled, tears them down and resets to
-    // active when disabled.
-    rebuild();
+    }
+    rebuild(tx);
 }
 
 bool IdleStateMachine::isMonitoringEnabled() const
 {
-    return m_monitoringEnabled;
+    return m_store->isMonitoringEnabled();
 }
 
-void IdleStateMachine::rebuild()
+void IdleStateMachine::rebuild(const IdleTransition& tx)
 {
-    // Destroying the old sources disconnects their signals (they are unparented
-    // unique_ptrs, so this also tears down their compositor objects).
-    m_sources.clear();
+    const QPointer<IdleStateMachine> selfGuard(this);
+    const uint64_t generation = tx.ladderGeneration;
+    const uint64_t stageChangedBefore = m_stageChangedEmitCount;
+
+    // Disconnect and destroy old sources via a local swap so source destructors
+    // cannot emit back into this machine or touch m_sources mid-teardown.
+    clearSources();
+    if (!selfGuard || m_store->ladderGeneration() != generation) {
+        if (tx.resumed && selfGuard && m_stageChangedEmitCount == stageChangedBefore) {
+            emitCurrentStageChanged();
+        }
+        return;
+    }
 
     // While monitoring is disabled (idle is inhibited) no sources are armed, so
     // the compositor delivers no idle notifications.
-    if (m_monitoringEnabled) {
-        for (int i = 0; i < m_stages.size(); ++i) {
+    if (m_store->isMonitoringEnabled() && m_factory) {
+        const size_t count = static_cast<size_t>(m_store->stageCount());
+        m_sources.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            const int stageIndex = static_cast<int>(i);
+            const auto timeout = std::chrono::milliseconds(m_store->stageTimeoutsMs()[i]);
             IIdleSource::Ptr source = m_factory();
-            if (!source)
+            if (!selfGuard || m_store->ladderGeneration() != generation) {
+                if (tx.resumed && selfGuard && m_stageChangedEmitCount == stageChangedBefore) {
+                    emitCurrentStageChanged();
+                }
+                return;
+            }
+            if (!source) {
                 continue;
-            source->setTimeout(m_stages.at(i).timeout);
-            connect(source.get(), &IIdleSource::idled, this, [this, i] {
-                onSourceIdled(i);
+            }
+            source->setTimeout(timeout);
+            if (!selfGuard || m_store->ladderGeneration() != generation) {
+                if (tx.resumed && selfGuard && m_stageChangedEmitCount == stageChangedBefore) {
+                    emitCurrentStageChanged();
+                }
+                return;
+            }
+            connect(source.get(), &IIdleSource::idled, this, [this, generation, stageIndex] {
+                onSourceIdled(generation, stageIndex);
             });
-            connect(source.get(), &IIdleSource::resumed, this, [this] {
-                onSourceResumed();
+            connect(source.get(), &IIdleSource::resumed, this, [this, generation] {
+                onSourceResumed(generation);
             });
             m_sources.push_back(std::move(source));
         }
     }
 
     // Rebuilding clears any prior idle state: the new sources all start active.
-    if (m_currentStage != 0) {
-        m_currentStage = 0;
+    if (tx.resumed && selfGuard && m_store->ladderGeneration() == generation) {
         Q_EMIT resumed();
-        Q_EMIT currentStageChanged();
+        if (selfGuard && m_stageChangedEmitCount == stageChangedBefore) {
+            emitCurrentStageChanged();
+        }
     }
 }
 
-void IdleStateMachine::onSourceIdled(int stageIndex)
+void IdleStateMachine::onSourceIdled(uint64_t ladderGeneration, int stageIndex)
 {
-    // Stage indices are 0-based; the reported stage is 1-based (0 == active).
-    const int newStage = stageIndex + 1;
-    if (newStage <= m_currentStage)
-        return; // a shallower or equal stage; the deepest fired wins.
-    m_currentStage = newStage;
-    Q_EMIT idled(newStage);
-    Q_EMIT currentStageChanged();
+    const QPointer<IdleStateMachine> selfGuard(this);
+    const IdleTransition tx = m_store->onStageIdled(ladderGeneration, stageIndex);
+    if (!tx.accepted) {
+        return;
+    }
+    const uint64_t stageChangedBefore = m_stageChangedEmitCount;
+    Q_EMIT idled(tx.currentStage);
+    if (selfGuard && m_stageChangedEmitCount == stageChangedBefore) {
+        emitCurrentStageChanged();
+    }
 }
 
-void IdleStateMachine::onSourceResumed()
+void IdleStateMachine::onSourceResumed(uint64_t ladderGeneration)
 {
-    // Any source resuming means activity happened, which resets the whole ladder.
-    // The first resume wins; later resumes from other fired sources are no-ops.
-    if (m_currentStage == 0)
+    const QPointer<IdleStateMachine> selfGuard(this);
+    const IdleTransition tx = m_store->onResumed(ladderGeneration);
+    if (!tx.accepted) {
         return;
-    m_currentStage = 0;
+    }
+    const uint64_t stageChangedBefore = m_stageChangedEmitCount;
     Q_EMIT resumed();
-    Q_EMIT currentStageChanged();
+    if (selfGuard && m_stageChangedEmitCount == stageChangedBefore) {
+        emitCurrentStageChanged();
+    }
 }
 
 } // namespace PhosphorServiceIdle

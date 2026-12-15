@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-service-idle: add `IdleStore`, `IdleHot`, `IdleInhibitHandle`, `IdleStageSpec`, `IdleInhibitResult`, and
+  `IdleTransition` in `IdleStore.h`. The sorted stage ladder and generational idle-inhibition slot map now live in a
+  QObject-free, Wayland-free store. `IdleService::store()` exposes read-only access.
 - phosphor-animation: split a Qt Quick-free `PhosphorAnimation::Shaders` (`PhosphorAnimationShaders`) target out of
   `PhosphorAnimation`. Extend `AnimationUniformExtension` from 672 to 704 bytes (1376-byte total animation UBO) with
   `iLayerRectInTexture`, `iWindowOpacity`, `iHasSurfaceLayer`, and `iOutputLinearColor`. This is an ABI layout change.
@@ -180,6 +183,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-service-idle: `IdleService` and `IdleStateMachine` now delegate ladder state, generation guards, and
+  inhibition tracking to `IdleStore`. `IdleService::stages()` caches its `QVariantList` view across reads for zero
+  steady-state heap allocations, and signal paths guard reentrant teardown with `QPointer`.
 - phosphor-packages: `Version`, `VersionRange`, `Source::parse()`, `isPackageId()`, `isIndexName()`, `isTreeHash()`,
   `PackageIndex`, and `Lock` replace `QRegularExpression` checks with zero-allocation character scanners.
   `AppProfile::checkFile()` checks binary signatures in one pass and matches suffixes against a `constexpr` table

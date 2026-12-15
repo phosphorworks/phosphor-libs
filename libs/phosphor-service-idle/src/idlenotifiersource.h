@@ -18,6 +18,7 @@ class IdleNotifierSource : public IIdleSource
 {
 public:
     explicit IdleNotifierSource(QObject* parent = nullptr);
+    ~IdleNotifierSource() override;
 
     void setTimeout(std::chrono::milliseconds timeout) override;
     [[nodiscard]] bool isArmed() const override;

@@ -67,11 +67,16 @@ _phosphorserviceidle_test(test_phosphorserviceidle_qmlfacade test_qmlfacade.cpp)
 add_executable(test_phosphorserviceidle_statemachine
     test_statemachine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/idlestatemachine.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/idlestore.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/iidlesource.cpp
 )
 target_include_directories(test_phosphorserviceidle_statemachine
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../include
+        ${CMAKE_CURRENT_BINARY_DIR}/..
 )
+target_compile_definitions(test_phosphorserviceidle_statemachine PRIVATE PHOSPHORSERVICEIDLE_STATIC_DEFINE)
 target_link_libraries(test_phosphorserviceidle_statemachine PRIVATE Qt6::Test)
 add_test(NAME test_phosphorserviceidle_statemachine COMMAND test_phosphorserviceidle_statemachine)
 phosphor_apply_test_isolation(test_phosphorserviceidle_statemachine)
@@ -85,10 +90,15 @@ set_tests_properties(test_phosphorserviceidle_statemachine
 add_executable(test_phosphorserviceidle_inhibition
     test_inhibition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/idleinhibitionmanager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/idlestore.cpp
 )
 target_include_directories(test_phosphorserviceidle_inhibition
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../include
+        ${CMAKE_CURRENT_BINARY_DIR}/..
 )
+target_compile_definitions(test_phosphorserviceidle_inhibition PRIVATE PHOSPHORSERVICEIDLE_STATIC_DEFINE)
 target_link_libraries(test_phosphorserviceidle_inhibition PRIVATE Qt6::Test)
 add_test(NAME test_phosphorserviceidle_inhibition COMMAND test_phosphorserviceidle_inhibition)
 phosphor_apply_test_isolation(test_phosphorserviceidle_inhibition)
@@ -96,3 +106,11 @@ set_tests_properties(test_phosphorserviceidle_inhibition
     PROPERTIES
         LABELS "phosphorserviceidle"
 )
+
+# Store unit test: direct tests of the QObject-free, Wayland-free IdleStore.
+_phosphorserviceidle_test(test_phosphorserviceidle_store test_idlestore.cpp)
+
+# CPU and heap-allocation benchmarks for IdleService and IdleStore.
+_phosphorserviceidle_test(test_phosphorserviceidle_benchmark test_idle_benchmark.cpp)
+target_link_libraries(test_phosphorserviceidle_benchmark PRIVATE ${CMAKE_DL_LIBS})
+set_property(TEST test_phosphorserviceidle_benchmark APPEND PROPERTY LABELS "bench")

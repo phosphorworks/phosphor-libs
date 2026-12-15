@@ -3,64 +3,56 @@
 
 #include <PhosphorServiceIdle/IdleService.h>
 
-#include "idleinhibitionmanager.h"
 #include "idlenotifiersource.h"
 #include "idlestatemachine.h"
 
 #include <PhosphorWayland/IdleNotifier.h>
 
+#include <QPointer>
 #include <QVariantMap>
 
-#include <chrono>
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace PhosphorServiceIdle {
-
-namespace {
-
-QList<IdleStage> toStages(const QVariantList& list)
-{
-    QList<IdleStage> stages;
-    stages.reserve(list.size());
-    for (const QVariant& entry : list) {
-        const QVariantMap map = entry.toMap();
-        const int ms = map.value(StageKey::TimeoutMs).toInt();
-        if (ms <= 0)
-            continue; // a non-positive timeout has no meaning; drop it.
-        stages.push_back(IdleStage{map.value(StageKey::Name).toString(), std::chrono::milliseconds(ms)});
-    }
-    return stages;
-}
-
-QVariantList fromStages(const QList<IdleStage>& stages)
-{
-    QVariantList list;
-    list.reserve(stages.size());
-    for (const IdleStage& stage : stages) {
-        QVariantMap map;
-        map.insert(StageKey::Name, stage.name);
-        map.insert(StageKey::TimeoutMs, static_cast<int>(stage.timeout.count()));
-        list.push_back(map);
-    }
-    return list;
-}
-
-} // namespace
 
 class IdleService::Private
 {
 public:
+    IdleStore store;
     // The production factory hands the state machine an IdleNotifierSource per
     // stage (an ext-idle-notify-v1 client). Tests of the machine inject fakes
     // directly; the facade always uses the real source.
     IdleStateMachine machine;
-    IdleInhibitionManager inhibition;
+    mutable QVariantList cachedStages;
+    mutable uint64_t cachedStagesRevision = 0;
+    std::vector<IdleStageSpec> scratchStages;
+    bool lastNotifiedInhibited = false;
 
     Private()
-        : machine([]() -> IIdleSource::Ptr {
-            return std::make_unique<IdleNotifierSource>();
-        })
+        : machine(
+              []() -> IIdleSource::Ptr {
+                  return std::make_unique<IdleNotifierSource>();
+              },
+              &store)
     {
+    }
+
+    void syncStagesCache() const
+    {
+        const auto names = store.stageNames();
+        const auto timeouts = store.stageTimeoutsMs();
+        QVariantList list;
+        list.reserve(static_cast<qsizetype>(names.size()));
+        for (size_t i = 0; i < names.size(); ++i) {
+            QVariantMap map;
+            map.insert(StageKey::Name, names[i]);
+            map.insert(StageKey::TimeoutMs, static_cast<int>(timeouts[i]));
+            list.push_back(std::move(map));
+        }
+        cachedStages = std::move(list);
+        cachedStagesRevision = store.stageRevision();
     }
 };
 
@@ -72,16 +64,12 @@ IdleService::IdleService(QObject* parent)
     connect(&d->machine, &IdleStateMachine::currentStageChanged, this, &IdleService::currentStageChanged);
     connect(&d->machine, &IdleStateMachine::idled, this, &IdleService::idled);
     connect(&d->machine, &IdleStateMachine::resumed, this, &IdleService::resumed);
-
-    // Inhibition pauses idle monitoring: while any cookie is held the ladder is
-    // disarmed and reports active.
-    connect(&d->inhibition, &IdleInhibitionManager::inhibitedChanged, this, [this](bool inhibited) {
-        d->machine.setMonitoringEnabled(!inhibited);
-        Q_EMIT inhibitedChanged();
-    });
 }
 
-IdleService::~IdleService() = default;
+IdleService::~IdleService()
+{
+    d->machine.disconnect(this);
+}
 
 bool IdleService::isSupported() const
 {
@@ -93,14 +81,34 @@ bool IdleService::isSupported() const
 
 QVariantList IdleService::stages() const
 {
-    return fromStages(d->machine.stages());
+    if (d->cachedStagesRevision != d->store.stageRevision()) {
+        d->syncStagesCache();
+    }
+    return d->cachedStages;
 }
 
 void IdleService::setStages(const QVariantList& stages)
 {
-    // The machine emits stagesChanged (forwarded above) only when the ladder
-    // actually changes, so this does not emit directly.
-    d->machine.setStages(toStages(stages));
+    d->scratchStages.clear();
+    d->scratchStages.reserve(static_cast<size_t>(stages.size()));
+    for (const QVariant& entry : stages) {
+        const QVariantMap map = entry.toMap();
+        const int ms = map.value(StageKey::TimeoutMs).toInt();
+        if (ms <= 0) {
+            continue; // a non-positive timeout has no meaning; drop it.
+        }
+        d->scratchStages.push_back(IdleStageSpec{map.value(StageKey::Name).toString(), static_cast<int64_t>(ms)});
+    }
+    // Pass by copy via local move so a reentrant setStages() inside resumed()
+    // or stagesChanged() cannot clobber the span being processed.
+    const QPointer<IdleService> selfGuard(this);
+    std::vector<IdleStageSpec> specs;
+    specs.swap(d->scratchStages);
+    d->machine.setStageSpecs(std::span<const IdleStageSpec>(specs));
+    if (selfGuard && specs.capacity() > d->scratchStages.capacity()) {
+        specs.clear();
+        d->scratchStages.swap(specs);
+    }
 }
 
 bool IdleService::isArmed() const
@@ -110,32 +118,63 @@ bool IdleService::isArmed() const
 
 int IdleService::currentStage() const
 {
-    return d->machine.currentStage();
+    return d->store.currentStage();
 }
 
 QString IdleService::currentStageName() const
 {
-    return d->machine.currentStageName();
+    return d->store.currentStageName();
 }
 
 bool IdleService::isIdle() const
 {
-    return d->machine.isIdle();
+    return d->store.isIdle();
 }
 
 bool IdleService::isInhibited() const
 {
-    return d->inhibition.isInhibited();
+    return d->store.isInhibited();
+}
+
+const IdleStore& IdleService::store() const noexcept
+{
+    return d->store;
 }
 
 int IdleService::inhibit()
 {
-    return d->inhibition.inhibit();
+    const IdleInhibitResult res = d->store.inhibit();
+    if (!res.accepted) {
+        return 0;
+    }
+    if (res.inhibitedChanged) {
+        const QPointer<IdleService> selfGuard(this);
+        // Inhibition pauses idle monitoring: while any cookie is held the ladder
+        // is disarmed and reports active.
+        d->machine.setMonitoringEnabled(false);
+        if (selfGuard && d->store.isInhibited() != d->lastNotifiedInhibited) {
+            d->lastNotifiedInhibited = d->store.isInhibited();
+            Q_EMIT inhibitedChanged();
+        }
+    }
+    return res.cookie;
 }
 
 bool IdleService::release(int cookie)
 {
-    return d->inhibition.release(cookie);
+    const IdleInhibitResult res = d->store.releaseCookie(cookie);
+    if (!res.accepted) {
+        return false;
+    }
+    if (res.inhibitedChanged) {
+        const QPointer<IdleService> selfGuard(this);
+        d->machine.setMonitoringEnabled(true);
+        if (selfGuard && d->store.isInhibited() != d->lastNotifiedInhibited) {
+            d->lastNotifiedInhibited = d->store.isInhibited();
+            Q_EMIT inhibitedChanged();
+        }
+    }
+    return true;
 }
 
 } // namespace PhosphorServiceIdle
