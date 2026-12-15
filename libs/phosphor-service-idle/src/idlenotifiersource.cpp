@@ -16,6 +16,11 @@ IdleNotifierSource::IdleNotifierSource(QObject* parent)
     });
 }
 
+IdleNotifierSource::~IdleNotifierSource()
+{
+    m_notifier.disconnect(this);
+}
+
 void IdleNotifierSource::setTimeout(std::chrono::milliseconds timeout)
 {
     m_notifier.setTimeout(timeout);

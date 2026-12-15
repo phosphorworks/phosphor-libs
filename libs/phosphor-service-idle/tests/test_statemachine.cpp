@@ -94,6 +94,11 @@ private Q_SLOTS:
     void monitoringPauseDisarmsAndResumeRearms();
     void redundantSetStagesIsNoOpAndDropsInvalid();
     void isArmedReportsLadderHealth();
+    void reentrantClearInsideIdledDoesNotEmitStaleStageChange();
+    void reentrantSetStagesInsideResumedStillEmitsCurrentStageChanged();
+    void reentrantPauseInsideResumedStillEmitsCurrentStageChanged();
+    void destroyingWhileIdleWithSourceThatResumesOnDestroyEmitsNoSignals();
+    void nullFactorySourceReportsUnarmed();
 };
 
 void IdleStateMachineTest::emptyStagesStaysActive()
@@ -358,6 +363,125 @@ void IdleStateMachineTest::isArmedReportsLadderHealth()
     QVERIFY(machine.isArmed());
     machine.setMonitoringEnabled(true);
     QVERIFY(machine.isArmed());
+}
+
+void IdleStateMachineTest::reentrantClearInsideIdledDoesNotEmitStaleStageChange()
+{
+    RecordingFactory rec;
+    IdleStateMachine machine(rec.factory());
+    machine.setStages({{QStringLiteral("dim"), 5min}});
+
+    QSignalSpy resumedSpy(&machine, &IdleStateMachine::resumed);
+    QSignalSpy stageChangedSpy(&machine, &IdleStateMachine::currentStageChanged);
+    connect(&machine, &IdleStateMachine::idled, &machine, [&](int) {
+        machine.setStages({});
+    });
+
+    rec.created.at(0)->fireIdle();
+    QCOMPARE(machine.currentStage(), 0);
+    QVERIFY(!machine.isIdle());
+    QCOMPARE(resumedSpy.count(), 1);
+    // Only the resume from setStages({}) should emit currentStageChanged.
+    // The superseded outer idled() frame must not emit a duplicate signal.
+    QCOMPARE(stageChangedSpy.count(), 1);
+}
+
+void IdleStateMachineTest::reentrantSetStagesInsideResumedStillEmitsCurrentStageChanged()
+{
+    RecordingFactory rec;
+    IdleStateMachine machine(rec.factory());
+    machine.setStages({{QStringLiteral("dim"), 5min}});
+    rec.created.at(0)->fireIdle();
+    QCOMPARE(machine.currentStage(), 1);
+
+    QSignalSpy stageChangedSpy(&machine, &IdleStateMachine::currentStageChanged);
+    connect(&machine, &IdleStateMachine::resumed, &machine, [&] {
+        machine.setStages({{QStringLiteral("lock"), 10min}});
+    });
+
+    // Reentering setStages() from fireResume() must still deliver currentStageChanged().
+    rec.created.at(0)->fireResume();
+    QCOMPARE(machine.currentStage(), 0);
+    QVERIFY(!machine.isIdle());
+    QCOMPARE(stageChangedSpy.count(), 1);
+
+    // Same invariant when resumed() fires from a reconfigure-while-idle rebuild().
+    rec.created.back()->fireIdle();
+    QCOMPARE(machine.currentStage(), 1);
+    stageChangedSpy.clear();
+    machine.setStages({{QStringLiteral("off"), 15min}});
+    QCOMPARE(machine.currentStage(), 0);
+    QCOMPARE(stageChangedSpy.count(), 1);
+}
+
+void IdleStateMachineTest::reentrantPauseInsideResumedStillEmitsCurrentStageChanged()
+{
+    RecordingFactory rec;
+    IdleStateMachine machine(rec.factory());
+    machine.setStages({{QStringLiteral("dim"), 5min}});
+    rec.created.at(0)->fireIdle();
+    QCOMPARE(machine.currentStage(), 1);
+
+    QSignalSpy stageChangedSpy(&machine, &IdleStateMachine::currentStageChanged);
+    connect(&machine, &IdleStateMachine::resumed, &machine, [&] {
+        machine.setMonitoringEnabled(false);
+    });
+
+    rec.created.at(0)->fireResume();
+    QCOMPARE(machine.currentStage(), 0);
+    QVERIFY(!machine.isMonitoringEnabled());
+    QCOMPARE(stageChangedSpy.count(), 1);
+}
+
+void IdleStateMachineTest::destroyingWhileIdleWithSourceThatResumesOnDestroyEmitsNoSignals()
+{
+    class ResumeOnDestroySource : public FakeIdleSource
+    {
+    public:
+        ~ResumeOnDestroySource() override
+        {
+            fireResume();
+        }
+    };
+
+    FakeIdleSource* rawSource = nullptr;
+    auto machine = std::make_unique<IdleStateMachine>([&rawSource]() -> IIdleSource::Ptr {
+        auto src = std::make_unique<ResumeOnDestroySource>();
+        rawSource = src.get();
+        return src;
+    });
+    machine->setStages({{QStringLiteral("dim"), 5min}});
+    QVERIFY(rawSource != nullptr);
+    rawSource->fireIdle();
+    QCOMPARE(machine->currentStage(), 1);
+
+    int resumedSignals = 0;
+    int stageChangedSignals = 0;
+    connect(machine.get(), &IdleStateMachine::resumed, this, [&] {
+        ++resumedSignals;
+    });
+    connect(machine.get(), &IdleStateMachine::currentStageChanged, this, [&] {
+        ++stageChangedSignals;
+    });
+
+    machine.reset();
+    QCOMPARE(resumedSignals, 0);
+    QCOMPARE(stageChangedSignals, 0);
+}
+
+void IdleStateMachineTest::nullFactorySourceReportsUnarmed()
+{
+    int calls = 0;
+    IdleStateMachine machine([&calls]() -> IIdleSource::Ptr {
+        ++calls;
+        if (calls == 2) {
+            return nullptr;
+        }
+        return std::make_unique<FakeIdleSource>();
+    });
+    machine.setStages({{QStringLiteral("dim"), 5min}, {QStringLiteral("lock"), 10min}});
+    QCOMPARE(calls, 2);
+    QVERIFY(!machine.isArmed());
 }
 
 QTEST_GUILESS_MAIN(IdleStateMachineTest)

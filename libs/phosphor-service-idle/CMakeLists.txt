@@ -62,15 +62,16 @@ set(phosphorserviceidle_public_HDRS
     include/PhosphorServiceIdle/PhosphorServiceIdle.h
     include/PhosphorServiceIdle/QmlRegistration.h
     include/PhosphorServiceIdle/IdleService.h
+    include/PhosphorServiceIdle/IdleStore.h
 )
 
 set(phosphorserviceidle_SRCS
     src/qmlregistration.cpp
     src/idleservice.cpp
+    src/idlestore.cpp
     src/iidlesource.cpp
     src/idlestatemachine.cpp
     src/idlenotifiersource.cpp
-    src/idleinhibitionmanager.cpp
 )
 
 add_library(PhosphorServiceIdle SHARED

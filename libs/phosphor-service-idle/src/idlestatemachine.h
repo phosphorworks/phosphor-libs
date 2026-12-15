@@ -4,11 +4,13 @@
 #pragma once
 
 // Internal (not installed) multi-stage idle state machine. It composes a ladder
-// of single-timeout idle sources (one per stage) into a single monotonic state:
-// as inactivity grows, each stage's source fires `idled()` in timeout order and
-// advances the current stage; the first `resumed()` from any source resets the
-// whole ladder to active. Pure logic over IIdleSource, so it is unit-tested with
-// a fake source and no live compositor.
+// of single-timeout idle sources (one per stage) over IdleStore into a single
+// monotonic state: as inactivity grows, each stage's source fires `idled()` in
+// timeout order and advances the current stage; the first `resumed()` from any
+// source resets the whole ladder to active. Pure logic over IIdleSource, so it
+// is unit-tested with a fake source and no live compositor.
+
+#include <PhosphorServiceIdle/IdleStore.h>
 
 #include "iidlesource.h"
 
@@ -17,6 +19,8 @@
 #include <QString>
 
 #include <chrono>
+#include <cstdint>
+#include <span>
 #include <vector>
 
 namespace PhosphorServiceIdle {
@@ -38,15 +42,16 @@ class IdleStateMachine : public QObject
 public:
     /// @p factory creates a bare idle source per stage; the machine arms each
     /// with its stage timeout. Injected so tests pass a factory of fakes.
+    /// When @p externalStore is non-null, the machine shares that IdleStore
+    /// (which must outlive the machine); otherwise it owns a local store.
     explicit IdleStateMachine(IdleSourceFactory factory, QObject* parent = nullptr);
+    IdleStateMachine(IdleSourceFactory factory, IdleStore* externalStore, QObject* parent = nullptr);
     ~IdleStateMachine() override;
 
-    /// Replace the stage ladder. Stages with a non-positive timeout are dropped
-    /// (they could never arm), then sorted by ascending timeout so the
-    /// current-stage index is always monotonic in inactivity. A no-op when the
-    /// resulting ladder is unchanged; otherwise rebuilds the sources (resetting
-    /// the machine to active) and emits `stagesChanged`.
+    /// Replace the stage ladder from IdleStage entries.
     void setStages(const QList<IdleStage>& stages);
+    /// Replace the stage ladder from flat IdleStageSpec entries.
+    void setStageSpecs(std::span<const IdleStageSpec> stages);
     [[nodiscard]] QList<IdleStage> stages() const;
 
     /// Is anything WRONG with the current ladder? False means some stage could not arm, so
@@ -54,9 +59,7 @@ public:
     /// reporting. False for an empty ladder too: nothing is watching.
     ///
     /// An INHIBITED machine reports TRUE. Inhibition tears the sources down deliberately, so
-    /// "no sources" there means "nothing is supposed to be armed", not "arming failed" — and
-    /// the caller that reads this responds to false by rebuilding and eventually giving up,
-    /// which is not what a healthy paused ladder deserves.
+    /// "no sources" there means "nothing is supposed to be armed", not "arming failed".
     [[nodiscard]] bool isArmed() const;
 
     /// 0 when active; otherwise the 1-based index of the deepest stage currently
@@ -73,6 +76,11 @@ public:
     void setMonitoringEnabled(bool enabled);
     [[nodiscard]] bool isMonitoringEnabled() const;
 
+    [[nodiscard]] const IdleStore& store() const noexcept
+    {
+        return *m_store;
+    }
+
 Q_SIGNALS:
     /// The configured stage ladder changed (dropped/sorted form).
     void stagesChanged();
@@ -83,15 +91,18 @@ Q_SIGNALS:
     void resumed();
 
 private:
-    void rebuild();
-    void onSourceIdled(int stageIndex);
-    void onSourceResumed();
+    void clearSources();
+    void emitCurrentStageChanged();
+    void rebuild(const IdleTransition& tx);
+    void onSourceIdled(uint64_t ladderGeneration, int stageIndex);
+    void onSourceResumed(uint64_t ladderGeneration);
 
     IdleSourceFactory m_factory;
-    QList<IdleStage> m_stages;
+    IdleStore m_ownedStore;
+    IdleStore* m_store = nullptr;
     std::vector<IIdleSource::Ptr> m_sources;
-    int m_currentStage = 0;
-    bool m_monitoringEnabled = true;
+    std::vector<IdleStageSpec> m_scratchSpecs;
+    uint64_t m_stageChangedEmitCount = 0;
 };
 
 } // namespace PhosphorServiceIdle

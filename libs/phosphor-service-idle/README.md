@@ -27,6 +27,7 @@ Suspend and power coupling are in the session service (session / logind), not in
 | Type          | Role                                                                                     |
 |---------------|------------------------------------------------------------------------------------------|
 | `IdleService` | The session idle host. Configure `stages` (`{ name, timeoutMs }` entries). Read the live `currentStage` / `idle`. Call `inhibit()` / `release(cookie)` to count inhibition references. It is a plain QML type that you can instantiate, not a singleton. |
+| `IdleStore` | Holds the sorted idle ladder, hot state, and generational inhibition slot map without `QObject` or Wayland dependencies. `IdleService::store()` gives read-only access. |
 
 `IdleService` has these properties and signals:
 
@@ -89,7 +90,7 @@ phosphor-service-idle-cli --stage dim:5 --inhibit-for 8
 
 ## Tests
 
-Five test binaries cover the deterministic behavior, with no compositor:
+Seven test binaries cover the deterministic behavior, with no compositor:
 
 | Test | What it covers |
 |------|----------------|
@@ -98,9 +99,14 @@ Five test binaries cover the deterministic behavior, with no compositor:
 | QML-engine load test | Loading the type in a QML engine |
 | Stage state machine | Advance, reset, reconfigure, pause |
 | Inhibition | The reference count |
+| Store unit test | Direct transitions, generational inhibition handles, and ladder generation guards on `IdleStore` |
+| Benchmark test | CPU time and heap allocation counts for `IdleService` and `IdleStore` |
 
 ## Design notes
 
+- **Separates state from Wayland.** `IdleStore` packs hot flags, current stage, inhibition count, and monotonic
+  generations into a 32-byte `IdleHot` struct. It stores stage timeouts separately from stage names and holds active
+  inhibitions in a generational slot map. `IdleService` caches the `QVariantList` view of `stages` across reads.
 - **It uses the foundation primitives.** The `ext-idle-notify-v1` and `zwp-idle-inhibit-v1` clients are already in
   `phosphor-wayland` (`IdleNotifier` / `IdleInhibitor`), which also vendors the protocol XML. This library links
   `phosphor-wayland` privately and builds the policy on top. It binds no protocols itself.

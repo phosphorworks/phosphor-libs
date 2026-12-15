@@ -14,31 +14,38 @@ IdleInhibitionManager::~IdleInhibitionManager() = default;
 
 int IdleInhibitionManager::inhibit()
 {
-    const int cookie = m_nextCookie++;
-    const bool wasInhibited = !m_cookies.isEmpty();
-    m_cookies.insert(cookie);
-    if (!wasInhibited)
-        Q_EMIT inhibitedChanged(true);
-    return cookie;
+    const IdleInhibitResult res = m_store.inhibit();
+    if (!res.accepted) {
+        return 0;
+    }
+    if (res.inhibitedChanged && m_store.isInhibited() != m_lastNotifiedInhibited) {
+        m_lastNotifiedInhibited = m_store.isInhibited();
+        Q_EMIT inhibitedChanged(m_lastNotifiedInhibited);
+    }
+    return res.cookie;
 }
 
 bool IdleInhibitionManager::release(int cookie)
 {
-    if (!m_cookies.remove(cookie))
-        return false; // unknown or already-released cookie: a safe no-op.
-    if (m_cookies.isEmpty())
-        Q_EMIT inhibitedChanged(false);
+    const IdleInhibitResult res = m_store.releaseCookie(cookie);
+    if (!res.accepted) {
+        return false;
+    }
+    if (res.inhibitedChanged && m_store.isInhibited() != m_lastNotifiedInhibited) {
+        m_lastNotifiedInhibited = m_store.isInhibited();
+        Q_EMIT inhibitedChanged(m_lastNotifiedInhibited);
+    }
     return true;
 }
 
 bool IdleInhibitionManager::isInhibited() const
 {
-    return !m_cookies.isEmpty();
+    return m_store.isInhibited();
 }
 
 int IdleInhibitionManager::activeCount() const
 {
-    return m_cookies.size();
+    return static_cast<int>(m_store.activeInhibitionCount());
 }
 
 } // namespace PhosphorServiceIdle

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <PhosphorServiceIdle/IdleStore.h>
 #include <PhosphorServiceIdle/phosphorserviceidle_export.h>
 
 #include <QObject>
@@ -107,6 +108,9 @@ public:
     [[nodiscard]] bool isIdle() const;
 
     [[nodiscard]] bool isInhibited() const;
+
+    /// Direct read-only access to the QObject-free idle state store.
+    [[nodiscard]] const IdleStore& store() const noexcept;
 
     /// Acquire an idle inhibition. Returns a cookie to release it with; idle is
     /// inhibited (the ladder disarmed) while any cookie is held. Retain the cookie:

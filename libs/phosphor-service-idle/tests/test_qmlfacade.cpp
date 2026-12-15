@@ -33,6 +33,8 @@ QtObject {
     readonly property bool serviceSupported: root.service.supported
     readonly property bool serviceIdle: root.service.idle
     readonly property bool serviceInhibited: root.service.inhibited
+    readonly property int currentStage: root.service.currentStage
+    readonly property string currentStageName: root.service.currentStageName
     readonly property int stageCount: root.service.stages.length
 }
 )";
@@ -49,6 +51,7 @@ private Q_SLOTS:
     }
     void moduleLoadsAndServiceBinds();
     void inhibitInvokableFromQml();
+    void runtimeStagesUpdatePropagatesToQmlBindings();
 
 private:
     static std::unique_ptr<QObject> create(QQmlComponent& component)
@@ -71,6 +74,8 @@ void IdleQmlFacadeTest::moduleLoadsAndServiceBinds()
     QCOMPARE(root->property("serviceSupported").toBool(), false);
     QCOMPARE(root->property("serviceIdle").toBool(), false);
     QCOMPARE(root->property("serviceInhibited").toBool(), false);
+    QCOMPARE(root->property("currentStage").toInt(), 0);
+    QCOMPARE(root->property("currentStageName").toString(), QString());
     QCOMPARE(root->property("stageCount").toInt(), 1);
 }
 
@@ -90,11 +95,37 @@ void IdleQmlFacadeTest::inhibitInvokableFromQml()
     QVERIFY(QMetaObject::invokeMethod(service, "inhibit", Q_RETURN_ARG(int, cookie)));
     QVERIFY(cookie > 0);
     QCOMPARE(service->property("inhibited").toBool(), true);
+    QCOMPARE(root->property("serviceInhibited").toBool(), true);
 
     bool released = false;
     QVERIFY(QMetaObject::invokeMethod(service, "release", Q_RETURN_ARG(bool, released), Q_ARG(int, cookie)));
     QVERIFY(released);
     QCOMPARE(service->property("inhibited").toBool(), false);
+    QCOMPARE(root->property("serviceInhibited").toBool(), false);
+}
+
+void IdleQmlFacadeTest::runtimeStagesUpdatePropagatesToQmlBindings()
+{
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    std::unique_ptr<QObject> root = create(component);
+    QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+    QCOMPARE(root->property("stageCount").toInt(), 1);
+
+    QObject* service = qvariant_cast<QObject*>(root->property("service"));
+    QVERIFY(service != nullptr);
+
+    QVariantList next;
+    next.push_back(
+        QVariantMap{{QStringLiteral("name"), QStringLiteral("lock")}, {QStringLiteral("timeoutMs"), 600000}});
+    next.push_back(QVariantMap{{QStringLiteral("name"), QStringLiteral("dim")}, {QStringLiteral("timeoutMs"), 300000}});
+    QVERIFY(service->setProperty("stages", next));
+    QCOMPARE(root->property("stageCount").toInt(), 2);
+
+    const QVariantList updated = service->property("stages").toList();
+    QCOMPARE(updated.size(), 2);
+    QCOMPARE(updated.at(0).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("dim"));
+    QCOMPARE(updated.at(1).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("lock"));
 }
 
 QTEST_GUILESS_MAIN(IdleQmlFacadeTest)

@@ -3,15 +3,13 @@
 
 #pragma once
 
-// Internal (not installed) reference-counted idle-inhibition aggregator. Callers
-// acquire an inhibition (a video is playing, a long copy is running) and release
-// it by cookie; idle stays inhibited while any cookie is held. The facade drives
-// the state machine from `inhibitedChanged` (per U2 in the plan, inhibition pauses
-// idle monitoring rather than holding a surface-bound zwp-idle-inhibit object).
-// Pure logic, unit-tested without a compositor.
+// Internal (not installed) QObject adapter over IdleStore's reference-counted
+// idle-inhibition slot map. Kept for unit-test coverage of edge-only
+// inhibitedChanged semantics without a compositor.
+
+#include <PhosphorServiceIdle/IdleStore.h>
 
 #include <QObject>
-#include <QSet>
 
 namespace PhosphorServiceIdle {
 
@@ -42,8 +40,8 @@ Q_SIGNALS:
     void inhibitedChanged(bool inhibited);
 
 private:
-    QSet<int> m_cookies;
-    int m_nextCookie = 1; // 0 is reserved as an invalid cookie.
+    IdleStore m_store;
+    bool m_lastNotifiedInhibited = false;
 };
 
 } // namespace PhosphorServiceIdle

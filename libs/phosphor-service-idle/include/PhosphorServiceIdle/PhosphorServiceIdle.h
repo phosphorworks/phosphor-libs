@@ -19,10 +19,13 @@
  * Shells consume:
  *   - `IdleService`: the session idle host (current state, configured stages,
  *     an inhibit path).
+ *   - `IdleStore`: QObject-free, Wayland-free state store for the sorted stage
+ *     ladder and generational idle inhibitions.
  *
  * Phase 2.7 of the service-library plan documented in
  * `docs/phosphor-shell-design/04-implementation-plan.md`.
  */
 
 #include <PhosphorServiceIdle/IdleService.h>
+#include <PhosphorServiceIdle/IdleStore.h>
 #include <PhosphorServiceIdle/QmlRegistration.h>
