@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-identity: add zero-allocation view helpers `WindowId::extractAppIdView()`,
+  `WindowId::extractInstanceIdView()`, and `VirtualScreenId::extractPhysicalIdView()`.
 - phosphor-layout-api: add zero-allocation `QStringView` overloads in `LayoutId.h` (`isAutotile()`, `isScrolling()`,
   `isScrollingFamily()`) and `ScreenClassification::fromString(QStringView)`, plus `extractAlgorithmIdView()` and
   `extractTemplateIdView()`.
@@ -190,6 +192,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-identity: `WindowId::sameWindowInstance()`, `VirtualScreenId::extractIndex()`,
+  `VirtualScreenId::samePhysical()`, and `VirtualScreenId::isVirtualScreenCrossing()` scan through `QStringView` with
+  zero heap allocations. `WindowId::normalizeAppId()` and `WindowId::deriveShortName()` return unchanged lowercase
+  ASCII and bare short names with zero heap allocations. `VirtualScreenId::make()` and `ScreenId::normalizeHexSerial()`
+  format numbers with `std::to_chars` into single-allocation strings. `ScreenId::buildBaseId()` writes into a
+  single-allocation string.
 - phosphor-channel (0.2.0): `Stream` replaces its `std::map` channel tables with sorted parallel vectors. It replaces
   its `std::set` scheduling queues with flat vectors and intrusive flags on `StreamWriter` and `StreamReader`. It
   replaces its `std::deque` event queue with a flat vector and read cursor. `StreamWriter` and `StreamReader` replace

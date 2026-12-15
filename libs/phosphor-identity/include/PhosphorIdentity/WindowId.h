@@ -50,16 +50,42 @@ inline QString buildCompositeId(QStringView appId, QStringView instanceId)
 }
 
 /**
- * @brief Extract app identity from window ID (portion before the '|' separator)
- * Format: "appId|internalUuid" → returns "appId"
+ * @brief Extract a zero-allocation view of the app identity before '|'.
+ * Returns the full view when @p windowId contains no '|' separator.
+ */
+inline QStringView extractAppIdView(QStringView windowId)
+{
+    if (windowId.isEmpty()) {
+        return windowId;
+    }
+    const qsizetype sep = windowId.indexOf(QLatin1Char('|'));
+    return (sep >= 0) ? windowId.left(sep) : windowId;
+}
+
+/**
+ * @brief Extract app identity from window ID (portion before the '|' separator).
+ * Format: "appId|internalUuid" returns "appId".
  */
 inline QString extractAppId(const QString& windowId)
 {
     if (windowId.isEmpty()) {
         return windowId;
     }
-    int sep = windowId.indexOf(QLatin1Char('|'));
+    const qsizetype sep = windowId.indexOf(QLatin1Char('|'));
     return (sep >= 0) ? windowId.left(sep) : windowId;
+}
+
+/**
+ * @brief Extract a zero-allocation view of the instance identifier after '|'.
+ * Returns the full view when @p windowId contains no '|' separator.
+ */
+inline QStringView extractInstanceIdView(QStringView windowId)
+{
+    if (windowId.isEmpty()) {
+        return windowId;
+    }
+    const qsizetype sep = windowId.indexOf(QLatin1Char('|'));
+    return (sep >= 0) ? windowId.mid(sep + 1) : windowId;
 }
 
 /**
@@ -77,7 +103,7 @@ inline QString extractInstanceId(const QString& windowId)
     if (windowId.isEmpty()) {
         return windowId;
     }
-    int sep = windowId.indexOf(QLatin1Char('|'));
+    const qsizetype sep = windowId.indexOf(QLatin1Char('|'));
     return (sep >= 0) ? windowId.mid(sep + 1) : windowId;
 }
 
@@ -99,11 +125,16 @@ inline bool sameWindowInstance(const QString& lhs, const QString& rhs)
     if (lhs == rhs) {
         return true;
     }
-    if (!lhs.contains(QLatin1Char('|')) || !rhs.contains(QLatin1Char('|'))) {
+    const qsizetype lhsSep = lhs.indexOf(QLatin1Char('|'));
+    if (lhsSep < 0) {
         return false;
     }
-    const QString lhsInstance = extractInstanceId(lhs);
-    return !lhsInstance.isEmpty() && lhsInstance == extractInstanceId(rhs);
+    const qsizetype rhsSep = rhs.indexOf(QLatin1Char('|'));
+    if (rhsSep < 0) {
+        return false;
+    }
+    const QStringView lhsInstance = QStringView(lhs).mid(lhsSep + 1);
+    return !lhsInstance.isEmpty() && lhsInstance == QStringView(rhs).mid(rhsSep + 1);
 }
 
 /**
@@ -124,17 +155,49 @@ inline bool sameWindowInstance(const QString& lhs, const QString& rhs)
  */
 inline QString normalizeAppId(const QString& desktopFileName, const QString& windowClass)
 {
-    QString appId = desktopFileName.trimmed();
-    if (appId.isEmpty()) {
-        // Trim the whole class BEFORE the split: a class with trailing
-        // whitespace ("resourceName resourceClass ") would otherwise split at
-        // the trailing space, yield an empty token, and drop an otherwise
-        // valid identity.
-        const QString trimmedClass = windowClass.trimmed();
-        const int sep = trimmedClass.lastIndexOf(QLatin1Char(' '));
-        appId = (sep >= 0 ? trimmedClass.mid(sep + 1) : trimmedClass);
+    const QString* source = &desktopFileName;
+    QStringView candidate = QStringView(desktopFileName).trimmed();
+    if (candidate.isEmpty()) {
+        // Trim the whole class before splitting so trailing whitespace cannot
+        // yield an empty token.
+        candidate = QStringView(windowClass).trimmed();
+        source = &windowClass;
+        const qsizetype sep = candidate.lastIndexOf(QLatin1Char(' '));
+        if (sep >= 0) {
+            candidate = candidate.mid(sep + 1);
+        }
     }
-    return appId.toLower();
+    if (candidate.isEmpty()) {
+        return QString();
+    }
+    const QChar* const data = candidate.constData();
+    const qsizetype len = candidate.size();
+    bool hasUpper = false;
+    bool hasNonAscii = false;
+    for (qsizetype i = 0; i < len; ++i) {
+        const char16_t u = data[i].unicode();
+        if (u >= 0x80) {
+            hasNonAscii = true;
+            break;
+        }
+        if (u >= u'A' && u <= u'Z') {
+            hasUpper = true;
+        }
+    }
+    if (!hasNonAscii) {
+        if (!hasUpper) {
+            return (len == source->size()) ? *source : candidate.toString();
+        }
+        QString out;
+        out.resizeForOverwrite(len);
+        QChar* const dst = out.data();
+        for (qsizetype i = 0; i < len; ++i) {
+            const char16_t u = data[i].unicode();
+            dst[i] = (u >= u'A' && u <= u'Z') ? QChar(static_cast<char16_t>(u + 32)) : QChar(u);
+        }
+        return out;
+    }
+    return candidate.toString().toLower();
 }
 
 /**
@@ -185,11 +248,11 @@ inline QString deriveShortName(const QString& windowClass)
     if (trimmed.isEmpty()) {
         return QString();
     }
-    const int dotIdx = trimmed.lastIndexOf(QLatin1Char('.'));
+    const qsizetype dotIdx = trimmed.lastIndexOf(QLatin1Char('.'));
     if (dotIdx >= 0 && dotIdx < trimmed.length() - 1) {
         return trimmed.mid(dotIdx + 1).toString();
     }
-    return trimmed.toString();
+    return (trimmed.size() == windowClass.size()) ? windowClass : trimmed.toString();
 }
 
 /**
@@ -229,7 +292,7 @@ inline bool appIdMatches(const QString& appId, const QString& pattern)
     // last segment "systemsettings5". Here `pattern` is the prefix candidate,
     // so gate on its length.
     if (pattern.length() >= 5) {
-        const int lastDot = appId.lastIndexOf(QLatin1Char('.'));
+        const qsizetype lastDot = appId.lastIndexOf(QLatin1Char('.'));
         if (lastDot >= 0) {
             QStringView lastSeg = QStringView(appId).mid(lastDot + 1);
             if (lastSeg.startsWith(pattern, Qt::CaseInsensitive) && lastSeg.length() != pattern.length()) {
@@ -240,7 +303,7 @@ inline bool appIdMatches(const QString& appId, const QString& pattern)
     // Reverse: appId matches start of pattern's last segment. Here `appId`
     // is the prefix candidate, so gate on its length (not pattern's).
     if (appId.length() >= 5) {
-        const int lastDot = pattern.lastIndexOf(QLatin1Char('.'));
+        const qsizetype lastDot = pattern.lastIndexOf(QLatin1Char('.'));
         if (lastDot >= 0) {
             QStringView lastSeg = QStringView(pattern).mid(lastDot + 1);
             if (lastSeg.startsWith(appId, Qt::CaseInsensitive) && lastSeg.length() != appId.length()) {

@@ -21,9 +21,12 @@
 #include <QLatin1String>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 #include <QThread>
 
+#include <charconv>
 #include <cstdint>
+#include <cstring>
 
 namespace PhosphorIdentity {
 
@@ -99,11 +102,11 @@ inline QString readEdidHeaderSerial(const QString& connectorName)
     if (drmDir.exists()) {
         const QStringList entries = drmDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
         for (const QString& entry : entries) {
-            int dashPos = entry.indexOf(QLatin1Char('-'));
+            const qsizetype dashPos = entry.indexOf(QLatin1Char('-'));
             if (dashPos < 0) {
                 continue;
             }
-            if (entry.mid(dashPos + 1) != connectorName) {
+            if (QStringView(entry).mid(dashPos + 1) != connectorName) {
                 continue;
             }
             QFile edidFile(drmDir.filePath(entry) + QStringLiteral("/edid"));
@@ -167,11 +170,39 @@ inline void invalidateEdidCache(const QString& connectorName = QString())
  */
 inline QString normalizeHexSerial(const QString& serial)
 {
-    if (!serial.isEmpty() && serial.startsWith(QLatin1String("0x"), Qt::CaseInsensitive)) {
-        bool ok = false;
-        uint32_t numericSerial = serial.toUInt(&ok, 16);
+    if (serial.size() >= 3 && serial.at(0) == QLatin1Char('0')
+        && (serial.at(1) == QLatin1Char('x') || serial.at(1) == QLatin1Char('X'))) {
+        uint32_t numericSerial = 0;
+        bool ok = true;
+        bool allHex = true;
+        for (qsizetype i = 2; i < serial.size(); ++i) {
+            const char16_t u = serial.at(i).unicode();
+            uint32_t nibble = 0;
+            if (u >= u'0' && u <= u'9') {
+                nibble = static_cast<uint32_t>(u - u'0');
+            } else if (u >= u'a' && u <= u'f') {
+                nibble = static_cast<uint32_t>(10 + (u - u'a'));
+            } else if (u >= u'A' && u <= u'F') {
+                nibble = static_cast<uint32_t>(10 + (u - u'A'));
+            } else {
+                allHex = false;
+                break;
+            }
+            if (numericSerial > (0xFFFFFFFFu >> 4)) {
+                ok = false;
+                break;
+            }
+            numericSerial = (numericSerial << 4) | nibble;
+        }
+        if (!allHex) {
+            numericSerial = serial.toUInt(&ok, 16);
+        }
         if (ok && numericSerial != 0) {
-            return QString::number(numericSerial);
+            char numBuf[16];
+            const auto [end, ec] = std::to_chars(numBuf, numBuf + sizeof(numBuf), numericSerial);
+            if (ec == std::errc{}) {
+                return QString::fromLatin1(numBuf, static_cast<qsizetype>(end - numBuf));
+            }
         }
     }
     return serial;
@@ -186,11 +217,39 @@ inline QString normalizeHexSerial(const QString& serial)
  */
 inline QString buildBaseId(const QString& manufacturer, const QString& model, const QString& serial)
 {
-    if (!serial.isEmpty()) {
-        return manufacturer + QLatin1Char(':') + model + QLatin1Char(':') + serial;
+    const qsizetype mLen = manufacturer.size();
+    const qsizetype modLen = model.size();
+    const qsizetype sLen = serial.size();
+    if (sLen > 0) {
+        QString out;
+        out.resizeForOverwrite(mLen + modLen + sLen + 2);
+        QChar* dst = out.data();
+        if (mLen > 0) {
+            std::memcpy(dst, manufacturer.constData(), static_cast<std::size_t>(mLen) * sizeof(QChar));
+            dst += mLen;
+        }
+        *dst++ = QLatin1Char(':');
+        if (modLen > 0) {
+            std::memcpy(dst, model.constData(), static_cast<std::size_t>(modLen) * sizeof(QChar));
+            dst += modLen;
+        }
+        *dst++ = QLatin1Char(':');
+        std::memcpy(dst, serial.constData(), static_cast<std::size_t>(sLen) * sizeof(QChar));
+        return out;
     }
-    if (!manufacturer.isEmpty() || !model.isEmpty()) {
-        return manufacturer + QLatin1Char(':') + model;
+    if (mLen > 0 || modLen > 0) {
+        QString out;
+        out.resizeForOverwrite(mLen + modLen + 1);
+        QChar* dst = out.data();
+        if (mLen > 0) {
+            std::memcpy(dst, manufacturer.constData(), static_cast<std::size_t>(mLen) * sizeof(QChar));
+            dst += mLen;
+        }
+        *dst++ = QLatin1Char(':');
+        if (modLen > 0) {
+            std::memcpy(dst, model.constData(), static_cast<std::size_t>(modLen) * sizeof(QChar));
+        }
+        return out;
     }
     return QString();
 }

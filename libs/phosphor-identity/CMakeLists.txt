@@ -134,3 +134,12 @@ phosphor_install_devel(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorIdentityConfigVersion.cmake"
     DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/PhosphorIdentity
 )
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Tests
+# ═══════════════════════════════════════════════════════════════════════════════
+
+if(CMAKE_PROJECT_NAME STREQUAL "PhosphorIdentity" OR PHOSPHOR_LIBS_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
