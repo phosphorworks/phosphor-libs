@@ -65,7 +65,10 @@ const int index = directionalNeighbor(focusRect, candidateRects, Direction::Righ
 - **Vector-tolerant.** `enforceMinSizes` and `clampZonesToScreen` both accept a `minSizes` vector that is shorter
   than `zones` (or empty for `enforceMinSizes`). A missing entry means no minimum, and extra entries are ignored.
 - **Pure functions.** The functions use no Qt objects and no signals. Engines call them directly in their
-  layout-emit hot path.
+  layout-emit hot path. `enforceMinSizes`, `clampZonesToScreen`, `removeRectOverlaps`, `directionalNeighbor`, and
+  `edgeMostRect` also accept `std::span` views over contiguous buffers. `enforceMinSizes` performs zero heap
+  allocations for up to 64 zones and spills to heap allocation past 64 zones. The other four functions never
+  allocate.
 
 ## Dependencies
 

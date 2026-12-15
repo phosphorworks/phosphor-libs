@@ -9,7 +9,10 @@
 #include <QRectF>
 #include <QStringView>
 
+#include <concepts>
 #include <optional>
+#include <span>
+#include <type_traits>
 
 namespace PhosphorGeometry {
 
@@ -45,6 +48,12 @@ constexpr Direction opposite(Direction direction)
     return direction;
 }
 
+namespace detail {
+PHOSPHORGEOMETRY_EXPORT int edgeMostRectSpan(std::span<const QRectF> candidates, Direction edge);
+PHOSPHORGEOMETRY_EXPORT int directionalNeighborSpan(const QRectF& focus, std::span<const QRectF> candidates,
+                                                    Direction direction, bool requireOverlap);
+} // namespace detail
+
 /**
  * @brief Index of the candidate whose @p edge-facing side is most extreme
  *        toward that edge.
@@ -66,6 +75,14 @@ constexpr Direction opposite(Direction direction)
  * @return index into @p candidates, or -1 when the list is empty.
  */
 PHOSPHORGEOMETRY_EXPORT int edgeMostRect(const QList<QRectF>& candidates, Direction edge);
+
+template<typename Range>
+    requires(!std::is_same_v<std::remove_cvref_t<Range>, QList<QRectF>>
+             && std::convertible_to<const Range&, std::span<const QRectF>>)
+inline int edgeMostRect(const Range& candidates, Direction edge)
+{
+    return detail::edgeMostRectSpan(std::span<const QRectF>(candidates), edge);
+}
 
 /**
  * @brief Pick the spatial neighbor of @p focus among @p candidates in @p direction.
@@ -113,6 +130,15 @@ PHOSPHORGEOMETRY_EXPORT int edgeMostRect(const QList<QRectF>& candidates, Direct
  */
 PHOSPHORGEOMETRY_EXPORT int directionalNeighbor(const QRectF& focus, const QList<QRectF>& candidates,
                                                 Direction direction, bool requireOverlap = false);
+
+template<typename Range>
+    requires(!std::is_same_v<std::remove_cvref_t<Range>, QList<QRectF>>
+             && std::convertible_to<const Range&, std::span<const QRectF>>)
+inline int directionalNeighbor(const QRectF& focus, const Range& candidates, Direction direction,
+                               bool requireOverlap = false)
+{
+    return detail::directionalNeighborSpan(focus, std::span<const QRectF>(candidates), direction, requireOverlap);
+}
 
 /**
  * @brief The virtual desktop reached by stepping @p direction from

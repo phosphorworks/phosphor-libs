@@ -11,6 +11,8 @@
 #include <QString>
 #include <QVector>
 
+#include <span>
+
 namespace PhosphorGeometry {
 
 namespace GeometryDefaults {
@@ -28,6 +30,8 @@ PHOSPHORGEOMETRY_EXPORT QRect snapToRect(const QRectF& rf);
 // zones, missing entries are treated as no minimum (zero size). Extra entries
 // past zones.size() are ignored. Empty minSizes is a no-op (nothing to enforce);
 // empty zones is also a no-op.
+PHOSPHORGEOMETRY_EXPORT void enforceMinSizes(std::span<QRect> zones, std::span<const QSize> minSizes, int gapThreshold,
+                                             int innerGap = 0);
 PHOSPHORGEOMETRY_EXPORT void enforceMinSizes(QVector<QRect>& zones, const QVector<QSize>& minSizes, int gapThreshold,
                                              int innerGap = 0);
 
@@ -53,9 +57,13 @@ PHOSPHORGEOMETRY_EXPORT void enforceMinSizes(QVector<QRect>& zones, const QVecto
 // constraint solver couldn't satisfy the layout — shifting accepts that
 // compromise rather than letting the window be pushed onto an adjacent
 // monitor by the compositor's min-size enforcement.
+PHOSPHORGEOMETRY_EXPORT void clampZonesToScreen(std::span<QRect> zones, std::span<const QSize> minSizes,
+                                                const QRect& screen);
 PHOSPHORGEOMETRY_EXPORT void clampZonesToScreen(QVector<QRect>& zones, const QVector<QSize>& minSizes,
                                                 const QRect& screen);
 
+PHOSPHORGEOMETRY_EXPORT void removeRectOverlaps(std::span<QRect> zones, std::span<const QSize> minSizes = {},
+                                                int innerGap = 0);
 PHOSPHORGEOMETRY_EXPORT void removeRectOverlaps(QVector<QRect>& zones, const QVector<QSize>& minSizes = {},
                                                 int innerGap = 0);
 
