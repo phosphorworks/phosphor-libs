@@ -4,17 +4,23 @@
 #include <PhosphorAudio/CavaSpectrumProvider.h>
 #include <PhosphorAudio/AudioDefaults.h>
 
+#include <QByteArray>
 #include <QDir>
 #include <QFileInfo>
+#include <QLatin1StringView>
 #include <QLoggingCategory>
 #include <QStandardPaths>
 #include <QTimer>
+
+#include <algorithm>
+#include <array>
+#include <string_view>
 
 namespace PhosphorAudio {
 
 Q_LOGGING_CATEGORY(lcPhosphorAudio, "phosphor.audio")
 
-static constexpr int kAsciiMaxRange = 1000;
+static constexpr int kAsciiMaxRange = SpectrumFrameParser::kDefaultAsciiMaxRange;
 // How long a pending restart waits for SIGTERM to land before escalating to
 // SIGKILL. A child that ignores terminate() would otherwise latch the
 // pending-restart flag forever and keep running on the old config.
@@ -76,12 +82,14 @@ bool isKnownInputMethod(const QString& method)
     // The capture backends upstream cava can be built with. The settings UI
     // only offers auto/pipewire/pulse; the rest stay reachable for power
     // users editing config.json directly.
-    static const QStringList kMethods = {
-        QStringLiteral("pipewire"),  QStringLiteral("pulse"), QStringLiteral("alsa"),
-        QStringLiteral("jack"),      QStringLiteral("sndio"), QStringLiteral("oss"),
-        QStringLiteral("portaudio"), QStringLiteral("fifo"),  QStringLiteral("shmem"),
+    static constexpr std::array<QLatin1StringView, 9> kMethods = {
+        QLatin1StringView("pipewire"),  QLatin1StringView("pulse"), QLatin1StringView("alsa"),
+        QLatin1StringView("jack"),      QLatin1StringView("sndio"), QLatin1StringView("oss"),
+        QLatin1StringView("portaudio"), QLatin1StringView("fifo"),  QLatin1StringView("shmem"),
     };
-    return kMethods.contains(method);
+    return std::any_of(kMethods.cbegin(), kMethods.cend(), [&](QLatin1StringView candidate) {
+        return method == candidate;
+    });
 }
 
 } // namespace
@@ -169,9 +177,9 @@ void CavaSpectrumProvider::start()
         connect(m_process, &QProcess::errorOccurred, this, &CavaSpectrumProvider::onProcessError);
     }
 
-    m_stdoutBuffer.clear();
+    m_parser.reset();
+    m_parser.reserveBuffer(4096U);
     m_spectrum.clear();
-    m_smoothedSpectrum.clear();
 
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
     // Feed the generated config through stdin (cava reads it as the file
@@ -198,8 +206,8 @@ void CavaSpectrumProvider::stop()
         }
         m_stopping = false;
     }
+    m_parser.reset();
     m_spectrum.clear();
-    m_smoothedSpectrum.clear();
 }
 
 bool CavaSpectrumProvider::isRunning() const
@@ -307,46 +315,28 @@ void CavaSpectrumProvider::onReadyReadStandardOutput()
     if (!m_process) {
         return;
     }
-    m_stdoutBuffer += m_process->readAllStandardOutput();
 
-    if (m_stdoutBuffer.size() > kMaxStdoutBufferSize) {
+    std::array<char, 4096> chunkBuf;
+    bool overflowed = false;
+    while (true) {
+        const qint64 bytesRead = m_process->read(chunkBuf.data(), static_cast<qint64>(chunkBuf.size()));
+        if (bytesRead <= 0) {
+            break;
+        }
+        if (m_parser.appendChunk(std::string_view(chunkBuf.data(), static_cast<size_t>(bytesRead)))) {
+            overflowed = true;
+        }
+    }
+    if (overflowed) {
         qCWarning(lcPhosphorAudio) << "CAVA stdout buffer exceeded" << kMaxStdoutBufferSize
                                    << "bytes, discarding oldest data";
-        m_stdoutBuffer = m_stdoutBuffer.mid(m_stdoutBuffer.size() - kMaxStdoutBufferSize / 2);
     }
 
-    qsizetype newlineIndex;
-    while ((newlineIndex = m_stdoutBuffer.indexOf('\n')) != -1) {
-        QByteArray line = m_stdoutBuffer.left(newlineIndex).trimmed();
-        m_stdoutBuffer = m_stdoutBuffer.mid(newlineIndex + 1);
-        if (line.isEmpty()) {
-            continue;
-        }
-        if (line.endsWith(';')) {
-            line.chop(1);
-        }
-        const QList<QByteArray> parts = line.split(';');
-        QVector<float> spectrum;
-        spectrum.reserve(parts.size());
-        for (const QByteArray& part : parts) {
-            bool ok = false;
-            const int val = part.trimmed().toInt(&ok);
-            if (ok) {
-                spectrum.append(qBound(0, val, kAsciiMaxRange) / static_cast<float>(kAsciiMaxRange));
-            }
-        }
-        if (!spectrum.isEmpty()) {
-            const float retain = static_cast<float>(m_options.extraSmoothing);
-            if (retain > 0.0f && m_smoothedSpectrum.size() == spectrum.size()) {
-                for (int i = 0; i < spectrum.size(); ++i) {
-                    m_smoothedSpectrum[i] = (1.0f - retain) * spectrum[i] + retain * m_smoothedSpectrum[i];
-                }
-            } else {
-                m_smoothedSpectrum = spectrum;
-            }
-            m_spectrum = m_smoothedSpectrum;
-            Q_EMIT spectrumUpdated(m_spectrum);
-        }
+    while (m_parser.nextFrame(static_cast<float>(m_options.extraSmoothing), kAsciiMaxRange)) {
+        const std::span<const float> frame = m_parser.smoothedSpectrum();
+        m_spectrum.resize(static_cast<qsizetype>(frame.size()));
+        std::copy_n(frame.data(), frame.size(), m_spectrum.data());
+        Q_EMIT spectrumUpdated(m_spectrum);
     }
 }
 
@@ -356,10 +346,11 @@ void CavaSpectrumProvider::onProcessStateChanged(QProcess::ProcessState state)
         return;
     }
     const bool running = (state == QProcess::Running);
-    Q_EMIT runningChanged(running);
     if (!running) {
+        m_parser.reset();
         m_spectrum.clear();
     }
+    Q_EMIT runningChanged(running);
 }
 
 void CavaSpectrumProvider::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus)
