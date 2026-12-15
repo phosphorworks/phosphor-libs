@@ -15,10 +15,11 @@
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLoggingCategory>
-#include <QRegularExpression>
 #include <QStandardPaths>
+#include <QStringView>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 namespace PhosphorPointerShaders {
@@ -31,14 +32,26 @@ Q_LOGGING_CATEGORY(lcRegistry, "phosphorpointershaders.registry")
 /// registry's guard for in-memory effects).
 bool pathHasNoTraversalSegments(const QString& rawPath)
 {
-    if (rawPath.isEmpty()) {
+    if (rawPath.isEmpty() || !rawPath.contains(QLatin1StringView(".."))) {
         return true;
     }
     const QString cleaned = QDir::cleanPath(rawPath);
-    const QStringList segments = cleaned.split(QRegularExpression(QStringLiteral("[/\\\\]")), Qt::SkipEmptyParts);
-    return std::none_of(segments.cbegin(), segments.cend(), [](const QString& seg) {
-        return seg == QLatin1String("..");
-    });
+    const QStringView view(cleaned);
+    qsizetype pos = 0;
+    const qsizetype len = view.size();
+    while (pos < len) {
+        while (pos < len && (view[pos] == QLatin1Char('/') || view[pos] == QLatin1Char('\\'))) {
+            ++pos;
+        }
+        const qsizetype segStart = pos;
+        while (pos < len && view[pos] != QLatin1Char('/') && view[pos] != QLatin1Char('\\')) {
+            ++pos;
+        }
+        if (pos > segStart && view.sliced(segStart, pos - segStart) == QLatin1StringView("..")) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::optional<PointerShaderEffect> parseEffect(const QString& effectDir, const QJsonObject& root, bool isUserDir)
@@ -249,7 +262,7 @@ QVariantMap PointerShaderRegistry::translatePointerParams(const PointerShaderEff
             if (!resolved.isValid()) {
                 resolved = QColor(Qt::transparent);
             }
-            result[PointerShaderContract::colorKey(colorSlot)] = resolved;
+            result.insert(PointerShaderContract::colorKey(colorSlot), resolved);
             ++colorSlot;
             continue;
         }
@@ -270,7 +283,7 @@ QVariantMap PointerShaderRegistry::translatePointerParams(const PointerShaderEff
         if (param.type == QLatin1String("bool")) {
             value = value.toBool() ? 1.0f : 0.0f;
         }
-        result[PointerShaderContract::paramKey(floatSlot)] = value;
+        result.insert(PointerShaderContract::paramKey(floatSlot), value);
         ++floatSlot;
     }
 
@@ -287,13 +300,25 @@ QVariantMap PointerShaderRegistry::translatePointerParams(const PointerShaderEff
                                         << droppedFloatParams.join(QLatin1String(", "));
     }
 
+    static const auto kTexturePathKeys = std::to_array<QString>({
+        QStringLiteral("uTexture1"),
+        QStringLiteral("uTexture2"),
+        QStringLiteral("uTexture3"),
+    });
+    static const auto kTextureWrapKeys = std::to_array<QString>({
+        QStringLiteral("uTexture1_wrap"),
+        QStringLiteral("uTexture2_wrap"),
+        QStringLiteral("uTexture3_wrap"),
+    });
+    static_assert(kTexturePathKeys.size() == PointerShaderContract::kMaxUserTextureSlots);
+    static_assert(kTextureWrapKeys.size() == PointerShaderContract::kMaxUserTextureSlots);
+
     // User textures: pack defaults from effect.textures (already confined at
     // load time when the pack is on disk), runtime overrides through
     // `uTexture<N>` / `uTexture<N>_wrap` with the same guard.
     for (int slot = 0; slot < PointerShaderContract::kMaxUserTextureSlots; ++slot) {
-        const int glslSlot = slot + 1;
-        const QString pathKey = QStringLiteral("uTexture%1").arg(glslSlot);
-        const QString wrapKey = QStringLiteral("uTexture%1_wrap").arg(glslSlot);
+        const QString& pathKey = kTexturePathKeys[static_cast<size_t>(slot)];
+        const QString& wrapKey = kTextureWrapKeys[static_cast<size_t>(slot)];
 
         QString path;
         QString wrap;
@@ -350,9 +375,9 @@ QVariantMap PointerShaderRegistry::translatePointerParams(const PointerShaderEff
         if (path.isEmpty()) {
             continue;
         }
-        result[pathKey] = path;
+        result.insert(pathKey, path);
         if (!wrap.isEmpty()) {
-            result[wrapKey] = wrap;
+            result.insert(wrapKey, wrap);
         }
     }
 

@@ -135,6 +135,7 @@ PointerShaderEffect PointerShaderEffect::fromJson(const QJsonObject& obj, const 
     // lanes, so the list stays ordered. A duplicate id would redefine the
     // same p_ macro and fail the shader compile, so the later entry is dropped.
     const QJsonArray params = obj.value(QLatin1String("parameters")).toArray();
+    e.parameters.reserve(std::min<qsizetype>(params.size(), PointerShaderContract::kMaxDeclaredParameters));
     QSet<QString> seenParamIds;
     for (const QJsonValue& v : params) {
         if (e.parameters.size() >= PointerShaderContract::kMaxDeclaredParameters) {

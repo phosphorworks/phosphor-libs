@@ -81,20 +81,21 @@ public:
     void apply(const PointerFrameState& state);
 
 private:
-    // The *Locked helpers carry the setter bodies and expect m_mutex held.
-    // The public setters lock around one of them; apply() locks once around
-    // all of them.
-    void setVec4Locked(float (&dst)[4], float x, float y, float z, float w);
-    void setVelocityLocked(const QVector2D& velocity, double filteredSpeed);
-    void setPressLocked(const QPointF& pos, double secondsSince, int button);
-    void setReleaseLocked(const QPointF& pos, double secondsSince, int button);
-    void setStateLocked(int buttonsMask, double idleSeconds, double scale);
-    void setCursorRectLocked(const QRectF& rect);
-    void setFlagsLocked(bool hasSprite, double scale, float pressSeed, float releaseSeed);
-    void setTrailLocked(std::span<const QVector4D> trail);
+    // The *Locked helpers update m_data with m_mutex held and return true when
+    // any lane changes. Public setters lock around one helper. apply() locks
+    // once and performs one atomic release store when any lane changes.
+    bool setVec4Locked(float (&dst)[4], float x, float y, float z, float w);
+    bool setVelocityLocked(const QVector2D& velocity, double filteredSpeed);
+    bool setPressLocked(const QPointF& pos, double secondsSince, int button);
+    bool setReleaseLocked(const QPointF& pos, double secondsSince, int button);
+    bool setStateLocked(int buttonsMask, double idleSeconds, double scale);
+    bool setCursorRectLocked(const QRectF& rect);
+    bool setFlagsLocked(bool hasSprite, double scale, float pressSeed, float releaseSeed);
+    bool setTrailLocked(std::span<const QVector4D> trail);
 
     PointerUniformsTail m_data;
     double m_reachLogicalPx = 0.0;
+    int m_activeTrailCount = 0;
     mutable QMutex m_mutex;
     std::atomic<bool> m_dirty{true};
 };
