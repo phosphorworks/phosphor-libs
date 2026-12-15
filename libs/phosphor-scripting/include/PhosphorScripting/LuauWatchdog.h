@@ -8,11 +8,12 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <thread>
-#include <unordered_map>
+#include <vector>
 
 #include <time.h>
 
@@ -84,23 +85,31 @@ public:
     void disarm(const void* key);
 
 private:
-    struct Entry
+    struct ColdEntry
     {
         std::shared_ptr<std::atomic<bool>> flag;
-        // Wall: when the interrupt fires. ThreadCpu: when to read the thread's
-        // CPU clock next, which is never later than the CPU budget can run out.
-        std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max();
-        uint64_t generation = 0;
         // ThreadCpu only: the armed thread's CPU clock, and the reading of it at
         // which the call has spent its budget.
-        bool onThreadCpu = false;
         clockid_t cpuClock{};
         std::chrono::nanoseconds cpuDeadline{0};
+        bool onThreadCpu = false;
     };
 
+    static constexpr std::size_t kNotFound = static_cast<std::size_t>(-1);
+    std::size_t findKey(const void* key) const noexcept;
     void threadMain();
 
-    std::unordered_map<const void*, Entry> m_entries;
+    // Hot Structure-of-Arrays tables scanned under m_mutex by arm(), disarm(),
+    // and threadMain(). All four vectors stay aligned 1:1.
+    std::vector<const void*> m_keys;
+    std::vector<std::chrono::steady_clock::time_point> m_deadlines;
+    std::vector<std::uint64_t> m_generations;
+    std::vector<ColdEntry> m_cold;
+    std::size_t m_armedCount = 0;
+    std::uint64_t m_nextGeneration = 0;
+    std::chrono::steady_clock::time_point m_waitDeadline = std::chrono::steady_clock::time_point::max();
+    std::chrono::steady_clock::time_point m_earliestOverride = std::chrono::steady_clock::time_point::max();
+    const void* m_waitKey = nullptr;
     std::thread m_thread;
     std::mutex m_mutex;
     std::condition_variable m_cv;

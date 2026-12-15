@@ -33,3 +33,7 @@ endfunction()
 
 phosphor_scripting_add_test(phosphor_scripting_test_watchdog test_watchdog.cpp)
 phosphor_scripting_add_test(phosphor_scripting_test_marshal test_marshal.cpp)
+phosphor_scripting_add_test(phosphor_scripting_test_dod test_scripting_dod.cpp)
+target_link_libraries(phosphor_scripting_test_dod PRIVATE ${CMAKE_DL_LIBS})
+phosphor_scripting_add_test(phosphor_scripting_test_benchmark test_scripting_benchmark.cpp)
+set_property(TEST phosphor_scripting_test_benchmark APPEND PROPERTY LABELS "bench")

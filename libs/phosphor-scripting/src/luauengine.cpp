@@ -302,7 +302,7 @@ QVariant LuauEngine::moduleField(int moduleHandle, const QString& key) const
         lua_pop(m_L, 1);
         return {};
     }
-    lua_getfield(m_L, -1, key.toUtf8().constData());
+    Marshal::getField(m_L, -1, key);
     const QVariant value = Marshal::toVariant(m_L, -1);
     lua_pop(m_L, 2); // field + module
     return value;
@@ -318,7 +318,7 @@ bool LuauEngine::hasFunction(int moduleHandle, const QString& name) const
         lua_pop(m_L, 1);
         return false;
     }
-    lua_getfield(m_L, -1, name.toUtf8().constData());
+    Marshal::getField(m_L, -1, name);
     const bool isFn = lua_isfunction(m_L, -1);
     lua_pop(m_L, 2); // field + module
     return isFn;
@@ -339,7 +339,7 @@ LuauEngine::CallOutcome LuauEngine::callModule(int moduleHandle, const QString& 
         out.message = QStringLiteral("invalid module handle");
         return out;
     }
-    lua_getfield(m_L, -1, function.toUtf8().constData());
+    Marshal::getField(m_L, -1, function);
     if (!lua_isfunction(m_L, -1)) {
         lua_pop(m_L, 2);
         out.message = QStringLiteral("module has no function '%1'").arg(function);
@@ -395,7 +395,8 @@ LuauEngine::CallStatus LuauEngine::guardedPcall(int nargs, int nresults, int tim
     m_timedOut = false;
     m_lastTimeoutMs = timeoutMs;
 
-    if (m_watchdog && timeoutMs > 0) {
+    const bool armed = m_watchdog && timeoutMs > 0;
+    if (armed) {
         m_watchdog->arm(this, timeoutMs, m_watchdogClock);
     }
     // Enforce the heap cap only for the duration of this protected call, so a
@@ -414,7 +415,7 @@ LuauEngine::CallStatus LuauEngine::guardedPcall(int nargs, int nresults, int tim
         rc = lua_pcall(m_L, nargs, nresults, 0);
     }
     m_memory.enforce = false;
-    if (m_watchdog) {
+    if (armed) {
         m_watchdog->disarm(this);
     }
     m_interrupt->store(false, std::memory_order_relaxed);
