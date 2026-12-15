@@ -192,6 +192,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-dbus: `SingleInstanceIds::forAppId()` builds object paths in one pre-sized pass. `Client::createCall()` and
+  `SingleInstanceService::forward()` skip `setArguments()` when arguments are empty. `ObjectManager` uses direct
+  metatype checks and cached D-Bus string names. It batch-demarshals `GetManagedObjects` replies before emitting
+  `interfacesAdded` and guards callbacks against reentrant destruction with `QPointer`.
 - phosphor-identity: `WindowId::sameWindowInstance()`, `VirtualScreenId::extractIndex()`,
   `VirtualScreenId::samePhysical()`, and `VirtualScreenId::isVirtualScreenCrossing()` scan through `QStringView` with
   zero heap allocations. `WindowId::normalizeAppId()` and `WindowId::deriveShortName()` return unchanged lowercase
