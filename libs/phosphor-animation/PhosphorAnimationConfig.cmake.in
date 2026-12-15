@@ -32,6 +32,7 @@ find_dependency(PhosphorFsLoader 0.1.0)
 # file, so a consumer that cannot resolve it gets a hard find_package failure
 # rather than a late link error.
 find_dependency(PhosphorAnimationCore @PHOSPHORANIMATION_VERSION@)
+find_dependency(PhosphorAnimationShaders @PHOSPHORANIMATION_VERSION@)
 find_dependency(PhosphorShaders)
 find_dependency(PhosphorLayer)
 find_dependency(PhosphorRendering)

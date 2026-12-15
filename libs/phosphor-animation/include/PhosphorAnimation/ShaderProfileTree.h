@@ -4,7 +4,7 @@
 #pragma once
 
 #include <PhosphorAnimation/ShaderProfile.h>
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationshaders_export.h>
 
 #include <PhosphorRegistry/PathKeyedOverrides.h>
 
@@ -71,7 +71,7 @@ namespace PhosphorAnimationShaders {
  *
  * Value type, not internally synchronized. Same as ProfileTree.
  */
-class PHOSPHORANIMATION_EXPORT ShaderProfileTree
+class PHOSPHORANIMATIONSHADERS_EXPORT ShaderProfileTree
 {
 public:
     ShaderProfileTree() = default;
@@ -133,7 +133,7 @@ private:
 /// inheritance note above. Exposed so shadowing-aware consumers
 /// (e.g. the settings "shadowing children" banner walk) share the
 /// resolver's definition instead of re-deriving it from a path prefix.
-PHOSPHORANIMATION_EXPORT bool shaderPathResolvesInIsolation(const QString& path);
+PHOSPHORANIMATIONSHADERS_EXPORT bool shaderPathResolvesInIsolation(const QString& path);
 
 /// The subtree root @p path resolves WITHIN, or an empty string when it
 /// resolves the ordinary way (from the tree baseline, down the whole chain).
@@ -159,7 +159,7 @@ PHOSPHORANIMATION_EXPORT bool shaderPathResolvesInIsolation(const QString& path)
 /// rule tier (resolved windowless), and the cascade-coverage
 /// diagnostic. Anything reasoning about what a `shell.*` path inherits should call
 /// this rather than re-derive it from a path prefix.
-PHOSPHORANIMATION_EXPORT QString shaderPathIsolationRoot(const QString& path);
+PHOSPHORANIMATIONSHADERS_EXPORT QString shaderPathIsolationRoot(const QString& path);
 
 /// Resolve @p path against @p tree, applying the built-in per-event default
 /// shader (ProfilePaths::defaultShaderEffectIdForPath, e.g. "window-morph" for
@@ -171,6 +171,7 @@ PHOSPHORANIMATION_EXPORT QString shaderPathIsolationRoot(const QString& path);
 /// resolution and the settings UI so the built-in default both plays at runtime
 /// and shows as the current value in settings — without persisting the default
 /// into the user's config (it's computed, not stored).
-PHOSPHORANIMATION_EXPORT ShaderProfile resolveShaderWithDefault(const ShaderProfileTree& tree, const QString& path);
+PHOSPHORANIMATIONSHADERS_EXPORT ShaderProfile resolveShaderWithDefault(const ShaderProfileTree& tree,
+                                                                       const QString& path);
 
 } // namespace PhosphorAnimationShaders

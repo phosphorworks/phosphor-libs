@@ -52,6 +52,28 @@ function(pa_add_core_test _name)
     set_tests_properties(${_name} PROPERTIES LABELS "phosphoranimation;phosphoranimationcore")
 endfunction()
 
+function(pa_add_shaders_test _name)
+    set(_sources ${ARGN})
+    add_executable(${_name} ${_sources})
+    set_target_properties(${_name} PROPERTIES AUTOMOC ON)
+    target_include_directories(${_name}
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    target_link_libraries(${_name}
+        PRIVATE
+            Qt6::Test
+            Qt6::Core
+            Qt6::Gui
+            PhosphorAnimation::Shaders
+    )
+    add_test(NAME ${_name} COMMAND ${_name})
+    phosphor_apply_test_isolation(${_name})
+    phosphor_append_test_environment(${_name}
+        "QT_QPA_PLATFORM=offscreen"
+        "QT_LOGGING_RULES=phosphoranimation*.debug=false")
+    set_tests_properties(${_name} PROPERTIES LABELS "phosphoranimation;phosphoranimationshaders")
+endfunction()
+
 function(pa_add_test _name)
     set(_sources ${ARGN})
     add_executable(${_name} ${_sources})
@@ -98,7 +120,7 @@ pa_add_core_test(pa_test_animationcontroller test_animationcontroller.cpp)
 pa_add_core_test(pa_test_strip_motion_sampler test_strip_motion_sampler.cpp)
 pa_add_core_test(pa_test_phosphorprofileregistry test_phosphorprofileregistry.cpp)
 pa_add_core_test(pa_test_loader_integration test_loader_integration.cpp)
-pa_add_test(pa_test_animationuniformextension test_animationuniformextension.cpp)
+pa_add_shaders_test(pa_test_animationuniformextension test_animationuniformextension.cpp)
 
 # QtQuickClock test gated on the same CMake flag that gates the class.
 if(PHOSPHOR_ANIMATION_QUICK)
@@ -144,50 +166,13 @@ paq_add_test(paq_test_motionanimation_behavior test_motionanimation_behavior.cpp
 target_link_libraries(paq_test_motionanimation_behavior
     PRIVATE PhosphorAnimation::PhosphorAnimationQml PhosphorAnimationQmlplugin Qt6::Qml)
 
-# ---- Shader pipeline tests (ex phosphor-animation-shaders) ----
+# ---- Shader pipeline tests (link PhosphorAnimation::Shaders without Qt Quick) ----
 
-function(pas_add_test _name)
-    set(_sources ${ARGN})
-    add_executable(${_name} ${_sources})
-    set_target_properties(${_name} PROPERTIES AUTOMOC ON)
-    target_include_directories(${_name}
-        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-    )
-    target_link_libraries(${_name}
-        PRIVATE
-            Qt6::Test
-            Qt6::Core
-            PhosphorAnimation::PhosphorAnimation
-            PhosphorFsLoader::PhosphorFsLoader
-    )
-    add_test(NAME ${_name} COMMAND ${_name})
-    phosphor_apply_test_isolation(${_name})
-    # APPEND, never PROPERTIES ENVIRONMENT: a plain set would replace the
-    # XDG sandbox phosphor_apply_test_isolation just installed. One logging
-    # rule, because ctest splits an ENVIRONMENT value on ';'. The trailing
-    # wildcard covers the phosphoranimationshaders and phosphoranimationlayer
-    # categories as well.
-    phosphor_append_test_environment(${_name}
-        "QT_QPA_PLATFORM=offscreen"
-        "QT_LOGGING_RULES=phosphoranimation*.debug=false")
-    set_tests_properties(${_name} PROPERTIES LABELS "phosphoranimation;phosphoranimationshaders")
-endfunction()
-
-pas_add_test(pas_test_animationshadereffect test_animationshadereffect.cpp)
-pas_add_test(pas_test_shaderprofile test_shaderprofile.cpp)
-pas_add_test(pas_test_shaderprofiletree test_shaderprofiletree.cpp)
-pas_add_test(pas_test_animationshaderregistry test_animationshaderregistry.cpp)
-
-# Shader-parameter translation contract, split out of the registry test
-# above. Pure translateAnimationParams / slot-key logic with no filesystem
-# scan, so it uses the core pa_add_test harness (no PhosphorFsLoader link).
-pa_add_test(pa_test_shaderparamtranslation test_shaderparamtranslation.cpp)
-# The pa_ harness was chosen for the missing PhosphorFsLoader link (see
-# above), but that choice also dropped the phosphoranimationshaders label
-# every other shader-pipeline test carries; restore it so
-# `ctest -L phosphoranimationshaders` runs the whole pipeline.
-set_tests_properties(pa_test_shaderparamtranslation PROPERTIES
-    LABELS "phosphoranimation;phosphoranimationshaders")
+pa_add_shaders_test(pas_test_animationshadereffect test_animationshadereffect.cpp)
+pa_add_shaders_test(pas_test_shaderprofile test_shaderprofile.cpp)
+pa_add_shaders_test(pas_test_shaderprofiletree test_shaderprofiletree.cpp)
+pa_add_shaders_test(pas_test_animationshaderregistry test_animationshaderregistry.cpp)
+pa_add_shaders_test(pa_test_shaderparamtranslation test_shaderparamtranslation.cpp)
 
 # ---- Layer animator tests (ex phosphor-animation-layer) ----
 

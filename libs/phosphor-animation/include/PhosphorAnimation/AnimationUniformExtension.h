@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <PhosphorAnimation/phosphoranimation_export.h>
+#include <PhosphorAnimation/phosphoranimationshaders_export.h>
 
 #include <PhosphorShaders/BaseUniforms.h>
 #include <PhosphorShaders/IUniformExtension.h>
@@ -41,13 +41,15 @@ namespace PhosphorAnimation {
 /// fields through this extension isolates the two pipelines: zone
 /// shaders attach `ZoneUniformExtension` (`kZoneExtensionBytes` after base) and
 /// never observe these fields at all; animation shaders attach
-/// `AnimationUniformExtension` (672 bytes after base) — `iSurfaceScreenPos`
+/// `AnimationUniformExtension` (704 bytes after base) — `iSurfaceScreenPos`
 /// at offset 672, `iAnchorSize` at 688, `iAnchorPosInFbo` at 696,
-/// `iAnchorRectInTexture` at 704, then the transition-class tail
+/// `iAnchorRectInTexture` at 704, the transition-class tail
 /// (`iSwitchDelta` 720 through `iHasOldWindow` 812, `iIconRect` 816,
-/// `iMoveTrail` 832, `iMoveMesh` 1088-1343) — matching the
-/// trailing-field layout `data/animations/shared/animation_uniforms.glsl`'s
-/// UBO branch declares.
+/// `iMoveTrail` 832, `iMoveMesh` 1088-1343), and the surface-layer /
+/// linear-color tail (`iLayerRectInTexture` 1344, `iWindowOpacity` 1360,
+/// `iHasSurfaceLayer` 1364, `iOutputLinearColor` 1368, `_reservedPad0` 1372)
+/// — matching the trailing-field layout
+/// `data/animations/shared/animation_uniforms.glsl`'s UBO branch declares.
 ///
 /// Cross-runtime parity: the kwin-effect path uses classic GL
 /// `setUniform` lookups for these names (see `paint_shader_window.cpp`)
@@ -73,7 +75,7 @@ namespace PhosphorAnimation {
 /// copy and its dirty-clear) is defended on the consumer side:
 /// `uploadExtensionToUbo` clears the flag BEFORE copying, so such a
 /// setter re-arms it and the value uploads next frame.
-class PHOSPHORANIMATION_EXPORT AnimationUniformExtension : public PhosphorShaders::IUniformExtension
+class PHOSPHORANIMATIONSHADERS_EXPORT AnimationUniformExtension : public PhosphorShaders::IUniformExtension
 {
 public:
     AnimationUniformExtension()
@@ -87,6 +89,9 @@ public:
         // sync lands a real value.
         m_data.iAnchorRectInTexture[2] = 1.0f;
         m_data.iAnchorRectInTexture[3] = 1.0f;
+        m_data.iLayerRectInTexture[2] = 1.0f;
+        m_data.iLayerRectInTexture[3] = 1.0f;
+        m_data.iWindowOpacity = 1.0f;
     }
 
     int extensionSize() const override
@@ -350,6 +355,52 @@ public:
         m_dirty.store(true, std::memory_order_release);
     }
 
+    /// Card UV sub-rect within a padded composited surface-layer texture
+    /// (defaults to `(0, 0, 1, 1)`). Read by `surfaceColor()` and
+    /// `surfacePadRel()` when `iHasSurfaceLayer` is non-zero.
+    void setILayerRectInTexture(const QVector4D& rect)
+    {
+        setVec4(m_data.iLayerRectInTexture, rect);
+    }
+
+    /// Resolved per-window opacity multiplier applied by `surfaceColor()`
+    /// (defaults to `1.0`).
+    void setIWindowOpacity(float opacity)
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_data.iWindowOpacity == opacity) {
+            return;
+        }
+        m_data.iWindowOpacity = opacity;
+        m_dirty.store(true, std::memory_order_release);
+    }
+
+    /// True when `uTexture0` carries a pre-composited surface-layer stack
+    /// with outer padding described by `iLayerRectInTexture`.
+    void setIHasSurfaceLayer(bool has)
+    {
+        QMutexLocker lock(&m_mutex);
+        const int v = has ? 1 : 0;
+        if (m_data.iHasSurfaceLayer == v) {
+            return;
+        }
+        m_data.iHasSurfaceLayer = v;
+        m_dirty.store(true, std::memory_order_release);
+    }
+
+    /// True when rendering onto a linear HDR output target so
+    /// `PHOSPHOR_FINALIZE_COLOR` decodes premultiplied sRGB pack output.
+    void setIOutputLinearColor(bool linear)
+    {
+        QMutexLocker lock(&m_mutex);
+        const int v = linear ? 1 : 0;
+        if (m_data.iOutputLinearColor == v) {
+            return;
+        }
+        m_data.iOutputLinearColor = v;
+        m_dirty.store(true, std::memory_order_release);
+    }
+
 private:
     /// Shared identity-short-circuiting vec4 write for the transition-tail
     /// setters above.
@@ -405,11 +456,17 @@ private:
                                  //   (x, y, pad, pad); see setIMoveTrail.
         float iMoveMesh[16][4]; // offset 416 (256 bytes), UBO offset 1088.
                                 //   Same stride story; see setIMoveMesh.
+        float iLayerRectInTexture[4]; // offset 672 (16 bytes), UBO offset 1344
+        float iWindowOpacity; // offset 688 (4 bytes), UBO offset 1360
+        int iHasSurfaceLayer; // offset 692 (4 bytes), UBO offset 1364
+        int iOutputLinearColor; // offset 696 (4 bytes), UBO offset 1368
+        int _reservedPad0; // offset 700 (4 bytes), UBO offset 1372
     };
-    static_assert(sizeof(AnimationExtensionData) == 672,
-                  "AnimationExtensionData must be exactly 672 bytes — std140 vec4-aligned, no trailing pad");
-    static_assert(sizeof(PhosphorShaders::BaseUniforms) + sizeof(AnimationExtensionData) == 1344,
-                  "BaseUniforms + AnimationExtensionData must total 1344 bytes — matches the trailing-field "
+    static_assert(
+        sizeof(AnimationExtensionData) == 704,
+        "AnimationExtensionData must be exactly 704 bytes (std140 vec4-aligned, including explicit _reservedPad0)");
+    static_assert(sizeof(PhosphorShaders::BaseUniforms) + sizeof(AnimationExtensionData) == 1376,
+                  "BaseUniforms + AnimationExtensionData must total 1376 bytes — matches the trailing-field "
                   "layout declared in data/animations/shared/animation_uniforms.glsl");
     static_assert(sizeof(PhosphorShaders::BaseUniforms) == 672,
                   "BaseUniforms must remain at 672 bytes — growing it shifts ZoneUniformExtension's "

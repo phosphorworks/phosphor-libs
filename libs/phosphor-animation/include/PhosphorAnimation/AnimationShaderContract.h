@@ -69,12 +69,12 @@ namespace PhosphorAnimationShaders {
 /// The canonical header (`data/animations/shared/animation_uniforms.glsl`)
 /// has two `#ifdef`-selected branches:
 ///
-///   • Default branch (daemon path): `layout(std140, binding = 0) uniform
+///   • Default branch (UBO path): `layout(std140, binding = 0) uniform
 ///     AnimationUniforms { ... };` — std140-aligned with
 ///     `PhosphorShaders::BaseUniforms` covering the base footprint
 ///     (672 bytes; pinned by BaseUniforms.h's static_asserts) plus the
-///     672-byte anchor + transition extension (AnimationUniformExtension,
-///     total 1344),
+///     704-byte anchor + transition + surface-layer/color-space extension
+///     (AnimationUniformExtension, total 1376),
 ///     populated by Qt-RHI's binding=0 upload.
 ///
 ///   • `#ifdef PHOSPHOR_KWIN` branch (compositor path): plain
@@ -485,12 +485,12 @@ inline constexpr const char* kUOldWindow = "uOldWindow";
 /// on the daemon path (the daemon composes its own multipass surface).
 inline constexpr const char* kUSurfaceLayer = "uSurfaceLayer";
 
-/// `int iHasSurfaceLayer` — COMPOSITOR PATH ONLY. 1 when `uSurfaceLayer` holds
+/// `int iHasSurfaceLayer` — 1 when `uSurfaceLayer` holds
 /// a valid layered surface for this frame (the window has ≥1 active surface
 /// layer), 0 otherwise. `surfaceColor()` branches on it so a window with no
-/// surface layers animates the bare `uTexture0` exactly as before. Pushed every
-/// frame by the kwin-effect; defaults to 0 (GL zero-init), so a shader that
-/// never receives it falls back to the unlayered path.
+/// surface layers animates the bare `uTexture0` exactly as before. Declared on
+/// both the UBO branch (AnimationUniformExtension, offset 1364) and the
+/// `#ifdef PHOSPHOR_KWIN` branch, defaulting to 0.
 inline constexpr const char* kIHasSurfaceLayer = "iHasSurfaceLayer";
 
 /// `int iHasOldWindow` — COMPOSITOR PATH ONLY. 1 when `uOldWindow` holds a
@@ -558,23 +558,23 @@ inline constexpr const char* kIMoveMesh = "iMoveMesh";
 /// iAnchorRectInTexture. The compositor pads the layer canvas by the
 /// decoration chain's outer margin (glow reach), so the layer needs its own
 /// remap; an unpadded layer carries the same value as iAnchorRectInTexture.
-/// Compositor-only, like uSurfaceLayer itself.
+/// Declared on both the UBO branch (AnimationUniformExtension, offset 1344,
+/// defaulting to `(0, 0, 1, 1)`) and the `#ifdef PHOSPHOR_KWIN` branch.
 inline constexpr const char* kILayerRectInTexture = "iLayerRectInTexture";
 
 /// `float iWindowOpacity` — the window's effective rule-resolved opacity
-/// in [0.0, 1.0], COMPOSITOR PATH ONLY. A `SetOpacity` rule must
-/// dim the window for the whole duration of a transition, but the custom
-/// transition shader is compiled `MapTexture`-only (no `Modulate` trait),
-/// so KWin never applies `data.opacity()` to it — `surfaceColor()`
-/// multiplies the premultiplied surface sample by this uniform instead.
-/// The kwin-effect pushes it every frame via classic-GL `setUniform`,
-/// defaulting to `1.0` for windows with no matching rule (a no-op dim).
-///
-/// Absent on the daemon path: overlay-surface animations have no
-/// window-rule opacity (`SetOpacity` is a compositor window-rule feature),
-/// so the canonical header declares this uniform — and folds it into
-/// `surfaceColor()` — only inside the `#ifdef PHOSPHOR_KWIN` branch.
+/// in [0.0, 1.0]. A `SetOpacity` rule must
+/// dim the window for the whole duration of a transition, so `surfaceColor()`
+/// multiplies the premultiplied surface sample by this uniform.
+/// Both the UBO branch (AnimationUniformExtension, offset 1360) and the
+/// `#ifdef PHOSPHOR_KWIN` branch declare it, defaulting to `1.0` (a no-op dim).
 inline constexpr const char* kIWindowOpacity = "iWindowOpacity";
+
+/// `int iOutputLinearColor` — non-zero when the UBO host renders into a
+/// linear-light render target and expects premultiplied linear output from
+/// `phosphorFinalizeColor()` / `PHOSPHOR_FINALIZE_COLOR()`. Defaults to 0
+/// (sRGB-encoded premultiplied output, no conversion).
+inline constexpr const char* kIOutputLinearColor = "iOutputLinearColor";
 
 /// Maximum number of user-declared textures per animation effect.
 ///
@@ -745,7 +745,7 @@ inline QString colorKey(int slot)
 // The C++ side of the contract is pinned by `static_assert(offsetof(...))`
 // statements in `<PhosphorShaders/BaseUniforms.h>` for every BASE field
 // declared in the GLSL UBO (through iLegSeed at byte 664); the anchor
-// tail (iSurfaceScreenPos .. iMoveMesh, bytes 672-1343, 1344 total)
+// tail (iSurfaceScreenPos .. _reservedPad0, bytes 672-1375, 1376 total)
 // is supplied by AnimationUniformExtension and pinned by the size
 // static_asserts in `<PhosphorAnimation/AnimationUniformExtension.h>`.
 // If anyone reorders `BaseUniforms`, those asserts fail at compile time

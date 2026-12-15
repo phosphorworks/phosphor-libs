@@ -91,14 +91,19 @@ struct DrawViewport
  *
  * @par Extra binding lifetime (CRITICAL)
  * The consumer-owned QRhiTexture/QRhiSampler pointers passed to
- * setExtraBinding() and setExternalSourceTexture() are stored as raw pointers
- * and re-bound until removed or cleared. ALWAYS call removeExtraBinding() (or
- * clear the external source texture) before destroying the underlying RHI
- * objects.
+ * setExtraBinding(), setExternalSourceTexture(), setExternalUserTexture(), and
+ * setExternalBackdropTexture() are stored as raw pointers and re-bound until
+ * removed or cleared. ALWAYS remove or clear those bindings before destroying
+ * the underlying RHI objects.
  */
 class PHOSPHORRENDERINGCORE_EXPORT ShaderPass
 {
 public:
+    enum class BlendMode {
+        PremultipliedAlpha,
+        OpaqueReplace
+    };
+
     explicit ShaderPass(std::unique_ptr<PhosphorShaders::IUboProfile> profile = nullptr);
     ~ShaderPass();
 
@@ -239,6 +244,53 @@ public:
      */
     void setExternalSourceTexture(QRhiTexture* texture);
 
+    // ── External user textures (slots 0..3 / bindings 11..14) ──────────
+    /**
+     * @brief Bind a caller-owned QRhiTexture* directly to user texture @p slot
+     *        (0..3, bindings 11..14) without a QImage upload.
+     *
+     * Non-owning. When @p sampler is null, the pass uses the slot's own
+     * wrap-configured sampler. Passing a null texture (or one from a foreign
+     * QRhi) binds the 1x1 transparent fallback rather than unmasking a QImage.
+     * On slot 0, setSourceTextureOverride(true) takes precedence if active.
+     * Changing away from a previously bound texture or sampler resets bindings
+     * immediately so the caller can destroy the old RHI object right away.
+     */
+    void setExternalUserTexture(int slot, QRhiTexture* texture, QRhiSampler* sampler = nullptr);
+    void clearExternalUserTexture(int slot);
+    bool hasExternalUserTexture(int slot) const;
+
+    // ── External backdrop texture (binding 15 / uBackdrop / uWallpaper) ─
+    /**
+     * @brief Bind a caller-owned QRhiTexture* directly to binding 15 without a
+     *        QImage upload.
+     *
+     * Non-owning. When @p sampler is null, the pass uses the internal linear
+     * ClampToEdge sampler. Drives uHasBackdrop (1.0 when live, 0.0 when null
+     * or from a foreign QRhi). Changing away from a previously bound texture or
+     * sampler resets bindings immediately so the caller can destroy the old
+     * RHI object right away.
+     */
+    void setExternalBackdropTexture(QRhiTexture* texture, QRhiSampler* sampler = nullptr);
+    void clearExternalBackdropTexture();
+    bool hasExternalBackdropTexture() const
+    {
+        return m_externalBackdropActive;
+    }
+
+    // ── Pipeline Blend Mode ────────────────────────────────────────────
+    /**
+     * @brief Configure the image-pass color blend mode.
+     *
+     * Defaults to BlendMode::PremultipliedAlpha. Buffer passes always disable
+     * blending.
+     */
+    void setBlendMode(BlendMode mode);
+    BlendMode blendMode() const
+    {
+        return m_blendMode;
+    }
+
     // ── Multi-pass Buffers ─────────────────────────────────────────────
     void setBufferShaderPath(const QString& path);
     void setBufferShaderPaths(const QStringList& paths);
@@ -248,6 +300,19 @@ public:
     void setBufferScales(const QList<qreal>& scales);
     void setBufferScales(const QVariantList& scales);
     void setHalfFloatBuffers(bool enable);
+    /**
+     * @brief Override the buffer render-target texture format.
+     *
+     * Takes precedence over setHalfFloatBuffers() until you call
+     * clearBufferTextureFormat(). Falls back to QRhiTexture::RGBA8 when the
+     * active backend does not support the requested format as a render target.
+     */
+    void setBufferTextureFormat(QRhiTexture::Format format);
+    void clearBufferTextureFormat();
+    std::optional<QRhiTexture::Format> bufferTextureFormat() const
+    {
+        return m_bufferTextureFormatOverride;
+    }
     /// @return true if the normalized wrap mode changed.
     bool setBufferWrap(const QString& wrap);
     /// @return true if any slot's normalized wrap mode changed.
@@ -262,6 +327,23 @@ public:
     bool loadFragmentShader(const QString& path);
     void setVertexShaderSource(const QString& source);
     void setFragmentShaderSource(const QString& source);
+    /**
+     * @brief Install prebaked vertex and fragment shaders directly, bypassing
+     *        ShaderCompiler::compile() during prepare().
+     *
+     * Returns false without changing state if either shader is invalid or has
+     * the wrong stage.
+     */
+    bool setBakedShaders(const QShader& vertexShader, const QShader& fragmentShader);
+    /**
+     * @brief Install prebaked buffer-pass fragment shaders directly, bypassing
+     *        disk reads and ShaderCompiler::compile() during prepare().
+     *
+     * An empty list disables multipass buffers and returns true. Returns false
+     * without changing state if the list exceeds kMaxBufferPasses or contains
+     * an invalid or non-fragment shader.
+     */
+    bool setBakedBufferShaders(const QList<QShader>& bufferFragmentShaders);
     bool isShaderReady() const;
     QString shaderError() const;
     void invalidateShader();
@@ -293,8 +375,26 @@ private:
     void uploadExtensionToUbo(QRhiResourceUpdateBatch* batch);
     void releaseRhiResources();
     void appendUserTextureBindings(QVector<QRhiShaderResourceBinding>& bindings) const;
+    int bufferPassCount() const
+    {
+        return m_usingBakedBufferShaders
+            ? m_bakedBufferPassCount
+            : static_cast<int>(qMin(m_bufferPaths.size(), static_cast<qsizetype>(kMaxBufferPasses)));
+    }
+    bool isMultiBufferMode() const
+    {
+        return bufferPassCount() > 1;
+    }
+    bool externalBackdropLive() const
+    {
+        return m_externalBackdropActive && m_lastExternalBackdropTexture
+            && (m_lastExternalBackdropSampler || m_wallpaperSampler);
+    }
     bool wallpaperBindingLive() const
     {
+        if (m_externalBackdropActive) {
+            return externalBackdropLive();
+        }
         return m_useWallpaper && m_wallpaperTexture && m_wallpaperSampler && !m_wallpaperImage.isNull();
     }
     void appendWallpaperBinding(QVector<QRhiShaderResourceBinding>& bindings) const;
@@ -344,11 +444,15 @@ private:
     std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;
     QShader m_vertexShader;
     QShader m_fragmentShader;
+    bool m_usingBakedShaders = false;
+    BlendMode m_blendMode = BlendMode::PremultipliedAlpha;
     QVector<quint32> m_renderPassFormat;
 
     // ── Multi-pass Buffers ─────────────────────────────────────────────
     QString m_bufferPath;
     QStringList m_bufferPaths;
+    bool m_usingBakedBufferShaders = false;
+    int m_bakedBufferPassCount = 0;
     bool m_bufferFeedback = false;
     qreal m_bufferScale = 1.0;
     std::array<qreal, kMaxBufferPasses> m_bufferScales = []() {
@@ -357,6 +461,8 @@ private:
         return a;
     }();
     bool m_halfFloatBuffers = true;
+    std::optional<QRhiTexture::Format> m_bufferTextureFormatOverride;
+    bool m_bufferFormatUnsupportedWarned = false;
     std::array<QString, kMaxBufferPasses> m_bufferWraps = []() {
         std::array<QString, kMaxBufferPasses> a;
         a.fill(QStringLiteral("clamp"));
@@ -492,6 +598,12 @@ private:
     }();
     std::array<bool, kMaxUserTextures> m_userTextureDirty = {};
     std::array<bool, kMaxUserTextures> m_userTextureSamplerWarned = {};
+    std::array<bool, kMaxUserTextures> m_externalUserTextureActive = {};
+    std::array<QRhiTexture*, kMaxUserTextures> m_pendingExternalUserTextures = {};
+    std::array<QRhiSampler*, kMaxUserTextures> m_pendingExternalUserSamplers = {};
+    std::array<QRhiTexture*, kMaxUserTextures> m_lastExternalUserTextures = {};
+    std::array<QRhiSampler*, kMaxUserTextures> m_lastExternalUserSamplers = {};
+    std::array<bool, kMaxUserTextures> m_warnedExternalUserForeignRhi = {};
 
     // ── External source texture override (slot 0 / binding 11) ─────────
     bool m_sourceTextureOverride = false;
@@ -518,12 +630,18 @@ private:
     std::unique_ptr<QRhiTexture> m_depthTexture;
     std::unique_ptr<QRhiSampler> m_depthSampler;
 
-    // ── Desktop wallpaper texture (binding 15) ─────────────────────────
+    // ── Desktop wallpaper / external backdrop texture (binding 15) ─────
     bool m_useWallpaper = false;
     QImage m_wallpaperImage;
     std::unique_ptr<QRhiTexture> m_wallpaperTexture;
     std::unique_ptr<QRhiSampler> m_wallpaperSampler;
     bool m_wallpaperDirty = false;
+    bool m_externalBackdropActive = false;
+    QRhiTexture* m_pendingExternalBackdropTexture = nullptr;
+    QRhiSampler* m_pendingExternalBackdropSampler = nullptr;
+    QRhiTexture* m_lastExternalBackdropTexture = nullptr;
+    QRhiSampler* m_lastExternalBackdropSampler = nullptr;
+    bool m_warnedExternalBackdropForeignRhi = false;
 
     // ── Diagnostic latches & retry counters ────────────────────────────
     bool m_bufferSamplerCreateWarned = false;

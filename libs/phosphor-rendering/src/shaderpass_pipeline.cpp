@@ -121,7 +121,8 @@ bool ShaderPass::ensureBufferTarget(QRhi* rhi)
     if (!rhi) {
         return false;
     }
-    const bool multiBufferMode = m_bufferPaths.size() > 1;
+    const int passCount = bufferPassCount();
+    const bool multiBufferMode = isMultiBufferMode();
     const int bufferW = qMax(1, qRound(m_width * m_bufferScale));
     const int bufferH = qMax(1, qRound(m_height * m_bufferScale));
     const QSize bufferSize(bufferW, bufferH);
@@ -274,7 +275,7 @@ bool ShaderPass::ensureBufferTarget(QRhi* rhi)
     if (m_useDepthBuffer && multiBufferMode && !m_depthMultiBufferWarned) {
         m_depthMultiBufferWarned = true;
         qCWarning(lcShaderPass)
-            << "Depth buffer with" << m_bufferPaths.size()
+            << "Depth buffer with" << passCount
             << "buffer passes: only the last pass's depth output will be available in the image pass";
     }
     // A depth pack pins EVERY pass to the single scale (see passSize above): the depth texture is
@@ -285,7 +286,7 @@ bool ShaderPass::ensureBufferTarget(QRhi* rhi)
     // 8-slot array: setBufferScales caps but never trims, so scanning all 8 named an absent pass.
     if (m_useDepthBuffer && !m_depthScalesWarned) {
         bool diverged = false;
-        for (int i = 0; i < m_bufferPaths.size() && i < kMaxBufferPasses && !diverged; ++i) {
+        for (int i = 0; i < passCount && i < kMaxBufferPasses && !diverged; ++i) {
             diverged = !qFuzzyCompare(m_bufferScales[static_cast<size_t>(i)], m_bufferScale);
         }
         if (diverged) {
@@ -307,11 +308,19 @@ bool ShaderPass::ensureBufferTarget(QRhi* rhi)
     // and the pack goes black with a per-frame warning naming only the size.
     // Ask the backend first and degrade to RGBA8, which is what the pack would
     // have had before it declared the preference, saying so once.
-    QRhiTexture::Format bufferFormat = m_halfFloatBuffers ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8;
-    if (bufferFormat == QRhiTexture::RGBA16F
-        && !rhi->isTextureFormatSupported(QRhiTexture::RGBA16F, QRhiTexture::RenderTarget)) {
+    QRhiTexture::Format bufferFormat =
+        m_bufferTextureFormatOverride.value_or(m_halfFloatBuffers ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8);
+    if (bufferFormat != QRhiTexture::RGBA8 && !rhi->isTextureFormatSupported(bufferFormat, QRhiTexture::RenderTarget)) {
+        const QRhiTexture::Format requestedFormat = bufferFormat;
         bufferFormat = QRhiTexture::RGBA8;
-        if (!m_halfFloatUnsupportedWarned) {
+        if (m_bufferTextureFormatOverride.has_value()) {
+            if (!m_bufferFormatUnsupportedWarned) {
+                m_bufferFormatUnsupportedWarned = true;
+                qCWarning(lcShaderPass)
+                    << "Requested buffer texture format" << static_cast<int>(requestedFormat)
+                    << "is not supported as a render target on this backend. Falling back to RGBA8.";
+            }
+        } else if (!m_halfFloatUnsupportedWarned) {
             m_halfFloatUnsupportedWarned = true;
             qCWarning(lcShaderPass) << "RGBA16F buffer textures are not supported as render targets on this backend"
                                     << "— falling back to RGBA8; a pack storing HDR radiance, signed data or a slow"
@@ -336,8 +345,8 @@ bool ShaderPass::ensureBufferTarget(QRhi* rhi)
         }
         m_bufferTargetCreateWarned = true;
         qCWarning(lcShaderPass) << "Buffer" << what << "create failed at" << size
-                                << "format=" << (bufferFormat == QRhiTexture::RGBA16F ? "RGBA16F" : "RGBA8")
-                                << "mipmapped=" << wantMips << "— multipass is disabled while this persists";
+                                << "format=" << static_cast<int>(bufferFormat) << "mipmapped=" << wantMips
+                                << "— multipass is disabled while this persists";
     };
     auto createTextureAndRT = [rhi, bufferFormat, warnCreateFailed,
                                this](std::unique_ptr<QRhiTexture>& tex, std::unique_ptr<QRhiTextureRenderTarget>& rt,
@@ -442,7 +451,7 @@ bool ShaderPass::ensureBufferTarget(QRhi* rhi)
     };
 
     if (multiBufferMode) {
-        const int n = static_cast<int>(qMin(m_bufferPaths.size(), static_cast<qsizetype>(kMaxBufferPasses)));
+        const int n = passCount;
         bool needCreate = false;
         for (int i = 0; i < n; ++i) {
             if (!m_multiBufferTextures[i] || m_multiBufferTextures[i]->pixelSize() != passSize(i)) {
@@ -724,7 +733,8 @@ bool ShaderPass::ensureBufferSampler(QRhi* rhi, int index)
 
 bool ShaderPass::ensureBufferPipeline(QRhi* rhi)
 {
-    const bool multiBufferMode = m_bufferPaths.size() > 1;
+    const int passCount = bufferPassCount();
+    const bool multiBufferMode = isMultiBufferMode();
     if (multiBufferMode) {
         if (!m_multiBufferShadersReady || !m_multiBufferTextures[0] || !m_multiBufferRenderTargets[0]) {
             return false;
@@ -735,7 +745,7 @@ bool ShaderPass::ensureBufferPipeline(QRhi* rhi)
         if (!ensureDummyChannelResources(rhi)) {
             return false;
         }
-        const int n = static_cast<int>(qMin(m_bufferPaths.size(), static_cast<qsizetype>(kMaxBufferPasses)));
+        const int n = passCount;
         for (int i = 0; i < n; ++i) {
             QRhiRenderPassDescriptor* rpDesc = m_multiBufferRenderPassDescriptors[i]
                 ? m_multiBufferRenderPassDescriptors[i].get()
@@ -876,7 +886,8 @@ bool ShaderPass::ensurePipeline(QRhi* rhi, QRhiRenderTarget* rt)
     }
     m_renderPassFormat = format;
 
-    const bool multiBufferMode = m_bufferPaths.size() > 1;
+    const int passCount = bufferPassCount();
+    const bool multiBufferMode = isMultiBufferMode();
 
     auto createImageSrbSingle = [rhi,
                                  this](QRhiTexture* channel0Texture) -> std::unique_ptr<QRhiShaderResourceBindings> {
@@ -899,11 +910,11 @@ bool ShaderPass::ensurePipeline(QRhi* rhi, QRhiRenderTarget* rt)
         srb->setBindings(bindings.begin(), bindings.end());
         return srb->create() ? std::move(srb) : nullptr;
     };
-    auto createImageSrbMulti = [rhi, this]() -> std::unique_ptr<QRhiShaderResourceBindings> {
+    auto createImageSrbMulti = [rhi, passCount, this]() -> std::unique_ptr<QRhiShaderResourceBindings> {
         std::unique_ptr<QRhiShaderResourceBindings> srb(rhi->newShaderResourceBindings());
         QVector<QRhiShaderResourceBinding> bindings;
         appendUboAndExtraBindings(bindings);
-        const int n = static_cast<int>(qMin(m_bufferPaths.size(), static_cast<qsizetype>(kMaxBufferPasses)));
+        const int n = passCount;
         QRhiTexture* dummyTex = m_dummyChannelTexture.get();
         QRhiSampler* dummySam = m_dummyChannelSampler.get();
         for (int i = 0; i < kMaxBufferPasses; ++i) {
@@ -957,10 +968,10 @@ bool ShaderPass::ensurePipeline(QRhi* rhi, QRhiRenderTarget* rt)
     if (!m_pipeline) {
         // The image pass draws the grid mesh when tessellated (indexed
         // Triangles); the buffer passes above always keep the quad strip.
-        m_pipeline = createFullscreenQuadPipeline(rhi, rpDesc, m_vertexShader, m_fragmentShader, m_srb.get(),
-                                                  /*enableBlend=*/true, /*numColorAttachments=*/1,
-                                                  gridActive() ? QRhiGraphicsPipeline::Triangles
-                                                               : QRhiGraphicsPipeline::TriangleStrip);
+        m_pipeline = createFullscreenQuadPipeline(
+            rhi, rpDesc, m_vertexShader, m_fragmentShader, m_srb.get(),
+            /*enableBlend=*/(m_blendMode == BlendMode::PremultipliedAlpha), /*numColorAttachments=*/1,
+            gridActive() ? QRhiGraphicsPipeline::Triangles : QRhiGraphicsPipeline::TriangleStrip);
         if (!m_pipeline) {
             m_shaderError = QStringLiteral("Failed to create graphics pipeline");
             return false;
@@ -971,18 +982,33 @@ bool ShaderPass::ensurePipeline(QRhi* rhi, QRhiRenderTarget* rt)
 
 void ShaderPass::appendUserTextureBindings(QVector<QRhiShaderResourceBinding>& bindings) const
 {
+    auto appendExternalSlot = [this, &bindings](int slot) {
+        QRhiTexture* extTex = m_lastExternalUserTextures[static_cast<size_t>(slot)];
+        QRhiSampler* extSam = m_lastExternalUserSamplers[static_cast<size_t>(slot)]
+            ? m_lastExternalUserSamplers[static_cast<size_t>(slot)]
+            : m_userTextureSamplers[static_cast<size_t>(slot)].get();
+        QRhiTexture* bindTex = nullptr;
+        QRhiSampler* bindSam = nullptr;
+        if (extTex && extSam) {
+            bindTex = extTex;
+            bindSam = extSam;
+        } else if (m_transparentFallbackTexture && m_userTextureSamplers[static_cast<size_t>(slot)]) {
+            bindTex = m_transparentFallbackTexture.get();
+            bindSam = m_userTextureSamplers[static_cast<size_t>(slot)].get();
+        } else if (m_dummyChannelTexture && m_dummyChannelSampler) {
+            bindTex = m_dummyChannelTexture.get();
+            bindSam = m_dummyChannelSampler.get();
+        }
+        if (bindTex && bindSam) {
+            bindings.append(QRhiShaderResourceBinding::sampledTexture(
+                kUserTextureBaseBinding + slot, QRhiShaderResourceBinding::FragmentStage, bindTex, bindSam));
+        }
+    };
+
     // Slot 0 (binding kUserTextureBaseBinding) override: an external texture
     // supplied via setSourceTextureOverride()/setExternalSourceTexture() takes
-    // precedence over any QImage-uploaded user texture at the same slot. We
-    // read the pre-resolved m_lastSourceRhiTexture snapshot from
-    // uploadDirtyTextures().
-    //
-    // When slot 0 is overridden but the resolved texture is null (external
-    // texture not yet ready, foreign-RHI guard fired, or sampler create failed)
-    // we bind the dedicated 1x1 transparent fallback rather than fall through
-    // to the QImage path. The contract for setSourceTextureOverride() is that
-    // it supersedes the QImage at slot 0, so a transient null must not unmask a
-    // stale snapshot.
+    // precedence over setExternalUserTexture(0, ...) and any QImage-uploaded
+    // user texture at the same slot.
     if (m_sourceTextureOverride) {
         QRhiTexture* slot0Tex = nullptr;
         QRhiSampler* slot0Sam = nullptr;
@@ -993,10 +1019,6 @@ void ShaderPass::appendUserTextureBindings(QVector<QRhiShaderResourceBinding>& b
             slot0Tex = m_transparentFallbackTexture.get();
             slot0Sam = m_userTextureSamplers[0].get();
         } else if (m_userTextures[0] && m_userTextureSamplers[0]) {
-            // Last resort: provider set but no fallback yet (sampler create
-            // failed and fallback texture create also failed) — keep slot 0
-            // bound so the SRB build does not omit the uTexture0 binding entirely. This
-            // path should only be hit on a degraded RHI.
             slot0Tex = m_userTextures[0].get();
             slot0Sam = m_userTextureSamplers[0].get();
         }
@@ -1004,34 +1026,26 @@ void ShaderPass::appendUserTextureBindings(QVector<QRhiShaderResourceBinding>& b
             bindings.append(QRhiShaderResourceBinding::sampledTexture(
                 kUserTextureBaseBinding, QRhiShaderResourceBinding::FragmentStage, slot0Tex, slot0Sam));
         }
+    } else if (m_externalUserTextureActive[0]) {
+        appendExternalSlot(0);
     } else if (m_userTextures[0] && m_userTextureSamplers[0]) {
         // No override: standard QImage user-texture path.
         bindings.append(
             QRhiShaderResourceBinding::sampledTexture(kUserTextureBaseBinding, QRhiShaderResourceBinding::FragmentStage,
                                                       m_userTextures[0].get(), m_userTextureSamplers[0].get()));
     } else if (m_dummyChannelTexture && m_dummyChannelSampler) {
-        // Neither a provider nor a QImage at slot 0: bind the dummy 1x1
-        // transparent texture so the uTexture0 binding (declared by every
-        // family's shared header and referenced by most packs) always has an
-        // SRB entry — same rationale as the slots 1-3 fallback below. Hosts
-        // normally wire a source before first paint; this covers the gap on
-        // strict backends.
         bindings.append(
             QRhiShaderResourceBinding::sampledTexture(kUserTextureBaseBinding, QRhiShaderResourceBinding::FragmentStage,
                                                       m_dummyChannelTexture.get(), m_dummyChannelSampler.get()));
     }
 
-    // Slots 1-3 always come from the QImage path; the source-provider
-    // override is slot-0-only by design. An unsupplied slot binds the dummy
-    // 1x1 transparent texture instead of omitting the binding: the shared
-    // GLSL headers declare uTexture1..3 unconditionally, and a shader that
-    // references one without a loaded texture must read the documented
-    // transparent black — an absent SRB entry for a declared-and-referenced
-    // binding is rejected by strict backends and samples undefined on
-    // lenient ones. Extra SRB entries for bindings a shader never declares
-    // are ignored by QRhi, so the unconditional dummy append is safe.
+    // Slots 1-3: external user texture override when active, else QImage path,
+    // else the 1x1 transparent dummy texture so every declared uTexture1..3
+    // binding always has an SRB entry.
     for (int t = 1; t < kMaxUserTextures; ++t) {
-        if (m_userTextures[t] && m_userTextureSamplers[t]) {
+        if (m_externalUserTextureActive[static_cast<size_t>(t)]) {
+            appendExternalSlot(t);
+        } else if (m_userTextures[t] && m_userTextureSamplers[t]) {
             bindings.append(QRhiShaderResourceBinding::sampledTexture(
                 kUserTextureBaseBinding + t, QRhiShaderResourceBinding::FragmentStage, m_userTextures[t].get(),
                 m_userTextureSamplers[t].get()));
@@ -1084,9 +1098,17 @@ void ShaderPass::appendWallpaperBinding(QVector<QRhiShaderResourceBinding>& bind
     // the shader, which fails the pipeline rather than degrading. The pack's
     // fallback path is selected by uHasBackdrop (0 here), not by the absence
     // of the binding.
-    const bool live = wallpaperBindingLive();
-    QRhiTexture* tex = live ? m_wallpaperTexture.get() : m_dummyChannelTexture.get();
-    QRhiSampler* sam = live ? m_wallpaperSampler.get() : m_dummyChannelSampler.get();
+    QRhiTexture* tex = m_dummyChannelTexture.get();
+    QRhiSampler* sam = m_dummyChannelSampler.get();
+    if (m_externalBackdropActive) {
+        if (externalBackdropLive()) {
+            tex = m_lastExternalBackdropTexture;
+            sam = m_lastExternalBackdropSampler ? m_lastExternalBackdropSampler : m_wallpaperSampler.get();
+        }
+    } else if (wallpaperBindingLive()) {
+        tex = m_wallpaperTexture.get();
+        sam = m_wallpaperSampler.get();
+    }
     if (!tex || !sam) {
         // Unreachable in practice: ensurePipeline and ensureBufferPipeline both
         // fail closed when the dummy resources are missing, which is the only

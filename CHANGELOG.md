@@ -19,6 +19,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-animation: split a Qt Quick-free `PhosphorAnimation::Shaders` (`PhosphorAnimationShaders`) target out of
+  `PhosphorAnimation`. Extend `AnimationUniformExtension` from 672 to 704 bytes (1376-byte total animation UBO) with
+  `iLayerRectInTexture`, `iWindowOpacity`, `iHasSurfaceLayer`, and `iOutputLinearColor`. This is an ABI layout change.
+  Rebuild consumers and pair with matching `phosphor-shader-packs`.
+- phosphor-rendering: add `setExternalUserTexture()`, `clearExternalUserTexture()`, `setExternalBackdropTexture()`,
+  `clearExternalBackdropTexture()`, `setBakedShaders()`, `setBakedBufferShaders()`, `setBlendMode()`,
+  `setBufferTextureFormat()`, and `clearBufferTextureFormat()` on `ShaderPass`. This is an ABI layout change. Rebuild
+  consumers.
 - phosphor-registry: add `Registry<T>::contains()` for existence checks without `std::shared_ptr` reference-count
   changes, and add `PathKeyedOverrides<T>::findOverride(QStringView)` for zero-allocation prefix lookups.
 - phosphor-surface: add `SurfaceShaderRegistry::pack()` to borrow a registered `SurfacePack` without copying
