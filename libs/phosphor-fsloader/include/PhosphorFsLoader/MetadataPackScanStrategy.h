@@ -24,6 +24,7 @@
 #include <QtCore/QStringList>
 
 #include <algorithm>
+#include <charconv>
 #include <functional>
 #include <optional>
 #include <type_traits>
@@ -189,7 +190,7 @@ namespace PhosphorFsLoader {
  * `performScan` runs on the same thread the registry was constructed on.
  *
  * @tparam Payload  POD-ish struct exposing a public `QString id` member.
- *                  Must be default-constructible and movable. Every real
+ *                  Must be default-constructible, copyable, and movable. Every real
  *                  consumer satisfies this: in production the argument is
  *                  `PhosphorRegistry::MetadataPackLoader<T>::Entry`, wrapping
  *                  `ShaderPack`, `AnimationPack` or `SurfacePack`. Bespoke payloads without an `id` field can wrap
@@ -442,27 +443,20 @@ public:
         return m_packs;
     }
 
-    /// Live entries sorted by id for deterministic ordering. QHash
-    /// iteration order is randomized in Qt6; consumers exposing pack
-    /// lists to UI / tests should use this rather than `packsById()`.
+    /// Live entries sorted by id for deterministic ordering. Cached at commit
+    /// time so repeated queries return an implicitly shared CoW snapshot in
+    /// O(1) without sorting.
     QList<Payload> packs() const
     {
-        QList<Payload> sorted = m_packs.values();
-        std::sort(sorted.begin(), sorted.end(), [](const Payload& a, const Payload& b) {
-            return a.id < b.id;
-        });
-        return sorted;
+        return m_sortedPacks;
     }
 
-    /// Live entry ids in lexicographic order. Cheaper than `packs()`
-    /// when the consumer only needs the keys (no per-payload copy);
-    /// the strategy already maintains the canonical sort, so consumers
-    /// should call this rather than `packsById().keys()` + `std::sort`.
+    /// Live entry ids in lexicographic order. Cached at commit time so
+    /// repeated queries return an implicitly shared CoW snapshot in O(1)
+    /// without allocating or sorting.
     QStringList packIds() const
     {
-        QStringList ids = m_packs.keys();
-        std::sort(ids.begin(), ids.end());
-        return ids;
+        return m_sortedPackIds;
     }
 
     /// Lookup by id. Returns a default-constructed `Payload` if the id
@@ -497,6 +491,8 @@ private:
     const QLoggingCategory* m_loggingCat = nullptr;
 
     QHash<QString, Payload> m_packs;
+    QList<Payload> m_sortedPacks;
+    QStringList m_sortedPackIds;
     QByteArray m_lastSignature;
     bool m_signatureSeeded = false;
 };
@@ -823,40 +819,39 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
     // watch-set). Deterministic redundancy — costs nothing, keeps the
     // per-entry attribution clean.
     QCryptographicHash hasher(QCryptographicHash::Sha1);
+    const auto hashInt64 = [&hasher](qint64 value) {
+        char buf[32];
+        const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), value);
+        if (ec == std::errc{}) {
+            hasher.addData(QByteArrayView(buf, ptr - buf));
+        }
+    };
     for (const Entry& e : entries) {
         hasher.addData(e.id.toUtf8());
         hasher.addData(QByteArrayView("|"));
         hasher.addData(e.fp.isUser ? QByteArrayView("u") : QByteArrayView("s"));
         hasher.addData(QByteArrayView("|"));
-        hasher.addData(QByteArray::number(e.fp.metadataSize));
+        hashInt64(e.fp.metadataSize);
         hasher.addData(QByteArrayView("|"));
-        hasher.addData(QByteArray::number(e.fp.metadataMtimeMs));
+        hashInt64(e.fp.metadataMtimeMs);
         hasher.addData(QByteArrayView("|"));
         if (m_sigContrib) {
             m_sigContrib(hasher, e.payload);
         }
         hasher.addData(QByteArrayView("\n"));
     }
-    // Watch-set pass. Sorted + deduped for deterministic ordering across
-    // rescans regardless of the order paths were appended during the
-    // outer / inner loops above. The sort/dedup itself is cheap, but note the
-    // list length is NOT bounded by m_maxEntries: the per-directory and
-    // per-entry watch extractors return arbitrary-length globs (see the
-    // "sit OUTSIDE the entry cap" note earlier in this file). The real
-    // per-rescan cost is the QFileInfo stat (exists/size/lastModified) in the
-    // loop below, one per watch path, on the GUI thread on every debounced
-    // fire — accepted as the dominant syscall cost of a rescan.
-    QStringList sortedWatches = desiredWatches;
-    sortedWatches.removeDuplicates();
-    std::sort(sortedWatches.begin(), sortedWatches.end());
-    for (const QString& path : sortedWatches) {
+    // Watch-set pass. Sort and deduplicate in place for deterministic ordering
+    // without allocating a temporary QSet or copying the list.
+    std::sort(desiredWatches.begin(), desiredWatches.end());
+    desiredWatches.erase(std::unique(desiredWatches.begin(), desiredWatches.end()), desiredWatches.end());
+    for (const QString& path : std::as_const(desiredWatches)) {
         hasher.addData(path.toUtf8());
         hasher.addData(QByteArrayView("|"));
         const QFileInfo fi(path);
         if (fi.exists()) {
-            hasher.addData(QByteArray::number(fi.size()));
+            hashInt64(fi.size());
             hasher.addData(QByteArrayView("|"));
-            hasher.addData(QByteArray::number(fi.lastModified().toMSecsSinceEpoch()));
+            hashInt64(fi.lastModified().toMSecsSinceEpoch());
         } else {
             // Stable sentinel for absent files. `lastModified()` on an
             // invalid datetime is implementation-defined — explicit
@@ -869,15 +864,23 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
     const QByteArray signature = hasher.result();
 
     QHash<QString, Payload> fresh;
-    fresh.reserve(static_cast<int>(entries.size()));
+    fresh.reserve(static_cast<qsizetype>(entries.size()));
+    QList<Payload> sortedPacks;
+    sortedPacks.reserve(static_cast<qsizetype>(entries.size()));
+    QStringList sortedPackIds;
+    sortedPackIds.reserve(static_cast<qsizetype>(entries.size()));
     for (Entry& e : entries) {
-        fresh.insert(e.id, std::move(e.payload));
+        sortedPackIds.append(e.id);
+        sortedPacks.append(e.payload);
+        fresh.insert(std::move(e.id), std::move(e.payload));
     }
 
     const bool isFirstScan = !m_signatureSeeded;
     const bool changed = isFirstScan ? !fresh.isEmpty() : signature != m_lastSignature;
 
     m_packs = std::move(fresh);
+    m_sortedPacks = std::move(sortedPacks);
+    m_sortedPackIds = std::move(sortedPackIds);
     m_lastSignature = signature;
     m_signatureSeeded = true;
 
@@ -885,17 +888,7 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
         m_onCommit();
     }
 
-    // Return the deduped + lex-sorted watch set rather than the raw
-    // append-order `desiredWatches`. The caller (`WatchedDirectorySet`)
-    // dedupes again internally via `QSet<QString> m_watchedFiles`, so
-    // this isn't a correctness fix — but the strategy already paid for
-    // dedup + sort during the signature pass, so handing the cleaned
-    // list back saves the watcher its own dedup pass, gives the signature
-    // pass a deterministic input, and lets a test assert on the returned
-    // list directly. (It does NOT make the watcher's own diagnostics
-    // deterministic — syncFileWatches copies into a QSet and iterates that.)
-    // Costs nothing.
-    return sortedWatches;
+    return desiredWatches;
 }
 
 } // namespace PhosphorFsLoader

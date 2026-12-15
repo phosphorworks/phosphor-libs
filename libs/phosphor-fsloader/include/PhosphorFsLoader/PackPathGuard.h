@@ -4,11 +4,19 @@
 #pragma once
 
 #include <QtCore/QDir>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
 #include <optional>
+#ifdef Q_OS_UNIX
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <limits.h>
+#include <sys/stat.h>
+#endif
 
 namespace PhosphorFsLoader {
 
@@ -65,61 +73,111 @@ enum class AbsolutePathPolicy {
         return std::nullopt;
     }
 
-    const QDir dir(directory);
-    const bool wasAbsolute = QFileInfo(declaredPath).isAbsolute();
+    const bool wasAbsolute = QDir::isAbsolutePath(declaredPath);
     if (wasAbsolute && policy == AbsolutePathPolicy::Trust) {
         // Cleaned like every other accepted return, so a trusted override cannot
         // reach watch keys and path-keyed caches in two spellings of one file.
         return QDir::cleanPath(declaredPath);
     }
+    const QDir dir(directory);
     // `absoluteFilePath`, not `filePath`: a RELATIVE @p directory would otherwise
     // yield a relative result, breaking both the documented return contract and
     // the cache-dedupe rationale.
     const QString resolved = wasAbsolute ? declaredPath : dir.absoluteFilePath(declaredPath);
 
-    const QString lexicalRoot = QDir::cleanPath(dir.absolutePath());
-    const QString canonicalRoot = QFileInfo(dir.absolutePath()).canonicalFilePath();
+    const QString absDirPath = dir.absolutePath();
+    const QString lexicalRoot = QDir::cleanPath(absDirPath);
 
-    // Canonicalize as much of the target as EXISTS, then re-append the rest.
-    //
-    // A plain `QFileInfo(resolved).canonicalFilePath()` returns empty for a path
-    // whose leaf does not exist yet, and falling back to a purely lexical
-    // compare there fails OPEN: `pack/link/future.frag`, where `link` is a
-    // symlink out of the pack, is lexically inside and canonically outside, and
-    // the leaf not existing is exactly the live-reload case (the watcher arms on
-    // the path and the file materializes later). So walk up to the deepest
-    // existing ancestor, canonicalize THAT, and rebuild — which resolves every
-    // symlinked intermediate component even when the leaf is absent.
-    //
-    // The climb is PURE STRING WORK via `QFileInfo::absolutePath()`. It must not
-    // use `QDir::cdUp()`: that is `cd("..")`, which FAILS on a parent that does
-    // not exist, so it stops at the first missing component rather than at the
-    // deepest existing ancestor. With two or more missing components below a
-    // symlink (`pack/link/sub/future.frag`) the old loop bailed out to a lexical
-    // path and handed it to a CANONICAL root comparison — the exact domain mixing
-    // this function claims never to do, failing open on a real escape.
-    //
-    // Returns nullopt when NOTHING on the chain exists up to the filesystem root.
-    // That case fails CLOSED rather than degrading to lexical, because a lexical
-    // target compared against a canonical root is unsound in both directions.
+#ifdef Q_OS_UNIX
+    const auto posixRealpath = [](const char* path) -> std::optional<QString> {
+        char resolvedBuf[PATH_MAX];
+        if (::realpath(path, resolvedBuf) != nullptr) {
+            return QFile::decodeName(resolvedBuf);
+        }
+        return std::nullopt;
+    };
+
+    const QByteArray encodedDir = QFile::encodeName(absDirPath);
+    const QString canonicalRoot = (encodedDir.startsWith('/') && encodedDir.size() < PATH_MAX)
+        ? posixRealpath(encodedDir.constData()).value_or(QString())
+        : QFileInfo(absDirPath).canonicalFilePath();
+#else
+    const QString canonicalRoot = QFileInfo(absDirPath).canonicalFilePath();
+#endif
+
     const auto canonicalise = [](const QString& path) -> std::optional<QString> {
-        QString current = QDir::cleanPath(path);
-        QStringList tail;
-        // Bounded by the component count: each iteration strips exactly one, and
-        // `absolutePath()` of the filesystem root is the root itself, which ends it.
+        const QString cleaned = QDir::cleanPath(path);
+#ifdef Q_OS_UNIX
+        const QByteArray encoded = QFile::encodeName(cleaned);
+        if (encoded.startsWith('/') && encoded.size() < PATH_MAX) {
+            char buf[PATH_MAX];
+            std::memcpy(buf, encoded.constData(), static_cast<std::size_t>(encoded.size()) + 1);
+            qsizetype len = encoded.size();
+            char resolvedBuf[PATH_MAX];
+
+            for (;;) {
+                if (::realpath(buf, resolvedBuf) != nullptr) {
+                    const QString canonical = QFile::decodeName(resolvedBuf);
+                    if (len == encoded.size()) {
+                        return canonical;
+                    }
+                    // The stripped tail is a contiguous suffix of `encoded`
+                    // starting at `len` (zero per-segment allocations).
+                    qsizetype tailOff = len;
+                    if (canonical.endsWith(QLatin1Char('/')) && encoded.at(tailOff) == '/') {
+                        ++tailOff;
+                    }
+                    const QString tail = QFile::decodeName(
+                        QByteArray::fromRawData(encoded.constData() + tailOff, encoded.size() - tailOff));
+                    QString joined;
+                    joined.reserve(canonical.size() + 1 + tail.size());
+                    joined.append(canonical);
+                    if (!canonical.endsWith(QLatin1Char('/')) && !tail.startsWith(QLatin1Char('/'))) {
+                        joined.append(QLatin1Char('/'));
+                    }
+                    joined.append(tail);
+                    return QDir::cleanPath(joined);
+                }
+                const int err = errno;
+                if (err == ELOOP) {
+                    return std::nullopt;
+                }
+                // Check whether the current path is a dangling symlink before
+                // climbing past it.
+                struct stat st{};
+                if (::lstat(buf, &st) == 0 && S_ISLNK(st.st_mode)) {
+                    return std::nullopt;
+                }
+                if (err != ENOENT && err != ENOTDIR) {
+                    return std::nullopt;
+                }
+                qsizetype slash = len - 1;
+                while (slash >= 0 && buf[slash] != '/') {
+                    --slash;
+                }
+                if (slash < 0 || slash + 1 >= len) {
+                    return std::nullopt;
+                }
+                if (slash == 0) {
+                    buf[1] = '\0';
+                    len = 1;
+                } else {
+                    buf[slash] = '\0';
+                    len = slash;
+                }
+            }
+        }
+#endif
+        QString current = cleaned;
+        QStringList tailReversed;
+        // Bounded by the component count: each iteration strips one component.
         for (;;) {
-            const QString canonical = QFileInfo(current).canonicalFilePath();
+            const QFileInfo info(current);
+            const QString canonical = info.canonicalFilePath();
             if (!canonical.isEmpty()) {
-                // A canonical path holds no symlink in ANY component. When one
-                // does, Qt did not resolve it: up to 6.11 a self-referential
-                // CYCLE, and any path THROUGH one, came back as its own spelling,
-                // where 6.12 returns empty for it like any other unresolvable
-                // link. Refused here so both agree with the isSymLink() arm
-                // below, which is where 6.12 lands. A cycle can never be opened
-                // (ELOOP), so nothing usable is lost, and the verdict no longer
-                // depends on the Qt the library was built with. The whole chain,
-                // not just the leaf: for `loop/effect.frag` the leaf is not a
-                // link, its parent is. Bounded by the component count.
+                // Up to Qt 6.11, canonicalFilePath() returns a symlink cycle
+                // verbatim instead of empty. Probe each component so every Qt
+                // version refuses cycles identically.
                 for (QString probe = canonical;;) {
                     const QFileInfo probeInfo(probe);
                     if (probeInfo.isSymLink()) {
@@ -131,30 +189,24 @@ enum class AbsolutePathPolicy {
                     }
                     probe = probeParent;
                 }
-                if (tail.isEmpty()) {
+                if (tailReversed.isEmpty()) {
                     return canonical;
                 }
-                // Cleaned, so a deepest-existing-ancestor of "/" does not produce
-                // a doubled separator.
-                return QDir::cleanPath(canonical + QLatin1Char('/') + tail.join(QLatin1Char('/')));
+                qsizetype totalSize = canonical.size();
+                for (const QString& seg : std::as_const(tailReversed)) {
+                    totalSize += 1 + seg.size();
+                }
+                QString joined;
+                joined.reserve(totalSize);
+                joined.append(canonical);
+                for (auto it = tailReversed.crbegin(); it != tailReversed.crend(); ++it) {
+                    if (!joined.endsWith(QLatin1Char('/'))) {
+                        joined.append(QLatin1Char('/'));
+                    }
+                    joined.append(*it);
+                }
+                return QDir::cleanPath(joined);
             }
-            const QFileInfo info(current);
-            // PRESENT but unresolvable is NOT the same as absent, and conflating
-            // them is an escape of exactly the kind this climb was rewritten to
-            // close. `canonicalFilePath()` returns empty for a DANGLING symlink
-            // just as it does for a missing component, and from Qt 6.12 for a
-            // self-referential CYCLE too (older Qt is caught by the symlink
-            // check on the canonical result above — see
-            // refusesASymlinkCycleOnEveryQt in the tests).
-            // Without this the climb would treat a dangling link as
-            // "not there yet", prepend its name, and
-            // re-append it LEXICALLY onto the canonical root — mixing the two
-            // domains this function promises never to mix. A pack shipping
-            // `link -> /outside` while `/outside` does not exist yet would then be
-            // accepted, and the stored path resolves out of the pack the moment the
-            // target materializes. Nothing re-validates at that point either:
-            // QFileSystemWatcher cannot watch a non-existent path, so the
-            // materialization fires no rescan.
             if (info.isSymLink()) {
                 return std::nullopt;
             }
@@ -163,7 +215,7 @@ enum class AbsolutePathPolicy {
             if (name.isEmpty() || parent.isEmpty() || parent == current) {
                 return std::nullopt;
             }
-            tail.prepend(name);
+            tailReversed.append(name);
             current = parent;
         }
     };

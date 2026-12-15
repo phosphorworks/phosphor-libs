@@ -172,6 +172,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-fsloader: `MetadataPackScanStrategy<Payload>` caches sorted `m_sortedPacks` and `m_sortedPackIds`
+  snapshots for zero-allocation `packs()` and `packIds()` queries. Its scan sorts and deduplicates watch lists in place
+  and formats SHA-1 numeric fields on the stack. `WatchedFileSet` replaces `QHash<QString, Fingerprint>` with a dense
+  parallel `QList<Fingerprint>` aligned with `m_paths`. Both changes alter member layouts and break the ABI. Rebuild
+  code that uses `MetadataPackScanStrategy` or `WatchedFileSet`. `DirectoryLoader` caches sorted entries and removes
+  duplicate hash storage during scans. `SchemaValidator` converts JSON with single-pass UTF-16 validation and UTF-8
+  encoding, hinted object insertion, borrowed `QStringView` pointer paths, and `constexpr` keyword tables.
+  `resolveWithinDirectory()` uses direct POSIX `realpath()` and `lstat()` stack walks.
+  `WatchedDirectorySet::syncFileWatches()` walks path components in a stack buffer for symlink checks, and
+  `WatchedDirectorySet::filterNewSearchPaths()` switches from linear search to a set past 64 entries.
 - phosphor-shortcuts: `Registry` replaces `m_entries` with dense Structure-of-Arrays storage, compact flag masks, a
   dirty-index list, and lazily sorted `bindings()` caches. This changes the `Registry` layout and breaks the ABI.
   Rebuild code that uses `Registry`. `PortalBackend` sanitizes session tokens in place without `QRegularExpression` and

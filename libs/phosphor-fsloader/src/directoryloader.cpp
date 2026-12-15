@@ -16,6 +16,21 @@ namespace PhosphorFsLoader {
 
 namespace {
 Q_LOGGING_CATEGORY(lcLoader, "phosphorfsloader.directoryloader")
+
+/// Return @p key as-is when every character is ASCII non-uppercase, avoiding
+/// a heap allocation from QString::toLower() on the common all-lowercase path.
+QString foldCaseFast(const QString& key)
+{
+    const QChar* data = key.constData();
+    const qsizetype len = key.size();
+    for (qsizetype i = 0; i < len; ++i) {
+        const char16_t c = data[i].unicode();
+        if (c >= 0x80 || (c >= u'A' && c <= u'Z')) {
+            return key.toLower();
+        }
+    }
+    return key;
+}
 } // namespace
 
 /**
@@ -39,16 +54,12 @@ public:
 
     int registeredCount() const
     {
-        return m_entries.size();
+        return static_cast<int>(m_sortedEntries.size());
     }
 
     QList<DirectoryLoader::Entry> entries() const
     {
-        QList<DirectoryLoader::Entry> sorted = m_entries.values();
-        std::sort(sorted.begin(), sorted.end(), [](const DirectoryLoader::Entry& a, const DirectoryLoader::Entry& b) {
-            return a.key < b.key;
-        });
-        return sorted;
+        return m_sortedEntries;
     }
 
     void setMaxEntries(int cap)
@@ -68,57 +79,28 @@ public:
 
 private:
     IDirectoryLoaderSink* m_sink = nullptr;
-    QHash<QString, DirectoryLoader::Entry> m_entries; ///< key → tracked entry
+    QList<DirectoryLoader::Entry> m_sortedEntries; ///< sorted by key for O(1) CoW entries()
+    QHash<QString, qsizetype> m_indexByKey; ///< key -> index in m_sortedEntries
     int m_maxEntries = DirectoryLoader::kMaxEntries;
 };
 
 QStringList DirectoryLoader::JsonScanStrategy::performScan(const QStringList& directoriesInScanOrder)
 {
     // Build the fresh set in REVERSE scan order — first-wins semantics.
-    //
-    // Callers register dirs system-first / user-last (per the public
-    // `loadFromDirectories` docstring); iterating in reverse lets the
-    // user dir claim its keys BEFORE the system dir is touched. A
-    // subsequent system file with a colliding key updates the
-    // already-claimed entry's `systemSourcePath` (records the shadowed
-    // file for restore-on-delete introspection) but does not overwrite
-    // the entry — so user-wins is preserved by construction.
-    //
-    // This matters for the entry-count cap: under the previous forward-
-    // iteration + overwrite model, a hostile-or-buggy system dir
-    // containing more than `m_maxEntries` files would trip the cap
-    // BEFORE the user dir was scanned, silently dropping every user
-    // override. Reverse-iteration drops *system* entries on cap-trip,
-    // never user overrides — assuming the user dir alone fits within
-    // the cap. If the user dir contains more than `m_maxEntries`
-    // files the cap trips during the user pass and system overrides
-    // are then never scanned at all (the warning below makes the
-    // pruning-or-bumping decision explicit). User-wins layering is
-    // never violated either way.
-    QHash<QString, Entry> fresh;
-    QHash<QString, ParsedEntry> freshParsedByKey;
-    // Files this scan looked at and did not register — oversized, unparseable,
-    // empty key, or an intra-directory duplicate. NOT the cross-directory
-    // shadowed ones: a shadowed file's content changes nothing observable while
-    // the override that shadows it exists, and its removal is a directory event
-    // the search-path watch already catches.
-    //
-    // The refused files own no entry,
-    // but they still get a per-file watch below: an in-place edit that FIXES a
-    // broken file is the most common way an entry goes from invisible to
-    // visible, and a directory watch does not fire on content changes to a file
-    // that already exists. Both sibling scanners do the same
-    // (MetadataPackScanStrategy re-arms the metadata.json watch regardless of
-    // the parse outcome; ScriptedAlgorithmLoader keeps m_refusedFilePaths).
+    // Single dense ParsedEntry list indexed by key avoids dual QHash inserts,
+    // double shadow lookups, and copying ParsedEntry values out of a QHash.
+    QList<ParsedEntry> freshParsed;
+    QHash<QString, qsizetype> freshIndexByKey;
+    if (!m_sortedEntries.isEmpty()) {
+        freshParsed.reserve(m_sortedEntries.size());
+        freshIndexByKey.reserve(m_sortedEntries.size());
+    }
+    // Refused files (oversized, unparseable, empty key, or intra-directory
+    // duplicate) still receive per-file watches so an in-place fix triggers a
+    // rescan. Cross-directory shadowed files are excluded.
     QStringList refusedPaths;
 
     bool capTripped = false;
-    /// Files CONSIDERED this rescan, summed across every registered directory.
-    /// The cap counts these rather than the entries that survive to
-    /// registration: a file that fails to parse, yields an empty key, loses an
-    /// intra-directory duplicate check, or is shadowed cross-directory has
-    /// still been read and parsed on the GUI thread, which is the work the cap
-    /// exists to bound.
     int filesConsidered = 0;
 
     for (auto dirIt = directoriesInScanOrder.crbegin(); dirIt != directoriesInScanOrder.crend(); ++dirIt) {
@@ -131,60 +113,17 @@ QStringList DirectoryLoader::JsonScanStrategy::performScan(const QStringList& di
             qCDebug(lcLoader) << "rescan: directory does not exist (yet?)" << directory;
             continue;
         }
-        // Sort within each directory so duplicate-name resolution is
-        // deterministic across platforms (ext4/btrfs/APFS differ on
-        // entryList ordering).
-        //
-        // Symlinks are FOLLOWED, deliberately, and no canonical-containment
-        // check is applied — unlike ScriptedAlgorithmLoader, which refuses a
-        // `*.luau` resolving outside its directory. The difference is what the
-        // file buys an attacker. A script is executed, so a symlinked one is a
-        // code-execution primitive worth refusing even same-user. A curve or
-        // profile JSON parses into a bounded value type behind a size cap and
-        // names no further files, so following a symlink reads something the
-        // same user could have copied in anyway. Refusing them would break the
-        // one legitimate use people actually have: symlinking a curve out of a
-        // dotfiles repo.
-        QStringList files = dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
-
-        // Track keys already seen within THIS directory so we can warn
-        // on intra-directory collisions (across directories is legitimate
-        // user-wins-over-system layering, which we handle below).
-        // Map value is the absolute path of the first file claiming the
-        // key so the warning can name both the winning file and the
-        // ignored file.
-        //
-        // INTRA-directory only: lookup key is case-folded so
-        // rsync-from-macOS-APFS (case-insensitive) onto ext4
-        // (case-sensitive) — where `Curve.json` and `curve.json`
-        // coexist on ext4 but collide on APFS — warns consistently
-        // on both platforms. The ORIGINAL case is still used for the
-        // registered entry key (sinks may care about case for display
-        // purposes) — only the collision check itself is case-folded.
-        //
-        // Cross-directory layering uses the raw key, so user
-        // `Curve.json` (key="Foo") in one dir and system `curve.json`
-        // (key="foo") in another resolve to two distinct registry
-        // entries. That asymmetry is deliberate: case-folding
-        // cross-dir would risk silently dropping legitimate user
-        // overrides whose keys happen to differ only in case from a
-        // system entry, and the only realistic way to hit a mixed-
-        // sensitivity collision is rsync APFS → ext4 (already
-        // round-tripped via the intra-dir warning above).
+        // Sort names for deterministic duplicate resolution. Symlinks are
+        // followed deliberately because JSON data files are bounded value types
+        // and users commonly symlink them from dotfiles repositories.
+        const QStringList files = dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
+        // Intra-directory collision keys are case-folded so case-insensitive
+        // and case-sensitive filesystems warn identically. Cross-directory
+        // layering uses raw keys so legitimate overrides stay distinct.
         QHash<QString, QString> keysInThisDir;
+        keysInThisDir.reserve(files.size());
 
         for (const QString& file : files) {
-            // Entry-count DoS guard — paired with the per-file byte cap
-            // below. A directory sprayed with tens of thousands of empty
-            // `*.json` files would otherwise parse every one of them on
-            // the GUI thread on every watcher fire.
-            //
-            // Counts files considered, NOT keys registered. Every one of the
-            // sprayed files above parses (cheaply, but not freely) and then
-            // registers nothing, so a registered-key count would never reach
-            // the cap and the guard would let exactly the attack it names
-            // straight through. Same for tens of thousands of files that all
-            // resolve to one key.
             if (filesConsidered >= m_maxEntries) {
                 capTripped = true;
                 break;
@@ -192,18 +131,8 @@ QStringList DirectoryLoader::JsonScanStrategy::performScan(const QStringList& di
             ++filesConsidered;
 
             const QString fullPath = dir.absoluteFilePath(file);
-
-            // DoS / foot-gun guard: untrusted same-user files should not
-            // be able to stall the GUI thread with a 2 GB blob. Stat
-            // first; skip + warn on oversize. Sinks that want a lower
-            // cap enforce their own on top of this.
-            //
-            // This is a stat-side cap, not a read-side one: a file that
-            // passes the size check here and then grows before the sink
-            // reads it is not re-checked. The sink owns the descriptor and
-            // is the only layer that can bound the actual bytes read, so a
-            // descriptor-side ceiling (if a sink needs a hard one) belongs
-            // there, not here.
+            // Stat-side size cap before invoking the sink. Any descriptor-side
+            // read bound belongs to the sink that opens the file.
             const QFileInfo fileInfo(fullPath);
             if (fileInfo.size() > DirectoryLoader::kMaxFileBytes) {
                 qCWarning(lcLoader) << "Skipping oversized file" << fullPath << "(" << fileInfo.size() << "bytes, cap"
@@ -225,11 +154,7 @@ QStringList DirectoryLoader::JsonScanStrategy::performScan(const QStringList& di
                 continue;
             }
 
-            // Intra-directory duplicate: two files in the SAME dir with
-            // the same key (case-folded). Filesystem enumeration is
-            // alphabetic (we sort above), so the first-seen file wins
-            // deterministically.
-            const QString foldedKey = key.toLower();
+            const QString foldedKey = foldCaseFast(key);
             if (auto winnerIt = keysInThisDir.constFind(foldedKey); winnerIt != keysInThisDir.constEnd()) {
                 qCWarning(lcLoader).nospace()
                     << "Duplicate key '" << key << "' within directory " << directory << " — kept '" << winnerIt.value()
@@ -239,58 +164,36 @@ QStringList DirectoryLoader::JsonScanStrategy::performScan(const QStringList& di
             }
             keysInThisDir.insert(foldedKey, fullPath);
 
-            // Cross-directory: first-wins (we iterate user-first via
-            // the reverse loop above). If this key was already claimed
-            // by a higher-priority dir, the currently-scanned (lower-
-            // priority) file is shadowed — record its path on the
-            // already-tracked entry AND mirror onto the matching
-            // ParsedEntry so the sink sees it in commitBatch without a
-            // separate propagation pass. The shadowed entry is NOT
-            // registered with the sink; only the highest-priority claim is.
-            if (auto existing = fresh.find(key); existing != fresh.end()) {
-                if (existing->systemSourcePath.isEmpty()) {
-                    existing->systemSourcePath = parsed->sourcePath;
-                    auto pIt = freshParsedByKey.find(key);
-                    if (pIt != freshParsedByKey.end()) {
-                        pIt->systemSourcePath = parsed->sourcePath;
-                    }
+            // Cross-directory: first-wins (user-first reverse scan). Record the
+            // first shadowed lower-priority path directly on the winning entry.
+            if (const auto existing = freshIndexByKey.constFind(key); existing != freshIndexByKey.constEnd()) {
+                ParsedEntry& winner = freshParsed[existing.value()];
+                if (winner.systemSourcePath.isEmpty()) {
+                    winner.systemSourcePath = parsed->sourcePath;
                 }
                 continue;
             }
 
-            Entry trackedEntry;
-            trackedEntry.key = key;
-            trackedEntry.sourcePath = parsed->sourcePath;
-            trackedEntry.systemSourcePath = parsed->systemSourcePath;
-            fresh.insert(key, trackedEntry);
-
-            freshParsedByKey.insert(key, std::move(*parsed));
+            const qsizetype idx = freshParsed.size();
+            freshIndexByKey.insert(key, idx);
+            freshParsed.append(std::move(*parsed));
         }
     }
 
     if (capTripped) {
-        // System dirs may not have been fully scanned (cap trips on
-        // count, not on dir boundary). For surviving entries that
-        // previously recorded a system shadow, carry the prior
-        // `systemSourcePath` forward instead of clearing it — clearing
-        // would surface in the sink as a metadata-only diff and
-        // cause the consumer signal to fan out spuriously every time
-        // the cap trips with no actual content change. The next un-
-        // tripped scan re-derives the path correctly; until then, the
-        // last successfully observed value is the best available
-        // estimate.
-        for (auto it = fresh.begin(); it != fresh.end(); ++it) {
-            if (!it->systemSourcePath.isEmpty()) {
-                continue; // shadowed in this scan; current value is authoritative
+        // Carry prior systemSourcePath forward when the entry cap stopped
+        // before scanning lower-priority directories.
+        for (ParsedEntry& parsed : freshParsed) {
+            if (!parsed.systemSourcePath.isEmpty()) {
+                continue;
             }
-            const auto prior = m_entries.constFind(it.key());
-            if (prior == m_entries.constEnd() || prior->systemSourcePath.isEmpty()) {
-                continue; // never had a shadow recorded
+            const auto prior = m_indexByKey.constFind(parsed.key);
+            if (prior == m_indexByKey.constEnd()) {
+                continue;
             }
-            it->systemSourcePath = prior->systemSourcePath;
-            auto pIt = freshParsedByKey.find(it.key());
-            if (pIt != freshParsedByKey.end()) {
-                pIt->systemSourcePath = prior->systemSourcePath;
+            const QString& priorShadow = m_sortedEntries.at(prior.value()).systemSourcePath;
+            if (!priorShadow.isEmpty()) {
+                parsed.systemSourcePath = priorShadow;
             }
         }
         qCWarning(lcLoader).nospace()
@@ -298,49 +201,41 @@ QStringList DirectoryLoader::JsonScanStrategy::performScan(const QStringList& di
             << ") — later files skipped to protect the GUI thread. Raise kMaxEntries or prune the watched directories.";
     }
 
-    // Materialize the final parsed-entry list from the hash. Sorting
-    // by key gives the sink a stable iteration order across platforms
-    // and Qt versions (QHash iteration order is randomized in Qt6).
-    QList<ParsedEntry> freshParsed;
-    freshParsed.reserve(freshParsedByKey.size());
-    for (auto it = freshParsedByKey.cbegin(); it != freshParsedByKey.cend(); ++it) {
-        freshParsed.append(it.value());
-    }
+    // Sort by key once for stable commit order and cached entries() snapshots.
     std::sort(freshParsed.begin(), freshParsed.end(), [](const ParsedEntry& a, const ParsedEntry& b) {
         return a.key < b.key;
     });
 
-    // Diff against the previous tracked set — anything that was
-    // registered before but is no longer on disk is a removal.
+    // Diff against the previous tracked set.
     QStringList removedKeys;
-    for (auto it = m_entries.constBegin(); it != m_entries.constEnd(); ++it) {
-        if (!fresh.contains(it.key())) {
-            removedKeys.append(it.key());
+    for (const Entry& priorEntry : std::as_const(m_sortedEntries)) {
+        if (!freshIndexByKey.contains(priorEntry.key)) {
+            removedKeys.append(priorEntry.key);
         }
     }
 
-    m_entries = std::move(fresh);
+    QList<Entry> nextEntries;
+    nextEntries.reserve(freshParsed.size());
+    QHash<QString, qsizetype> nextIndexByKey;
+    nextIndexByKey.reserve(freshParsed.size());
+    QStringList desiredFileWatches;
+    desiredFileWatches.reserve(freshParsed.size() + refusedPaths.size());
+    for (qsizetype i = 0; i < freshParsed.size(); ++i) {
+        const ParsedEntry& p = freshParsed.at(i);
+        nextIndexByKey.insert(p.key, i);
+        nextEntries.append(Entry{p.key, p.sourcePath, p.systemSourcePath});
+        desiredFileWatches.append(p.sourcePath);
+    }
+
+    m_sortedEntries = std::move(nextEntries);
+    m_indexByKey = std::move(nextIndexByKey);
 
     // Hand the batch to the sink — single call, so the sink can emit
     // one bulk-reload signal on its registry instead of N per-key
     // signals.
     m_sink->commitBatch(removedKeys, freshParsed);
 
-    // Tell the base which paths to install per-file watches on.
-    QStringList desiredFileWatches;
-    desiredFileWatches.reserve(m_entries.size() + refusedPaths.size());
-    for (const auto& entry : std::as_const(m_entries)) {
-        desiredFileWatches.append(entry.sourcePath);
-    }
     desiredFileWatches.append(refusedPaths);
-    // Sorted before returning, like MetadataPackScanStrategy does. Nothing
-    // depends on it: the base copies into a QSet (so it dedupes and ignores
-    // order), the IScanStrategy contract promises no ordering, and this
-    // strategy is a private nested class whose return value never escapes
-    // `rescanAll`, so no test can assert on it either. MetadataPackScanStrategy
-    // sorts too, PluginCatalog returns scan order and ScriptedAlgorithmLoader
-    // raw/hash order. So this is a courtesy for consistency with one
-    // sibling, not a contract — it costs one sort of a small list.
     std::sort(desiredFileWatches.begin(), desiredFileWatches.end());
     return desiredFileWatches;
 }

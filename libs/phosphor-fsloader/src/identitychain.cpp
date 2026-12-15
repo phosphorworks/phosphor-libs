@@ -60,6 +60,7 @@ QString childPath(const QString& directory, const QString& name)
 IdentityChain resolveIdentityChain(const QString& path)
 {
     IdentityChain chain;
+    chain.entries.reserve(8);
     // Components still to walk, the NEXT one last, so a symlink's text is
     // spliced in front of the rest by appending.
     QStringList pending = QDir::cleanPath(path).split(QLatin1Char('/'), Qt::SkipEmptyParts);
@@ -79,8 +80,10 @@ IdentityChain resolveIdentityChain(const QString& path)
             continue;
         }
         if (name == QLatin1String("..")) {
-            // `current` is physical, so its lexical parent is its real parent.
-            current = QFileInfo(current).absolutePath();
+            // `current` is physical, so stripping the final segment reaches
+            // its real parent without constructing a QFileInfo.
+            const qsizetype slash = current.lastIndexOf(QLatin1Char('/'));
+            current = (slash <= 0) ? QStringLiteral("/") : current.left(slash);
             continue;
         }
         const QString candidate = childPath(current, name);
@@ -206,8 +209,14 @@ void IdentityWatches::arm(const QHash<QString, NodeIdentity>& desired, const Hel
     // directory was deleted), and that path has to be added again.
     const QStringList watchedFiles = m_watcher.files();
     const QStringList watchedDirectories = m_watcher.directories();
-    QSet<QString> current(watchedFiles.cbegin(), watchedFiles.cend());
-    current.unite(QSet<QString>(watchedDirectories.cbegin(), watchedDirectories.cend()));
+    QSet<QString> current;
+    current.reserve(watchedFiles.size() + watchedDirectories.size());
+    for (const QString& f : watchedFiles) {
+        current.insert(f);
+    }
+    for (const QString& d : watchedDirectories) {
+        current.insert(d);
+    }
 
     QStringList toRemove;
     for (auto it = m_armed.begin(); it != m_armed.end();) {

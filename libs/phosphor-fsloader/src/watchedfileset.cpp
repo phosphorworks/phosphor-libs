@@ -9,7 +9,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QLoggingCategory>
+#include <QSet>
 #include <QThread>
 
 #include <sys/stat.h>
@@ -65,15 +67,28 @@ void WatchedFileSet::setPaths(const QStringList& paths)
 
     QStringList normalised;
     normalised.reserve(paths.size());
+    QSet<QString> seen;
+    seen.reserve(paths.size());
     for (const QString& path : paths) {
         if (path.isEmpty()) {
             continue;
         }
         const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
-        if (!normalised.contains(clean)) {
+        if (!seen.contains(clean)) {
+            seen.insert(clean);
             normalised.append(clean);
         }
     }
+
+    // Index prior baselines before replacing m_paths so retained paths keep
+    // their fingerprints in O(1) without O(N^2) linear scans.
+    QHash<QString, qsizetype> priorIndex;
+    priorIndex.reserve(m_paths.size());
+    for (qsizetype i = 0; i < m_paths.size(); ++i) {
+        priorIndex.insert(m_paths.at(i), i);
+    }
+
+    const QList<Fingerprint> priorFingerprints = std::move(m_fingerprints);
     m_paths = std::move(normalised);
 
     // Watches first, fingerprints second. A change landing after the watch is
@@ -82,11 +97,11 @@ void WatchedFileSet::setPaths(const QStringList& paths)
     // in which a change is neither.
     m_watches->refresh(m_paths);
 
-    QHash<QString, Fingerprint> fingerprints;
+    QList<Fingerprint> fingerprints;
     fingerprints.reserve(m_paths.size());
     for (const QString& path : std::as_const(m_paths)) {
-        const auto it = m_fingerprints.constFind(path);
-        fingerprints.insert(path, it != m_fingerprints.constEnd() ? it.value() : fingerprintOf(path));
+        const auto it = priorIndex.constFind(path);
+        fingerprints.append(it != priorIndex.constEnd() ? priorFingerprints.at(it.value()) : fingerprintOf(path));
     }
     m_fingerprints = std::move(fingerprints);
 }
@@ -144,9 +159,10 @@ void WatchedFileSet::onDebounceElapsed()
     m_watches->refresh(m_paths);
 
     QStringList changed;
-    for (const QString& path : std::as_const(m_paths)) {
+    for (qsizetype i = 0; i < m_paths.size(); ++i) {
+        const QString& path = m_paths.at(i);
         const Fingerprint now = fingerprintOf(path);
-        Fingerprint& previous = m_fingerprints[path];
+        Fingerprint& previous = m_fingerprints[i];
         if (now == previous) {
             continue;
         }
