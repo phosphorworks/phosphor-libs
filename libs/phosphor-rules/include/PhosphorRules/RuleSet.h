@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -123,6 +124,7 @@ public:
 
 private:
     QList<Rule> m_rules;
+    QHash<QUuid, int> m_idIndex;
     quint64 m_revision = 0;
 };
 

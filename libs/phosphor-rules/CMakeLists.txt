@@ -58,7 +58,7 @@ endif()
 
 # PhosphorIdentity supplies WindowId::appIdMatches(), which backs the
 # AppIdMatches match operator. PRIVATE — no public PhosphorRules header
-# surfaces the type (the include lives in matchexpression.cpp).
+# surfaces the type (the include lives in src/windowquery_internal.h).
 if(NOT TARGET PhosphorIdentity::PhosphorIdentity)
     find_package(PhosphorIdentity CONFIG REQUIRED)
 endif()
@@ -84,6 +84,7 @@ set(phosphorrules_public_HDRS
     include/PhosphorRules/RuleAction.h
     include/PhosphorRules/Rule.h
     include/PhosphorRules/RuleSet.h
+    include/PhosphorRules/CompiledRuleTable.h
     include/PhosphorRules/RuleEvaluator.h
     include/PhosphorRules/RuleStore.h
     include/PhosphorRules/RuleStoreWatcher.h
@@ -97,11 +98,13 @@ set(phosphorrules_SRCS
     src/rulelogging.h
     src/rulelogging.cpp
     src/fieldregistry.cpp
+    src/windowquery_internal.h
     src/windowquery.cpp
     src/matchexpression.cpp
     src/ruleaction.cpp
     src/rule.cpp
     src/ruleset.cpp
+    src/compiledruletable.cpp
     src/ruleevaluator.cpp
     src/rulestore.cpp
     src/rulestorewatcher.cpp

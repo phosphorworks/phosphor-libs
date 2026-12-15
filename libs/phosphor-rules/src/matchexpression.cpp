@@ -14,6 +14,7 @@
 #include <limits>
 
 #include "rulelogging.h"
+#include "windowquery_internal.h"
 
 namespace PhosphorRules {
 
@@ -32,22 +33,7 @@ constexpr QLatin1StringView kKeyNone{"none"};
 /// throughout, matching the design's string-match contract.
 bool stringMatch(const QString& subject, Operator op, const QString& pattern)
 {
-    switch (op) {
-    case Operator::Equals:
-        return subject.compare(pattern, Qt::CaseInsensitive) == 0;
-    case Operator::Contains:
-        // An empty pattern would otherwise match everything — a dangerous
-        // "match every window" rule. Reject it explicitly.
-        return !pattern.isEmpty() && subject.contains(pattern, Qt::CaseInsensitive);
-    case Operator::StartsWith:
-        return !pattern.isEmpty() && subject.startsWith(pattern, Qt::CaseInsensitive);
-    case Operator::EndsWith:
-        return !pattern.isEmpty() && subject.endsWith(pattern, Qt::CaseInsensitive);
-    case Operator::AppIdMatches:
-        return PhosphorIdentity::WindowId::appIdMatches(subject, pattern);
-    default:
-        return false;
-    }
+    return Detail::matchStringGeneral(subject, op, pattern);
 }
 
 } // namespace
@@ -353,34 +339,79 @@ bool MatchExpression::evaluate(const WindowQuery& query) const
 
 bool MatchExpression::evaluateLeaf(const WindowQuery& query) const
 {
-    const std::optional<QVariant> resolved = query.valueForField(m_predicate.field);
-    // An absent window attribute can never match — this is what makes
-    // window-property predicates inert during windowless context resolution.
+    const Field field = m_predicate.field;
+    const Operator op = m_predicate.op;
+    const QVariant& value = m_predicate.value;
+
+    // Fast path for built-in fields: read typed members directly from WindowQuery
+    // without constructing an intermediate QVariant.
+    if (isBuiltinField(field)) {
+        const FieldType kind = kFieldTable[static_cast<int>(field)].type;
+        switch (kind) {
+        case FieldType::Bool: {
+            if (op != Operator::Equals) {
+                return false;
+            }
+            const std::optional<bool> subject = Detail::readBuiltinBool(query, field);
+            return subject.has_value() && (*subject == value.toBool());
+        }
+        case FieldType::Int: {
+            const std::optional<int> subject = Detail::readBuiltinInt(query, field);
+            if (!subject) {
+                return false;
+            }
+            const int lhs = *subject;
+            const int rhs = value.toInt();
+            switch (op) {
+            case Operator::Equals:
+                return lhs == rhs;
+            case Operator::GreaterThan:
+                return lhs > rhs;
+            case Operator::LessThan:
+                return lhs < rhs;
+            default:
+                return false;
+            }
+        }
+        case FieldType::Enum: {
+            if (op != Operator::Equals) {
+                return false;
+            }
+            const std::optional<int> subject = Detail::readBuiltinInt(query, field);
+            return subject.has_value() && (*subject == value.toInt());
+        }
+        case FieldType::String: {
+            const QString* subject = Detail::readBuiltinString(query, field);
+            if (!subject) {
+                return false;
+            }
+            if (op == Operator::Regex) {
+                if (!m_compiledRegex || !m_compiledRegex->isValid()) {
+                    return false;
+                }
+                return m_compiledRegex->match(*subject).hasMatch();
+            }
+            return stringMatch(*subject, op, value.toString());
+        }
+        }
+        return false;
+    }
+
+    const std::optional<QVariant> resolved = query.valueForField(field);
+    // An absent attribute never matches, so window-property predicates stay
+    // inert during windowless context resolution.
     if (!resolved) {
         return false;
     }
     const QVariant& subject = *resolved;
-    const Operator op = m_predicate.op;
-    const QVariant& value = m_predicate.value;
-
-    // ── Boolean fields ──
-    if (fieldIsBool(m_predicate.field)) {
-        // Only Equals is meaningful on a flag.
-        if (op != Operator::Equals) {
-            return false;
-        }
-        return subject.toBool() == value.toBool();
+    const std::optional<FieldType> kind = fieldType(field);
+    if (!kind) {
+        return false;
     }
-
-    // ── Numeric fields (every FieldType::Int field) ──
-    // KNOWN LIMITATION (VD-1): VirtualDesktop is compared as a plain int with no
-    // awareness of the `0 = all desktops / sticky` sentinel (WindowQuery.h). A
-    // sticky window (virtualDesktop == 0) matches only a literal
-    // `VirtualDesktop Equals 0`, never a real desktop number, so it can't be
-    // targeted by an ordinary per-desktop rule. Targeting the sticky/all-desktops
-    // state should use a dedicated predicate (e.g. IsSticky), not an overload of
-    // this numeric compare — deferred, tracked as a follow-up.
-    if (fieldIsNumeric(m_predicate.field)) {
+    switch (*kind) {
+    case FieldType::Bool:
+        return op == Operator::Equals && subject.toBool() == value.toBool();
+    case FieldType::Int: {
         const int lhs = subject.toInt();
         const int rhs = value.toInt();
         switch (op) {
@@ -394,32 +425,18 @@ bool MatchExpression::evaluateLeaf(const WindowQuery& query) const
             return false;
         }
     }
-
-    // ── Enum fields (WindowType) — compared by the underlying int (Equals only) ──
-    if (fieldType(m_predicate.field) == FieldType::Enum) {
-        if (op != Operator::Equals) {
-            return false;
+    case FieldType::Enum:
+        return op == Operator::Equals && subject.toInt() == value.toInt();
+    case FieldType::String:
+        if (op == Operator::Regex) {
+            if (!m_compiledRegex || !m_compiledRegex->isValid()) {
+                return false;
+            }
+            return m_compiledRegex->match(subject.toString()).hasMatch();
         }
-        return subject.toInt() == value.toInt();
+        return stringMatch(subject.toString(), op, value.toString());
     }
-
-    // ── String fields ──
-    if (op == Operator::Regex) {
-        // The program was compiled eagerly at construction by ensureRegex().
-        // A leaf that reaches evaluate() has passed isValid(), so the program
-        // is present and valid; the guard only defends a hand-built leaf that
-        // skipped validation.
-        //
-        // `match()` mutates m_compiledRegex's internal state, and that
-        // instance is shared across value-copies of this expression — so this
-        // branch is reentrant but NOT safe to run concurrently against a copy
-        // sharing this leaf. Callers must serialize. See the class doc.
-        if (!m_compiledRegex || !m_compiledRegex->isValid()) {
-            return false;
-        }
-        return m_compiledRegex->match(subject.toString()).hasMatch();
-    }
-    return stringMatch(subject.toString(), op, value.toString());
+    return false;
 }
 
 // ── Serialization ───────────────────────────────────────────────────────

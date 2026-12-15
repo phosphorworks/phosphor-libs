@@ -213,6 +213,8 @@ public:
     }
 
 private:
+    friend class CompiledRuleTable;
+
     Kind m_kind = Kind::All;
     Predicate m_predicate;
     QList<MatchExpression> m_children;

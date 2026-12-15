@@ -18,6 +18,7 @@
  *                         registry and the evaluator scopes
  *   - Rule        — { id, name, enabled, priority, match, actions, managed }
  *   - RuleSet     — ordered collection; revision counter; (de)serialization
+ *   - CompiledRuleTable — flat rule bytecode, ResolvedActions, and RuleMatchCache
  *   - RuleEvaluator     — descending-priority resolution + match cache
  *   - RuleStore   — QObject persistent store over rules.json
  *   - IdentityKey       — length-prefixed key encoder (UUIDv5 namespace
@@ -29,6 +30,7 @@
  * those belong to the consumers.
  */
 
+#include "CompiledRuleTable.h"
 #include "FieldRegistry.h"
 #include "IdentityKey.h"
 #include "MatchExpression.h"

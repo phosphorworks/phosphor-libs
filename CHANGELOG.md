@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-rules: add `CompiledRuleTable`, `RuleMatchCache`, and `RuleCacheHandle` in `CompiledRuleTable.h`.
+  `RuleEvaluator` compiles enabled rules into flat 16-byte short-circuit instructions and Structure-of-Arrays action
+  tables with interned slot IDs. `RuleEvaluator::compiledTable()` and `RuleEvaluator::matchCache()` expose read-only
+  access to the compiled table and match cache. `ActionRegistry::revision()` and `FieldRegistry::revision()` track
+  registration changes.
 - phosphor-animation: add `AnimationController<Handle>` (with per-call `profileOverride`, `resolveMaxLifetimeMs()`,
   `reapAllAnimations()`, `hasAnimationsIntersecting()`, and `hasAnimationMatching()`) and `StripMotionSampler` to
   `PhosphorAnimation::Core` for shared window and strip motion handling.

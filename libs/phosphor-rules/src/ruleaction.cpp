@@ -104,11 +104,16 @@ ActionRegistry& ActionRegistry::instance()
 void ActionRegistry::registerAction(const ActionDescriptor& descriptor)
 {
     m_descriptors.insert(descriptor.type, descriptor);
+    ++m_revision;
 }
 
 bool ActionRegistry::unregisterAction(const QString& type)
 {
-    return m_descriptors.remove(type) > 0;
+    const bool removed = m_descriptors.remove(type) > 0;
+    if (removed) {
+        ++m_revision;
+    }
+    return removed;
 }
 
 bool ActionRegistry::isRegistered(const QString& type) const
@@ -215,11 +220,16 @@ QString ActionRegistry::paramKeyOfKind(const QString& type, QLatin1StringView ki
 void ActionRegistry::registerEvaluatorScope(const EvaluatorScope& scope)
 {
     m_scopes.insert(scope.name, scope);
+    ++m_revision;
 }
 
 bool ActionRegistry::unregisterEvaluatorScope(const QString& name)
 {
-    return m_scopes.remove(name) > 0;
+    const bool removed = m_scopes.remove(name) > 0;
+    if (removed) {
+        ++m_revision;
+    }
+    return removed;
 }
 
 std::optional<EvaluatorScope> ActionRegistry::evaluatorScope(const QString& name) const

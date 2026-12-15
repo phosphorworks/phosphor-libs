@@ -316,11 +316,18 @@ public:
     /// unregistered type: no evaluator resolves an action it does not know.
     bool scopeResolves(const EvaluatorScope& scope, const RuleAction& action) const;
 
+    /// Monotonic revision bumped whenever an action or scope registration changes.
+    quint64 revision() const noexcept
+    {
+        return m_revision;
+    }
+
 private:
     ActionRegistry() = default;
 
     QHash<QString, ActionDescriptor> m_descriptors;
     QHash<QString, EvaluatorScope> m_scopes;
+    quint64 m_revision = 0;
 };
 
 } // namespace PhosphorRules
