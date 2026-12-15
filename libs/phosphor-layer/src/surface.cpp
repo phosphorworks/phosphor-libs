@@ -21,7 +21,10 @@
 #include <QQuickWindow>
 #include <QRect>
 #include <QScreen>
+#include <QVarLengthArray>
 #include <QWindow>
+
+#include <utility>
 
 namespace PhosphorLayer {
 
@@ -218,9 +221,9 @@ public:
     /// drop animation frames; subsequent hides on the same surface stay
     /// quiet so a hot dismiss path doesn't fill the journal.
     bool m_hideFootgunWarned = false;
+    EngineOwnership m_engineOwnership = EngineOwnership::None;
 
     QPointer<QQmlEngine> m_engine;
-    EngineOwnership m_engineOwnership = EngineOwnership::None;
     /// Child QQmlContext used ONLY for the shared-engine + contextProperties
     /// combination, to keep per-surface overrides from leaking onto the
     /// shared rootContext. Owned here; ~Impl hands it to the event loop after
@@ -767,19 +770,14 @@ private:
         return true;
     }
 
-    /// Write windowProperties onto @p target with setProperty. With
-    /// @p undeclaredOnly, skip the keys @p target's metaobject declares: the
-    /// Window-rooted path hands those to setInitialProperties instead.
-    void applyWindowProperties(QQuickWindow* target, bool undeclaredOnly = false)
+    /// Write windowProperties onto @p target with setProperty.
+    void applyWindowProperties(QQuickWindow* target)
     {
-        for (auto it = m_config.windowProperties.begin(); it != m_config.windowProperties.end(); ++it) {
+        for (auto it = m_config.windowProperties.cbegin(); it != m_config.windowProperties.cend(); ++it) {
             if (isNestedWindowPropertyKey(it.key())) {
                 continue;
             }
             const QByteArray name = it.key().toUtf8();
-            if (undeclaredOnly && target->metaObject()->indexOfProperty(name.constData()) >= 0) {
-                continue;
-            }
             target->setProperty(name.constData(), it.value());
         }
     }
@@ -954,29 +952,28 @@ private:
             win->setMinimumSize(QSize(0, 0));
             win->setMaximumSize(QSize(kQtWindowSizeMax, kQtWindowSizeMax));
 
-            // windowProperties belong to the WINDOW, so only this branch
-            // applies them to the QML root (the Item-rooted branch's wrapper
-            // window gets them in ensureWrapperWindow). The keys the root
-            // declares, its own QML `property`s and QQuickWindow's
-            // Q_PROPERTYs, go through setInitialProperties so the value is in
-            // place before bindings first run. The rest are dynamic
-            // properties, which setInitialProperties silently drops, so they
-            // go through setProperty.
+            // Classify windowProperties in one pass so each key is converted to
+            // UTF-8 and queried on QMetaObject at most once.
             QVariantMap declared;
+            QVarLengthArray<std::pair<QByteArray, QVariant>, 8> undeclared;
+            const QMetaObject* meta = win->metaObject();
             for (auto it = m_config.windowProperties.cbegin(); it != m_config.windowProperties.cend(); ++it) {
-                // A nested key is skipped here and reported once by
-                // applyWindowProperties below.
-                if (it.key().contains(QLatin1Char('.'))) {
+                if (isNestedWindowPropertyKey(it.key())) {
                     continue;
                 }
-                if (win->metaObject()->indexOfProperty(it.key().toUtf8().constData()) >= 0) {
+                const QByteArray name = it.key().toUtf8();
+                if (meta->indexOfProperty(name.constData()) >= 0) {
                     declared.insert(it.key(), it.value());
+                } else {
+                    undeclared.append({name, it.value()});
                 }
             }
             if (!declared.isEmpty()) {
                 m_component->setInitialProperties(win, declared);
             }
-            applyWindowProperties(win, /*undeclaredOnly=*/true);
+            for (const auto& entry : std::as_const(undeclared)) {
+                win->setProperty(entry.first.constData(), entry.second);
+            }
 
             // Force the Window into Hidden visibility BEFORE completeCreate.
             // Default QQuickWindow visibility is AutomaticVisibility, and

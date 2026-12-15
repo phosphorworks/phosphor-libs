@@ -94,3 +94,13 @@ pl_add_test(pl_test_surface_animator_dispatch test_surface_animator_dispatch.cpp
 # assertions back to skipping -- the exact thing this file exists to stop.
 phosphor_append_test_environment(pl_test_registry
     "QT_QPA_PLATFORM=offscreen:configfile=${CMAKE_CURRENT_SOURCE_DIR}/two-screens.json")
+
+pl_add_test(pl_test_layer_benchmark test_layer_benchmark.cpp)
+phosphor_append_test_environment(pl_test_layer_benchmark
+    "QT_QPA_PLATFORM=offscreen:configfile=${CMAKE_CURRENT_SOURCE_DIR}/two-screens.json")
+set_property(TEST pl_test_layer_benchmark APPEND PROPERTY LABELS "bench")
+
+pl_add_test(pl_test_layer_dod test_layer_dod.cpp)
+target_link_libraries(pl_test_layer_dod PRIVATE ${CMAKE_DL_LIBS})
+phosphor_append_test_environment(pl_test_layer_dod
+    "QT_QPA_PLATFORM=offscreen:configfile=${CMAKE_CURRENT_SOURCE_DIR}/two-screens.json")
