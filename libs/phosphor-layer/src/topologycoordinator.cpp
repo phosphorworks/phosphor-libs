@@ -8,9 +8,14 @@
 #include "internal.h"
 
 #include <QCoreApplication>
-#include <QMap>
 #include <QPointer>
 #include <QTimer>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace PhosphorLayer {
 
@@ -73,21 +78,33 @@ public:
 
     ~Impl()
     {
-        // Stop the debounce timer eagerly. QTimer's dtor stops itself, but the
-        // stop happens during member destruction — AFTER this body runs and
-        // AFTER the compositor-lost unsubscribe below. Stopping up-front makes
-        // the teardown order explicit: no new fireSync() can start between
-        // unsubscribe and member destruction, even if a nested event loop (e.g.
-        // inside a consumer's aboutToQuit slot) pumps events mid-teardown.
+        shutdown();
+    }
+
+    void shutdown()
+    {
+        // Stop the debounce timer eagerly so no new fireSync() starts during teardown.
         m_debounceTimer.stop();
 
-        // Unsubscribe before destruction so the broadcaster doesn't invoke a
-        // stale lambda capturing our (now-destroyed) QPointer<Self> after
-        // aboutToQuit fires. Without this, a transport outliving its
-        // coordinator leaked a dead entry per instance.
+        // Unsubscribe before destruction so the broadcaster does not invoke a
+        // stale lambda after aboutToQuit fires.
         if (m_transport && m_compositorLostCookie != 0) {
-            m_transport->removeCompositorLostCallback(m_compositorLostCookie);
+            const auto cookie = m_compositorLostCookie;
+            m_compositorLostCookie = 0;
+            m_transport->removeCompositorLostCallback(cookie);
         }
+
+        // Drain callbacks into local vectors after clearing index arrays so any
+        // callback destructor re-entering detachSyncCallback() observes empty,
+        // consistent state.
+        std::vector<SyncCallback> leftover;
+        std::vector<SyncCallback> leftoverPending;
+        m_ids.clear();
+        m_alive.clear();
+        m_deadCount = 0;
+        leftover.swap(m_callbacks);
+        m_pendingIds.clear();
+        leftoverPending.swap(m_pendingCallbacks);
     }
 
     void onScreensChangedFromProvider()
@@ -103,26 +120,176 @@ public:
         m_debounceTimer.start();
     }
 
+    CallbackId attach(SyncCallback cb)
+    {
+        const CallbackId id = m_nextId++;
+        if (!cb) {
+            return id;
+        }
+        if (m_fireDepth > 0) {
+            if (m_pendingIds.size() == m_pendingIds.capacity()
+                || m_pendingCallbacks.size() == m_pendingCallbacks.capacity()) {
+                const std::size_t curCap = std::max(m_pendingIds.capacity(), m_pendingCallbacks.capacity());
+                const std::size_t nextCap = curCap == 0 ? 4 : curCap * 2;
+                m_pendingIds.reserve(nextCap);
+                m_pendingCallbacks.reserve(nextCap);
+            }
+            m_pendingIds.push_back(id);
+            m_pendingCallbacks.push_back(std::move(cb));
+            return id;
+        }
+        appendActive(id, std::move(cb));
+        return id;
+    }
+
+    void detach(CallbackId id)
+    {
+        if (id == 0) {
+            return;
+        }
+        const auto it = std::lower_bound(m_ids.begin(), m_ids.end(), id);
+        if (it != m_ids.end() && *it == id) {
+            const std::size_t idx = static_cast<std::size_t>(it - m_ids.begin());
+            if (m_alive[idx] == 0) {
+                return;
+            }
+            m_alive[idx] = 0;
+            ++m_deadCount;
+            if (m_fireDepth > 0) {
+                return;
+            }
+            // Swap the callback out before compacting so a re-entrant destructor
+            // observes consistent array state and runs immediately on detach.
+            SyncCallback removed;
+            removed.swap(m_callbacks[idx]);
+            if (m_deadCount == m_ids.size()) {
+                m_ids.clear();
+                m_callbacks.clear();
+                m_alive.clear();
+                m_deadCount = 0;
+            } else if (m_ids.size() >= 16 && m_deadCount * 2 >= m_ids.size()) {
+                compactDeadEntries();
+            }
+            return;
+        }
+        if (!m_pendingIds.empty()) {
+            const auto pit = std::lower_bound(m_pendingIds.begin(), m_pendingIds.end(), id);
+            if (pit != m_pendingIds.end() && *pit == id) {
+                const std::size_t pidx = static_cast<std::size_t>(pit - m_pendingIds.begin());
+                SyncCallback removed;
+                removed.swap(m_pendingCallbacks[pidx]);
+                m_pendingIds.erase(pit);
+                m_pendingCallbacks.erase(m_pendingCallbacks.begin() + static_cast<std::ptrdiff_t>(pidx));
+            }
+        }
+    }
+
     void fireSync()
     {
         m_debouncing = false;
         if (m_cfg.debugLogDiffs) {
-            qCDebug(lcPhosphorLayer) << "TopologyCoordinator: firing" << m_callbacks.size() << "sync callbacks";
+            qCDebug(lcPhosphorLayer) << "TopologyCoordinator: firing" << (m_ids.size() - m_deadCount)
+                                     << "sync callbacks";
         }
-        // Copy to a local list so callbacks can detach themselves during the loop.
-        // Callbacks attached during this fireSync() DO NOT run for this cycle —
-        // consumers relying on that behavior should be aware. Callbacks MUST
-        // NOT throw: the library is compiled with -fno-exceptions so any
-        // thrown exception is undefined behavior at the ABI boundary. This
-        // invariant is documented on TopologyCoordinator::attachSyncCallback.
-        const auto cbs = m_callbacks;
-        for (auto it = cbs.cbegin(); it != cbs.cend(); ++it) {
-            if (!m_callbacks.contains(it.key())) {
-                continue;
+        // Iterate the dense sorted arrays in place without copying.
+        // Callbacks attached during fireSync() queue in m_pending* so m_callbacks
+        // cannot reallocate mid-loop and new callbacks wait for the next cycle.
+        // Callbacks detached during fireSync() flip m_alive[i] to 0 and compact
+        // after the loop so a self-detaching callback keeps its captures valid.
+        const QPointer<TopologyCoordinator> alive(m_q);
+        ++m_fireDepth;
+        const std::size_t count = m_ids.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!alive) {
+                return;
             }
-            it.value()();
+            if (m_alive[i] != 0 && m_callbacks[i]) {
+                // Swap the executing callback onto the stack without copying so
+                // its captures remain valid even if the callback destroys this
+                // TopologyCoordinator before returning.
+                SyncCallback current;
+                current.swap(m_callbacks[i]);
+                current();
+                if (!alive) {
+                    return;
+                }
+                current.swap(m_callbacks[i]);
+            }
         }
-        Q_EMIT m_q->screensChanged();
+        if (!alive) {
+            return;
+        }
+        --m_fireDepth;
+        if (m_fireDepth == 0) {
+            finishFireCleanup();
+        }
+        if (alive) {
+            Q_EMIT m_q->screensChanged();
+        }
+    }
+
+    void appendActive(CallbackId id, SyncCallback cb)
+    {
+        if (m_ids.size() == m_ids.capacity() || m_callbacks.size() == m_callbacks.capacity()
+            || m_alive.size() == m_alive.capacity()) {
+            const std::size_t curCap = std::max({m_ids.capacity(), m_callbacks.capacity(), m_alive.capacity()});
+            const std::size_t nextCap = curCap == 0 ? 4 : curCap * 2;
+            m_ids.reserve(nextCap);
+            m_callbacks.reserve(nextCap);
+            m_alive.reserve(nextCap);
+        }
+        m_ids.push_back(id);
+        m_callbacks.push_back(std::move(cb));
+        m_alive.push_back(1);
+    }
+
+    void compactDeadEntries(std::vector<SyncCallback>* retiredOut = nullptr)
+    {
+        std::size_t write = 0;
+        const std::size_t n = m_ids.size();
+        for (std::size_t read = 0; read < n; ++read) {
+            if (m_alive[read] != 0) {
+                if (write != read) {
+                    m_ids[write] = m_ids[read];
+                    m_callbacks[write] = std::move(m_callbacks[read]);
+                    m_alive[write] = 1;
+                }
+                ++write;
+            } else if (retiredOut && m_callbacks[read]) {
+                retiredOut->push_back(std::move(m_callbacks[read]));
+            }
+        }
+        m_ids.resize(write);
+        m_callbacks.resize(write);
+        m_alive.resize(write);
+        m_deadCount = 0;
+    }
+
+    void finishFireCleanup()
+    {
+        std::vector<SyncCallback> retired;
+        if (m_deadCount > 0) {
+            compactDeadEntries(&retired);
+        }
+        if (!m_pendingIds.empty()) {
+            const std::size_t pendingCount = m_pendingIds.size();
+            const std::size_t needed = m_ids.size() + pendingCount;
+            if (needed > m_ids.capacity() || needed > m_callbacks.capacity() || needed > m_alive.capacity()) {
+                const std::size_t curCap = std::max({m_ids.capacity(), m_callbacks.capacity(), m_alive.capacity()});
+                const std::size_t nextCap = std::max(needed, curCap == 0 ? std::size_t{4} : curCap * 2);
+                m_ids.reserve(nextCap);
+                m_callbacks.reserve(nextCap);
+                m_alive.reserve(nextCap);
+            }
+            for (std::size_t i = 0; i < pendingCount; ++i) {
+                m_ids.push_back(m_pendingIds[i]);
+                m_callbacks.push_back(std::move(m_pendingCallbacks[i]));
+                m_alive.push_back(1);
+            }
+            m_pendingIds.clear();
+            m_pendingCallbacks.clear();
+        }
+        // retired destructs here after all arrays are consistent.
     }
 
     TopologyCoordinator* const m_q;
@@ -132,14 +299,17 @@ public:
 
     QTimer m_debounceTimer;
     bool m_debouncing = false;
+    int m_fireDepth = 0;
+    std::size_t m_deadCount = 0;
 
     CallbackId m_nextId = 1;
-    // QMap (ordered by key) so iteration honors registration order —
-    // CallbackId is monotonically increasing so insertion order ≡ key order.
-    // QHash would work for lookup/removal but its iteration order is hash-
-    // dependent, which broke the documented "callbacks fire in registration
-    // order" contract tests rely on.
-    QMap<CallbackId, SyncCallback> m_callbacks;
+    // Dense sorted parallel SoA arrays ordered by monotonic CallbackId.
+    // Preserves registration order without red-black tree nodes or fireSync() copies.
+    std::vector<CallbackId> m_ids;
+    std::vector<SyncCallback> m_callbacks;
+    std::vector<std::uint8_t> m_alive;
+    std::vector<CallbackId> m_pendingIds;
+    std::vector<SyncCallback> m_pendingCallbacks;
 
     ILayerShellTransport::CompositorLostCookie m_compositorLostCookie = 0;
 };
@@ -151,18 +321,21 @@ TopologyCoordinator::TopologyCoordinator(IScreenProvider* screens, ILayerShellTr
 {
 }
 
-TopologyCoordinator::~TopologyCoordinator() = default;
+TopologyCoordinator::~TopologyCoordinator()
+{
+    // Drain callbacks while m_impl is still alive so callback destructors
+    // re-entering detachSyncCallback() see valid m_impl state.
+    m_impl->shutdown();
+}
 
 TopologyCoordinator::CallbackId TopologyCoordinator::attachSyncCallback(SyncCallback cb)
 {
-    const auto id = m_impl->m_nextId++;
-    m_impl->m_callbacks.insert(id, std::move(cb));
-    return id;
+    return m_impl->attach(std::move(cb));
 }
 
 void TopologyCoordinator::detachSyncCallback(CallbackId id)
 {
-    m_impl->m_callbacks.remove(id);
+    m_impl->detach(id);
 }
 
 } // namespace PhosphorLayer

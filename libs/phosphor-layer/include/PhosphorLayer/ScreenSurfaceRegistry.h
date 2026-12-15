@@ -8,7 +8,6 @@
 #include <PhosphorLayer/SurfaceFactory.h>
 #include <PhosphorLayer/phosphorlayer_export.h>
 
-#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -17,6 +16,7 @@
 
 #include <functional>
 #include <type_traits>
+#include <utility>
 
 namespace PhosphorLayer {
 
@@ -46,7 +46,7 @@ class Surface;
  * QHash keyed by virtual-screen id). The registry is a public primitive
  * for consumers whose per-screen state maps cleanly to physical QScreen*.
  * Its API is covered by unit tests but has no production integration yet;
- * treat behavioral details (QHash iteration order, pointer identity
+ * treat behavioral details (iteration order, pointer identity
  * across createForAllScreens calls) as subject to change until the first
  * real consumer lands.
  */
@@ -94,7 +94,7 @@ public:
     /// Emits no signals — consumers listen to their surfaces directly.
     void syncToScreens(Builder builder);
 
-    /// Drop all tracked surfaces (deleteLater on each, clear map).
+    /// Drop all tracked surfaces (deleteLater on each, clear tracked entries).
     void clear();
 
     /// Register an externally-created Surface under @p screen.
@@ -125,9 +125,54 @@ public:
     }
 
 private:
+    qsizetype indexOfScreen(QScreen* screen) const noexcept
+    {
+        const qsizetype count = m_screenKeys.size();
+        for (qsizetype i = 0; i < count; ++i) {
+            if (m_screenKeys.at(i) == screen) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    void appendEntry(QScreen* screen, SurfaceT* surface)
+    {
+        if (m_screenKeys.size() == m_screenKeys.capacity() || m_surfaces.size() == m_surfaces.capacity()
+            || m_liveSurfaces.size() == m_liveSurfaces.capacity()) {
+            const qsizetype curCap =
+                qMax(m_screenKeys.capacity(), qMax(m_surfaces.capacity(), m_liveSurfaces.capacity()));
+            const qsizetype nextCap = curCap == 0 ? 4 : curCap * 2;
+            m_screenKeys.reserve(nextCap);
+            m_surfaces.reserve(nextCap);
+            m_liveSurfaces.reserve(nextCap);
+        }
+        m_screenKeys.append(screen);
+        m_surfaces.append(QPointer<SurfaceT>(surface));
+        m_liveSurfaces.append(surface);
+    }
+
+    void swapAndPopAt(qsizetype idx)
+    {
+        const qsizetype last = m_screenKeys.size() - 1;
+        if (idx != last) {
+            m_screenKeys[idx] = m_screenKeys.at(last);
+            m_surfaces[idx] = std::move(m_surfaces[last]);
+            m_liveSurfaces[idx] = m_liveSurfaces.at(last);
+        }
+        m_screenKeys.pop_back();
+        m_surfaces.pop_back();
+        m_liveSurfaces.pop_back();
+    }
+
     SurfaceFactory* m_factory;
     IScreenProvider* m_screens;
-    QHash<QScreen*, QPointer<SurfaceT>> m_entries;
+    // Dense parallel SoA arrays indexed by screen slot.
+    // All three lists stay aligned 1:1. m_liveSurfaces enables O(1) CoW
+    // returns from surfaces() whenever no surface was destroyed externally.
+    QList<QScreen*> m_screenKeys;
+    QList<QPointer<SurfaceT>> m_surfaces;
+    QList<SurfaceT*> m_liveSurfaces;
 };
 
 // ── Template implementations ───────────────────────────────────────────
@@ -142,20 +187,19 @@ QList<SurfaceT*> ScreenSurfaceRegistry<SurfaceT>::createForAllScreens(Builder bu
     const auto list = m_screens->screens();
     out.reserve(list.size());
     for (QScreen* s : list) {
-        auto it = m_entries.find(s);
-        if (it != m_entries.end()) {
-            if (SurfaceT* live = it.value().data()) {
+        const qsizetype idx = indexOfScreen(s);
+        if (idx >= 0) {
+            if (SurfaceT* live = m_surfaces.at(idx).data()) {
                 out.append(live);
                 continue;
             }
-            // Stale QPointer (surface externally destroyed) — prune so the
-            // builder replaces it cleanly and surfaceForScreen() stops
-            // reporting null for a key that looks like it's present.
-            m_entries.erase(it);
+            // Prune a stale QPointer after external destruction so the builder
+            // replaces it cleanly.
+            swapAndPopAt(idx);
         }
         SurfaceT* surface = builder ? builder(s) : nullptr;
         if (surface) {
-            m_entries.insert(s, QPointer<SurfaceT>(surface));
+            adoptSurface(s, surface);
             out.append(surface);
         }
     }
@@ -169,39 +213,45 @@ void ScreenSurfaceRegistry<SurfaceT>::syncToScreens(Builder builder)
         return;
     }
     const auto current = m_screens->screens();
-    const QSet<QScreen*> currentSet(current.begin(), current.end());
+    // Avoid allocating a QSet for typical multi-monitor counts (up to 32 screens).
+    // Past 32 screens, spill to a QSet to keep membership checks O(1).
+    QSet<QScreen*> currentSet;
+    const bool useSet = current.size() > 32;
+    if (useSet) {
+        currentSet.reserve(current.size());
+        for (QScreen* s : current) {
+            currentSet.insert(s);
+        }
+    }
+    const auto isCurrentScreen = [&](QScreen* s) {
+        return useSet ? currentSet.contains(s) : current.contains(s);
+    };
 
-    // Single pass: remove entries for (a) removed screens and (b) screens
-    // whose QPointer auto-nulled because the surface was destroyed
-    // externally. Without the null-sweep the map accumulates dangling
-    // entries under pathological consumer behavior and surfaceForScreen()
-    // keeps reporting null for a key that looks present.
-    //
-    // Safety for deleteLater: QPointer auto-nulls on external destruction
-    // before the outer-parent's ~QObject finishes, and Qt coalesces
-    // DeferredDelete events, so calling deleteLater on a surface whose
-    // parent is also about to destroy it is a no-op rather than a
-    // double-free.
-    for (auto it = m_entries.begin(); it != m_entries.end();) {
-        if (!currentSet.contains(it.key())) {
-            if (SurfaceT* s = it.value().data()) {
-                s->deleteLater();
+    // Single compaction pass: remove entries for removed screens and entries
+    // whose QPointer auto-nulled after external destruction.
+    for (qsizetype i = m_screenKeys.size() - 1; i >= 0; --i) {
+        SurfaceT* live = m_surfaces.at(i).data();
+        if (!isCurrentScreen(m_screenKeys.at(i))) {
+            if (live) {
+                live->deleteLater();
             }
-            it = m_entries.erase(it);
-        } else if (!it.value().data()) {
-            it = m_entries.erase(it);
-        } else {
-            ++it;
+            swapAndPopAt(i);
+        } else if (!live) {
+            swapAndPopAt(i);
         }
     }
 
     for (QScreen* s : current) {
-        if (m_entries.contains(s) && m_entries.value(s).data()) {
-            continue;
+        const qsizetype idx = indexOfScreen(s);
+        if (idx >= 0) {
+            if (!m_surfaces.at(idx).isNull()) {
+                continue;
+            }
+            swapAndPopAt(idx);
         }
         SurfaceT* surface = builder ? builder(s) : nullptr;
         if (surface) {
-            m_entries.insert(s, QPointer<SurfaceT>(surface));
+            adoptSurface(s, surface);
         }
     }
 }
@@ -209,49 +259,68 @@ void ScreenSurfaceRegistry<SurfaceT>::syncToScreens(Builder builder)
 template<typename SurfaceT>
 void ScreenSurfaceRegistry<SurfaceT>::clear()
 {
-    for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
-        if (SurfaceT* s = it.value().data()) {
+    QList<QPointer<SurfaceT>> toDelete = std::move(m_surfaces);
+    m_screenKeys.clear();
+    m_surfaces.clear();
+    m_liveSurfaces.clear();
+    for (const auto& ptr : std::as_const(toDelete)) {
+        if (SurfaceT* s = ptr.data()) {
             s->deleteLater();
         }
     }
-    m_entries.clear();
 }
 
 template<typename SurfaceT>
 void ScreenSurfaceRegistry<SurfaceT>::adoptSurface(QScreen* screen, SurfaceT* surface)
 {
-    // Registry becomes the owner-of-record. Prior entries are scheduled for
-    // deleteLater so the QHash::insert below doesn't silently displace and
-    // leak. Re-adopting the same pointer is idempotent.
-    const auto existing = m_entries.constFind(screen);
-    if (existing != m_entries.constEnd()) {
-        if (SurfaceT* prior = existing.value().data()) {
-            if (prior != surface) {
-                prior->deleteLater();
-            }
+    // Registry becomes the owner-of-record. Schedule deleteLater() on a
+    // displaced surface so replacing an entry never leaks.
+    const qsizetype idx = indexOfScreen(screen);
+    if (idx >= 0) {
+        SurfaceT* prior = m_surfaces.at(idx).data();
+        if (prior && prior == surface) {
+            return;
         }
+        if (prior) {
+            prior->deleteLater();
+        }
+        if (!surface) {
+            swapAndPopAt(idx);
+            return;
+        }
+        m_surfaces[idx] = QPointer<SurfaceT>(surface);
+        m_liveSurfaces[idx] = surface;
+        return;
     }
-    m_entries.insert(screen, QPointer<SurfaceT>(surface));
+    if (surface) {
+        appendEntry(screen, surface);
+    }
 }
 
 template<typename SurfaceT>
 SurfaceT* ScreenSurfaceRegistry<SurfaceT>::surfaceForScreen(QScreen* screen) const
 {
-    const auto it = m_entries.constFind(screen);
-    return (it != m_entries.constEnd()) ? it.value().data() : nullptr;
+    const qsizetype idx = indexOfScreen(screen);
+    return (idx >= 0) ? m_surfaces.at(idx).data() : nullptr;
 }
 
 template<typename SurfaceT>
 QList<SurfaceT*> ScreenSurfaceRegistry<SurfaceT>::surfaces() const
 {
-    QList<SurfaceT*> out;
-    out.reserve(m_entries.size());
-    for (auto it = m_entries.constBegin(); it != m_entries.constEnd(); ++it) {
-        if (SurfaceT* s = it.value().data()) {
-            out.append(s);
+    const qsizetype count = m_surfaces.size();
+    for (qsizetype i = 0; i < count; ++i) {
+        if (m_surfaces.at(i).isNull()) {
+            QList<SurfaceT*> out;
+            out.reserve(count);
+            for (qsizetype j = 0; j < count; ++j) {
+                if (SurfaceT* s = m_surfaces.at(j).data()) {
+                    out.append(s);
+                }
+            }
+            return out;
         }
     }
-    return out;
+    return m_liveSurfaces;
 }
 
 } // namespace PhosphorLayer

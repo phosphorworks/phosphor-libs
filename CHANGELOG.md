@@ -172,6 +172,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-layer: `ScreenSurfaceRegistry<SurfaceT>` replaces its hash map with dense parallel arrays for
+  zero-allocation `surfaces()` snapshots and swap-and-pop removal. `syncToScreens()` scans screen lists linearly up to
+  32 screens and spills to a `QSet` past 32 screens. This changes the `ScreenSurfaceRegistry<SurfaceT>` layout and
+  breaks the ABI. Rebuild code that instantiates `ScreenSurfaceRegistry<SurfaceT>`. `TopologyCoordinator` replaces
+  `QMap` with dense sorted parallel arrays for zero-copy `fireSync()` dispatch and deferred tombstone compaction.
+  `CompositorLostBroadcaster` splits cookies and callbacks into parallel arrays with swap-and-pop removal and destroys
+  removed callbacks outside its mutex. `DefaultScreenProvider` tracks hooked screens in a flat array and packs pending
+  flags into a bitmask. `JsonSurfaceStore` checks path segments with `QStringView` instead of `QString::split()`, and
+  `Surface` classifies window properties in one pass.
 - phosphor-wayland: `BackgroundEffect` tracks blurred windows in a flat lookup table and skips redundant protocol
   updates when the blur region is unchanged. `ForeignToplevel` packs state and dirty flags into 8-bit bitmasks, and
   `ForeignToplevelManager` stores toplevels in dense parallel arrays for zero-allocation `toplevels()` snapshots and

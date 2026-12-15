@@ -6,11 +6,15 @@
 #include <PhosphorLayer/ILayerShellTransport.h>
 
 #include <QGuiApplication>
-#include <QList>
 #include <QLoggingCategory>
 #include <QMetaObject>
 #include <QMutex>
 #include <QMutexLocker>
+
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+#include <vector>
 
 namespace PhosphorLayer {
 
@@ -24,16 +28,33 @@ Q_DECLARE_LOGGING_CATEGORY(lcPhosphorLayer)
  * addCallback() invocations fire immediately so late registrants still
  * see the event.
  *
- * Each registration returns an opaque `Cookie`; pass it to
- * @ref removeCallback to unsubscribe before the callback's captures
- * become invalid. Without removal, long-lived transports leak stale
- * callback entries for the lifetime of the process.
+ * Stores cookies and callbacks in parallel arrays (SoA).
+ * removeCallback() scans contiguous 8-byte cookies, removes matches with
+ * swap-and-pop, and destroys the removed callback outside m_mutex.
  */
 class CompositorLostBroadcaster
 {
 public:
     using Callback = ILayerShellTransport::CompositorLostCallback;
     using Cookie = ILayerShellTransport::CompositorLostCookie;
+
+    ~CompositorLostBroadcaster()
+    {
+        clear();
+    }
+
+    /// Drain all registered callbacks under the lock and destroy them outside
+    /// m_mutex so a callback destructor that re-enters removeCallback() cannot
+    /// deadlock. Transport destructors call this before destroying m_impl.
+    void clear()
+    {
+        std::vector<Callback> leftover;
+        {
+            QMutexLocker lock(&m_mutex);
+            m_cookies.clear();
+            leftover.swap(m_callbacks);
+        }
+    }
 
     /// Register a callback. Returns a non-zero cookie; 0 indicates the
     /// callback was rejected (null). If fire() has already run, the
@@ -54,7 +75,14 @@ public:
             if (m_fired) {
                 fireNow = true;
             } else {
-                m_entries.append(Entry{cookie, std::move(cb)});
+                if (m_cookies.size() == m_cookies.capacity() || m_callbacks.size() == m_callbacks.capacity()) {
+                    const std::size_t currentCap = std::max(m_cookies.capacity(), m_callbacks.capacity());
+                    const std::size_t nextCap = currentCap == 0 ? 4 : currentCap * 2;
+                    m_cookies.reserve(nextCap);
+                    m_callbacks.reserve(nextCap);
+                }
+                m_cookies.push_back(cookie);
+                m_callbacks.push_back(std::move(cb));
             }
         }
         if (fireNow) {
@@ -70,11 +98,22 @@ public:
         if (cookie == 0) {
             return;
         }
-        QMutexLocker lock(&m_mutex);
-        for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
-            if (it->cookie == cookie) {
-                m_entries.erase(it);
-                return;
+        Callback removed;
+        {
+            QMutexLocker lock(&m_mutex);
+            const std::size_t count = m_cookies.size();
+            for (std::size_t i = 0; i < count; ++i) {
+                if (m_cookies[i] == cookie) {
+                    removed.swap(m_callbacks[i]);
+                    const std::size_t last = count - 1;
+                    if (i != last) {
+                        m_cookies[i] = m_cookies[last];
+                        m_callbacks[i].swap(m_callbacks[last]);
+                    }
+                    m_cookies.pop_back();
+                    m_callbacks.pop_back();
+                    break;
+                }
             }
         }
     }
@@ -82,22 +121,22 @@ public:
     /// Fire every registered callback exactly once. Idempotent.
     void fire()
     {
-        QList<Entry> snapshot;
+        std::vector<Callback> snapshot;
         {
             QMutexLocker lock(&m_mutex);
             if (m_fired) {
                 return;
             }
             m_fired = true;
-            snapshot = m_entries;
-            m_entries.clear();
+            m_cookies.clear();
+            snapshot.swap(m_callbacks);
         }
         // Invoke outside the mutex so callbacks that call back into the
         // transport (or any code that acquires another lock) can't
         // deadlock on re-entry.
-        for (const auto& e : std::as_const(snapshot)) {
-            if (e.cb) {
-                e.cb();
+        for (const auto& cb : snapshot) {
+            if (cb) {
+                cb();
             }
         }
     }
@@ -116,14 +155,9 @@ public:
     }
 
 private:
-    struct Entry
-    {
-        Cookie cookie;
-        Callback cb;
-    };
-
     QMutex m_mutex;
-    QList<Entry> m_entries;
+    std::vector<Cookie> m_cookies;
+    std::vector<Callback> m_callbacks;
     Cookie m_nextCookie = 0;
     bool m_fired = false;
 };

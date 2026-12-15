@@ -41,6 +41,13 @@ static_assert(static_cast<int>(KeyboardInteractivity::Exclusive)
               == PhosphorWayland::LayerSurface::KeyboardInteractivityExclusive);
 static_assert(static_cast<int>(KeyboardInteractivity::OnDemand)
               == PhosphorWayland::LayerSurface::KeyboardInteractivityOnDemand);
+static_assert(static_cast<unsigned>(Anchor::None) == static_cast<unsigned>(PhosphorWayland::LayerSurface::AnchorNone));
+static_assert(static_cast<unsigned>(Anchor::Top) == static_cast<unsigned>(PhosphorWayland::LayerSurface::AnchorTop));
+static_assert(static_cast<unsigned>(Anchor::Bottom)
+              == static_cast<unsigned>(PhosphorWayland::LayerSurface::AnchorBottom));
+static_assert(static_cast<unsigned>(Anchor::Left) == static_cast<unsigned>(PhosphorWayland::LayerSurface::AnchorLeft));
+static_assert(static_cast<unsigned>(Anchor::Right)
+              == static_cast<unsigned>(PhosphorWayland::LayerSurface::AnchorRight));
 
 constexpr PhosphorWayland::LayerSurface::Layer toShellLayer(Layer l)
 {
@@ -50,22 +57,10 @@ constexpr PhosphorWayland::LayerSurface::KeyboardInteractivity toShellKbd(Keyboa
 {
     return static_cast<PhosphorWayland::LayerSurface::KeyboardInteractivity>(static_cast<int>(k));
 }
-PhosphorWayland::LayerSurface::Anchors toShellAnchors(Anchors a)
+constexpr PhosphorWayland::LayerSurface::Anchors toShellAnchors(Anchors a)
 {
-    PhosphorWayland::LayerSurface::Anchors out;
-    if (a.testFlag(Anchor::Top)) {
-        out |= PhosphorWayland::LayerSurface::AnchorTop;
-    }
-    if (a.testFlag(Anchor::Bottom)) {
-        out |= PhosphorWayland::LayerSurface::AnchorBottom;
-    }
-    if (a.testFlag(Anchor::Left)) {
-        out |= PhosphorWayland::LayerSurface::AnchorLeft;
-    }
-    if (a.testFlag(Anchor::Right)) {
-        out |= PhosphorWayland::LayerSurface::AnchorRight;
-    }
-    return out;
+    return PhosphorWayland::LayerSurface::Anchors::fromInt(
+        static_cast<PhosphorWayland::LayerSurface::Anchors::Int>(a.toInt() & AnchorAll.toInt()));
 }
 
 } // namespace
@@ -214,6 +209,7 @@ PhosphorWaylandTransport::~PhosphorWaylandTransport()
 {
     PhosphorWayland::removeCompositorLostCallback(m_impl->m_globalRemovedCookie);
     QObject::disconnect(m_impl->m_aboutToQuitConnection);
+    m_impl->m_broadcaster.clear();
 }
 
 bool PhosphorWaylandTransport::isSupported() const

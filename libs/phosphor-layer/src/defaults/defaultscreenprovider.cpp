@@ -6,25 +6,51 @@
 #include "../internal.h"
 
 #include <QGuiApplication>
+#include <QList>
 #include <QScreen>
-#include <QSet>
 #include <QTimer>
+
+#include <cstdint>
 
 namespace PhosphorLayer {
 
 class DefaultScreenProvider::Impl
 {
 public:
+    enum PendingFlag : std::uint8_t {
+        PendingNone = 0,
+        PendingScreens = 1u << 0,
+        PendingFocus = 1u << 1,
+        PendingPrimary = 1u << 2,
+    };
+
     explicit Impl(DefaultScreenProvider* q)
         : m_notifier(new ScreenProviderNotifier(q))
     {
     }
 
+    bool hasHookedScreen(QScreen* s) const noexcept
+    {
+        return m_hookedScreens.contains(s);
+    }
+
+    void removeHookedScreen(QScreen* s)
+    {
+        const qsizetype idx = m_hookedScreens.indexOf(s);
+        if (idx < 0) {
+            return;
+        }
+        const qsizetype last = m_hookedScreens.size() - 1;
+        if (idx != last) {
+            m_hookedScreens[idx] = m_hookedScreens.at(last);
+        }
+        m_hookedScreens.pop_back();
+    }
+
     ScreenProviderNotifier* const m_notifier;
-    QSet<QScreen*> m_hookedScreens; // de-dup for Wayland platforms that re-announce screens
-    bool m_screensChangedPending = false;
-    bool m_focusChangedPending = false;
-    bool m_primaryChangedPending = false;
+    // Flat contiguous screen pointer array with swap-and-pop removal.
+    QList<QScreen*> m_hookedScreens;
+    std::uint8_t m_pendingFlags = PendingNone;
 };
 
 DefaultScreenProvider::DefaultScreenProvider(QObject* parent)
@@ -37,32 +63,32 @@ DefaultScreenProvider::DefaultScreenProvider(QObject* parent)
     // hot-plug event; consumers binding expensive rebuilds should see that
     // as a single logical change.
     auto scheduleScreens = [this] {
-        if (m_impl->m_screensChangedPending) {
+        if ((m_impl->m_pendingFlags & Impl::PendingScreens) != 0) {
             return;
         }
-        m_impl->m_screensChangedPending = true;
+        m_impl->m_pendingFlags |= Impl::PendingScreens;
         QTimer::singleShot(0, this, [this] {
-            m_impl->m_screensChangedPending = false;
+            m_impl->m_pendingFlags &= static_cast<std::uint8_t>(~Impl::PendingScreens);
             Q_EMIT m_impl->m_notifier->screensChanged();
         });
     };
     auto scheduleFocus = [this] {
-        if (m_impl->m_focusChangedPending) {
+        if ((m_impl->m_pendingFlags & Impl::PendingFocus) != 0) {
             return;
         }
-        m_impl->m_focusChangedPending = true;
+        m_impl->m_pendingFlags |= Impl::PendingFocus;
         QTimer::singleShot(0, this, [this] {
-            m_impl->m_focusChangedPending = false;
+            m_impl->m_pendingFlags &= static_cast<std::uint8_t>(~Impl::PendingFocus);
             Q_EMIT m_impl->m_notifier->focusChanged();
         });
     };
     auto schedulePrimary = [this] {
-        if (m_impl->m_primaryChangedPending) {
+        if ((m_impl->m_pendingFlags & Impl::PendingPrimary) != 0) {
             return;
         }
-        m_impl->m_primaryChangedPending = true;
+        m_impl->m_pendingFlags |= Impl::PendingPrimary;
         QTimer::singleShot(0, this, [this] {
-            m_impl->m_primaryChangedPending = false;
+            m_impl->m_pendingFlags &= static_cast<std::uint8_t>(~Impl::PendingPrimary);
             Q_EMIT m_impl->m_notifier->primaryChanged();
         });
     };
@@ -70,22 +96,16 @@ DefaultScreenProvider::DefaultScreenProvider(QObject* parent)
     if (auto* app = qGuiApp) {
         // Hook a single screen's geometry signals to the notifier, skipping
         // if the screen is already tracked. Some Wayland platforms
-        // re-announce existing screens via screenAdded() after reparenting;
-        // QSet lookup is O(1) and avoids the Qt::UniqueConnection
-        // restriction (which rejects non-member-function slots).
+        // re-announce existing screens via screenAdded() after reparenting.
         auto hookScreen = [this, scheduleScreens](QScreen* s) {
-            if (!s || m_impl->m_hookedScreens.contains(s)) {
+            if (!s || m_impl->hasHookedScreen(s)) {
                 return;
             }
-            m_impl->m_hookedScreens.insert(s);
-            // Drop from the set if the screen vanishes — Qt destroys
-            // QScreen on removal, so subsequent re-adds with the same
-            // address would otherwise be suppressed forever. destroyed
-            // fires after screenRemoved; the screenRemoved handler below
-            // also prunes eagerly so intermediate primary()/focused()
-            // callers never see a dangling QScreen in m_hookedScreens.
+            m_impl->m_hookedScreens.append(s);
+            // Drop from the list if the screen vanishes so subsequent re-adds
+            // at the same address are not suppressed.
             connect(s, &QObject::destroyed, this, [this, s] {
-                m_impl->m_hookedScreens.remove(s);
+                m_impl->removeHookedScreen(s);
             });
             connect(s, &QScreen::geometryChanged, this, scheduleScreens);
             connect(s, &QScreen::availableGeometryChanged, this, scheduleScreens);
@@ -98,12 +118,8 @@ DefaultScreenProvider::DefaultScreenProvider(QObject* parent)
             scheduleScreens();
         });
         connect(app, &QGuiApplication::screenRemoved, this, [this, scheduleScreens](QScreen* s) {
-            // Scrub eagerly — QScreen is still valid inside this handler
-            // (Qt destroys it right after), so primary()/focused() callers
-            // in the same tick never observe a dangling pointer in
-            // m_hookedScreens. The QObject::destroyed hook stays as belt-
-            // and-braces for paths that bypass Qt's removal sequencing.
-            m_impl->m_hookedScreens.remove(s);
+            // Scrub eagerly while QScreen is still valid.
+            m_impl->removeHookedScreen(s);
             scheduleScreens();
         });
         connect(app, &QGuiApplication::primaryScreenChanged, this, [scheduleScreens, scheduleFocus, schedulePrimary] {

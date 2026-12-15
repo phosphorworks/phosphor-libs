@@ -159,6 +159,7 @@ XdgToplevelTransport::XdgToplevelTransport()
 XdgToplevelTransport::~XdgToplevelTransport()
 {
     QObject::disconnect(m_impl->m_aboutToQuitConnection);
+    m_impl->m_broadcaster.clear();
 }
 
 bool XdgToplevelTransport::isSupported() const

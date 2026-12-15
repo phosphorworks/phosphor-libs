@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QSaveFile>
+#include <QStringView>
 
 namespace PhosphorLayer {
 
@@ -36,15 +37,20 @@ bool isSafeStorePath(const QString& path)
     if (path.isEmpty()) {
         return false;
     }
-    // Split on '/' and reject any literal `..` segment. cleanPath collapses
-    // `foo/bar/../..` to `.` so a naive `contains("..")` check on the
-    // normalized output misses it; looking at raw segments catches every
-    // escape regardless of collapsing.
-    const auto segments = path.split(QLatin1Char('/'));
-    for (const auto& seg : segments) {
-        if (seg == QLatin1String("..")) {
+    // Scan '/' segments in place and reject any literal ".." segment without
+    // allocating a QStringList.
+    const QStringView view(path);
+    qsizetype start = 0;
+    while (start < view.size()) {
+        const qsizetype slash = view.indexOf(u'/', start);
+        const qsizetype end = (slash < 0) ? view.size() : slash;
+        if (view.sliced(start, end - start) == u"..") {
             return false;
         }
+        if (slash < 0) {
+            break;
+        }
+        start = slash + 1;
     }
     const QFileInfo info(path);
     if (info.isSymLink()) {
@@ -192,10 +198,11 @@ void JsonSurfaceStore::remove(const QString& key)
     if (!m_impl->m_pathSafe) {
         return;
     }
-    if (!m_impl->m_root.contains(key)) {
+    const auto it = m_impl->m_root.find(key);
+    if (it == m_impl->m_root.end()) {
         return;
     }
-    m_impl->m_root.remove(key);
+    m_impl->m_root.erase(it);
     m_impl->flushToDisk();
 }
 
