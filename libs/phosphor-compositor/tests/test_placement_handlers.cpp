@@ -439,8 +439,13 @@ private Q_SLOTS:
         transport.repliesByMethod.insert(
             QStringLiteral("getEmptyZones"),
             TransportReply{true, {QVariant::fromValue(PhosphorProtocol::EmptyZoneList{ez})}, {}, {}});
-        transport.repliesByMethod.insert(QStringLiteral("getSnappedWindows"),
-                                         TransportReply{true, {QStringList{QStringLiteral("a|1")}}, {}, {}});
+        PhosphorProtocol::SnapAssistCandidate engineCand;
+        engineCand.windowId = QStringLiteral("b|2");
+        engineCand.icon = QStringLiteral("b");
+        engineCand.caption = QStringLiteral("b");
+        transport.repliesByMethod.insert(
+            QStringLiteral("getSnapAssistCandidates"),
+            TransportReply{true, {QVariant::fromValue(PhosphorProtocol::SnapAssistCandidateList{engineCand})}, {}, {}});
 
         PlacementSnapAssistHandler handler(&host, &transport);
         handler.setEnabled(true);
@@ -465,7 +470,52 @@ private Q_SLOTS:
         QCOMPARE(observedScale, 2.0);
         QCOMPARE(observedHandle, QStringLiteral("handle-2"));
         QCOMPARE(transport.calls.size(), 3);
+        QCOMPARE(transport.calls.at(1).interface, QString(PhosphorProtocol::Service::Interface::WindowTracking));
+        QCOMPARE(transport.calls.at(1).method, QStringLiteral("getSnapAssistCandidates"));
+        QCOMPARE(transport.calls.at(1).args.size(), 3);
+        QCOMPARE(transport.calls.at(1).args.at(0).toString(), QStringLiteral("DP-1"));
+        QCOMPARE(transport.calls.at(1).args.at(1).toString(), QStringLiteral("a|1"));
+        QCOMPARE(transport.calls.at(1).args.at(2).toString(), QStringLiteral("a|1"));
         QCOMPARE(transport.calls.at(2).method, QStringLiteral("showSnapAssist"));
+
+        // Verify suffix lookup (raw host stableId matched by composite engine windowId),
+        // m_windowFilter rejection, and fail-closed filtering of vanished windows.
+        auto wRaw = makeWindow(3, QStringLiteral("raw-3"), QStringLiteral("c"), QStringLiteral("DP-1"), out1,
+                               QRectF(0, 0, 400, 400));
+        auto wRejected = makeWindow(4, QStringLiteral("d|4"), QStringLiteral("d"), QStringLiteral("DP-1"), out1,
+                                    QRectF(0, 0, 400, 400));
+        host.order.append(wRaw.id);
+        host.order.append(wRejected.id);
+        host.windows.insert(wRaw.id, wRaw);
+        host.windows.insert(wRejected.id, wRejected);
+
+        PhosphorProtocol::SnapAssistCandidate candRaw;
+        candRaw.windowId = QStringLiteral("c|raw-3");
+        PhosphorProtocol::SnapAssistCandidate candRejected;
+        candRejected.windowId = QStringLiteral("d|4");
+        PhosphorProtocol::SnapAssistCandidate candVanished;
+        candVanished.windowId = QStringLiteral("gone|99");
+        transport.repliesByMethod.insert(QStringLiteral("getSnapAssistCandidates"),
+                                         TransportReply{true,
+                                                        {QVariant::fromValue(PhosphorProtocol::SnapAssistCandidateList{
+                                                            candRaw, candRejected, candVanished})},
+                                                        {},
+                                                        {}});
+
+        handler.setWindowFilter([](const WindowSnapshot& snap) {
+            return snap.appId != QLatin1String("d");
+        });
+        PhosphorProtocol::SnapAssistCandidateList shownCandidates;
+        handler.setBeforeShowHook([&](const QString&, const PhosphorProtocol::EmptyZoneList&,
+                                      const PhosphorProtocol::SnapAssistCandidateList& cands, qreal) {
+            shownCandidates = cands;
+        });
+
+        handler.asyncShow(QStringLiteral("a|1"), QStringLiteral("DP-1"), {ez}, QStringLiteral("a|1"));
+        QCoreApplication::processEvents();
+        QCOMPARE(shownCandidates.size(), 1);
+        QCOMPARE(shownCandidates.first().windowId, QStringLiteral("c|raw-3"));
+        QCOMPARE(shownCandidates.first().compositorHandle, QStringLiteral("handle-3"));
     }
 
     void placementSnapHandlerFfmAndPreSnap()
@@ -590,13 +640,14 @@ private Q_SLOTS:
         QCOMPARE(std::get<2>(obs.replayedCrossings.first()), QStringLiteral("HDMI-1"));
         QCOMPARE(obs.finishedCount, 1);
 
-        // Crossing reporting routes based on managed screen predicate.
-        handler.setManagedScreenPredicate([](const QString& s) {
-            return s == QLatin1String("HDMI-1");
-        });
+        // Crossing reporting delegates routing to WindowTracking.reportWindowScreenCrossing.
         handler.reportCrossing(w1.id, QStringLiteral("DP-1"), QStringLiteral("HDMI-1"));
         QCOMPARE(transport.calls.size(), 2);
-        QCOMPARE(transport.calls.last().method, QStringLiteral("windowCrossedScreens"));
+        QCOMPARE(transport.calls.last().method, QStringLiteral("reportWindowScreenCrossing"));
+        QCOMPARE(transport.calls.last().args.size(), 3);
+        QCOMPARE(transport.calls.last().args.at(0).toString(), QStringLiteral("a|1"));
+        QCOMPARE(transport.calls.last().args.at(1).toString(), QStringLiteral("DP-1"));
+        QCOMPARE(transport.calls.last().args.at(2).toString(), QStringLiteral("HDMI-1"));
 
         host.removeObserver(&handler);
     }

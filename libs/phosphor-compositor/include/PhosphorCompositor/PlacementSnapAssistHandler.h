@@ -21,9 +21,10 @@ namespace PhosphorCompositor {
 /**
  * @brief Host-agnostic Snap Assist continuation handler over IHost and IPlacementTransport.
  *
- * Queries empty zones and snapped windows through IPlacementTransport and
- * builds candidates with SnapAssistFilter::buildCandidates(const IHost*, ...).
- * Runs optional host handle and capture hooks, then sends Overlay.showSnapAssist.
+ * Queries empty zones and candidate windows through IPlacementTransport
+ * (`WindowTracking.getSnapAssistCandidates`), optionally filters and enriches
+ * host handles over IHost, invokes the host capture hook, and sends
+ * Overlay.showSnapAssist.
  */
 class PHOSPHORCOMPOSITOR_EXPORT PlacementSnapAssistHandler
 {
@@ -83,12 +84,12 @@ public:
     }
 
     /// Query empty zones for @p screenId and open Snap Assist when candidates exist.
-    /// If @p requireSnappedWindowId is non-empty, Snap Assist opens only when
-    /// that window is present in WindowTracking.getSnappedWindows, and excludes it.
+    /// If @p requireSnappedWindowId is non-empty, the engine opens Snap Assist only
+    /// when that window is snapped and excludes it from the candidate list.
     void showContinuationIfNeeded(const QString& screenId, const QString& requireSnappedWindowId = {});
 
-    /// Fetch snapped windows, build candidates, invoke the host capture hook,
-    /// and send Overlay.showSnapAssist.
+    /// Query WindowTracking.getSnapAssistCandidates, run the optional host filter
+    /// and handle-resolver pass, invoke the capture hook, and send Overlay.showSnapAssist.
     void asyncShow(const QString& excludeWindowId, const QString& screenId,
                    const PhosphorProtocol::EmptyZoneList& emptyZones, const QString& requireSnappedWindowId = {});
 
