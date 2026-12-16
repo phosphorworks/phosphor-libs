@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-animation: add zero-allocation view helper `ProfilePaths::parentPathView(QStringView)`.
 - phosphor-identity: add zero-allocation view helpers `WindowId::extractAppIdView()`,
   `WindowId::extractInstanceIdView()`, and `VirtualScreenId::extractPhysicalIdView()`.
 - phosphor-layout-api: add zero-allocation `QStringView` overloads in `LayoutId.h` (`isAutotile()`, `isScrolling()`,
@@ -196,6 +197,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `SingleInstanceService::forward()` skip `setArguments()` when arguments are empty. `ObjectManager` uses direct
   metatype checks and cached D-Bus string names. It batch-demarshals `GetManagedObjects` replies before emitting
   `interfacesAdded` and guards callbacks against reentrant destruction with `QPointer`.
+||||||| parent of 15acae851 (perf(phosphor-animation): refactor controller, animator, and profile hot paths for data-oriented design)
+- phosphor-animation: `AnimationController<Handle>` replaces its dual `std::unordered_map` tables with a paged
+  generational slot pool (32 slots per page), a dense active index list, and a flat open-addressed lookup table
+  with backward-shift deletion for zero steady-state heap allocations and O(1) generational validation per tick.
+  `AnimatedValue<T, Space>` caches curve statefulness, stateful settle time, and the affine overshoot progress
+  range per segment instead of running 49 curve evaluations on every `bounds()`, `sweptSize()`, or `sweptRange()`
+  call. `SurfaceAnimator` moves its internal tracks into a paged generational slot pool with inline
+  `std::optional<AnimatedValue<qreal>>` storage, a reused tick snapshot buffer, and flat vectors for role configs
+  and parked shader reuse. `ProfileTree`, `ShaderProfileTree`, `resolveShaderWithDefault()`, and
+  `PhosphorProfileRegistry::resolveWithInheritance()` walk ancestor paths through `QStringView` with zero heap
+  allocations, and `Profile::withDefaults()` and `CurveRegistry::create()` share `defaultFallbackCurve()`.
+  `Easing::tryParse()` and `Spring::tryParse()` parse through `QStringView` and `std::from_chars` with zero heap
+  allocations. `AnimationShaderRegistry::translateAnimationParams()` uses static texture-slot key tables, and
+  `AnimationShaderEffect::operator==` compares `appliesTo` sets without heap copies.
 - phosphor-identity: `WindowId::sameWindowInstance()`, `VirtualScreenId::extractIndex()`,
   `VirtualScreenId::samePhysical()`, and `VirtualScreenId::isVirtualScreenCrossing()` scan through `QStringView` with
   zero heap allocations. `WindowId::normalizeAppId()` and `WindowId::deriveShortName()` return unchanged lowercase

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #include <PhosphorAnimation/CurveRegistry.h>
+#include <PhosphorAnimation/AnimatedValue.h>
 #include <PhosphorAnimation/Easing.h>
 #include <PhosphorAnimation/Spring.h>
 
@@ -435,7 +436,7 @@ std::shared_ptr<const Curve> CurveRegistry::create(const QString& spec) const
         // from the pre-registry default OutCubic bezier. Match the
         // unknown-typeId branch's behavior so callers don't need
         // parallel null-guards.
-        return std::make_shared<Easing>();
+        return defaultFallbackCurve();
     }
 
     const ParsedSpec parsed = parseSpec(spec);
@@ -444,14 +445,14 @@ std::shared_ptr<const Curve> CurveRegistry::create(const QString& spec) const
     if (!entry || !entry->stringFactory) {
         qCWarning(lcCurveRegistry) << "unknown curve typeId" << parsed.typeId << "in spec" << spec
                                    << "- returning default";
-        return std::make_shared<Easing>();
+        return defaultFallbackCurve();
     }
 
     auto curve = entry->stringFactory(parsed.typeId, parsed.params);
     if (!curve) {
         qCWarning(lcCurveRegistry) << "factory for" << parsed.typeId << "returned null for params" << parsed.params
                                    << "- returning default";
-        return std::make_shared<Easing>();
+        return defaultFallbackCurve();
     }
     return curve;
 }

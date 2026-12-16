@@ -19,30 +19,20 @@ namespace PhosphorAnimation {
 
 Profile ProfileTree::overlayChain(const QString& path, Profile seed) const
 {
-    // Build the path chain from closest-to-root down to the leaf and overlay
-    // each matching override onto @p seed in that order — later (deeper)
-    // overlays win. Every overlay copies only the fields explicitly set in the
-    // source, so a child with only `duration` engaged inherits curve / stagger
-    // / mode from its parent, and a child with `duration = DefaultDuration`
-    // still wins over a parent's different duration (the point of optionals).
-    // No library-default fill: fields no override in the chain engages keep
-    // their @p seed value, and a chain with no override returns @p seed
-    // unchanged. resolve() and overlayChainOnto() differ only in the seed
-    // (the baseline vs a caller-owned base) and whether they apply withDefaults().
-    // Built leaf-first then walked in reverse, rather than prepending into a
-    // QStringList. Prepend shifts every element already there, and this is on
-    // the snap path, which calls it once per retiled item. Depth is 2-3, so the
-    // inline capacity covers the usual case with no allocation at all.
-    QVarLengthArray<QString, 4> chain;
-    QString cursor = path;
+    if (!m_store.hasOverrides() || path.isEmpty()) {
+        return seed;
+    }
+
+    // Build the ancestor chain leaf-first as non-owning views and walk in
+    // reverse so deeper overrides win without allocating intermediate strings.
+    QVarLengthArray<QStringView, 4> chain;
+    QStringView cursor(path);
     while (!cursor.isEmpty()) {
         chain.append(cursor);
-        cursor = ProfilePaths::parentPath(cursor);
+        cursor = ProfilePaths::parentPathView(cursor);
     }
 
     for (auto it = chain.crbegin(); it != chain.crend(); ++it) {
-        // findOverride, not hasOverride + directOverride: one hash lookup per step
-        // and no Profile copy. This runs once per retiled item on the snap path.
         if (const Profile* own = m_store.findOverride(*it)) {
             overlay(seed, *own);
         }

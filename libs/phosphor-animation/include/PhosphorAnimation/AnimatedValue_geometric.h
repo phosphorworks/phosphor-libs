@@ -80,6 +80,29 @@ QRectF AnimatedValue<T, Space>::boundsImpl() const
 }
 
 template<typename T, ColorSpace Space>
+std::pair<qreal, qreal> AnimatedValue<T, Space>::overshootProgressRange() const
+{
+    if (!m_overshootRangeCached) {
+        qreal minP = 0.0;
+        qreal maxP = 1.0;
+        if (const Curve* curve = effectiveCurvePtr(); curve && curve->overshoots()) {
+            // Evaluate once per curve segment and cache the extrema. Every
+            // geometric and scalar Interpolate<T>::lerp is affine in progress,
+            // so the extrema over all samples occur at minP and maxP.
+            for (int i = 1; i < kOvershootSamples; ++i) {
+                const qreal p = boundCurveProgress(curve->evaluate(qreal(i) / kOvershootSamples));
+                minP = std::min(minP, p);
+                maxP = std::max(maxP, p);
+            }
+        }
+        m_overshootMinP = minP;
+        m_overshootMaxP = maxP;
+        m_overshootRangeCached = true;
+    }
+    return {m_overshootMinP, m_overshootMaxP};
+}
+
+template<typename T, ColorSpace Space>
 std::pair<QSizeF, QSizeF> AnimatedValue<T, Space>::sweptSizeImpl() const
     requires detail::SizeGeometric<T>
 {
@@ -87,19 +110,19 @@ std::pair<QSizeF, QSizeF> AnimatedValue<T, Space>::sweptSizeImpl() const
     qreal maxW = std::max(m_from.width(), m_to.width());
     qreal minH = std::min(m_from.height(), m_to.height());
     qreal maxH = std::max(m_from.height(), m_to.height());
-    const auto curve = effectiveCurve();
-    if (curve && curve->overshoots()) {
-        for (int i = 1; i < kOvershootSamples; ++i) {
-            // Same envelope the lerp applies, so the swept bounds describe the
-            // geometry that will actually be drawn rather than an unbounded
-            // excursion the renderer would never produce.
-            const qreal p = boundCurveProgress(curve->evaluate(qreal(i) / kOvershootSamples));
-            const QSizeF sampled = Interpolate<QSizeF>::lerp(m_from, m_to, p);
-            minW = std::min(minW, sampled.width());
-            maxW = std::max(maxW, sampled.width());
-            minH = std::min(minH, sampled.height());
-            maxH = std::max(maxH, sampled.height());
-        }
+    const auto [minP, maxP] = overshootProgressRange();
+    const auto includeProgress = [&](qreal p) {
+        const QSizeF sampled = Interpolate<QSizeF>::lerp(m_from, m_to, p);
+        minW = std::min(minW, sampled.width());
+        maxW = std::max(maxW, sampled.width());
+        minH = std::min(minH, sampled.height());
+        maxH = std::max(maxH, sampled.height());
+    };
+    if (minP < 0.0) {
+        includeProgress(minP);
+    }
+    if (maxP > 1.0) {
+        includeProgress(maxP);
     }
     return {QSizeF(minW, minH), QSizeF(maxW, maxH)};
 }
@@ -109,17 +132,19 @@ template<typename Sampler>
 void AnimatedValue<T, Space>::sampleOvershoots(qreal& minX, qreal& minY, qreal& maxX, qreal& maxY,
                                                const Sampler& sampleAt) const
 {
-    const auto curve = effectiveCurve();
-    if (!curve || !curve->overshoots()) {
-        return;
-    }
-    for (int i = 1; i < kOvershootSamples; ++i) {
-        const qreal p = boundCurveProgress(curve->evaluate(qreal(i) / kOvershootSamples));
+    const auto [minP, maxP] = overshootProgressRange();
+    const auto includeProgress = [&](qreal p) {
         const auto [x1, y1, x2, y2] = sampleAt(p);
         minX = std::min(minX, x1);
         minY = std::min(minY, y1);
         maxX = std::max(maxX, x2);
         maxY = std::max(maxY, y2);
+    };
+    if (minP < 0.0) {
+        includeProgress(minP);
+    }
+    if (maxP > 1.0) {
+        includeProgress(maxP);
     }
 }
 
@@ -128,16 +153,16 @@ std::pair<T, T> AnimatedValue<T, Space>::sweptRangeImpl() const
 {
     T lo = std::min(m_from, m_to);
     T hi = std::max(m_from, m_to);
-    const auto curve = effectiveCurve();
-    if (curve && curve->overshoots()) {
-        for (int i = 1; i < kOvershootSamples; ++i) {
-            // Same envelope the lerp applies, so the swept range describes the
-            // values that will actually be produced.
-            const qreal p = boundCurveProgress(curve->evaluate(qreal(i) / kOvershootSamples));
-            const T sampled = Interpolate<T>::lerp(m_from, m_to, p);
-            lo = std::min(lo, sampled);
-            hi = std::max(hi, sampled);
-        }
+    const auto [minP, maxP] = overshootProgressRange();
+    if (minP < 0.0) {
+        const T sampled = Interpolate<T>::lerp(m_from, m_to, minP);
+        lo = std::min(lo, sampled);
+        hi = std::max(hi, sampled);
+    }
+    if (maxP > 1.0) {
+        const T sampled = Interpolate<T>::lerp(m_from, m_to, maxP);
+        lo = std::min(lo, sampled);
+        hi = std::max(hi, sampled);
     }
     return {lo, hi};
 }

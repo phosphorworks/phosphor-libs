@@ -210,3 +210,13 @@ pal_add_test(pal_test_surface_animator_reentrancy test_surface_animator_reentran
 target_link_libraries(pal_test_surface_animator_reentrancy PRIVATE Qt6::Qml)
 pal_add_test(pal_test_surface_animator_capture test_surface_animator_capture.cpp)
 target_link_libraries(pal_test_surface_animator_capture PRIVATE Qt6::Qml PhosphorRendering::PhosphorRendering)
+
+# ---- Data-oriented design benchmarks ----
+
+pal_add_test(pa_test_animation_benchmark test_animation_benchmark.cpp)
+set_target_properties(pa_test_animation_benchmark PROPERTIES UNITY_BUILD OFF)
+set_property(TEST pa_test_animation_benchmark APPEND PROPERTY LABELS "bench")
+
+pal_add_test(pa_test_animation_dod test_animation_dod.cpp)
+target_link_libraries(pa_test_animation_dod PRIVATE ${CMAKE_DL_LIBS})
+set_target_properties(pa_test_animation_dod PROPERTIES UNITY_BUILD OFF)

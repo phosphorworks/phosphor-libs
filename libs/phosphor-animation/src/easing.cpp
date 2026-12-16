@@ -5,9 +5,10 @@
 
 #include <QLocale>
 #include <QLoggingCategory>
-#include <QStringList>
+#include <QStringView>
 #include <QtMath>
 
+#include <charconv>
 #include <cmath>
 #include <optional>
 
@@ -328,36 +329,102 @@ std::optional<Easing> Easing::tryParse(const QString& str)
         return std::nullopt;
     }
     Easing curve;
+    const QStringView view(str);
 
     // Detect named curves (e.g. "elastic-in") vs numeric cubic-bezier
-    // wire format ("0.33,1.0,0.68,1.0" or scientific "1.5e-3,…"). The
-    // 'e'/'E' exemption is for floating-point exponents — numeric
-    // strings must not be misclassified as named. Named curves like
-    // "elastic-*" hit 'l' first and still register as letter-bearing.
+    // wire format ("0.33,1.0,0.68,1.0" or scientific "1.5e-3,..."). The
+    // 'e'/'E' exemption is for floating-point exponents.
     bool hasLetter = false;
-    for (const QChar& ch : str) {
+    for (const QChar ch : view) {
         if (ch.isLetter() && ch != QLatin1Char('e') && ch != QLatin1Char('E')) {
             hasLetter = true;
             break;
         }
     }
 
-    const QLocale cLocale = QLocale::c();
-    // QLocale reads "nan" and "inf", which no curve parameter can be.
-    const auto number = [&cLocale](const QString& text, qreal& out) {
+    const auto number = [](QStringView text, qreal& out) -> bool {
+        const QStringView trimmed = text.trimmed();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        if (trimmed.size() < 64) {
+            qsizetype start = 0;
+            if (trimmed.front() == QLatin1Char('+')) {
+                if (trimmed.size() == 1 || trimmed.at(1) == QLatin1Char('+') || trimmed.at(1) == QLatin1Char('-')) {
+                    return false;
+                }
+                start = 1;
+            }
+            char buf[64];
+            qsizetype len = 0;
+            bool allAscii = true;
+            for (qsizetype i = start; i < trimmed.size(); ++i) {
+                const char16_t u = trimmed.at(i).unicode();
+                if (u > 0x7F) {
+                    allAscii = false;
+                    break;
+                }
+                buf[len++] = static_cast<char>(u);
+            }
+            if (allAscii) {
+                double val = 0.0;
+                const auto [ptr, ec] = std::from_chars(buf, buf + len, val);
+                if (ec == std::errc() && ptr == buf + len) {
+                    out = val;
+                    return std::isfinite(out);
+                }
+                return false;
+            }
+        }
         bool ok = false;
-        out = cLocale.toDouble(text.trimmed(), &ok);
+        out = QLocale::c().toDouble(trimmed, &ok);
         return ok && std::isfinite(out);
+    };
+    const auto integer = [](QStringView text, int& out) -> bool {
+        const QStringView trimmed = text.trimmed();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        if (trimmed.size() < 32) {
+            qsizetype start = 0;
+            if (trimmed.front() == QLatin1Char('+')) {
+                if (trimmed.size() == 1 || trimmed.at(1) == QLatin1Char('+') || trimmed.at(1) == QLatin1Char('-')) {
+                    return false;
+                }
+                start = 1;
+            }
+            char buf[32];
+            qsizetype len = 0;
+            bool allAscii = true;
+            for (qsizetype i = start; i < trimmed.size(); ++i) {
+                const char16_t u = trimmed.at(i).unicode();
+                if (u > 0x7F) {
+                    allAscii = false;
+                    break;
+                }
+                buf[len++] = static_cast<char>(u);
+            }
+            if (allAscii) {
+                int val = 0;
+                const auto [ptr, ec] = std::from_chars(buf, buf + len, val);
+                if (ec == std::errc() && ptr == buf + len) {
+                    out = val;
+                    return true;
+                }
+                return false;
+            }
+        }
+        bool ok = false;
+        out = QLocale::c().toInt(trimmed, &ok);
+        return ok;
     };
 
     if (hasLetter) {
         // Named curves (elastic-*, bounce-*) take the form "name:params".
-        // Cubic-bezier uses the bare 4-comma wire format and is handled
-        // below — `"bezier:..."` is intentionally NOT accepted; there is
-        // exactly one wire format per curve type.
-        const int colonIdx = str.indexOf(QLatin1Char(':'));
-        const QString name = (colonIdx >= 0) ? str.left(colonIdx).trimmed() : str.trimmed();
-        const QString params = (colonIdx >= 0) ? str.mid(colonIdx + 1).trimmed() : QString();
+        // Cubic-bezier uses the bare 4-comma wire format below.
+        const qsizetype colonIdx = view.indexOf(QLatin1Char(':'));
+        const QStringView name = (colonIdx >= 0) ? view.left(colonIdx).trimmed() : view.trimmed();
+        const QStringView params = (colonIdx >= 0) ? view.mid(colonIdx + 1).trimmed() : QStringView();
 
         if (name == QLatin1String("elastic-in")) {
             curve.type = Type::ElasticIn;
@@ -378,31 +445,30 @@ std::optional<Easing> Easing::tryParse(const QString& str)
         const bool elastic =
             curve.type == Type::ElasticIn || curve.type == Type::ElasticOut || curve.type == Type::ElasticInOut;
 
-        // Read the raw amplitude but do NOT clamp it yet. Elastic's amplitude is its
-        // peak, and the reachable floor depends on the period — which is the NEXT
-        // field. Clamping in field order would bound it against the default period
-        // rather than the one being parsed.
         qreal rawAmplitude = curve.amplitude;
         if (!params.isEmpty()) {
-            // Each value given must read: a typo is malformed, not a request for
-            // the default of that one field.
-            const QStringList parts = params.split(QLatin1Char(','));
-            if (parts.size() > 2 || !number(parts[0], rawAmplitude)) {
+            const qsizetype commaIdx = params.indexOf(QLatin1Char(','));
+            if (commaIdx >= 0 && params.indexOf(QLatin1Char(','), commaIdx + 1) >= 0) {
                 qCDebug(lcEasing) << "invalid parameters in" << str;
                 return std::nullopt;
             }
-            if (parts.size() == 2) {
+            const QStringView firstPart = (commaIdx >= 0) ? params.left(commaIdx) : params;
+            if (!number(firstPart, rawAmplitude)) {
+                qCDebug(lcEasing) << "invalid parameters in" << str;
+                return std::nullopt;
+            }
+            if (commaIdx >= 0) {
+                const QStringView secondPart = params.mid(commaIdx + 1);
                 if (elastic) {
                     qreal p = 0;
-                    if (!number(parts[1], p)) {
+                    if (!number(secondPart, p)) {
                         qCDebug(lcEasing) << "invalid period in" << str;
                         return std::nullopt;
                     }
                     curve.period = qBound(MinElasticPeriod, p, MaxElasticPeriod);
                 } else {
-                    bool ok = false;
-                    const int b = cLocale.toInt(parts[1].trimmed(), &ok);
-                    if (!ok) {
+                    int b = 0;
+                    if (!integer(secondPart, b)) {
                         qCDebug(lcEasing) << "invalid bounce count in" << str;
                         return std::nullopt;
                     }
@@ -410,24 +476,21 @@ std::optional<Easing> Easing::tryParse(const QString& str)
                 }
             }
         }
-        // Clamp unconditionally, INCLUDING the no-params case (a bare "elastic-out").
-        // The struct's default amplitude of 1.0 is below every elastic floor, so
-        // leaving it unclamped there would store a value the curve cannot produce and
-        // then silently render a different one — evaluate() clamps regardless. Stored
-        // has to equal used, or the settings UI reads back a number that is not what
-        // the compositor is drawing.
         curve.amplitude = clampAmplitude(curve.type, rawAmplitude, curve.period);
         return curve;
     }
 
     // Cubic-bezier wire format: "x1,y1,x2,y2"
-    const QStringList parts = str.split(QLatin1Char(','));
-    qreal x1v = 0, y1v = 0, x2v = 0, y2v = 0;
-    if (parts.size() != 4) {
+    const qsizetype c1 = view.indexOf(QLatin1Char(','));
+    const qsizetype c2 = (c1 >= 0) ? view.indexOf(QLatin1Char(','), c1 + 1) : -1;
+    const qsizetype c3 = (c2 >= 0) ? view.indexOf(QLatin1Char(','), c2 + 1) : -1;
+    if (c3 < 0 || view.indexOf(QLatin1Char(','), c3 + 1) >= 0) {
         qCDebug(lcEasing) << "invalid format (expected x1,y1,x2,y2):" << str;
         return std::nullopt;
     }
-    if (!number(parts[0], x1v) || !number(parts[1], y1v) || !number(parts[2], x2v) || !number(parts[3], y2v)) {
+    qreal x1v = 0, y1v = 0, x2v = 0, y2v = 0;
+    if (!number(view.left(c1), x1v) || !number(view.mid(c1 + 1, c2 - c1 - 1), y1v)
+        || !number(view.mid(c2 + 1, c3 - c2 - 1), x2v) || !number(view.mid(c3 + 1), y2v)) {
         qCDebug(lcEasing) << "invalid numeric values in" << str;
         return std::nullopt;
     }

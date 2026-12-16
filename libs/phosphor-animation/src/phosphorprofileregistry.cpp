@@ -7,7 +7,9 @@
 
 #include <QMetaObject>
 #include <QStringList>
+#include <QStringView>
 #include <QThread>
+#include <QVarLengthArray>
 
 namespace PhosphorAnimation {
 
@@ -91,19 +93,13 @@ Profile PhosphorProfileRegistry::resolveWithInheritance(const QString& path) con
     // ShaderProfileTree::resolve so consumers see consistent
     // inheritance semantics regardless of which container holds the
     // overrides.
-    QStringList chain;
-    QString cursor = path;
+    QVarLengthArray<QStringView, 4> chain;
+    QStringView cursor(path);
     while (!cursor.isEmpty()) {
-        chain.prepend(cursor);
-        cursor = ProfilePaths::parentPath(cursor);
+        chain.append(cursor);
+        cursor = ProfilePaths::parentPathView(cursor);
     }
 
-    // Same overlay rule as ProfileTree::overlay — every engaged
-    // optional in src wins; unset (nullopt) fields in src leave dst
-    // alone (the inheritance mechanism). Curve / duration /
-    // minDistance / sequenceMode / staggerInterval / presetName are
-    // independent — a child that only set `duration` still inherits
-    // the parent's `curve`.
     const auto overlay = [](Profile& dst, const Profile& src) {
         if (src.curve) {
             dst.curve = src.curve;
@@ -125,33 +121,30 @@ Profile PhosphorProfileRegistry::resolveWithInheritance(const QString& path) con
         }
     };
 
-    Profile effective; // default-constructed: every optional nullopt
-    {
+    Profile effective;
+    if (!chain.isEmpty()) {
         std::lock_guard<std::mutex> lock(m_mutex);
 
-        // Pass 1: the low-precedence (seed) layer. Store membership IS
-        // the owner, so no tag lookup is needed and the pass runs even
-        // when no tag is configured — a registry with no seeds simply
-        // has an empty store and pass 1 contributes nothing.
-        for (const QString& step : chain) {
-            const auto it = m_seedProfiles.constFind(step);
-            if (it == m_seedProfiles.constEnd()) {
-                continue;
+        // Pass 1: low-precedence seed layer.
+        if (!m_seedProfiles.isEmpty()) {
+            for (auto it = chain.crbegin(); it != chain.crend(); ++it) {
+                const QString viewKey = QString::fromRawData(it->data(), it->size());
+                const auto found = m_seedProfiles.constFind(viewKey);
+                if (found != m_seedProfiles.constEnd()) {
+                    overlay(effective, *found);
+                }
             }
-            overlay(effective, *it);
         }
 
-        // Pass 2: everything NOT in the seed layer. These are Settings
-        // publishes (direct/empty owner) and user JSONs (loader-tagged
-        // owner). Always overlays after pass 1, so a user edit at any
-        // depth wins over any seed at any depth. No owner filter is
-        // needed: seeds are not in `m_profiles` at all.
-        for (const QString& step : chain) {
-            const auto it = m_profiles.constFind(step);
-            if (it == m_profiles.constEnd()) {
-                continue;
+        // Pass 2: non-seed entries (Settings publishes and user overrides).
+        if (!m_profiles.isEmpty()) {
+            for (auto it = chain.crbegin(); it != chain.crend(); ++it) {
+                const QString viewKey = QString::fromRawData(it->data(), it->size());
+                const auto found = m_profiles.constFind(viewKey);
+                if (found != m_profiles.constEnd()) {
+                    overlay(effective, *found);
+                }
             }
-            overlay(effective, *it);
         }
     }
     return effective.withDefaults();

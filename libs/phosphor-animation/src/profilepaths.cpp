@@ -247,12 +247,25 @@ QStringList allBuiltInPaths()
     return kAllPaths;
 }
 
+QStringView parentPathView(QStringView path)
+{
+    if (path.isEmpty() || path == QStringView(Global)) {
+        return {};
+    }
+    const qsizetype dotIdx = path.lastIndexOf(QLatin1Char('.'));
+    if (dotIdx < 0) {
+        // Category root ("window", "editor", "widget", ...) -> Global.
+        return QStringView(Global);
+    }
+    return path.left(dotIdx);
+}
+
 QString parentPath(const QString& path)
 {
     if (path.isEmpty() || path == Global) {
         return QString();
     }
-    const int dotIdx = path.lastIndexOf(QLatin1Char('.'));
+    const qsizetype dotIdx = path.lastIndexOf(QLatin1Char('.'));
     if (dotIdx < 0) {
         // Category root ("window", "editor", "widget", …) → Global.
         return Global;

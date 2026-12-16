@@ -11,6 +11,10 @@
 #include <QJsonValue>
 #include <QLoggingCategory>
 #include <QSet>
+#include <QStringView>
+#include <QVarLengthArray>
+
+#include <algorithm>
 
 namespace PhosphorAnimationShaders {
 
@@ -524,13 +528,25 @@ bool AnimationShaderEffect::operator==(const AnimationShaderEffect& other) const
     // browser's type badge, which read appliesTo[0]; it now picks by catalog
     // order (ShaderBrowserPage._effectTypeKey), so nothing observes the
     // declaration order any more.
-    {
-        QStringList mine = appliesTo;
-        QStringList theirs = other.appliesTo;
-        mine.sort();
-        theirs.sort();
-        if (mine != theirs)
+    if (appliesTo.size() != other.appliesTo.size()) {
+        return false;
+    }
+    if (appliesTo != other.appliesTo) {
+        QVarLengthArray<QStringView, 8> mine;
+        QVarLengthArray<QStringView, 8> theirs;
+        mine.reserve(appliesTo.size());
+        theirs.reserve(other.appliesTo.size());
+        for (const QString& item : appliesTo) {
+            mine.append(item);
+        }
+        for (const QString& item : other.appliesTo) {
+            theirs.append(item);
+        }
+        std::sort(mine.begin(), mine.end());
+        std::sort(theirs.begin(), theirs.end());
+        if (mine != theirs) {
             return false;
+        }
     }
     if (fragmentShaderPath != other.fragmentShaderPath || vertexShaderPath != other.vertexShaderPath)
         return false;

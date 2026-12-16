@@ -7,6 +7,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 
 namespace PhosphorAnimation {
 
@@ -429,6 +430,10 @@ PHOSPHORANIMATIONCORE_EXPORT QStringList allBuiltInPaths();
 /// Walk @p path up one level
 /// ("window.appearance.open" -> "window.appearance" -> "window" -> "global" -> "").
 PHOSPHORANIMATIONCORE_EXPORT QString parentPath(const QString& path);
+
+/// Zero-allocation QStringView counterpart to parentPath().
+/// Returns a view into @p path or ProfilePaths::Global.
+PHOSPHORANIMATIONCORE_EXPORT QStringView parentPathView(QStringView path);
 
 /// Built-in default shader effect id for an event @p path, or empty for none.
 ///
