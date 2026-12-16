@@ -9,6 +9,8 @@
 #include <PhosphorProtocol/WindowMarshalling.h>
 #include <PhosphorProtocol/ZoneMarshalling.h>
 
+#include <mutex>
+
 namespace PhosphorProtocol {
 
 QDBusArgument& operator<<(QDBusArgument& arg, const WindowGeometryEntry& e)
@@ -425,47 +427,49 @@ void registerWireTypes()
     // crash dispatch at runtime (see the dbus_adaptor_routing integration
     // test for that failure mode).
 
+    static std::once_flag registered;
+    std::call_once(registered, []() {
 #define P_REGISTER_DBUS_TYPE(Type) qDBusRegisterMetaType<Type>()
-
-    P_REGISTER_DBUS_TYPE(WindowGeometryEntry);
-    P_REGISTER_DBUS_TYPE(WindowGeometryList);
-    P_REGISTER_DBUS_TYPE(TileRequestEntry);
-    P_REGISTER_DBUS_TYPE(TileRequestList);
-    P_REGISTER_DBUS_TYPE(SnapAllResultEntry);
-    P_REGISTER_DBUS_TYPE(SnapAllResultList);
-    P_REGISTER_DBUS_TYPE(SnapConfirmationEntry);
-    P_REGISTER_DBUS_TYPE(SnapConfirmationList);
-    P_REGISTER_DBUS_TYPE(WindowOpenedEntry);
-    P_REGISTER_DBUS_TYPE(WindowOpenedList);
-    P_REGISTER_DBUS_TYPE(WindowStateEntry);
-    P_REGISTER_DBUS_TYPE(WindowStateList);
-    P_REGISTER_DBUS_TYPE(UnfloatRestoreResult);
-    P_REGISTER_DBUS_TYPE(OutputSettleRow);
-    P_REGISTER_DBUS_TYPE(OutputSettleRowList);
-    P_REGISTER_DBUS_TYPE(OutputSettleVerdict);
-    P_REGISTER_DBUS_TYPE(OutputSettleVerdictList);
-    P_REGISTER_DBUS_TYPE(ZoneGeometryRect);
-    P_REGISTER_DBUS_TYPE(ZoneGeometryList);
-    P_REGISTER_DBUS_TYPE(EmptyZoneEntry);
-    P_REGISTER_DBUS_TYPE(EmptyZoneList);
-    P_REGISTER_DBUS_TYPE(SnapAssistCandidate);
-    P_REGISTER_DBUS_TYPE(SnapAssistCandidateList);
-    P_REGISTER_DBUS_TYPE(NamedZoneGeometry);
-    P_REGISTER_DBUS_TYPE(NamedZoneGeometryList);
-    P_REGISTER_DBUS_TYPE(AlgorithmInfoEntry);
-    P_REGISTER_DBUS_TYPE(AlgorithmInfoList);
-    P_REGISTER_DBUS_TYPE(BridgeRegistrationResult);
-    P_REGISTER_DBUS_TYPE(MoveTargetResult);
-    P_REGISTER_DBUS_TYPE(FocusTargetResult);
-    P_REGISTER_DBUS_TYPE(CycleTargetResult);
-    P_REGISTER_DBUS_TYPE(SwapTargetResult);
-    P_REGISTER_DBUS_TYPE(RestoreTargetResult);
-    P_REGISTER_DBUS_TYPE(PreTileGeometryEntry);
-    P_REGISTER_DBUS_TYPE(PreTileGeometryList);
-    P_REGISTER_DBUS_TYPE(DragPolicy);
-    P_REGISTER_DBUS_TYPE(DragOutcome);
+        P_REGISTER_DBUS_TYPE(WindowGeometryEntry);
+        P_REGISTER_DBUS_TYPE(WindowGeometryList);
+        P_REGISTER_DBUS_TYPE(TileRequestEntry);
+        P_REGISTER_DBUS_TYPE(TileRequestList);
+        P_REGISTER_DBUS_TYPE(SnapAllResultEntry);
+        P_REGISTER_DBUS_TYPE(SnapAllResultList);
+        P_REGISTER_DBUS_TYPE(SnapConfirmationEntry);
+        P_REGISTER_DBUS_TYPE(SnapConfirmationList);
+        P_REGISTER_DBUS_TYPE(WindowOpenedEntry);
+        P_REGISTER_DBUS_TYPE(WindowOpenedList);
+        P_REGISTER_DBUS_TYPE(WindowStateEntry);
+        P_REGISTER_DBUS_TYPE(WindowStateList);
+        P_REGISTER_DBUS_TYPE(UnfloatRestoreResult);
+        P_REGISTER_DBUS_TYPE(OutputSettleRow);
+        P_REGISTER_DBUS_TYPE(OutputSettleRowList);
+        P_REGISTER_DBUS_TYPE(OutputSettleVerdict);
+        P_REGISTER_DBUS_TYPE(OutputSettleVerdictList);
+        P_REGISTER_DBUS_TYPE(ZoneGeometryRect);
+        P_REGISTER_DBUS_TYPE(ZoneGeometryList);
+        P_REGISTER_DBUS_TYPE(EmptyZoneEntry);
+        P_REGISTER_DBUS_TYPE(EmptyZoneList);
+        P_REGISTER_DBUS_TYPE(SnapAssistCandidate);
+        P_REGISTER_DBUS_TYPE(SnapAssistCandidateList);
+        P_REGISTER_DBUS_TYPE(NamedZoneGeometry);
+        P_REGISTER_DBUS_TYPE(NamedZoneGeometryList);
+        P_REGISTER_DBUS_TYPE(AlgorithmInfoEntry);
+        P_REGISTER_DBUS_TYPE(AlgorithmInfoList);
+        P_REGISTER_DBUS_TYPE(BridgeRegistrationResult);
+        P_REGISTER_DBUS_TYPE(MoveTargetResult);
+        P_REGISTER_DBUS_TYPE(FocusTargetResult);
+        P_REGISTER_DBUS_TYPE(CycleTargetResult);
+        P_REGISTER_DBUS_TYPE(SwapTargetResult);
+        P_REGISTER_DBUS_TYPE(RestoreTargetResult);
+        P_REGISTER_DBUS_TYPE(PreTileGeometryEntry);
+        P_REGISTER_DBUS_TYPE(PreTileGeometryList);
+        P_REGISTER_DBUS_TYPE(DragPolicy);
+        P_REGISTER_DBUS_TYPE(DragOutcome);
 
 #undef P_REGISTER_DBUS_TYPE
+    });
 }
 
 } // namespace PhosphorProtocol

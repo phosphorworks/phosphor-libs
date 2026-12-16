@@ -35,8 +35,10 @@ PHOSPHORPROTOCOL_EXPORT const QLoggingCategory& lcPhosphorProtocol();
  */
 inline PhosphorDBus::Client daemonClient()
 {
-    return PhosphorDBus::Client(QDBusConnection::sessionBus(), Service::Name, Service::ObjectPath,
-                                &lcPhosphorProtocol());
+    // QStringLiteral keeps static UTF-16 storage so every daemonClient() call avoids
+    // converting Service::Name / Service::ObjectPath QLatin1Strings on the heap.
+    return PhosphorDBus::Client(QDBusConnection::sessionBus(), QStringLiteral("org.phosphor_works.Placement"),
+                                QStringLiteral("/org/phosphor_works/Placement"), &lcPhosphorProtocol());
 }
 
 /**
@@ -98,7 +100,8 @@ inline QDBusMessage syncCall(const QString& interface, const QString& method, co
  */
 inline void reloadDaemonSettings(QObject* parent, const QString& logContext = {})
 {
-    fireAndForget(parent, Service::Interface::Settings, QStringLiteral("reloadSettings"), {}, logContext);
+    fireAndForget(parent, QStringLiteral("org.phosphor_works.Placement.Settings"), QStringLiteral("reloadSettings"), {},
+                  logContext);
 }
 
 /**
@@ -121,7 +124,7 @@ inline void reloadDaemonSettings(QObject* parent, const QString& logContext = {}
 ///         back over what was just imported.
 inline bool reloadDaemonSettingsBlocking()
 {
-    return syncCall(Service::Interface::Settings, QStringLiteral("reloadSettings")).type()
+    return syncCall(QStringLiteral("org.phosphor_works.Placement.Settings"), QStringLiteral("reloadSettings")).type()
         != QDBusMessage::ErrorMessage;
 }
 
@@ -139,8 +142,10 @@ inline bool reloadDaemonSettingsBlocking()
 template<typename Fn>
 void loadSettingAsync(QObject* parent, const QString& name, Fn&& onValue)
 {
-    auto* watcher = new QDBusPendingCallWatcher(
-        daemonClient().asyncCall(Service::Interface::Settings, QStringLiteral("getSetting"), {name}), parent);
+    auto* watcher =
+        new QDBusPendingCallWatcher(daemonClient().asyncCall(QStringLiteral("org.phosphor_works.Placement.Settings"),
+                                                             QStringLiteral("getSetting"), {name}),
+                                    parent);
     QObject::connect(watcher, &QDBusPendingCallWatcher::finished, parent,
                      [name, onValue = std::forward<Fn>(onValue)](QDBusPendingCallWatcher* w) {
                          w->deleteLater();

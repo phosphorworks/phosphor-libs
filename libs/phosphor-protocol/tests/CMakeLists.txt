@@ -45,3 +45,30 @@ set_property(TEST test_phosphorprotocol APPEND PROPERTY LABELS "phosphorprotocol
 # No QT_QPA_PLATFORM=offscreen here, unlike most sibling lib tests:
 # QTEST_GUILESS_MAIN runs on a QCoreApplication, so no platform plugin is
 # ever loaded and headless runs need no help.
+
+add_executable(test_protocol_benchmark
+    test_protocol_benchmark.cpp
+)
+set_target_properties(test_protocol_benchmark PROPERTIES UNITY_BUILD OFF)
+target_link_libraries(test_protocol_benchmark
+    PRIVATE
+        PhosphorProtocol::PhosphorProtocol
+        Qt6::Test
+)
+add_test(NAME test_protocol_benchmark COMMAND test_protocol_benchmark)
+phosphor_apply_test_isolation(test_protocol_benchmark)
+set_property(TEST test_protocol_benchmark APPEND PROPERTY LABELS "phosphorprotocol" "bench")
+
+add_executable(test_protocol_dod
+    test_protocol_dod.cpp
+)
+set_target_properties(test_protocol_dod PROPERTIES UNITY_BUILD OFF)
+target_link_libraries(test_protocol_dod
+    PRIVATE
+        PhosphorProtocol::PhosphorProtocol
+        Qt6::Test
+        ${CMAKE_DL_LIBS}
+)
+add_test(NAME test_protocol_dod COMMAND test_protocol_dod)
+phosphor_apply_test_isolation(test_protocol_dod)
+set_property(TEST test_protocol_dod APPEND PROPERTY LABELS "phosphorprotocol")

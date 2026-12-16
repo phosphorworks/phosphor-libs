@@ -7,6 +7,9 @@
 #include <QLatin1String>
 #include <QtGlobal>
 
+#include <cstdlib>
+#include <cstring>
+
 namespace PhosphorProtocol::Service {
 
 /**
@@ -987,12 +990,35 @@ inline constexpr int SnapAssistThumbnailMaxDimension = 1024;
 // Switches in this header pick one of two rules: this one, or the default-ON
 // envSwitchEnabledByDefault below. The "=0" spelling disables under both, so
 // a kill switch reads the same to a user whichever twin backs it.
+namespace detail {
+
+[[nodiscard]] inline bool isAsciiSpace(char c) noexcept
+{
+    return c == ' ' || (c >= '\t' && c <= '\r');
+}
+
+[[nodiscard]] inline bool envValueIsZero(const char* raw) noexcept
+{
+    const char* start = raw;
+    const char* end = raw + std::strlen(raw);
+    while (start < end && isAsciiSpace(*start)) {
+        ++start;
+    }
+    while (end > start && isAsciiSpace(*(end - 1))) {
+        --end;
+    }
+    return (end - start) == 1 && *start == '0';
+}
+
+} // namespace detail
+
 inline bool envSwitchEnabled(const char* name)
 {
-    if (!qEnvironmentVariableIsSet(name)) {
+    const char* const raw = name ? std::getenv(name) : nullptr;
+    if (!raw) {
         return false;
     }
-    return qgetenv(name).trimmed() != "0";
+    return !detail::envValueIsZero(raw);
 }
 
 // The opt-out twin of envSwitchEnabled, for a switch that defaults to on:
@@ -1001,10 +1027,11 @@ inline bool envSwitchEnabled(const char* name)
 // "=true" spellings keep meaning what they say.
 inline bool envSwitchEnabledByDefault(const char* name)
 {
-    if (!qEnvironmentVariableIsSet(name)) {
+    const char* const raw = name ? std::getenv(name) : nullptr;
+    if (!raw) {
         return true;
     }
-    return qgetenv(name).trimmed() != "0";
+    return !detail::envValueIsZero(raw);
 }
 
 // Single accessor for the zero-copy thumbnail gate. Read in places with
