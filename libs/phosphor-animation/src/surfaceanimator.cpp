@@ -4,9 +4,9 @@
 #include "surfaceanimator_p.h"
 
 #include <PhosphorLayer/Role.h>
-#include <PhosphorRendering/ShaderEffect.h>
 #include <PhosphorLayer/Surface.h>
 #include <PhosphorLayer/SurfaceConfig.h>
+#include <PhosphorRendering/ShaderEffect.h>
 
 #include <QQuickItem>
 
@@ -28,37 +28,16 @@ SurfaceAnimator::Private::Private(PhosphorAnimation::PhosphorProfileRegistry& re
     , m_shaderRegistry(shaderRegistry)
     , m_defaultConfig(std::move(defaults))
 {
-    // Pin the member-destruction-order invariant connectSurfaceCleanup
-    // depends on. m_driverTimer is the receiver context for every
-    // per-surface destroyed-signal lambda we install; those lambdas
-    // touch m_pendingReuse and m_tracks. Member dtor order is reverse
-    // of declaration order, so m_driverTimer MUST be declared after
-    // m_pendingReuse and m_tracks (= destroyed FIRST, severing
-    // connections before the maps it accesses tear down). Without
-    // this assertion a future maintainer reordering members for
-    // readability could silently introduce a UAF on shutdown.
-    //
-    // `Private` is non-standard-layout (QObject-derived members,
-    // std::function callbacks, mixed access specifiers) which makes
-    // `offsetof` "conditionally-supported" per [class.mem]/27, so
-    // GCC raises -Winvalid-offsetof. Every mainstream compiler
-    // (GCC, Clang, MSVC) actually computes the right value here —
-    // the warning is a portability hint, not a correctness bug.
-    // Suppress locally; the static_assert is what we want, and any
-    // compiler that DIDN'T support offsetof on this type would
-    // simply fail to compile rather than miscompare.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"
     static_assert(offsetof(Private, m_driverTimer) > offsetof(Private, m_pendingReuse),
                   "m_driverTimer must be declared AFTER m_pendingReuse so connectSurfaceCleanup's "
-                  "destroyed-lambda is auto-disconnected before the map it touches dies.");
-    static_assert(offsetof(Private, m_driverTimer) > offsetof(Private, m_tracks),
-                  "m_driverTimer must be declared AFTER m_tracks so connectSurfaceCleanup's "
-                  "destroyed-lambda is auto-disconnected before the map it touches dies.");
+                  "destroyed-lambda is auto-disconnected before the stash it touches dies.");
+    static_assert(offsetof(Private, m_driverTimer) > offsetof(Private, m_trackPages),
+                  "m_driverTimer must be declared AFTER m_trackPages so connectSurfaceCleanup's "
+                  "destroyed-lambda is auto-disconnected before the pool it touches dies.");
 #pragma GCC diagnostic pop
 
-    // Driver fires kTickIntervalMs cadence while any track is in
-    // flight; tickAll stops the timer when m_tracks empties.
     m_driverTimer.setInterval(std::chrono::milliseconds(kTickIntervalMs));
     m_driverTimer.setTimerType(Qt::PreciseTimer);
     QObject::connect(&m_driverTimer, &QTimer::timeout, [this]() {
@@ -66,20 +45,15 @@ SurfaceAnimator::Private::Private(PhosphorAnimation::PhosphorProfileRegistry& re
     });
 }
 
-/// Look up the per-role config (longest-prefix-match on
-/// scopePrefix, fall back to default). Consumers derive per-
-/// surface roles via withScopePrefix("base-{screenId}") and
-/// register configs against the unsuffixed base, so a bare find()
-/// would always miss. Match boundary is '-' or end-of-string so
-/// "phosphor-layout" doesn't collide with "phosphor-layout-
-/// picker-..." when both are registered.
-SurfaceAnimator::Config SurfaceAnimator::Private::configFor(const PhosphorLayer::Role& role) const
+/// Look up the per-role config by longest prefix match on scopePrefix with a
+/// '-' boundary, falling back to m_defaultConfig without copying Config.
+const SurfaceAnimator::Config& SurfaceAnimator::Private::configFor(const PhosphorLayer::Role& role) const
 {
     const QString& target = role.scopePrefix;
-    int bestLen = -1;
-    Config bestCfg = m_defaultConfig;
-    for (auto it = m_configByRole.constBegin(); it != m_configByRole.constEnd(); ++it) {
-        const QString& key = it.key();
+    qsizetype bestLen = -1;
+    const Config* bestCfg = &m_defaultConfig;
+    for (const RoleConfigEntry& entry : m_configByRole) {
+        const QString& key = entry.prefix;
         if (key.isEmpty() || !target.startsWith(key)) {
             continue;
         }
@@ -88,10 +62,10 @@ SurfaceAnimator::Config SurfaceAnimator::Private::configFor(const PhosphorLayer:
         }
         if (key.size() > bestLen) {
             bestLen = key.size();
-            bestCfg = it.value();
+            bestCfg = &entry.config;
         }
     }
-    return bestCfg;
+    return *bestCfg;
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -116,72 +90,71 @@ SurfaceAnimator::SurfaceAnimator(PhosphorAnimation::PhosphorProfileRegistry& reg
 
 SurfaceAnimator::~SurfaceAnimator()
 {
-    // Stop the timer FIRST so no tick races with the teardown below.
+    // Stop the timer first so no tick races with teardown.
     d->m_driverTimer.stop();
 
-    // Move-out for stable iteration (cancelTracking erases from
-    // m_tracks; iterating + erase on unordered_map is fragile).
-    // Each onComplete is dropped per the cancellation contract.
-    //
-    // Skip the park-then-drain dance teardownShaderLeg would do (move
-    // shader pieces to m_pendingReuse, then immediately drain it on
-    // the next loop): the animator is dying, no future runLeg will
-    // reclaim, and parking would also re-fire connectSurfaceCleanup
-    // for surfaces whose Qt destroyed-signal connection is already
-    // tracked in m_destroyedConnections. Build a transient
-    // PendingReuseShader on the stack and route through
-    // destroyPendingReuseEntry directly so the deleteLater path is
-    // identical to the normal teardown.
-    auto leftovers = std::move(d->m_tracks);
-    d->m_tracks.clear();
-    for (auto& [key, track] : leftovers) {
-        (void)key;
-        if (track.opacity) {
-            track.opacity->cancel();
-            d->m_pendingDestroy.push_back(std::move(track.opacity));
+    // Extract active shader pieces and cancel in-flight animations before
+    // restoring siblings or calling deleteLater.
+    std::vector<Private::TrackShaderState> leftovers;
+    leftovers.reserve(d->m_activeTrackSlots.size());
+    const auto activeSlots = std::move(d->m_activeTrackSlots);
+    d->m_activeTrackSlots.clear();
+    d->m_activeTrackKeys.clear();
+
+    for (const std::uint32_t slotIdx : activeSlots) {
+        Private::TrackSlot& slot = d->trackSlotAt(slotIdx);
+        slot.alive = false;
+        slot.activePos = Private::kInvalidTrackSlot;
+        slot.onComplete = {};
+        if (slot.opacity) {
+            slot.opacity->cancel();
         }
-        if (track.scale) {
-            track.scale->cancel();
-            d->m_pendingDestroy.push_back(std::move(track.scale));
+        if (slot.scale) {
+            slot.scale->cancel();
         }
-        if (track.shaderTime) {
-            track.shaderTime->cancel();
-            d->m_pendingDestroy.push_back(std::move(track.shaderTime));
+        if (slot.shaderTime) {
+            slot.shaderTime->cancel();
         }
-        for (const QPointer<QQuickItem>& sibling : track.hiddenSiblings) {
+        leftovers.push_back(d->extractShaderState(slot));
+        slot.opacity.reset();
+        slot.scale.reset();
+        slot.shaderTime.reset();
+        d->m_freeTrackSlots.push_back(slotIdx);
+    }
+
+    for (Private::TrackShaderState& state : leftovers) {
+        for (const QPointer<QQuickItem>& sibling : state.hiddenSiblings) {
             if (sibling) {
                 sibling->setVisible(true);
             }
         }
-        if (track.shaderItem) {
+        if (state.shaderItem) {
             Private::PendingReuseShader transient;
-            transient.shaderItem = std::move(track.shaderItem);
-            transient.shaderSource = std::move(track.shaderSource);
-            transient.shaderAnchor = track.shaderAnchor;
+            transient.shaderItem = std::move(state.shaderItem);
+            transient.shaderSource = std::move(state.shaderSource);
+            transient.shaderAnchor = state.shaderAnchor;
             d->destroyPendingReuseEntry(transient);
         }
     }
 
-    // Drain the reuse stash. Animator is dying; no future runLeg will
-    // reclaim. destroyPendingReuseEntry calls deleteLater on each
-    // shader item / source so QObject's deferred-delete event-loop
-    // catches them rather than leaking past dtor.
     auto reuseLeftovers = std::move(d->m_pendingReuse);
     d->m_pendingReuse.clear();
-    for (auto& [_, pending] : reuseLeftovers) {
-        d->destroyPendingReuseEntry(pending);
+    for (Private::PendingReuseEntry& entry : reuseLeftovers) {
+        d->destroyPendingReuseEntry(entry.pending);
     }
 
-    // Drain the graveyard explicitly — defense-in-depth on top of
-    // member-declaration order. Keeps the invariant local to the dtor
-    // so a future maintainer who reorders members can't UAF on
-    // shutdown.
-    d->m_pendingDestroy.clear();
+    d->drainPendingRetireSlots();
 }
 
 void SurfaceAnimator::registerConfigForRole(const PhosphorLayer::Role& role, Config cfg)
 {
-    d->m_configByRole.insert(role.scopePrefix, std::move(cfg));
+    for (Private::RoleConfigEntry& entry : d->m_configByRole) {
+        if (entry.prefix == role.scopePrefix) {
+            entry.config = std::move(cfg);
+            return;
+        }
+    }
+    d->m_configByRole.push_back(Private::RoleConfigEntry{role.scopePrefix, std::move(cfg)});
 }
 
 SurfaceAnimator::Config SurfaceAnimator::configForRole(const PhosphorLayer::Role& role) const
@@ -206,13 +179,9 @@ void SurfaceAnimator::setAnimationShaderRegistry(PhosphorAnimationShaders::Anima
 
 void SurfaceAnimator::setAudioSpectrum(const QVector<float>& spectrum)
 {
-    // Cache for newly-attached shader items (seedShaderUniformsAtAttach
-    // reads this field) AND push immediately to every active item so
-    // the next paint frame picks it up — same eager-dispatch contract
-    // as OverlayService::onAudioSpectrumUpdated → writeQmlProperty
-    // for the overlay path.
     d->m_audioSpectrum = spectrum;
-    for (auto& [_, track] : d->m_tracks) {
+    for (const std::uint32_t slotIdx : d->m_activeTrackSlots) {
+        Private::TrackSlot& track = d->trackSlotAt(slotIdx);
         if (track.shaderItem) {
             track.shaderItem->setAudioSpectrum(spectrum);
         }
@@ -227,22 +196,11 @@ void SurfaceAnimator::beginShow(PhosphorLayer::Surface* surface, QQuickItem* roo
         }
         return;
     }
-    // Global animations toggle off — snap directly to the visible end
-    // state and fire completion synchronously. Same contract as the
-    // kwin-effect's `m_windowAnimator->isEnabled()` gate; both runtimes
-    // honor `Settings::animationsEnabled` identically. Cancel any
-    // in-flight track first so a rapid toggle mid-animation can't leave
-    // the surface stuck at intermediate opacity.
     if (!d->m_enabled) {
         if (!rootItem) {
             qCWarning(lcSurfaceAnimator)
                 << "beginShow on null rootItem with gate off; surface visibility unchanged but onComplete will fire";
         }
-        // Supersede, do not salvage. An in-flight track for this same
-        // (surface, item) belongs to an operation THIS call replaces, so its
-        // onComplete is dropped — exactly what the enabled path does, where
-        // runLeg's cancelTrackingFor drops it and legCompleted never fires on
-        // cancellation. See the contract note on setEnabled.
         d->cancelTrackingFor(surface, rootItem);
         if (rootItem) {
             rootItem->setOpacity(1.0);
@@ -254,15 +212,7 @@ void SurfaceAnimator::beginShow(PhosphorLayer::Surface* surface, QQuickItem* roo
         return;
     }
     const Config cfg = d->configFor(surface->config().role);
-
-    // Always start from fully transparent. Picking up from a mid-hide
-    // opacity value causes a ghost frame: the surface is visible at
-    // partial opacity with stale geometry while the compositor processes
-    // the new layer-shell configure. Starting from 0.0 is visually
-    // indistinguishable for the typical 150ms animation and eliminates
-    // the flash on rapid re-show (e.g. layout switch during OSD fade-out).
     const qreal fromOpacity = 0.0;
-
     const qreal toScale = 1.0;
     qreal fromScale = 1.0;
     if (!cfg.showScaleProfile.isEmpty()) {
@@ -288,11 +238,6 @@ void SurfaceAnimator::beginHide(PhosphorLayer::Surface* surface, QQuickItem* roo
             qCWarning(lcSurfaceAnimator)
                 << "beginHide on null rootItem with gate off; surface visibility unchanged but onComplete will fire";
         }
-        // Supersede, do not salvage. An in-flight track for this same
-        // (surface, item) belongs to an operation THIS call replaces, so its
-        // onComplete is dropped — exactly what the enabled path does, where
-        // runLeg's cancelTrackingFor drops it and legCompleted never fires on
-        // cancellation. See the contract note on setEnabled.
         d->cancelTrackingFor(surface, rootItem);
         if (rootItem) {
             rootItem->setOpacity(0.0);
@@ -304,8 +249,6 @@ void SurfaceAnimator::beginHide(PhosphorLayer::Surface* surface, QQuickItem* roo
         return;
     }
     const Config cfg = d->configFor(surface->config().role);
-    // Read live opacity so hide-while-showing supersession picks up
-    // from the current visible state, not from a hardcoded 1.0.
     const qreal fromOpacity = rootItem ? rootItem->opacity() : 1.0;
     const qreal fromScale = (cfg.hideScaleProfile.isEmpty() || !rootItem) ? 1.0 : rootItem->scale();
     const qreal toScale = cfg.hideScaleProfile.isEmpty() ? 1.0 : cfg.hideScaleTo;
@@ -324,21 +267,10 @@ void SurfaceAnimator::cancel(PhosphorLayer::Surface* surface)
 
 void SurfaceAnimator::releaseParkedShaders()
 {
-    // Only the reuse stash — an in-flight leg's pieces live on its Track and
-    // are never in m_pendingReuse, so active animations cannot be torn out
-    // from under themselves here. destroyPendingReuseEntry disconnects the
-    // anchor hookups before deleteLater, same as the superseding-leg path.
-    // Move-then-iterate, mirroring the destructor's drain. Nothing here can
-    // re-enter today: every stash entry is already dormant, so the entry
-    // destroyer's dormancy setters are no-ops that emit nothing and the
-    // destruction is a deleteLater. But connectSurfaceCleanup's lambda warns
-    // that a future change parking a live entry or deleting synchronously
-    // would re-enter this animator, and iterating the live map would then be
-    // UB.
     auto parked = std::move(d->m_pendingReuse);
     d->m_pendingReuse.clear();
-    for (auto& [_, pending] : parked) {
-        d->destroyPendingReuseEntry(pending);
+    for (Private::PendingReuseEntry& entry : parked) {
+        d->destroyPendingReuseEntry(entry.pending);
     }
 }
 
@@ -350,11 +282,6 @@ bool SurfaceAnimator::hasParkedShaders() const
 void SurfaceAnimator::beginShow(PhosphorLayer::Surface* surface, QQuickItem* rootItem,
                                 const PhosphorLayer::Role& configRole, CompletionCallback onComplete)
 {
-    // Same contract as the no-arg beginShow but the config is resolved
-    // from `configRole` instead of `surface->config().role`. Used by
-    // the unified PassiveOverlayShell pattern where the surface's role
-    // is the shell's (PassiveShell) and per-content motion/shader
-    // configs would otherwise homogenise across content types.
     if (!surface) {
         if (onComplete) {
             onComplete();
@@ -366,11 +293,6 @@ void SurfaceAnimator::beginShow(PhosphorLayer::Surface* surface, QQuickItem* roo
             qCWarning(lcSurfaceAnimator)
                 << "beginShow on null rootItem with gate off; surface visibility unchanged but onComplete will fire";
         }
-        // Supersede, do not salvage. An in-flight track for this same
-        // (surface, item) belongs to an operation THIS call replaces, so its
-        // onComplete is dropped — exactly what the enabled path does, where
-        // runLeg's cancelTrackingFor drops it and legCompleted never fires on
-        // cancellation. See the contract note on setEnabled.
         d->cancelTrackingFor(surface, rootItem);
         if (rootItem) {
             rootItem->setOpacity(1.0);
@@ -408,11 +330,6 @@ void SurfaceAnimator::beginHide(PhosphorLayer::Surface* surface, QQuickItem* roo
             qCWarning(lcSurfaceAnimator)
                 << "beginHide on null rootItem with gate off; surface visibility unchanged but onComplete will fire";
         }
-        // Supersede, do not salvage. An in-flight track for this same
-        // (surface, item) belongs to an operation THIS call replaces, so its
-        // onComplete is dropped — exactly what the enabled path does, where
-        // runLeg's cancelTrackingFor drops it and legCompleted never fires on
-        // cancellation. See the contract note on setEnabled.
         d->cancelTrackingFor(surface, rootItem);
         if (rootItem) {
             rootItem->setOpacity(0.0);
@@ -434,49 +351,10 @@ void SurfaceAnimator::beginHide(PhosphorLayer::Surface* surface, QQuickItem* roo
 
 void SurfaceAnimator::setEnabled(bool enabled)
 {
-    // Skip the assignment when the gate value hasn't changed — settings
-    // sweeps re-push every gate on every save, and there's no point
-    // touching the member for a no-op write.
     if (d->m_enabled == enabled) {
         return;
     }
     d->m_enabled = enabled;
-    // Gate semantics are "next dispatch", not "kill in progress" — the
-    // toggle itself does not touch any tracks. A track that is currently
-    // mid-leg continues to its natural `legCompleted`, firing its stored
-    // onComplete normally, if no subsequent `beginShow` / `beginHide`
-    // arrives in the meantime. Nothing is stranded by the flip itself.
-    //
-    // If a new dispatch DOES arrive while the gate is off, it short-circuits
-    // via the gate-off branch in beginShow/beginHide, which cancels the
-    // in-flight track and DROPS its onComplete. That is deliberate, and it is
-    // the same thing the enabled path does: runLeg cancels the previous track
-    // too, and per the cancellation contract legCompleted never fires on
-    // cancellation. A superseded operation's completion must not run, because
-    // by the time it would it no longer describes the state of anything.
-    //
-    // The gate-off branch used to SALVAGE that callback and invoke it
-    // synchronously instead, to avoid stranding a caller whose animation was
-    // preempted. That was wrong in a way the enabled path never was: the
-    // salvaged callback ran from inside the superseding dispatch, AFTER that
-    // dispatch had written its own state, so a hide-completion could blank a
-    // slot the show one line above had just made visible — for the OSD, the
-    // snap-assist and layout-picker slots, the cheatsheet, the zone selector
-    // and the overlay alike. It also made the completion contract depend on a
-    // global flag, which is the sort of thing that only shows up on the one
-    // machine with animations turned off. Dropping in both paths makes the
-    // contract uniform: a completion fires when its own leg finishes, or not
-    // at all.
-    //
-    // Consumers are already built for this — the enabled path has always
-    // dropped, so every hide-completion here is written to be skippable (the
-    // superseding show re-establishes whatever the hide would have torn down).
-    //
-    // Parity with kwin-effect: `WindowAnimator::setEnabled` (see
-    // kwin-effect/windowanimator.cpp) is also a pure flag flip; it does
-    // not actively cancel in-flight window animations on the compositor
-    // path. Both runtimes therefore share "next dispatch" semantics for
-    // the global animation gate.
 }
 
 bool SurfaceAnimator::isEnabled() const

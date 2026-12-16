@@ -116,6 +116,9 @@ public:
     }
 
 private:
+    friend PHOSPHORANIMATIONSHADERS_EXPORT ShaderProfile resolveShaderWithDefault(const ShaderProfileTree& tree,
+                                                                                  const QString& path);
+
     /// Baseline, overrides and their insertion order, shared with the motion,
     /// decoration and overlay trees rather than hand-written a fourth time. See
     /// `PathKeyedOverrides` for which half of these trees is deliberately NOT

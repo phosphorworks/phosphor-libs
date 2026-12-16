@@ -16,12 +16,16 @@
 #include <QRectF>
 #include <QVarLengthArray>
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
-#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace PhosphorAnimation {
 
@@ -94,9 +98,9 @@ enum class RetargetResult {
 /**
  * @brief Compositor-agnostic per-window snap-animation controller.
  *
- * Manages per-handle `AnimatedValue<QRectF>` entries in a
- * `std::unordered_map<Handle, AnimatedValue<QRectF>>` (chosen over
- * QHash because `AnimatedValue<T>` is move-only), a `Profile` (curve
+ * Manages per-handle `AnimatedValue<QRectF>` entries in a paged
+ * generational slot pool with a flat open-addressed lookup table and
+ * dense active index list, a `Profile` (curve
  * and duration), a minimum-distance skip threshold, and a non-owning
  * `IMotionClock*`. Subclasses bind @c Handle to their compositor window
  * handle type and override the virtual hooks to integrate with their
@@ -279,12 +283,12 @@ public:
 
     bool hasActiveAnimations() const
     {
-        return !m_animations.empty();
+        return !m_denseActive.empty();
     }
 
     bool hasAnimation(Handle handle) const
     {
-        return m_animations.contains(handle);
+        return findSlotIndex(handle) != kInvalidIndex;
     }
 
     /// Return true when any active animation's padded bounds intersect @p region.
@@ -293,8 +297,9 @@ public:
         if (!region.isValid()) {
             return false;
         }
-        for (const auto& [handle, anim] : m_animations) {
-            const QRectF bounds = anim.bounds().marginsAdded(expandedPadding(handle, anim));
+        for (const std::uint32_t slotIdx : m_denseActive) {
+            const Slot& slot = slotAt(slotIdx);
+            const QRectF bounds = slot.anim.bounds().marginsAdded(expandedPadding(slot.handle, slot.anim));
             if (bounds.isValid() && bounds.intersects(region)) {
                 return true;
             }
@@ -306,8 +311,8 @@ public:
     template<typename Pred>
     bool hasAnimationMatching(Pred&& pred) const
     {
-        for (const auto& entry : m_animations) {
-            if (pred(entry.first)) {
+        for (const std::uint32_t slotIdx : m_denseActive) {
+            if (pred(slotAt(slotIdx).handle)) {
                 return true;
             }
         }
@@ -400,41 +405,36 @@ public:
 
         AnimatedValue<QRectF> anim;
         if (!anim.start(oldFrame, newFrame, *spec)) {
-            // NoMotion on a handle that already has an in-flight
-            // animation: the caller asked to replace, so event-count
-            // invariants demand a terminating event for the displaced
-            // one even though the new segment is degenerate. Move it
-            // out, erase, fire onAnimationReplaced, the caller still
-            // gets NoMotion back so they can distinguish "degenerate
-            // new start" from a normal replace.
-            if (auto existing = m_animations.find(handle); existing != m_animations.end()) {
-                AnimatedValue<QRectF> displaced = std::move(existing->second);
-                m_animations.erase(existing);
-                m_entryGenerations.erase(handle);
+            // NoMotion on a handle that already has an in-flight animation:
+            // emit onAnimationReplaced for the displaced entry before returning.
+            if (const std::uint32_t existingIdx = findSlotIndex(handle); existingIdx != kInvalidIndex) {
+                AnimatedValue<QRectF> displaced = std::move(slotAt(existingIdx).anim);
+                releaseSlot(existingIdx);
                 onAnimationReplaced(handle, displaced);
             }
             return StartResult::NoMotion;
         }
 
-        if (auto existing = m_animations.find(handle); existing != m_animations.end()) {
+        if (const std::uint32_t existingIdx = findSlotIndex(handle); existingIdx != kInvalidIndex) {
             const std::uint64_t myGen = m_nextGeneration++;
-            AnimatedValue<QRectF> displaced = std::move(existing->second);
-            existing->second = std::move(anim);
-            m_entryGenerations[handle] = myGen;
+            Slot& slot = slotAt(existingIdx);
+            AnimatedValue<QRectF> displaced = std::move(slot.anim);
+            slot.anim = std::move(anim);
+            slot.generation = myGen;
             onAnimationReplaced(handle, displaced);
-            auto placed = m_animations.find(handle);
-            auto genIt = m_entryGenerations.find(handle);
-            if (placed != m_animations.end() && genIt != m_entryGenerations.end() && genIt->second == myGen) {
-                onAnimationStarted(handle, placed->second);
+            // Paged slots have stable addresses, so direct generation check
+            // detects re-entrant removal or replacement without hashing.
+            const Slot& checkSlot = slotAt(existingIdx);
+            if (checkSlot.alive && checkSlot.generation == myGen) {
+                onAnimationStarted(handle, checkSlot.anim);
                 return StartResult::Accepted;
             }
             return StartResult::AcceptedThenRemoved;
         }
 
         const std::uint64_t myGen = m_nextGeneration++;
-        auto [it, inserted] = m_animations.emplace(handle, std::move(anim));
-        m_entryGenerations[handle] = myGen;
-        onAnimationStarted(handle, it->second);
+        const std::uint32_t slotIdx = acquireSlot(handle, std::move(anim), myGen);
+        onAnimationStarted(handle, slotAt(slotIdx).anim);
         return StartResult::Accepted;
     }
 
@@ -508,55 +508,26 @@ public:
         if (!Interpolate<QRectF>::isFinite(newFrame)) {
             return RetargetResult::InvalidTarget;
         }
-        auto it = m_animations.find(handle);
-        if (it == m_animations.end()) {
+        const std::uint32_t slotIdx = findSlotIndex(handle);
+        if (slotIdx == kInvalidIndex) {
             return RetargetResult::UnknownHandle;
         }
-        // Snapshot the displaced segment's bounds BEFORE calling
-        // retarget(). AnimatedValue::retarget overwrites m_from with
-        // the post-advance m_current, so a degenerate retarget (new
-        // target ≈ current) would leave bounds() collapsed to a
-        // near-point rect around the retarget point, any pixels the
-        // displaced segment had painted between its ORIGINAL m_from
-        // (at t=0) and the retarget-time current would never be
-        // invalidated by the terminal onRepaintNeeded below, leaking
-        // ghost frames on compositors that rely solely on the reap
-        // notification for damage. Union with the post-retarget bounds
-        // so the full swept region is covered regardless.
-        const QMarginsF preservedPadding = expandedPadding(handle, it->second);
-        const QRectF preservedBounds = it->second.bounds().marginsAdded(preservedPadding);
-        const bool accepted = it->second.retarget(newFrame, policy);
+        Slot& slot = slotAt(slotIdx);
+        // Snapshot displaced bounds before retarget() overwrites m_from.
+        const QMarginsF preservedPadding = expandedPadding(handle, slot.anim);
+        const QRectF preservedBounds = slot.anim.bounds().marginsAdded(preservedPadding);
+        const bool accepted = slot.anim.retarget(newFrame, policy);
         if (accepted) {
-            onAnimationRetargeted(handle, it->second);
+            onAnimationRetargeted(handle, slot.anim);
             return RetargetResult::Accepted;
         }
 
-        // Not accepted → either AnimatedValue rejected the retarget
-        // (no stored spec) or the new segment was degenerate (newFrom
-        // ≈ newTo. AnimatedValue silently marked itself complete).
-        // In the degenerate case we reap immediately so the controller's
-        // state is internally consistent: hasAnimation(handle) flips to
-        // false on return, instead of leaving a zombie entry until the
-        // next advanceAnimations() tick. Fires onAnimationComplete
-        // once, the same terminal event a naturally-completed
-        // animation produces, followed by the same bounds-based
-        // onRepaintNeeded the natural-completion path schedules, so
-        // any interpolated pixels left behind by the displaced segment
-        // get invalidated and the compositor repaints to the final
-        // (identical) target rect.
-        if (it->second.isComplete()) {
-            const QMarginsF padding = expandedPadding(handle, it->second);
-            const QRectF postBounds = it->second.bounds().marginsAdded(padding);
-            // Union pre-retarget + post-retarget bounds so damage
-            // covers the FULL displaced path (old from → retarget
-            // point) plus the degenerate-target rect. Without the
-            // union, compositors that only react to the terminal
-            // onRepaintNeeded would leave ghost pixels along the
-            // pre-retarget segment.
+        if (slot.anim.isComplete()) {
+            const QMarginsF padding = expandedPadding(handle, slot.anim);
+            const QRectF postBounds = slot.anim.bounds().marginsAdded(padding);
             const QRectF bounds = preservedBounds.isValid() ? preservedBounds.united(postBounds) : postBounds;
-            AnimatedValue<QRectF> finished = std::move(it->second);
-            m_animations.erase(it);
-            m_entryGenerations.erase(handle);
+            AnimatedValue<QRectF> finished = std::move(slot.anim);
+            releaseSlot(slotIdx);
             onAnimationComplete(handle, finished);
             if (bounds.isValid()) {
                 onRepaintNeeded(handle, bounds);
@@ -606,27 +577,38 @@ public:
         if (!Interpolate<QRectF>::isFinite(newFrame)) {
             return RetargetResult::InvalidTarget;
         }
-        auto it = m_animations.find(handle);
-        if (it == m_animations.end()) {
+        const std::uint32_t slotIdx = findSlotIndex(handle);
+        if (slotIdx == kInvalidIndex) {
             return RetargetResult::UnknownHandle;
         }
-        // The per-animation policy, stamped by `startAnimation` from the
-        // controller's `m_retargetPolicy` at the time the animation
-        // started. Using the stamped value honors the config-reload
-        // immutability contract on `setRetargetPolicy`.
-        return retargetWithResult(handle, newFrame, it->second.spec().retargetPolicy);
+        return retargetWithResult(handle, newFrame, slotAt(slotIdx).anim.spec().retargetPolicy);
     }
 
     void removeAnimation(Handle handle)
     {
-        m_animations.erase(handle);
-        m_entryGenerations.erase(handle);
+        if (const std::uint32_t slotIdx = findSlotIndex(handle); slotIdx != kInvalidIndex) {
+            releaseSlot(slotIdx);
+        }
     }
 
     void clear()
     {
-        m_animations.clear();
-        m_entryGenerations.clear();
+        for (const std::uint32_t slotIdx : m_denseActive) {
+            Slot& slot = slotAt(slotIdx);
+            slot.alive = false;
+            slot.densePos = kInvalidIndex;
+            slot.anim = {};
+            slot.handle = Handle{};
+            m_freeSlots.push_back(slotIdx);
+        }
+        m_denseActive.clear();
+        for (LookupBucket& bucket : m_lookup) {
+            if (bucket.occupied) {
+                bucket.occupied = false;
+                bucket.slotIdx = kInvalidIndex;
+                bucket.handle = Handle{};
+            }
+        }
     }
 
     /**
@@ -672,31 +654,23 @@ public:
         if (!clock) {
             return 0;
         }
-        // Snapshot handles matching the target clock before iterating.
-        // Same rationale as `advanceAnimations`: the hook may re-enter
-        // the controller and `startAnimation(newHandle)` can trigger an
-        // unordered_map rehash that invalidates every outstanding
-        // iterator. Snapshot-then-find keeps the outer loop stable.
-        QVarLengthArray<Handle, kMaxInlineHandlesPerTick> handles;
-        for (const auto& [handle, anim] : m_animations) {
-            if (anim.spec().clock == clock) {
-                handles.append(handle);
+        QVarLengthArray<SlotRef, kMaxInlineHandlesPerTick> snapshot;
+        for (const std::uint32_t slotIdx : m_denseActive) {
+            const Slot& slot = slotAt(slotIdx);
+            if (slot.anim.spec().clock == clock) {
+                snapshot.append({slotIdx, slot.generation});
             }
         }
         int reaped = 0;
-        for (Handle handle : handles) {
-            auto it = m_animations.find(handle);
-            if (it == m_animations.end()) {
-                continue; // removed by a prior hook this reap
-            }
-            // Re-check the clock binding, a re-entrant retarget/start
-            // could have re-bound this handle to a different clock
-            // since we snapshotted. Only reap handles that still
-            // belong to the target clock.
-            if (it->second.spec().clock != clock) {
+        for (const SlotRef& ref : snapshot) {
+            const Slot& slot = slotAt(ref.slotIdx);
+            if (!slot.alive || slot.generation != ref.generation) {
                 continue;
             }
-            reapEntry(it);
+            if (slot.anim.spec().clock != clock) {
+                continue;
+            }
+            reapSlot(ref.slotIdx);
             ++reaped;
         }
         return reaped;
@@ -705,27 +679,18 @@ public:
     /// Reap every active animation, firing onAnimationReaped and onRepaintNeeded.
     int reapAllAnimations()
     {
-        // Snapshot (handle, generation) pairs so a handle replaced or restarted
-        // re-entrantly inside a reap or repaint hook survives regardless of
-        // unordered_map bucket order.
-        QVarLengthArray<std::pair<Handle, std::uint64_t>, kMaxInlineHandlesPerTick> snapshot;
-        snapshot.reserve(m_animations.size());
-        for (const auto& [handle, anim] : m_animations) {
-            const auto genIt = m_entryGenerations.find(handle);
-            const std::uint64_t gen = (genIt != m_entryGenerations.end()) ? genIt->second : 0;
-            snapshot.append({handle, gen});
+        QVarLengthArray<SlotRef, kMaxInlineHandlesPerTick> snapshot;
+        snapshot.reserve(static_cast<qsizetype>(m_denseActive.size()));
+        for (const std::uint32_t slotIdx : m_denseActive) {
+            snapshot.append({slotIdx, slotAt(slotIdx).generation});
         }
         int reaped = 0;
-        for (const auto& [handle, gen] : snapshot) {
-            auto it = m_animations.find(handle);
-            if (it == m_animations.end()) {
+        for (const SlotRef& ref : snapshot) {
+            const Slot& slot = slotAt(ref.slotIdx);
+            if (!slot.alive || slot.generation != ref.generation) {
                 continue;
             }
-            const auto genIt = m_entryGenerations.find(handle);
-            if (genIt == m_entryGenerations.end() || genIt->second != gen) {
-                continue;
-            }
-            reapEntry(it);
+            reapSlot(ref.slotIdx);
             ++reaped;
         }
         return reaped;
@@ -735,18 +700,11 @@ public:
 
     bool isAnimatingToTarget(Handle handle, const QRectF& target) const
     {
-        auto it = m_animations.find(handle);
-        if (it == m_animations.end()) {
+        const std::uint32_t slotIdx = findSlotIndex(handle);
+        if (slotIdx == kInvalidIndex) {
             return false;
         }
-        // Sub-pixel tolerance per component, direct `==` on QRectF is
-        // exact float equality and breaks when a caller round-trips the
-        // target through an intRect path or re-computes it from a
-        // different float chain. `kRectSizeEpsilonPx` is the same
-        // threshold the snap gate and the paint-path scale decision
-        // use, so "same target" here lines up with "size unchanged"
-        // there.
-        const QRectF to = it->second.to();
+        const QRectF to = slotAt(slotIdx).anim.to();
         return qAbs(to.x() - target.x()) < kRectSizeEpsilonPx && qAbs(to.y() - target.y()) < kRectSizeEpsilonPx
             && qAbs(to.width() - target.width()) < kRectSizeEpsilonPx
             && qAbs(to.height() - target.height()) < kRectSizeEpsilonPx;
@@ -754,37 +712,30 @@ public:
 
     /// Current interpolated rect for @p handle, or @p fallback when
     /// no animation exists. The fallback is required (no default) so
-    /// callers make an explicit choice, passing a default-constructed
-    /// QRectF on a miss would silently place the window at (0, 0, 0, 0).
+    /// callers make an explicit choice.
     QRectF currentValue(Handle handle, const QRectF& fallback) const
     {
-        auto it = m_animations.find(handle);
-        if (it == m_animations.end()) {
+        const std::uint32_t slotIdx = findSlotIndex(handle);
+        if (slotIdx == kInvalidIndex) {
             return fallback;
         }
-        return it->second.value();
+        return slotAt(slotIdx).anim.value();
     }
 
-    /// Raw access to the AnimatedValue, adapters use this when they
-    /// need to feed the state into compositor-specific paint code
-    /// (e.g., KWin's applyTransform reads value() + from() to compute
-    /// translate/scale in WindowPaintData). Returns nullptr when no
+    /// Raw access to the AnimatedValue. Returns nullptr when no
     /// animation exists for @p handle.
     ///
     /// ## Pointer lifetime
     ///
-    /// `std::unordered_map` guarantees that element references
-    /// survive insertions and rehashes, so the returned pointer stays
-    /// valid across subsequent `startAnimation`/`retarget` calls on
-    /// *other* handles. It does NOT survive `removeAnimation(handle)`,
-    /// `clear()`, or the per-tick reap paths inside `advanceAnimations`
-    /// (completion, handle-invalid reap). Safe pattern: consume the
-    /// pointer fully within the same synchronous scope that obtained
-    /// it. Do not cache across controller mutations on @p handle.
+    /// Paged slot storage guarantees that element addresses survive
+    /// insertions, lookup growth, and mutations on other handles.
+    /// Displacing the same handle reuses its slot in place.
+    /// The pointer does not survive removeAnimation(handle), clear(),
+    /// or completion/abandonment in advanceAnimations().
     const AnimatedValue<QRectF>* animationFor(Handle handle) const
     {
-        auto it = m_animations.find(handle);
-        return (it == m_animations.end()) ? nullptr : &it->second;
+        const std::uint32_t slotIdx = findSlotIndex(handle);
+        return (slotIdx == kInvalidIndex) ? nullptr : &slotAt(slotIdx).anim;
     }
 
     /// Bounding rect covering the full animation path including curve
@@ -792,12 +743,13 @@ public:
     /// Returns an empty rect if no animation exists for @p handle.
     QRectF animationBounds(Handle handle) const
     {
-        auto it = m_animations.find(handle);
-        if (it == m_animations.end()) {
+        const std::uint32_t slotIdx = findSlotIndex(handle);
+        if (slotIdx == kInvalidIndex) {
             return QRectF();
         }
-        const QMarginsF padding = expandedPadding(handle, it->second);
-        return it->second.bounds().marginsAdded(padding);
+        const Slot& slot = slotAt(slotIdx);
+        const QMarginsF padding = expandedPadding(handle, slot.anim);
+        return slot.anim.bounds().marginsAdded(padding);
     }
 
     // ─────── Per-frame ───────
@@ -805,102 +757,55 @@ public:
     /**
      * @brief Advance every in-flight animation by one paint tick.
      *
-     * Pulls `dt` from the injected clock's `now()`. Each AnimatedValue
-     * reads the same clock reading within a single call, so all
-     * animations step in phase with the paint cycle.
-     *
-     * Re-entrancy contract: the completion hook may call back into the
-     * controller. Entries are erased before the completion hook fires, and
-     * handles are snapshotted so mutation does not invalidate the outer loop.
-     *
-     * Advances each active animation using the clock captured in its spec.
-     * Safe when m_clock is null if per-handle clocks are supplied via
-     * clockForHandle().
+     * Pulls `dt` from the injected clock's `now()`. Completion hooks may
+     * re-enter the controller; slots are validated by generation without
+     * per-tick hash lookups.
      */
     void advanceAnimations()
     {
-        // No top-level clock guard: per-handle routing via
-        // `clockForHandle` allows a null `m_clock` default so long as
-        // each started animation captured a non-null clock into its
-        // own spec (validated at `startAnimation` time). Individual
-        // `AnimatedValue::advance()` calls short-circuit when their
-        // spec's clock is null, so iterating an empty map or a map of
-        // correctly-specced animations is both safe and cheap.
-
-        // Inline capacity covers layout-switch / workspace-switch bulk
-        // starts without falling through to heap allocation.
-        // kMaxInlineHandlesPerTick = 64 seats a full workspace on typical
-        // compositor/shell configurations.
-        QVarLengthArray<Handle, kMaxInlineHandlesPerTick> handles;
-        handles.reserve(m_animations.size());
-        for (const auto& [handle, _] : m_animations) {
-            handles.append(handle);
+        if (m_denseActive.empty()) {
+            return;
         }
 
-        for (Handle handle : handles) {
-            auto it = m_animations.find(handle);
-            if (it == m_animations.end()) {
-                continue; // removed by a prior hook this tick
+        QVarLengthArray<SlotRef, kMaxInlineHandlesPerTick> snapshot;
+        snapshot.reserve(static_cast<qsizetype>(m_denseActive.size()));
+        for (const std::uint32_t slotIdx : m_denseActive) {
+            snapshot.append({slotIdx, slotAt(slotIdx).generation});
+        }
+
+        for (const SlotRef& ref : snapshot) {
+            Slot& slot = slotAt(ref.slotIdx);
+            if (!slot.alive || slot.generation != ref.generation) {
+                continue;
             }
+            const Handle handle = slot.handle;
             if (!isHandleValid(handle)) {
-                // Controller-initiated reap: fire onAnimationAbandoned
-                // so subclasses counting lifecycle events (telemetry,
-                // damage-region accumulators) can balance against the
-                // original `onAnimationStarted`. Move the entry out
-                // before erasing so the hook receives a stable
-                // locally-moved reference and re-entrant startAnimation
-                // on the same handle rebinds cleanly.
-                AnimatedValue<QRectF> abandoned = std::move(it->second);
-                m_animations.erase(it);
-                m_entryGenerations.erase(handle);
+                AnimatedValue<QRectF> abandoned = std::move(slot.anim);
+                releaseSlot(ref.slotIdx);
                 onAnimationAbandoned(handle, abandoned);
                 continue;
             }
 
-            // Per-tick clock re-resolution. If `clockForHandle(handle)`
-            // now resolves to a different pointer than the one captured
-            // at start (window migrated between outputs, QML item re-
-            // parented to a different QQuickWindow), rebind IFF the
-            // two clocks share a rebind-compatible epoch. Both shipped
-            // clocks return `IMotionClock::steadyClockEpoch()` so the
-            // common case is permitted. Third-party clocks that
-            // don't opt in are skipped (keeping the captured clock)
-            // rather than silently corrupting progress via a
-            // meaningless timestamp delta. Null resolver result also
-            // falls through to "keep captured" for the same reason.
             if (IMotionClock* resolved = clockForHandle(handle)) {
-                IMotionClock* current = it->second.spec().clock;
+                IMotionClock* current = slot.anim.spec().clock;
                 if (resolved != current && IMotionClock::epochCompatible(current, resolved)) {
-                    it->second.rebindClock(resolved);
+                    slot.anim.rebindClock(resolved);
                 }
             }
 
-            it->second.advance();
+            slot.anim.advance();
 
-            // Re-lookup `it`: AnimatedValue::advance fires
-            // onValueChanged / onComplete from MotionSpec, and a
-            // user-supplied callback can re-enter the controller and
-            // mutate m_animations. If the mutation triggers an
-            // unordered_map rehash (insert on a new bucket crossing
-            // the load-factor threshold), every outstanding iterator
-            // including `it` is invalidated. A fresh find() is O(1)
-            // average and cheap, pay it rather than rely on callers
-            // to honor the no-reentry contract.
-            it = m_animations.find(handle);
-            if (it == m_animations.end()) {
-                continue; // hook removed this handle
+            // Paged slots have stable addresses; generation check catches any
+            // re-entrant removal or replacement during advance() in O(1).
+            if (!slot.alive || slot.generation != ref.generation) {
+                continue;
             }
 
-            if (it->second.isComplete()) {
-                const QMarginsF padding = expandedPadding(handle, it->second);
-                const QRectF bounds = it->second.bounds().marginsAdded(padding);
-                AnimatedValue<QRectF> finished = std::move(it->second);
-                // Erase BEFORE firing the completion hook so a
-                // re-entrant startAnimation(handle, …) from inside the
-                // hook registers cleanly and is not clobbered by
-                // deferred cleanup. Same contract as the controller.
-                m_animations.erase(it);
-                m_entryGenerations.erase(handle);
+            if (slot.anim.isComplete()) {
+                const QMarginsF padding = expandedPadding(handle, slot.anim);
+                const QRectF bounds = slot.anim.bounds().marginsAdded(padding);
+                AnimatedValue<QRectF> finished = std::move(slot.anim);
+                releaseSlot(ref.slotIdx);
                 onAnimationComplete(handle, finished);
                 if (bounds.isValid()) {
                     onRepaintNeeded(handle, bounds);
@@ -915,11 +820,12 @@ public:
      */
     void scheduleRepaints() const
     {
-        for (const auto& [handle, anim] : m_animations) {
-            const QMarginsF padding = expandedPadding(handle, anim);
-            const QRectF bounds = anim.bounds().marginsAdded(padding);
+        for (const std::uint32_t slotIdx : m_denseActive) {
+            const Slot& slot = slotAt(slotIdx);
+            const QMarginsF padding = expandedPadding(slot.handle, slot.anim);
+            const QRectF bounds = slot.anim.bounds().marginsAdded(padding);
             if (bounds.isValid()) {
-                onRepaintNeeded(handle, bounds);
+                onRepaintNeeded(slot.handle, bounds);
             }
         }
     }
@@ -1094,37 +1000,202 @@ protected:
     }
 
 private:
-    /// Erase @p it before notifying hooks so re-entrant calls observe clean
-    /// state, then schedule padded damage over the vacated animation's bounds.
-    void reapEntry(typename std::unordered_map<Handle, AnimatedValue<QRectF>>::iterator it)
+    static constexpr std::uint32_t kInvalidIndex = std::numeric_limits<std::uint32_t>::max();
+    static constexpr std::uint32_t kSlotsPerPage = 32;
+    static constexpr int kMaxInlineHandlesPerTick = 64;
+
+    struct Slot
     {
-        const Handle handle = it->first;
-        const QMarginsF padding = expandedPadding(handle, it->second);
-        const QRectF bounds = it->second.bounds().marginsAdded(padding);
-        AnimatedValue<QRectF> reapedAnim = std::move(it->second);
-        m_animations.erase(it);
-        m_entryGenerations.erase(handle);
+        AnimatedValue<QRectF> anim;
+        Handle handle{};
+        std::uint64_t generation = 0;
+        std::uint32_t densePos = kInvalidIndex;
+        bool alive = false;
+    };
+
+    struct SlotPage
+    {
+        std::array<Slot, kSlotsPerPage> slots;
+    };
+
+    struct SlotRef
+    {
+        std::uint32_t slotIdx = kInvalidIndex;
+        std::uint64_t generation = 0;
+    };
+
+    struct LookupBucket
+    {
+        Handle handle{};
+        std::uint32_t slotIdx = kInvalidIndex;
+        bool occupied = false;
+    };
+
+    static std::size_t mixHash(const Handle& handle) noexcept
+    {
+        std::uint64_t h = static_cast<std::uint64_t>(std::hash<Handle>{}(handle));
+        h ^= h >> 33;
+        h *= 0xff51afd7ed558ccdULL;
+        h ^= h >> 33;
+        return static_cast<std::size_t>(h);
+    }
+
+    Slot& slotAt(std::uint32_t slotIdx)
+    {
+        return m_pages[slotIdx / kSlotsPerPage]->slots[slotIdx % kSlotsPerPage];
+    }
+
+    const Slot& slotAt(std::uint32_t slotIdx) const
+    {
+        return m_pages[slotIdx / kSlotsPerPage]->slots[slotIdx % kSlotsPerPage];
+    }
+
+    std::uint32_t findSlotIndex(const Handle& handle) const
+    {
+        if (m_lookup.empty()) {
+            return kInvalidIndex;
+        }
+        const std::size_t mask = m_lookup.size() - 1;
+        std::size_t idx = mixHash(handle) & mask;
+        while (m_lookup[idx].occupied) {
+            if (m_lookup[idx].handle == handle) {
+                return m_lookup[idx].slotIdx;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return kInvalidIndex;
+    }
+
+    void growLookup(std::size_t newCap)
+    {
+        std::vector<LookupBucket> next(newCap);
+        const std::size_t mask = newCap - 1;
+        for (const LookupBucket& old : m_lookup) {
+            if (!old.occupied) {
+                continue;
+            }
+            std::size_t idx = mixHash(old.handle) & mask;
+            while (next[idx].occupied) {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = old;
+        }
+        m_lookup = std::move(next);
+    }
+
+    void insertLookup(const Handle& handle, std::uint32_t slotIdx)
+    {
+        if (m_lookup.empty() || (m_denseActive.size() + 1) * 2 > m_lookup.size()) {
+            growLookup(m_lookup.empty() ? 32 : m_lookup.size() * 2);
+        }
+        const std::size_t mask = m_lookup.size() - 1;
+        std::size_t idx = mixHash(handle) & mask;
+        while (m_lookup[idx].occupied) {
+            if (m_lookup[idx].handle == handle) {
+                m_lookup[idx].slotIdx = slotIdx;
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+        m_lookup[idx].handle = handle;
+        m_lookup[idx].slotIdx = slotIdx;
+        m_lookup[idx].occupied = true;
+    }
+
+    void eraseLookup(const Handle& handle)
+    {
+        if (m_lookup.empty()) {
+            return;
+        }
+        const std::size_t mask = m_lookup.size() - 1;
+        std::size_t idx = mixHash(handle) & mask;
+        while (m_lookup[idx].occupied) {
+            if (m_lookup[idx].handle == handle) {
+                // Backward-shift deletion keeps probe chains compact with no tombstones.
+                std::size_t emptyIdx = idx;
+                std::size_t scan = (idx + 1) & mask;
+                while (m_lookup[scan].occupied) {
+                    const std::size_t ideal = mixHash(m_lookup[scan].handle) & mask;
+                    const std::size_t distScan = (scan - ideal) & mask;
+                    const std::size_t distEmpty = (emptyIdx - ideal) & mask;
+                    if (distEmpty < distScan) {
+                        m_lookup[emptyIdx] = std::move(m_lookup[scan]);
+                        emptyIdx = scan;
+                    }
+                    scan = (scan + 1) & mask;
+                }
+                m_lookup[emptyIdx].occupied = false;
+                m_lookup[emptyIdx].slotIdx = kInvalidIndex;
+                m_lookup[emptyIdx].handle = Handle{};
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    std::uint32_t acquireSlot(const Handle& handle, AnimatedValue<QRectF> anim, std::uint64_t generation)
+    {
+        if (m_freeSlots.empty()) {
+            const std::uint32_t base = static_cast<std::uint32_t>(m_pages.size() * kSlotsPerPage);
+            m_pages.push_back(std::make_unique<SlotPage>());
+            m_freeSlots.reserve(m_freeSlots.size() + kSlotsPerPage);
+            for (std::uint32_t i = kSlotsPerPage; i > 0; --i) {
+                m_freeSlots.push_back(base + i - 1);
+            }
+        }
+        const std::uint32_t slotIdx = m_freeSlots.back();
+        m_freeSlots.pop_back();
+        Slot& slot = slotAt(slotIdx);
+        slot.anim = std::move(anim);
+        slot.handle = handle;
+        slot.generation = generation;
+        slot.densePos = static_cast<std::uint32_t>(m_denseActive.size());
+        slot.alive = true;
+        m_denseActive.push_back(slotIdx);
+        insertLookup(handle, slotIdx);
+        return slotIdx;
+    }
+
+    void releaseSlot(std::uint32_t slotIdx)
+    {
+        Slot& slot = slotAt(slotIdx);
+        if (!slot.alive) {
+            return;
+        }
+        eraseLookup(slot.handle);
+        const std::uint32_t densePos = slot.densePos;
+        const std::uint32_t lastSlotIdx = m_denseActive.back();
+        m_denseActive[densePos] = lastSlotIdx;
+        slotAt(lastSlotIdx).densePos = densePos;
+        m_denseActive.pop_back();
+
+        slot.alive = false;
+        slot.densePos = kInvalidIndex;
+        slot.anim = {};
+        slot.handle = Handle{};
+        m_freeSlots.push_back(slotIdx);
+    }
+
+    /// Erase @p slotIdx before notifying hooks so re-entrant calls observe clean
+    /// state, then schedule padded damage over the vacated animation's bounds.
+    void reapSlot(std::uint32_t slotIdx)
+    {
+        Slot& slot = slotAt(slotIdx);
+        const Handle handle = slot.handle;
+        const QMarginsF padding = expandedPadding(handle, slot.anim);
+        const QRectF bounds = slot.anim.bounds().marginsAdded(padding);
+        AnimatedValue<QRectF> reapedAnim = std::move(slot.anim);
+        releaseSlot(slotIdx);
         onAnimationReaped(handle, reapedAnim);
         if (bounds.isValid()) {
             onRepaintNeeded(handle, bounds);
         }
     }
-    /// Central clamp for every write path into @c m_profile. Keeps the
-    /// duration / minDistance bounds in one place so a settings UI
-    /// cannot sneak a pathological value in via any of the three
-    /// entry points (setProfile / setDuration / setMinDistance).
+
+    /// Central clamp for every write path into @c m_profile.
     static void clampProfile(Profile& profile)
     {
         if (profile.duration) {
-            // `std::isfinite` gate first: `qBound(0.0, NaN, max)` returns
-            // NaN under libstdc++ (the middle operand short-circuits the
-            // comparisons the min/max lowering depends on). A non-finite
-            // duration must be rejected here rather than propagated into
-            // `AnimatedValue`'s stateless progression where it would
-            // poison `state.value`. Reset to `std::nullopt` so the
-            // effective-duration fallback (`Profile::DefaultDuration`)
-            // applies, matches how every other "unset" profile field
-            // behaves.
             if (!std::isfinite(*profile.duration)) {
                 profile.duration.reset();
             } else {
@@ -1136,18 +1207,10 @@ private:
         }
     }
 
-    // Per-tick snapshot of handles to step. Sized to fit a typical
-    // full-workspace burst (layout-switch / workspace-switch) in the
-    // inline buffer without heap fallback.
-    static constexpr int kMaxInlineHandlesPerTick = 64;
-
-    // std::unordered_map (not QHash) because AnimatedValue<T> is
-    // move-only, Qt6's QHash still requires copy-constructible values
-    // for its internal Node type. The functional difference is
-    // negligible for the <100-animation working set. Semantically
-    // nothing else changes.
-    std::unordered_map<Handle, AnimatedValue<QRectF>> m_animations;
-    std::unordered_map<Handle, std::uint64_t> m_entryGenerations;
+    std::vector<std::unique_ptr<SlotPage>> m_pages;
+    std::vector<std::uint32_t> m_freeSlots;
+    std::vector<std::uint32_t> m_denseActive;
+    std::vector<LookupBucket> m_lookup;
     std::uint64_t m_nextGeneration = 1;
     IMotionClock* m_clock = nullptr;
     // minDistance lives on m_profile.minDistance, no separate field.

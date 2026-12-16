@@ -75,6 +75,9 @@ public:
         m_spec = std::move(spec);
         m_current = m_from;
         m_cachedCurve = m_spec.profile.curve ? m_spec.profile.curve : defaultFallbackCurve();
+        m_cachedIsStateful = m_cachedCurve->isStateful();
+        m_cachedSettleTimeMs = m_cachedIsStateful ? (m_cachedCurve->settleTime() * 1000.0) : 0.0;
+        m_overshootRangeCached = false;
         m_state = CurveState{};
         m_state.startValue = 0.0;
         m_state.duration = 1.0;
@@ -133,8 +136,8 @@ public:
         const qreal oldDistance = Interpolate<T>::distance(m_from, m_to);
         const qreal newDistance = Interpolate<T>::distance(newFrom, newTo);
 
-        const auto curve = effectiveCurve();
-        const bool stateful = curve && curve->isStateful();
+        const Curve* curve = effectiveCurvePtr();
+        const bool stateful = m_cachedCurve ? m_cachedIsStateful : (curve && curve->isStateful());
 
         qreal newVelocity = 0.0;
         switch (policy) {
@@ -283,11 +286,12 @@ public:
             return;
         }
 
-        const auto curve = effectiveCurve();
+        const Curve* curve = effectiveCurvePtr();
+        const bool stateful = m_cachedCurve ? m_cachedIsStateful : curve->isStateful();
 
         bool complete = false;
 
-        if (curve->isStateful()) {
+        if (stateful) {
             // Cap the integrator step at Limits::MaxShaderTimeDeltaSeconds.
             //
             // NOT for stability: Spring::step is an EXACT exponential integrator
@@ -330,7 +334,7 @@ public:
             // otherwise complete on the second tick and snap the animation. Such a
             // curve falls through to kSafetyCap instead.
             const qreal elapsedMs = std::chrono::duration<qreal, std::milli>(elapsed).count();
-            qreal lifetimeMs = curve->settleTime() * 1000.0;
+            qreal lifetimeMs = m_cachedCurve ? m_cachedSettleTimeMs : (curve->settleTime() * 1000.0);
             if (m_spec.maxLifetimeMs) {
                 lifetimeMs = qMin(lifetimeMs, static_cast<qreal>(*m_spec.maxLifetimeMs));
             }
@@ -500,13 +504,15 @@ private:
         }
     }
 
-    std::shared_ptr<const Curve> effectiveCurve() const
+    const Curve* effectiveCurvePtr() const
     {
         if (m_cachedCurve) {
-            return m_cachedCurve;
+            return m_cachedCurve.get();
         }
-        return defaultFallbackCurve();
+        return defaultFallbackCurve().get();
     }
+
+    std::pair<qreal, qreal> overshootProgressRange() const;
 
     QRectF boundsImpl() const
         requires detail::PositionalGeometric<T>;
@@ -527,6 +533,11 @@ private:
     std::shared_ptr<const Curve> m_cachedCurve;
     std::optional<std::chrono::nanoseconds> m_startTime;
     std::optional<std::chrono::nanoseconds> m_lastTickTime;
+    qreal m_cachedSettleTimeMs = 0.0;
+    mutable qreal m_overshootMinP = 0.0;
+    mutable qreal m_overshootMaxP = 1.0;
+    bool m_cachedIsStateful = false;
+    mutable bool m_overshootRangeCached = false;
     bool m_isAnimating = false;
     bool m_isComplete = false;
     bool m_loggedStatelessDegrade = false; // rate-limit: stateless PreserveVelocity degrade

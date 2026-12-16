@@ -22,6 +22,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 namespace PhosphorAnimationShaders {
@@ -721,10 +722,20 @@ QVariantMap AnimationShaderRegistry::translateAnimationParams(const AnimationSha
     // alone. Wrap-only entries are gated on a non-empty companion
     // path so a consumer can't end up with a wrap mode applied to an
     // unbound sampler.
+    static const std::array<QString, AnimationShaderContract::kMaxUserTextureSlots> kTexturePathKeys = {
+        QStringLiteral("uTexture1"),
+        QStringLiteral("uTexture2"),
+        QStringLiteral("uTexture3"),
+    };
+    static const std::array<QString, AnimationShaderContract::kMaxUserTextureSlots> kTextureWrapKeys = {
+        QStringLiteral("uTexture1_wrap"),
+        QStringLiteral("uTexture2_wrap"),
+        QStringLiteral("uTexture3_wrap"),
+    };
+    static_assert(AnimationShaderContract::kMaxUserTextureSlots == 3);
     for (int slot = 0; slot < AnimationShaderContract::kMaxUserTextureSlots; ++slot) {
-        const int glslSlot = slot + 1; // uTexture0 is reserved for the surface
-        const QString pathKey = QStringLiteral("uTexture%1").arg(glslSlot);
-        const QString wrapKey = QStringLiteral("uTexture%1_wrap").arg(glslSlot);
+        const QString& pathKey = kTexturePathKeys[static_cast<std::size_t>(slot)];
+        const QString& wrapKey = kTextureWrapKeys[static_cast<std::size_t>(slot)];
 
         QString path;
         QString wrap;

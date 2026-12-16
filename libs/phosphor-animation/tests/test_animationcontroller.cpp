@@ -1861,7 +1861,10 @@ private Q_SLOTS:
         c.advanceAnimations(); // both reach terminal
 
         QVERIFY(retargetOutcome.has_value());
-        QVERIFY(*retargetOutcome == RetargetResult::Accepted || *retargetOutcome == RetargetResult::UnknownHandle);
+        // When #1 runs before #2 on tick 2, #2 is still at its latched from rect (0,0,100,100),
+        // so retargeting #2 to (0,0,100,100) legitimately collapses to DegenerateReap.
+        QVERIFY(*retargetOutcome == RetargetResult::Accepted || *retargetOutcome == RetargetResult::UnknownHandle
+                || *retargetOutcome == RetargetResult::DegenerateReap);
         QVERIFY(c.completedHandlesOrdered.contains(1));
         // Every started handle has exactly one terminating event
         // (complete, replaced, reaped, or abandoned). Only 2 started

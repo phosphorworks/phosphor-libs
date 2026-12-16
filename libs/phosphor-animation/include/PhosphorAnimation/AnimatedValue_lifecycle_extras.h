@@ -66,6 +66,7 @@ void AnimatedValue<T, Space>::seedFrom(const AnimatedValue<T, OtherSpace>& other
     m_to = other.m_to;
     m_current = other.m_current;
     m_isComplete = other.m_isComplete;
+    m_overshootRangeCached = false;
 }
 
 /// Copy clock + callbacks from a sibling's MotionSpec, leaving profile alone.

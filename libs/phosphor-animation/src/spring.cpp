@@ -5,9 +5,10 @@
 
 #include <QLocale>
 #include <QLoggingCategory>
-#include <QStringList>
+#include <QStringView>
 #include <QtMath>
 
+#include <charconv>
 #include <cmath>
 #include <optional>
 
@@ -313,29 +314,68 @@ std::optional<Spring> Spring::tryParse(const QString& str)
         return std::nullopt;
     }
 
-    const int colonIdx = str.indexOf(QLatin1Char(':'));
-    const QString params = (colonIdx >= 0) ? str.mid(colonIdx + 1).trimmed() : str.trimmed();
+    const QStringView view(str);
+    const qsizetype colonIdx = view.indexOf(QLatin1Char(':'));
+    QStringView params;
     if (colonIdx >= 0) {
-        const QString prefix = str.left(colonIdx).trimmed();
+        const QStringView prefix = view.left(colonIdx).trimmed();
         if (prefix != QLatin1String("spring")) {
             qCDebug(lcSpring) << "expected 'spring:' prefix, got" << prefix;
             return std::nullopt;
         }
+        params = view.mid(colonIdx + 1).trimmed();
+    } else {
+        params = view.trimmed();
     }
 
-    const QStringList parts = params.split(QLatin1Char(','));
-    if (parts.size() != 2) {
+    const qsizetype commaIdx = params.indexOf(QLatin1Char(','));
+    if (commaIdx < 0 || params.indexOf(QLatin1Char(','), commaIdx + 1) >= 0) {
         qCDebug(lcSpring) << "invalid format (expected omega,zeta):" << str;
         return std::nullopt;
     }
 
-    const QLocale cLocale = QLocale::c();
-    bool okOmega, okZeta;
-    const qreal omegaVal = cLocale.toDouble(parts[0].trimmed(), &okOmega);
-    const qreal zetaVal = cLocale.toDouble(parts[1].trimmed(), &okZeta);
-    // QLocale reads "nan" and "inf": a stiffness that is not a number is as
-    // malformed as one that is not there.
-    if (!okOmega || !okZeta || !std::isfinite(omegaVal) || !std::isfinite(zetaVal)) {
+    const auto parseFiniteDouble = [](QStringView text, qreal& out) -> bool {
+        const QStringView trimmed = text.trimmed();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        if (trimmed.size() < 64) {
+            qsizetype start = 0;
+            if (trimmed.front() == QLatin1Char('+')) {
+                if (trimmed.size() == 1 || trimmed.at(1) == QLatin1Char('+') || trimmed.at(1) == QLatin1Char('-')) {
+                    return false;
+                }
+                start = 1;
+            }
+            char buf[64];
+            qsizetype len = 0;
+            bool allAscii = true;
+            for (qsizetype i = start; i < trimmed.size(); ++i) {
+                const char16_t u = trimmed.at(i).unicode();
+                if (u > 0x7F) {
+                    allAscii = false;
+                    break;
+                }
+                buf[len++] = static_cast<char>(u);
+            }
+            if (allAscii) {
+                double val = 0.0;
+                const auto [ptr, ec] = std::from_chars(buf, buf + len, val);
+                if (ec == std::errc() && ptr == buf + len) {
+                    out = val;
+                    return std::isfinite(out);
+                }
+                return false;
+            }
+        }
+        bool ok = false;
+        out = QLocale::c().toDouble(trimmed, &ok);
+        return ok && std::isfinite(out);
+    };
+
+    qreal omegaVal = 0.0;
+    qreal zetaVal = 0.0;
+    if (!parseFiniteDouble(params.left(commaIdx), omegaVal) || !parseFiniteDouble(params.mid(commaIdx + 1), zetaVal)) {
         qCDebug(lcSpring) << "invalid numeric values in" << str;
         return std::nullopt;
     }

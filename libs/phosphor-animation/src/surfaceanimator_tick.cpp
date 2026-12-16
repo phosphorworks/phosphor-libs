@@ -6,54 +6,31 @@
 #include <PhosphorAnimation/AnimationLimits.h>
 #include <PhosphorRendering/ShaderEffect.h>
 
-#include <vector>
-
 namespace PhosphorAnimationLayer {
 
-/// Drive every active animation by one tick. By-key snapshot
-/// iteration is safe against re-entrant erase from legCompleted.
+/// Drive every active animation by one tick using a reused generational
+/// snapshot buffer (zero steady-state heap allocations and zero key lookups).
 void SurfaceAnimator::Private::tickAll()
 {
-    // Drain the graveyard — AVs parked here last tick are now safe
-    // to destroy (the spec.onComplete advance() frame has unwound).
-    m_pendingDestroy.clear();
+    drainPendingRetireSlots();
 
-    // Sweep the reuse cache for stale entries — surfaces whose
-    // QPointers all auto-nulled because the QML scene tore the
-    // shader pieces down independently of our cancel paths
-    // (consumer-driven anchor reparent, Loader unload outside the
-    // animator's notice). The destroyed-signal cleanup catches
-    // most cases, but it fires on Surface destruction, not on
-    // shaderItem/Source/Anchor destruction in isolation. Without
-    // this sweep, a surface that survives but loses its anchor
-    // sits with a dead reuse entry indefinitely; the next leg's
-    // reuse-mismatch path destroys it then, but the entry stays
-    // wasting a hash slot until then.
-    for (auto it = m_pendingReuse.begin(); it != m_pendingReuse.end();) {
-        const PendingReuseShader& p = it->second;
+    // Sweep stale reuse entries whose QPointers all auto-nulled independently.
+    for (std::size_t i = 0; i < m_pendingReuse.size();) {
+        const PendingReuseShader& p = m_pendingReuse[i].pending;
         if (!p.shaderItem && !p.shaderSource && !p.shaderAnchor) {
-            it = m_pendingReuse.erase(it);
+            m_pendingReuse[i] = std::move(m_pendingReuse.back());
+            m_pendingReuse.pop_back();
         } else {
-            ++it;
+            ++i;
         }
     }
 
-    // Snapshot — legCompleted may erase from m_tracks while iterating.
-    std::vector<TrackKey> keys;
-    keys.reserve(m_tracks.size());
-    for (auto& [k, _] : m_tracks) {
-        keys.push_back(k);
+    m_tickScratch.clear();
+    m_tickScratch.reserve(m_activeTrackSlots.size());
+    for (const std::uint32_t slotIdx : m_activeTrackSlots) {
+        m_tickScratch.push_back(TickRef{slotIdx, trackSlotAt(slotIdx).generation});
     }
-    // Real-time delta for shader iTimeDelta — measured between
-    // SurfaceAnimator ticks (which fire at kTickIntervalMs cadence
-    // while any track is in flight). First tick after a quiescent
-    // period reports 0 instead of a stale wall-clock gap, matching
-    // OverlayService::updateShaderUniforms's clamp-on-resume idiom
-    // for the overlay path. Capped at the shared
-    // PhosphorAnimation::Limits::MaxShaderTimeDeltaSeconds (100 ms)
-    // so a sleep/resume hiccup doesn't push a multi-second jump
-    // into the shader. Both runtimes reference the same constant —
-    // bumping one without the other was the prior drift risk.
+
     const qreal kMaxShaderDeltaSecs = static_cast<qreal>(PhosphorAnimation::Limits::MaxShaderTimeDeltaSeconds);
     const qint64 nowNs = m_clock.now().count();
     qreal shaderDeltaSecs = 0.0;
@@ -62,99 +39,72 @@ void SurfaceAnimator::Private::tickAll()
     }
     m_lastShaderTickNs = nowNs;
 
-    for (const auto& k : keys) {
-        auto it = m_tracks.find(k);
-        if (it == m_tracks.end()) {
-            continue;
-        }
-        if (it->second.opacity) {
-            it->second.opacity->advance();
-        }
-        // Re-find: advance may have completed + erased via legCompleted.
-        it = m_tracks.find(k);
-        if (it == m_tracks.end()) {
-            continue;
-        }
-        if (it->second.scale) {
-            it->second.scale->advance();
-        }
-        it = m_tracks.find(k);
-        if (it == m_tracks.end()) {
-            continue;
-        }
-        if (it->second.shaderTime) {
-            it->second.shaderTime->advance();
-        }
-        // Re-find again: shaderTime->advance may have completed +
-        // erased via legCompleted. Then push per-frame dynamic
-        // uniforms (iTimeDelta, iFrame, iMouse, audio spectrum)
-        // so the next paint sees the latest values. Cheap on
-        // identity (each setter early-returns when unchanged).
-        it = m_tracks.find(k);
-        if (it == m_tracks.end()) {
-            continue;
-        }
-        if (it->second.shaderItem) {
-            pushDynamicShaderUniforms(it->second, shaderDeltaSecs);
+    {
+        struct AdvanceDepthGuard
+        {
+            Private& priv;
+            explicit AdvanceDepthGuard(Private& p)
+                : priv(p)
+            {
+                ++priv.m_inAdvanceDepth;
+            }
+            ~AdvanceDepthGuard()
+            {
+                --priv.m_inAdvanceDepth;
+                if (priv.m_inAdvanceDepth == 0) {
+                    priv.drainPendingRetireSlots();
+                }
+            }
+        };
+        AdvanceDepthGuard guard(*this);
+        for (const TickRef& ref : m_tickScratch) {
+            TrackSlot& slot = trackSlotAt(ref.slotIdx);
+            if (!slot.alive || slot.generation != ref.generation) {
+                continue;
+            }
+            if (slot.opacity) {
+                slot.opacity->advance();
+            }
+            if (!slot.alive || slot.generation != ref.generation) {
+                continue;
+            }
+            if (slot.scale) {
+                slot.scale->advance();
+            }
+            if (!slot.alive || slot.generation != ref.generation) {
+                continue;
+            }
+            if (slot.shaderTime) {
+                slot.shaderTime->advance();
+            }
+            if (!slot.alive || slot.generation != ref.generation) {
+                continue;
+            }
+            if (slot.shaderItem) {
+                pushDynamicShaderUniforms(slot, shaderDeltaSecs);
+            }
         }
     }
-    // Stop the driver if every track completed during this tick.
-    if (m_tracks.empty() && m_driverTimer.isActive()) {
+
+    if (m_activeTrackSlots.empty() && m_driverTimer.isActive()) {
         m_driverTimer.stop();
-        // Reset the tick-time anchor so the first tick after the
-        // next ensureDriving() reports 0 delta instead of the
-        // wall-clock gap accrued while the driver was idle.
         m_lastShaderTickNs = 0;
     }
 }
 
-/// Push per-frame dynamic shader uniforms onto an active track's
-/// shader item. Mirrors the overlay path's per-frame
-/// `OverlayService::updateShaderUniforms` writes for `iTimeDelta`
-/// and `iFrame`, plus the on-update CAVA `audioSpectrum` dispatch —
-/// animation shaders attached programmatically by `SurfaceAnimator`
-/// have no QML scene to bind through, so the animator pumps these
-/// directly each tick. Cheap on identity: every `ShaderEffect`
-/// setter early-returns on unchanged input.
-///
-/// Note: `iMouse` is NOT pumped here — it's auto-driven by the
-/// per-shader-item `HoverHandler` installed in
-/// `attachShaderToAnchor`, mirroring the overlay path's QML-side
-/// `MouseArea`/`HoverHandler` wiring exactly.
-void SurfaceAnimator::Private::pushDynamicShaderUniforms(Track& track, qreal deltaSecs)
+void SurfaceAnimator::Private::pushDynamicShaderUniforms(TrackSlot& track, qreal deltaSecs)
 {
     if (!track.shaderItem) {
         return;
     }
     track.shaderItem->setITimeDelta(deltaSecs);
-    // Post-increment so the FIRST push after attach reports
-    // iFrame=0, matching overlay's `m_frameCount.fetch_add(1)`
-    // post-increment semantics.
     track.shaderItem->setIFrame(track.shaderFrameCount++);
     if (!m_audioSpectrum.isEmpty()) {
         track.shaderItem->setAudioSpectrum(m_audioSpectrum);
     }
 }
 
-/// Seed the dynamic uniforms (audio spectrum, iMouse) onto a freshly
-/// attached or reused shader item BEFORE its first paint, so the
-/// initial frame doesn't render silent or with stale cursor data
-/// when the consumer already has audio flowing or the shader is
-/// being reused after a parked idle phase. Resets the per-leg
-/// `iFrame` counter to 0 — a reused shader item starts a new leg's
-/// frame counter from scratch even though the underlying
-/// QQuickShaderEffect is the same instance.
-///
-/// `iMouse` is seeded by querying the persistent
-/// `HoverHandler` installed by `attachShaderToAnchor`. On
-/// fresh attach the handler reports `hovered` false until Qt
-/// delivers the first hover event, so the seed lands `(-1, -1)` —
-/// matching the GLSL contract's off-region sentinel. On reuse the
-/// handler reflects the live cursor state at wake time, which
-/// prevents a stale value from the previous leg (set while the
-/// item was parked invisible) from leaking into the new leg's
-/// first frame.
-void SurfaceAnimator::Private::seedShaderUniformsAtAttach(Track& track)
+void SurfaceAnimator::Private::seedShaderUniformsAtAttach(TrackSlot& track)
 {
     track.shaderFrameCount = 0;
     if (!track.shaderItem) {
@@ -166,7 +116,6 @@ void SurfaceAnimator::Private::seedShaderUniformsAtAttach(Track& track)
     track.shaderItem->setIMouse(detail::hoverTrackerPosition(track.shaderItem.data()));
 }
 
-/// Ensure the driver timer is running. Idempotent.
 void SurfaceAnimator::Private::ensureDriving()
 {
     if (!m_driverTimer.isActive()) {

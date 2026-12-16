@@ -7,6 +7,8 @@
 
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QStringView>
+#include <QVarLengthArray>
 
 namespace PhosphorAnimationShaders {
 
@@ -32,40 +34,37 @@ ShaderProfile ShaderProfileTree::resolve(const QString& path) const
         return effective.withDefaults();
     }
 
-    QStringList chain;
-    QString cursor = path;
-    while (!cursor.isEmpty()) {
-        chain.prepend(cursor);
-        cursor = PhosphorAnimation::ProfilePaths::parentPath(cursor);
-    }
-
-    // A subtree that inherits from its own root and from nothing above it —
-    // see shaderPathIsolationRoot. Two edits to the ordinary walk, and BOTH
-    // are needed: the baseline is dropped, and the chain is cut back to the
-    // root. Dropping the baseline alone would leave the `global` node in the
-    // chain, which is a node the user can assign a pack to, so the subtree
-    // would still inherit from outside itself through it.
+    // A subtree that inherits from its own root and from nothing above it.
+    // Both the baseline and every ancestor above the root are dropped.
     const QString isolationRoot = shaderPathIsolationRoot(path);
     ShaderProfile effective = isolationRoot.isEmpty() ? m_store.baseline() : ShaderProfile{};
-    if (!isolationRoot.isEmpty()) {
-        while (!chain.isEmpty() && chain.constFirst() != isolationRoot) {
-            chain.removeFirst();
-        }
-        // The trim assumes the root is an ANCESTOR of the path, which holds for
-        // every predicate whose membership test is "the root, or the root plus a
-        // dot" — the only shape there is today. A root that ever answers for a path outside
-        // its own chain would empty the list here and silently apply nothing, not
-        // even the direct override at the path. Fail closed to the path itself
-        // rather than to no shader at all, so the leaf still resolves what the
-        // user explicitly put on it.
-        if (chain.isEmpty()) {
-            chain.append(path);
-        }
+    if (!m_store.hasOverrides() || path.isEmpty()) {
+        return effective.withDefaults();
     }
 
-    for (const QString& step : chain) {
-        if (const ShaderProfile* own = m_store.findOverride(step))
+    QVarLengthArray<QStringView, 4> chain;
+    QStringView cursor(path);
+    while (!cursor.isEmpty()) {
+        chain.append(cursor);
+        if (!isolationRoot.isEmpty() && cursor == QStringView(isolationRoot)) {
+            break;
+        }
+        cursor = PhosphorAnimation::ProfilePaths::parentPathView(cursor);
+    }
+
+    // If an isolation root was not an ancestor of @p path, fail closed to the
+    // path itself rather than applying ancestors above the root.
+    if (!isolationRoot.isEmpty() && !chain.isEmpty() && chain.last() != QStringView(isolationRoot)) {
+        if (const ShaderProfile* own = m_store.findOverride(QStringView(path))) {
             ShaderProfile::overlay(effective, *own);
+        }
+        return effective.withDefaults();
+    }
+
+    for (auto it = chain.crbegin(); it != chain.crend(); ++it) {
+        if (const ShaderProfile* own = m_store.findOverride(*it)) {
+            ShaderProfile::overlay(effective, *own);
+        }
     }
 
     return effective.withDefaults();
@@ -249,7 +248,7 @@ ShaderProfile resolveShaderWithDefault(const ShaderProfileTree& tree, const QStr
     // event like a snap/move. (An ancestor that chose a real shader was
     // already returned above; only an ancestor "None" reaches here, and it
     // should not win over the event default.) A per-event "None" still wins.
-    if (tree.directOverride(path).effectId.has_value()) {
+    if (const ShaderProfile* own = tree.m_store.findOverride(path); own && own->effectId.has_value()) {
         return resolved;
     }
     const QString def = PhosphorAnimation::ProfilePaths::defaultShaderEffectIdForPath(path);

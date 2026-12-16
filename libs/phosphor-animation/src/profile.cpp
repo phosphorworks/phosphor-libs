@@ -4,6 +4,7 @@
 #include <PhosphorAnimation/Profile.h>
 
 #include <PhosphorAnimation/CurveRegistry.h>
+#include <PhosphorAnimation/AnimatedValue.h>
 #include <PhosphorAnimation/Easing.h>
 
 #include <QJsonValue>
@@ -86,7 +87,7 @@ Profile Profile::withDefaults() const
         // than the previous "all scalars filled, curve silently still
         // null" shape that surprised callers reading the header and
         // expecting a fully-populated Profile.
-        out.curve = std::make_shared<const Easing>();
+        out.curve = defaultFallbackCurve();
     }
     if (!out.duration) {
         out.duration = DefaultDuration;
