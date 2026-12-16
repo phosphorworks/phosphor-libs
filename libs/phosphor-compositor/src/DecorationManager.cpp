@@ -5,6 +5,7 @@
 
 #include <QLoggingCategory>
 #include <QPointer>
+#include <QVarLengthArray>
 
 namespace PhosphorCompositor {
 
@@ -52,7 +53,7 @@ void DecorationManager::restoreAll()
     // before touching the compositor: setNoBorder and the restored signal
     // can synchronously re-enter the manager, and emitting while iterating
     // m_windows would run on invalidated iterators.
-    QVector<QString> toRestore;
+    QVarLengthArray<QString, 16> toRestore;
     toRestore.reserve(m_windows.size());
     for (auto it = m_windows.constBegin(); it != m_windows.constEnd(); ++it) {
         if (it->physicallyHidden && !it->priorNoBorder) {
@@ -182,9 +183,13 @@ void DecorationManager::setRuleOverride(const QString& windowId, std::optional<b
 
 void DecorationManager::clearAllRuleOverrides()
 {
-    const QStringList ids = m_windows.keys();
+    QVarLengthArray<QString, 16> ids;
+    ids.reserve(m_windows.size());
+    for (auto it = m_windows.constBegin(); it != m_windows.constEnd(); ++it) {
+        ids.append(it.key());
+    }
     QPointer<DecorationManager> self(this);
-    for (const QString& windowId : ids) {
+    for (const QString& windowId : std::as_const(ids)) {
         setRuleOverride(windowId, std::nullopt);
         if (!self) {
             return; // a restored-signal slot destroyed the manager mid-walk

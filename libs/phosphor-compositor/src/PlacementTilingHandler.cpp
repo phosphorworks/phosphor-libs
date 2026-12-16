@@ -1,29 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#include "PlacementHelpers_p.h"
+
 #include <PhosphorCompositor/PlacementTilingHandler.h>
 #include <PhosphorCompositor/UntileDecisions.h>
 
 #include <PhosphorIdentity/VirtualScreenId.h>
 #include <PhosphorProtocol/ServiceConstants.h>
 
+#include <QStringView>
+#include <QVarLengthArray>
+
 #include <algorithm>
+#include <utility>
 #include <optional>
 
 namespace PhosphorCompositor {
-
-namespace {
-
-[[nodiscard]] QString extractSuffix(const QString& id)
-{
-    const qsizetype pipe = id.lastIndexOf(QLatin1Char('|'));
-    if (pipe >= 0 && pipe + 1 < id.size()) {
-        return id.mid(pipe + 1);
-    }
-    return id;
-}
-
-} // namespace
 
 PlacementTilingHandler::PlacementTilingHandler(IHost* host, IPlacementTransport* transport)
     : m_host(host)
@@ -88,10 +81,19 @@ void PlacementTilingHandler::markWindowTiled(const QString& screenId, const QStr
                 m_tiledByScreen.erase(oldScreenIt);
             }
         }
+        prevIt.value() = screenId;
+        m_tiledByScreen[screenId].insert(canonicalId);
+        return;
     }
     m_tiledScreenByWindow.insert(canonicalId, screenId);
     m_tiledByScreen[screenId].insert(canonicalId);
-    m_tiledCanonicalBySuffix[extractSuffix(canonicalId)].insert(canonicalId);
+    const QStringView suffixView = detail::extractWindowSuffixView(canonicalId);
+    if (auto sufIt = m_tiledCanonicalBySuffix.find(detail::nonOwningString(suffixView));
+        sufIt != m_tiledCanonicalBySuffix.end()) {
+        sufIt.value().insert(canonicalId);
+    } else {
+        m_tiledCanonicalBySuffix[suffixView.toString()].insert(canonicalId);
+    }
 }
 
 bool PlacementTilingHandler::clearWindowTiledOnScreen(const QString& screenId, const QString& canonicalId)
@@ -109,8 +111,9 @@ bool PlacementTilingHandler::clearWindowTiledOnScreen(const QString& screenId, c
     const auto winIt = m_tiledScreenByWindow.find(canonicalId);
     if (winIt != m_tiledScreenByWindow.end() && winIt.value() == screenId) {
         m_tiledScreenByWindow.erase(winIt);
-        const QString suffix = extractSuffix(canonicalId);
-        if (auto sufIt = m_tiledCanonicalBySuffix.find(suffix); sufIt != m_tiledCanonicalBySuffix.end()) {
+        const QStringView suffixView = detail::extractWindowSuffixView(canonicalId);
+        if (auto sufIt = m_tiledCanonicalBySuffix.find(detail::nonOwningString(suffixView));
+            sufIt != m_tiledCanonicalBySuffix.end()) {
             sufIt.value().remove(canonicalId);
             if (sufIt.value().isEmpty()) {
                 m_tiledCanonicalBySuffix.erase(sufIt);
@@ -131,8 +134,9 @@ bool PlacementTilingHandler::clearWindowTiledAllScreens(const QString& canonical
     }
     const QString screenId = winIt.value();
     m_tiledScreenByWindow.erase(winIt);
-    const QString suffix = extractSuffix(canonicalId);
-    if (auto sufIt = m_tiledCanonicalBySuffix.find(suffix); sufIt != m_tiledCanonicalBySuffix.end()) {
+    const QStringView suffixView = detail::extractWindowSuffixView(canonicalId);
+    if (auto sufIt = m_tiledCanonicalBySuffix.find(detail::nonOwningString(suffixView));
+        sufIt != m_tiledCanonicalBySuffix.end()) {
         sufIt.value().remove(canonicalId);
         if (sufIt.value().isEmpty()) {
             m_tiledCanonicalBySuffix.erase(sufIt);
@@ -161,7 +165,8 @@ bool PlacementTilingHandler::isSnapshotTiled(const WindowSnapshot& snap) const
     if (m_tiledScreenByWindow.contains(snap.stableId)) {
         return true;
     }
-    const auto sufIt = m_tiledCanonicalBySuffix.constFind(extractSuffix(snap.stableId));
+    const QStringView suffixView = detail::extractWindowSuffixView(snap.stableId);
+    const auto sufIt = m_tiledCanonicalBySuffix.constFind(detail::nonOwningString(suffixView));
     return sufIt != m_tiledCanonicalBySuffix.constEnd() && !sufIt.value().isEmpty();
 }
 
@@ -254,6 +259,9 @@ void PlacementTilingHandler::cleanupWindow(const QString& canonicalId)
 TilingBatchPlan PlacementTilingHandler::planTileBatch(const PhosphorProtocol::TileRequestList& requests,
                                                       const TilingBatchPlanOptions& options) const
 {
+    if (m_fullscreenHoldWindows.isEmpty() && (options.windowResolver || !m_windowResolver)) {
+        return TilingBatchPlanner::planBatch(m_host, requests, options);
+    }
     TilingBatchPlanOptions merged = options;
     if (merged.fullscreenHoldWindows.isEmpty() && !m_fullscreenHoldWindows.isEmpty()) {
         merged.fullscreenHoldWindows = m_fullscreenHoldWindows;
@@ -301,23 +309,37 @@ QHash<QString, QStringList> PlacementTilingHandler::commitPlannedMembership(cons
         }
     }
 
-    const QString activeActivity = m_host ? m_host->currentActivity() : QString();
+    QString activeActivity;
+    bool hasActiveActivity = false;
     QHash<QString, QStringList> untiledByScreen;
+    QVarLengthArray<QString, 16> dropped;
     for (auto it = plan.tiledByScreen.constBegin(); it != plan.tiledByScreen.constEnd(); ++it) {
         const QString& screenId = it.key();
         if (plan.immediateViewScreens.contains(screenId)) {
             continue;
         }
-        const QSet<QString> current = m_tiledByScreen.value(screenId);
-        const QSet<QString> dropped = current - it.value();
+        const auto curIt = m_tiledByScreen.constFind(screenId);
+        if (curIt == m_tiledByScreen.constEnd()) {
+            continue;
+        }
+        dropped.clear();
+        for (const QString& wid : curIt.value()) {
+            if (!it.value().contains(wid)) {
+                dropped.append(wid);
+            }
+        }
         if (dropped.isEmpty()) {
             continue;
+        }
+        if (!hasActiveActivity) {
+            activeActivity = m_host ? m_host->currentActivity() : QString();
+            hasActiveActivity = true;
         }
         const OutputId batchOutId = outputIdForScreen(screenId);
         const QString batchDesk = m_host ? m_host->currentDesktop(batchOutId) : QString();
         QStringList removed;
         removed.reserve(dropped.size());
-        for (const QString& wid : dropped) {
+        for (const QString& wid : std::as_const(dropped)) {
             bool resolved = false;
             bool onBatchDesktop = true;
             bool onCurrentActivity = true;
@@ -419,9 +441,9 @@ WindowId PlacementTilingHandler::resolveWindow(const QString& canonicalId) const
     if (id.isValid()) {
         return id;
     }
-    const QString targetSuffix = extractSuffix(canonicalId);
-    if (targetSuffix != canonicalId) {
-        id = m_host->findWindowByStableId(targetSuffix);
+    const QStringView targetSuffix = detail::extractWindowSuffixView(canonicalId);
+    if (targetSuffix.size() != canonicalId.size()) {
+        id = m_host->findWindowByStableId(detail::nonOwningString(targetSuffix));
         if (id.isValid()) {
             return id;
         }
@@ -430,7 +452,7 @@ WindowId PlacementTilingHandler::resolveWindow(const QString& canonicalId) const
     QVector<WindowSnapshot> snaps;
     m_host->fillWindowSnapshots(order, snaps);
     for (const WindowSnapshot& snap : std::as_const(snaps)) {
-        if (!snap.stableId.isEmpty() && extractSuffix(snap.stableId) == targetSuffix) {
+        if (!snap.stableId.isEmpty() && detail::extractWindowSuffixView(snap.stableId) == targetSuffix) {
             return snap.id;
         }
     }
@@ -462,7 +484,18 @@ WindowId PlacementTilingHandler::handleCursorMoved(const QPointF& pos, const QSt
     if (order.isEmpty()) {
         return {};
     }
-    const QString activeActivity = m_host->currentActivity();
+    QString activeActivity;
+    bool hasActiveActivity = false;
+    QVarLengthArray<std::pair<OutputId, QString>, 4> desktopCache;
+    const auto desktopForOutput = [&](OutputId outId) -> const QString& {
+        for (const auto& entry : desktopCache) {
+            if (entry.first == outId) {
+                return entry.second;
+            }
+        }
+        desktopCache.emplace_back(outId, m_host->currentDesktop(outId));
+        return desktopCache.back().second;
+    };
 
     for (qsizetype i = order.size() - 1; i >= 0; --i) {
         const WindowId id = order.at(i);
@@ -478,10 +511,15 @@ WindowId PlacementTilingHandler::handleCursorMoved(const QPointF& pos, const QSt
                 snap = &(*fetched);
             }
         }
-        if (!snap || !isVisibleOnOwnOutput(*snap, activeActivity)) {
+        if (!snap || !snap->isValid() || hasState(snap->state, WindowStateFlags::Minimized)
+            || !snap->frameGeometry.contains(pos)) {
             continue;
         }
-        if (!snap->frameGeometry.contains(pos)) {
+        if (!hasActiveActivity) {
+            activeActivity = m_host->currentActivity();
+            hasActiveActivity = true;
+        }
+        if (!detail::matchesDesktopAndActivity(*snap, desktopForOutput(snap->outputId), activeActivity)) {
             continue;
         }
         if (m_isPassthroughOverlay && m_isPassthroughOverlay(*snap)) {

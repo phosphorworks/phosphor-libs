@@ -4,7 +4,9 @@
 #pragma once
 
 #include <QList>
+#include <QVarLengthArray>
 
+#include <cstdint>
 #include <limits>
 #include <utility>
 
@@ -26,11 +28,23 @@ template<typename Key>
 QList<Key> overlapRaiseSequence(QList<Key> currentBottomToTop, QList<QList<Key>> groups)
 {
     QList<Key> sequence;
-    while (!groups.isEmpty()) {
+    const qsizetype groupCount = groups.size();
+    if (groupCount == 0 || currentBottomToTop.isEmpty()) {
+        return sequence;
+    }
+    QVarLengthArray<std::uint8_t, 16> consumed(groupCount, 0);
+    QVarLengthArray<Key, 16> members;
+    QVarLengthArray<Key, 32> above;
+    qsizetype remaining = groupCount;
+
+    while (remaining > 0) {
         // The remaining group whose lowest live member sits lowest now.
-        int pick = -1;
+        qsizetype pick = -1;
         qsizetype pickLowest = std::numeric_limits<qsizetype>::max();
-        for (int g = 0; g < groups.size(); ++g) {
+        for (qsizetype g = 0; g < groupCount; ++g) {
+            if (consumed[g]) {
+                continue;
+            }
             for (const Key& member : std::as_const(groups.at(g))) {
                 const qsizetype index = currentBottomToTop.indexOf(member);
                 if (index >= 0 && index < pickLowest) {
@@ -42,25 +56,40 @@ QList<Key> overlapRaiseSequence(QList<Key> currentBottomToTop, QList<QList<Key>>
         if (pick < 0) {
             break; // no group has a live member
         }
-        QList<Key> members;
+        consumed[pick] = 1;
+        --remaining;
+
+        members.clear();
         for (const Key& member : std::as_const(groups.at(pick))) {
             if (currentBottomToTop.contains(member) && !members.contains(member)) {
                 members.append(member);
             }
         }
-        groups.removeAt(pick);
-        QList<Key> above;
+        above.clear();
         for (qsizetype i = pickLowest + 1; i < currentBottomToTop.size(); ++i) {
-            if (!members.contains(currentBottomToTop.at(i))) {
-                above.append(currentBottomToTop.at(i));
+            const Key& candidate = currentBottomToTop.at(i);
+            if (!members.contains(candidate)) {
+                above.append(candidate);
             }
         }
-        sequence += members;
-        sequence += above;
-        QList<Key> next = currentBottomToTop.mid(0, pickLowest);
-        next += members;
-        next += above;
-        currentBottomToTop = next;
+
+        const qsizetype added = members.size() + above.size();
+        sequence.reserve(sequence.size() + added);
+        for (const Key& k : std::as_const(members)) {
+            sequence.append(k);
+        }
+        for (const Key& k : std::as_const(above)) {
+            sequence.append(k);
+        }
+
+        // Rebuild currentBottomToTop in place from pickLowest onward.
+        currentBottomToTop.resize(pickLowest);
+        for (const Key& k : std::as_const(members)) {
+            currentBottomToTop.append(k);
+        }
+        for (const Key& k : std::as_const(above)) {
+            currentBottomToTop.append(k);
+        }
     }
     return sequence;
 }

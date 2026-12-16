@@ -67,3 +67,32 @@ set_property(TEST pcomp_test_placement_transport APPEND PROPERTY LABELS "phospho
 pcomp_add_decision_test(pcomp_test_placement_drag_tracker test_placement_drag_tracker.cpp)
 pcomp_add_decision_test(pcomp_test_placement_handlers test_placement_handlers.cpp)
 pcomp_add_decision_test(pcomp_test_placement_tiling_handler test_placement_tiling_handler.cpp)
+
+add_executable(pcomp_test_compositor_benchmark
+    test_compositor_benchmark.cpp
+)
+set_target_properties(pcomp_test_compositor_benchmark PROPERTIES UNITY_BUILD OFF)
+target_link_libraries(pcomp_test_compositor_benchmark
+    PRIVATE
+        PhosphorCompositor::PhosphorCompositor
+        Qt6::Core
+        Qt6::Test
+)
+add_test(NAME pcomp_test_compositor_benchmark COMMAND pcomp_test_compositor_benchmark)
+phosphor_apply_test_isolation(pcomp_test_compositor_benchmark)
+set_property(TEST pcomp_test_compositor_benchmark APPEND PROPERTY LABELS "phosphorcompositor" "bench")
+
+add_executable(pcomp_test_compositor_dod
+    test_compositor_dod.cpp
+)
+set_target_properties(pcomp_test_compositor_dod PROPERTIES UNITY_BUILD OFF)
+target_link_libraries(pcomp_test_compositor_dod
+    PRIVATE
+        PhosphorCompositor::PhosphorCompositor
+        Qt6::Core
+        Qt6::Test
+        ${CMAKE_DL_LIBS}
+)
+add_test(NAME pcomp_test_compositor_dod COMMAND pcomp_test_compositor_dod)
+phosphor_apply_test_isolation(pcomp_test_compositor_dod)
+set_property(TEST pcomp_test_compositor_dod APPEND PROPERTY LABELS "phosphorcompositor")

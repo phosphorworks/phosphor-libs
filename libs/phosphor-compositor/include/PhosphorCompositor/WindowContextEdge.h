@@ -6,6 +6,8 @@
 #include <QSet>
 #include <QString>
 
+#include <algorithm>
+
 // What one edit to a window's desktop set (or activity set) did, relative to
 // the context in view where the window lives. KWin reports every edit through
 // the same signal: a move, a set that grew or shrank, a stick and an un-stick.
@@ -68,7 +70,10 @@ inline Edge classify(const IdSet& previous, bool hadPrevious, const IdSet& curre
         return edge;
     }
     edge.genuineMove = isGenuineMove(previous, current);
-    edge.leftAnId = !previous.isEmpty() && !current.isEmpty() && !(previous - current).isEmpty();
+    edge.leftAnId = !previous.isEmpty() && !current.isEmpty()
+        && std::any_of(previous.cbegin(), previous.cend(), [&](const QString& id) {
+               return !current.contains(id);
+           });
     edge.becameEverywhere = !previous.isEmpty() && current.isEmpty();
     edge.leftEverywhere = previous.isEmpty() && !current.isEmpty();
     edge.onlyInView = current.size() == 1 && current.contains(inView);
