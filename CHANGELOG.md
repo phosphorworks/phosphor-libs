@@ -414,6 +414,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   of the compilers on the plugin, so metadata of up to 4 MiB builds.
 - A clean (`cmake --build --clean-first` or the `clean` target) no longer deletes the source of the ELF note that
   `phosphor_install_targets()` writes at configure time. Before, the next build stopped because the file was missing.
+- phosphor-compositor: `ScrollDecisions::mayCarryCommittedSize` carries a committed size that is larger than its
+  column by `CommittedSizeTolerancePx` or less. Before, it refused that size, and the column was offered again on
+  every batch. A window that keeps an aspect ratio, such as a Firefox Picture-in-Picture window, then went to the top
+  of its column and back to the center at each batch.
 
 ## [0.3.1] - 2026-12-10
 

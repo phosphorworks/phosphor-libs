@@ -636,7 +636,8 @@ private Q_SLOTS:
             << true << true << QSize(833, 790) << QSize(1670, 939) << false;
         QTest::newRow("declared rect, client took it") << true << true << QSize(1670, 939) << QSize(1670, 939) << false;
 
-        // A frame larger than the column is never carried, for two reasons.
+        // A frame larger than the column by more than CommittedSizeTolerancePx
+        // is never carried, for two reasons.
         // The paired hazard on the way back out: on the un-maximize batch the
         // column is restored while the client still holds the raw work area,
         // and a surviving pre-maximize entry matches the restored size. The
@@ -649,14 +650,24 @@ private Q_SLOTS:
         QTest::newRow("stale oversized frame, width only") << false << true << QSize(1670, 800) << column << false;
         QTest::newRow("stale oversized frame, height only") << false << true << QSize(1400, 939) << column << false;
 
-        // The equality edges of that same refusal. A frame matching the column
-        // on exactly one axis IS an answer to this column and must still
-        // carry, so these are the rows that fail if either bound in
-        // mayCarryCommittedSize is tightened from <= to <. Without them both
-        // mutations pass the whole table: every other carrying row is strictly
-        // smaller on both axes.
+        // A frame that equals the column on exactly one axis IS an answer to
+        // this column and carries.
         QTest::newRow("equal width, shorter height") << false << true << QSize(1610, 877) << column << true;
         QTest::newRow("equal height, narrower width") << false << true << QSize(1608, 879) << column << true;
+
+        // A client that keeps an aspect ratio answers a pixel wider than its
+        // column and far shorter (a Firefox Picture-in-Picture window commits
+        // 1269x713 for 1268x1394). The pixel is rounding to the engine, which
+        // never widens the column for it. A refusal would offer the column
+        // again at its top on every batch. An overhang of up to
+        // CommittedSizeTolerancePx on either axis carries, and a larger one is
+        // refused. These four rows are the edges of the bound on each axis:
+        // the two carrying rows fail if a bound is tightened from <= to <, and
+        // the two refused rows fail if the tolerance grows.
+        QTest::newRow("a pixel wider, far shorter") << false << true << QSize(1611, 494) << column << true;
+        QTest::newRow("a pixel taller, narrower") << false << true << QSize(1400, 880) << column << true;
+        QTest::newRow("two pixels wider, far shorter") << false << true << QSize(1612, 494) << column << false;
+        QTest::newRow("two pixels taller, narrower") << false << true << QSize(1400, 881) << column << false;
     }
 
     void sizeContinuityCarryForwardTable()
