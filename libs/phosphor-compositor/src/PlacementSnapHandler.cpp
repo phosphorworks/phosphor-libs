@@ -1,14 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#include "PlacementHelpers_p.h"
+
 #include <PhosphorCompositor/PlacementSnapHandler.h>
 
 #include <PhosphorProtocol/ServiceConstants.h>
 
+#include <QVarLengthArray>
 #include <QtMath>
 
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace PhosphorCompositor {
 
@@ -72,7 +76,18 @@ WindowId PlacementSnapHandler::handleCursorMoved(const QPointF& pos, const QStri
     if (order.isEmpty()) {
         return {};
     }
-    const QString activeActivity = m_host->currentActivity();
+    QString activeActivity;
+    bool hasActiveActivity = false;
+    QVarLengthArray<std::pair<OutputId, QString>, 4> desktopCache;
+    const auto desktopForOutput = [&](OutputId outId) -> const QString& {
+        for (const auto& entry : desktopCache) {
+            if (entry.first == outId) {
+                return entry.second;
+            }
+        }
+        desktopCache.emplace_back(outId, m_host->currentDesktop(outId));
+        return desktopCache.back().second;
+    };
 
     // Walk top-down and resolve snapshots lazily so pointer motion stops at the
     // first visible window under the cursor instead of snapshotting every window.
@@ -90,10 +105,15 @@ WindowId PlacementSnapHandler::handleCursorMoved(const QPointF& pos, const QStri
                 snap = &(*fetched);
             }
         }
-        if (!snap || !isVisibleOnOwnOutput(*snap, activeActivity)) {
+        if (!snap || !snap->isValid() || hasState(snap->state, WindowStateFlags::Minimized)
+            || !snap->frameGeometry.contains(pos)) {
             continue;
         }
-        if (!snap->frameGeometry.contains(pos)) {
+        if (!hasActiveActivity) {
+            activeActivity = m_host->currentActivity();
+            hasActiveActivity = true;
+        }
+        if (!detail::matchesDesktopAndActivity(*snap, desktopForOutput(snap->outputId), activeActivity)) {
             continue;
         }
         if (m_isPassthroughOverlay && m_isPassthroughOverlay(*snap)) {

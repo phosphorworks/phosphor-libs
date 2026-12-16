@@ -3,40 +3,74 @@
 
 #include <PhosphorCompositor/TriggerParser.h>
 
+#include <QMetaType>
+
 namespace PhosphorCompositor {
 namespace TriggerParser {
+
+namespace {
+
+[[nodiscard]] ParsedTrigger extractTriggerFromMap(const QVariantMap& map, const QString& modifierFieldName,
+                                                  const QString& mouseButtonFieldName)
+{
+    ParsedTrigger pt;
+    if (const auto it = map.constFind(modifierFieldName); it != map.constEnd()) {
+        pt.modifier = it.value().toInt();
+    }
+    if (const auto it = map.constFind(mouseButtonFieldName); it != map.constEnd()) {
+        pt.mouseButton = it.value().toInt();
+    }
+    return pt;
+}
+
+[[nodiscard]] ParsedTrigger parseTriggerElement(const QVariant& element, const QString& modifierFieldName,
+                                                const QString& mouseButtonFieldName)
+{
+    if (element.metaType().id() == QMetaType::QVariantMap) {
+        return extractTriggerFromMap(*static_cast<const QVariantMap*>(element.constData()), modifierFieldName,
+                                     mouseButtonFieldName);
+    }
+    QVariantMap map;
+    if (element.canConvert<QDBusArgument>()) {
+        const QDBusArgument elemArg = element.value<QDBusArgument>();
+        elemArg >> map;
+    } else {
+        map = element.toMap();
+    }
+    return extractTriggerFromMap(map, modifierFieldName, mouseButtonFieldName);
+}
+
+} // namespace
 
 QVector<ParsedTrigger> parseTriggers(const QVariant& triggerVariant, const QString& modifierFieldName,
                                      const QString& mouseButtonFieldName)
 {
-    QVariantList triggerList;
+    QVector<ParsedTrigger> result;
     if (triggerVariant.canConvert<QDBusArgument>()) {
         const QDBusArgument arg = triggerVariant.value<QDBusArgument>();
         arg.beginArray();
         while (!arg.atEnd()) {
             QVariant element;
             arg >> element;
-            triggerList.append(element);
+            result.append(parseTriggerElement(element, modifierFieldName, mouseButtonFieldName));
         }
         arg.endArray();
-    } else {
-        triggerList = triggerVariant.toList();
+        return result;
     }
 
-    QVector<ParsedTrigger> result;
-    result.reserve(triggerList.size());
-    for (const auto& t : std::as_const(triggerList)) {
-        QVariantMap map;
-        if (t.canConvert<QDBusArgument>()) {
-            const QDBusArgument elemArg = t.value<QDBusArgument>();
-            elemArg >> map;
-        } else {
-            map = t.toMap();
+    if (triggerVariant.metaType().id() == QMetaType::QVariantList) {
+        const auto& triggerList = *static_cast<const QVariantList*>(triggerVariant.constData());
+        result.reserve(triggerList.size());
+        for (const QVariant& t : triggerList) {
+            result.append(parseTriggerElement(t, modifierFieldName, mouseButtonFieldName));
         }
-        ParsedTrigger pt;
-        pt.modifier = map.value(modifierFieldName, 0).toInt();
-        pt.mouseButton = map.value(mouseButtonFieldName, 0).toInt();
-        result.append(pt);
+        return result;
+    }
+
+    const QVariantList triggerList = triggerVariant.toList();
+    result.reserve(triggerList.size());
+    for (const QVariant& t : triggerList) {
+        result.append(parseTriggerElement(t, modifierFieldName, mouseButtonFieldName));
     }
     return result;
 }

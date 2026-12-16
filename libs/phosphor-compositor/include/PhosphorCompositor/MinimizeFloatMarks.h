@@ -7,6 +7,8 @@
 #include <QSet>
 #include <QString>
 
+#include <utility>
+
 namespace PhosphorCompositor {
 
 /// Per-window qualifiers on TilingHandler's minimize-float records. All
@@ -47,20 +49,29 @@ public:
     void recordPeers(const QString& windowId, QSet<QString> tiledOnScreen)
     {
         tiledOnScreen.remove(windowId);
-        m_peers.insert(windowId, tiledOnScreen);
+        m_peers.insert(windowId, std::move(tiledOnScreen));
     }
     /// True when the screen's tiled set no longer matches the recorded peers:
     /// the layout moved on while the window was minimized (a sole window
     /// restoring at full area beside windows opened since). No record reads
     /// as unchanged.
-    bool peersChanged(const QString& windowId, QSet<QString> tiledOnScreen) const
+    bool peersChanged(const QString& windowId, const QSet<QString>& tiledOnScreen) const
     {
         const auto recorded = m_peers.constFind(windowId);
         if (recorded == m_peers.constEnd()) {
             return false;
         }
-        tiledOnScreen.remove(windowId);
-        return tiledOnScreen != recorded.value();
+        const QSet<QString>& peers = recorded.value();
+        const qsizetype expectedSize = peers.size() + (tiledOnScreen.contains(windowId) ? 1 : 0);
+        if (tiledOnScreen.size() != expectedSize) {
+            return true;
+        }
+        for (const QString& peer : peers) {
+            if (!tiledOnScreen.contains(peer)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void remove(const QString& windowId)

@@ -1245,7 +1245,18 @@ inline QSet<QString> engineFlipScreens(const QSet<QString>& oldSet, const QSet<Q
     if (isContextSwitch) {
         return {};
     }
-    return ((newSet - oldSet) & managed) + ((oldSet - newSet) & leavingToAutotile);
+    QSet<QString> out;
+    for (const QString& s : newSet) {
+        if (!oldSet.contains(s) && managed.contains(s)) {
+            out.insert(s);
+        }
+    }
+    for (const QString& s : oldSet) {
+        if (!newSet.contains(s) && leavingToAutotile.contains(s)) {
+            out.insert(s);
+        }
+    }
+    return out;
 }
 
 /// The non-empty ids of a wire screen list, as a set. An empty id names no

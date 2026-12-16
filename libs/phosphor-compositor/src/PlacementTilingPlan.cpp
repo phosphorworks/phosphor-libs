@@ -1,22 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#include "PlacementHelpers_p.h"
+
 #include <PhosphorCompositor/PlacementTilingPlan.h>
 
 #include <QHash>
+#include <QStringView>
 
 namespace PhosphorCompositor {
 
 namespace {
 
-[[nodiscard]] QString extractPlanWindowSuffix(const QString& id)
+struct ResolvedWindow
 {
-    const qsizetype pipe = id.lastIndexOf(QLatin1Char('|'));
-    if (pipe >= 0 && pipe + 1 < id.size()) {
-        return id.mid(pipe + 1);
-    }
-    return id;
-}
+    WindowId id;
+    const WindowSnapshot* snap = nullptr;
+};
 
 } // namespace
 
@@ -29,7 +29,10 @@ TilingBatchPlan TilingBatchPlanner::planBatch(const IHost* host, const PhosphorP
     }
 
     // Build suffix lookup lazily only when exact host lookup misses.
-    QHash<QString, WindowId> bySuffix;
+    // Keep snapshots alive for the duration of planBatch so QStringView keys
+    // and WindowSnapshot pointers stay valid with zero suffix allocations.
+    QVector<WindowSnapshot> suffixSnaps;
+    QHash<QStringView, ResolvedWindow> bySuffix;
     bool suffixIndexBuilt = false;
     const auto ensureSuffixIndex = [&]() {
         if (suffixIndexBuilt) {
@@ -37,30 +40,29 @@ TilingBatchPlan TilingBatchPlanner::planBatch(const IHost* host, const PhosphorP
         }
         suffixIndexBuilt = true;
         const QVector<WindowId> order = host->stackingOrder();
-        QVector<WindowSnapshot> snaps;
-        host->fillWindowSnapshots(order, snaps);
-        bySuffix.reserve(snaps.size());
-        for (const WindowSnapshot& snap : std::as_const(snaps)) {
+        host->fillWindowSnapshots(order, suffixSnaps);
+        bySuffix.reserve(suffixSnaps.size());
+        for (const WindowSnapshot& snap : std::as_const(suffixSnaps)) {
             if (snap.stableId.isEmpty()) {
                 continue;
             }
-            bySuffix.insert(extractPlanWindowSuffix(snap.stableId), snap.id);
+            bySuffix.insert(detail::extractWindowSuffixView(snap.stableId), ResolvedWindow{snap.id, &snap});
         }
     };
 
-    const auto resolveWindow = [&](const QString& canonicalId) -> WindowId {
+    const auto resolveWindow = [&](const QString& canonicalId) -> ResolvedWindow {
         if (canonicalId.isEmpty()) {
             return {};
         }
         if (options.windowResolver) {
-            return options.windowResolver(canonicalId);
+            return ResolvedWindow{options.windowResolver(canonicalId), nullptr};
         }
-        WindowId id = host->findWindowByStableId(canonicalId);
+        const WindowId id = host->findWindowByStableId(canonicalId);
         if (id.isValid()) {
-            return id;
+            return ResolvedWindow{id, nullptr};
         }
         ensureSuffixIndex();
-        return bySuffix.value(extractPlanWindowSuffix(canonicalId));
+        return bySuffix.value(detail::extractWindowSuffixView(canonicalId));
     };
 
     plan.tiles.reserve(requests.size());
@@ -74,14 +76,16 @@ TilingBatchPlan TilingBatchPlanner::planBatch(const IHost* host, const PhosphorP
             plan.touchedScreens.insert(req.screenId);
         }
 
-        const WindowId resolved = resolveWindow(req.windowId);
+        const ResolvedWindow resolved = resolveWindow(req.windowId);
 
         if (req.floating) {
             PlannedFloatEntry floatEntry;
-            floatEntry.windowId = resolved;
+            floatEntry.windowId = resolved.id;
             floatEntry.canonicalId = req.windowId;
-            if (resolved.isValid()) {
-                if (const auto snap = host->windowSnapshot(resolved); snap.has_value() && snap->isValid()) {
+            if (resolved.snap && resolved.snap->isValid()) {
+                floatEntry.liveStableId = resolved.snap->stableId;
+            } else if (resolved.id.isValid()) {
+                if (const auto snap = host->windowSnapshot(resolved.id); snap.has_value() && snap->isValid()) {
                     floatEntry.liveStableId = snap->stableId;
                 }
             }
@@ -95,13 +99,20 @@ TilingBatchPlan TilingBatchPlanner::planBatch(const IHost* host, const PhosphorP
             continue;
         }
 
-        if (!resolved.isValid()) {
+        if (!resolved.id.isValid()) {
             ++plan.skippedUnresolvedCount;
             continue;
         }
 
-        const std::optional<WindowSnapshot> snap = host->windowSnapshot(resolved);
-        if (!snap.has_value() || !snap->isValid()) {
+        std::optional<WindowSnapshot> fetchedSnap;
+        const WindowSnapshot* snap = resolved.snap;
+        if (!snap) {
+            fetchedSnap = host->windowSnapshot(resolved.id);
+            if (fetchedSnap.has_value()) {
+                snap = &(*fetchedSnap);
+            }
+        }
+        if (!snap || !snap->isValid()) {
             ++plan.skippedUnresolvedCount;
             continue;
         }
@@ -139,7 +150,7 @@ TilingBatchPlan TilingBatchPlanner::planBatch(const IHost* host, const PhosphorP
         }
 
         PlannedTileEntry tile;
-        tile.windowId = resolved;
+        tile.windowId = resolved.id;
         tile.targetRect = QRect(req.x, req.y, req.width, req.height);
         tile.visualPos = QPoint(req.visualX, req.visualY);
         tile.viewDelta = req.viewDelta;

@@ -193,6 +193,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-compositor: optimize placement handlers and decision helpers for data-oriented hot paths.
+  `PlacementTilingHandler`, `PlacementSnapHandler`, `TilingBatchPlanner`, `PlacementSnapAssistHandler`, and
+  `PlacementScreenChangeHandler` use `QStringView` suffix and physical-screen lookups, stack-buffered output and
+  desktop caches, hot bounds checks before visibility queries, and zero-allocation steady-state untile diffing.
+  `PlacementSnapAssistHandler::buildCandidates()` runs in one host snapshot pass, `TriggerParser::parseTriggers()`
+  streams `QDBusArgument` arrays directly and reads `QVariantMap` entries without copies, and `DecorationManager`
+  uses stack buffers for bulk restore and rule clears. `WindowContextEdge::classify()`,
+  `MinimizeFloatMarks::peersChanged()`, `ScrollDecisions::engineFlipScreens()`, `RunningWindowsDecisions`, and
+  `StackDecisions::overlapRaiseSequence()` avoid temporary container allocations.
 - phosphor-surface-quick: `SurfaceShaderItem::syncBackdropRect()` skips `wallpaperTexture()` when either backdrop rect
   is invalid. `SurfaceShaderItem::updatePaintNode()` skips `shaderSource()` reads when no reload is pending, skips
   `shaderError()` in `Status::Error`, and reads `shaderError()` once during the status check. `SurfaceShaderItem`
@@ -208,7 +217,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `SingleInstanceService::forward()` skip `setArguments()` when arguments are empty. `ObjectManager` uses direct
   metatype checks and cached D-Bus string names. It batch-demarshals `GetManagedObjects` replies before emitting
   `interfacesAdded` and guards callbacks against reentrant destruction with `QPointer`.
-||||||| parent of 15acae851 (perf(phosphor-animation): refactor controller, animator, and profile hot paths for data-oriented design)
 - phosphor-animation: `AnimationController<Handle>` replaces its dual `std::unordered_map` tables with a paged
   generational slot pool (32 slots per page), a dense active index list, and a flat open-addressed lookup table
   with backward-shift deletion for zero steady-state heap allocations and O(1) generational validation per tick.

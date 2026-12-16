@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#include "PlacementHelpers_p.h"
+
 #include <PhosphorCompositor/PlacementScreenChangeHandler.h>
 
 #include <PhosphorIdentity/VirtualScreenId.h>
@@ -9,10 +11,37 @@
 
 #include <QLoggingCategory>
 #include <QPointer>
+#include <QStringView>
+#include <QVarLengthArray>
+
+#include <utility>
 
 namespace PhosphorCompositor {
 
 Q_LOGGING_CATEGORY(lcScreenChange, "phosphor.compositor.screenchange", QtWarningMsg)
+
+namespace {
+
+[[nodiscard]] QStringView physicalScreenKeyView(QStringView screenId) noexcept
+{
+    if (screenId.isEmpty()) {
+        return {};
+    }
+    const QStringView physical = ::PhosphorIdentity::VirtualScreenId::extractPhysicalIdView(screenId);
+    return physical.isEmpty() ? screenId : physical;
+}
+
+[[nodiscard]] bool containsView(const QVarLengthArray<QStringView, 8>& list, QStringView target) noexcept
+{
+    for (const QStringView v : list) {
+        if (v == target) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
 
 PlacementScreenChangeHandler::PlacementScreenChangeHandler(IHost* host, IPlacementTransport* transport,
                                                            IPlacementScreenChangeObserver* observer, int debounceMs)
@@ -156,7 +185,7 @@ void PlacementScreenChangeHandler::captureEvacuees(OutputId outputId, const QStr
         if (!isManagedWindow(snap)) {
             continue;
         }
-        if (snap.outputId != outputId && physicalScreenKey(snap.screenId) != physKey) {
+        if (snap.outputId != outputId && physicalScreenKeyView(snap.screenId) != QStringView(physKey)) {
             continue;
         }
         auto& perScreen = m_evacuees[snap.id];
@@ -259,20 +288,44 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
     }
 
     const QVector<OutputSnapshot> liveOutputs = m_host->outputs();
-    QSet<QString> connectedPhysicalIds;
-    QHash<OutputId, QString> outputNames;
+    QVarLengthArray<QStringView, 8> connectedPhysicalIds;
+    QVarLengthArray<std::pair<OutputId, QString>, 8> outputNames;
     connectedPhysicalIds.reserve(liveOutputs.size());
     outputNames.reserve(liveOutputs.size());
     for (const OutputSnapshot& out : liveOutputs) {
-        connectedPhysicalIds.insert(physicalScreenKey(out.screenId));
-        outputNames.insert(out.id, out.name);
+        const QStringView phys = physicalScreenKeyView(out.screenId);
+        if (!containsView(connectedPhysicalIds, phys)) {
+            connectedPhysicalIds.append(phys);
+        }
+        outputNames.emplace_back(out.id, out.name);
     }
+
+    const auto outputNameFor = [&](OutputId outId) -> QString {
+        for (const auto& entry : outputNames) {
+            if (entry.first == outId) {
+                return entry.second;
+            }
+        }
+        return {};
+    };
 
     const QVector<WindowId> order = m_host->stackingOrder();
     QVector<WindowSnapshot> snapshots;
     m_host->fillWindowSnapshots(order, snapshots);
     const QString activeActivity = m_host->currentActivity();
 
+    QVarLengthArray<std::pair<OutputId, QString>, 4> desktopCache;
+    const auto desktopForOutput = [&](OutputId outId) -> const QString& {
+        for (const auto& entry : desktopCache) {
+            if (entry.first == outId) {
+                return entry.second;
+            }
+        }
+        desktopCache.emplace_back(outId, m_host->currentDesktop(outId));
+        return desktopCache.back().second;
+    };
+
+    rows.reserve(snapshots.size());
     for (const WindowSnapshot& snap : std::as_const(snapshots)) {
         if (!isManagedWindow(snap) || snap.screenId.isEmpty()) {
             continue;
@@ -290,7 +343,7 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
 
         PhosphorProtocol::OutputSettleRow row;
         row.windowId = snap.stableId;
-        row.outputUuid = outputNames.value(snap.outputId);
+        row.outputUuid = outputNameFor(snap.outputId);
         row.screenId = snap.screenId;
         if (crossIt != m_deferredCrossings.constEnd()) {
             row.sourceScreenId = crossIt.value();
@@ -299,7 +352,7 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
         } else {
             row.sourceScreenId = snap.screenId;
         }
-        row.sourceConnected = connectedPhysicalIds.contains(physicalScreenKey(row.sourceScreenId));
+        row.sourceConnected = containsView(connectedPhysicalIds, physicalScreenKeyView(row.sourceScreenId));
 
         const QRect geo = snap.pendingGeometry.isValid() ? snap.pendingGeometry.toRect() : snap.frameGeometry.toRect();
         row.x = geo.x();
@@ -324,7 +377,7 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
         row.kwinOnly = !m_touchedInDebounce.contains(snap.id)
             && !hasAnyState(snap.state, WindowStateFlags::InteractiveMove | WindowStateFlags::InteractiveResize);
 
-        const QString currentDesk = m_host->currentDesktop(snap.outputId);
+        const QString& currentDesk = desktopForOutput(snap.outputId);
         const bool onDesk = currentDesk.isEmpty() || hasState(snap.state, WindowStateFlags::OnAllDesktops)
             || snap.desktops.isEmpty() || snap.desktops.contains(currentDesk);
         const bool onAct = activeActivity.isEmpty() || hasState(snap.state, WindowStateFlags::OnAllActivities)
@@ -332,9 +385,9 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
         row.placeableNow = !hasState(snap.state, WindowStateFlags::Minimized) && onDesk && onAct;
 
         if (hasEvac) {
-            const QString snapPhys = physicalScreenKey(snap.screenId);
+            const QStringView snapPhys = physicalScreenKeyView(snap.screenId);
             const EvacueeRecord* chosen = nullptr;
-            if (const auto s0It = evacIt->constFind(snapPhys); s0It != evacIt->constEnd()) {
+            if (const auto s0It = evacIt->constFind(detail::nonOwningString(snapPhys)); s0It != evacIt->constEnd()) {
                 chosen = &s0It.value();
             } else {
                 // Deterministic fallback: prefer an unclassified record, breaking ties by screenId.
@@ -390,7 +443,7 @@ bool PlacementScreenChangeHandler::holdsUnclassifiedRecord(WindowId windowId) co
     if (!snap.has_value() || snap->screenId.isEmpty()) {
         return false;
     }
-    const auto recIt = it->constFind(physicalScreenKey(snap->screenId));
+    const auto recIt = it->constFind(detail::nonOwningString(physicalScreenKeyView(snap->screenId)));
     return recIt != it->constEnd() && !recIt->classified;
 }
 
@@ -399,7 +452,8 @@ void PlacementScreenChangeHandler::noteParkDropped(const QString& stableWindowId
     if (stableWindowId.isEmpty() || outputScreenId.isEmpty()) {
         return;
     }
-    const QString physKey = physicalScreenKey(outputScreenId);
+    const QStringView physKeyView = physicalScreenKeyView(outputScreenId);
+    const QString physKey = detail::nonOwningString(physKeyView);
     for (auto it = m_evacuees.begin(); it != m_evacuees.end();) {
         auto recIt = it->find(physKey);
         if (recIt != it->end() && recIt->stableId == stableWindowId) {
@@ -535,12 +589,16 @@ void PlacementScreenChangeHandler::sendSettleReport()
                                        }
                                    }
 
-                                   QSet<QString> connectedPhysicalIds;
+                                   QVector<OutputSnapshot> liveOutputs;
+                                   QVarLengthArray<QStringView, 8> connectedPhysicalIds;
                                    if (m_host) {
-                                       const QVector<OutputSnapshot> liveOutputs = m_host->outputs();
+                                       liveOutputs = m_host->outputs();
                                        connectedPhysicalIds.reserve(liveOutputs.size());
-                                       for (const OutputSnapshot& out : liveOutputs) {
-                                           connectedPhysicalIds.insert(physicalScreenKey(out.screenId));
+                                       for (const OutputSnapshot& out : std::as_const(liveOutputs)) {
+                                           const QStringView phys = physicalScreenKeyView(out.screenId);
+                                           if (!containsView(connectedPhysicalIds, phys)) {
+                                               connectedPhysicalIds.append(phys);
+                                           }
                                        }
                                    }
 
@@ -548,7 +606,7 @@ void PlacementScreenChangeHandler::sendSettleReport()
                                        auto& perScreen = winIt.value();
                                        for (auto recIt = perScreen.begin(); recIt != perScreen.end();) {
                                            if (pruneConnectedForWindow.contains(recIt->stableId)
-                                               && connectedPhysicalIds.contains(recIt.key())) {
+                                               && containsView(connectedPhysicalIds, QStringView(recIt.key()))) {
                                                recIt = perScreen.erase(recIt);
                                                continue;
                                            }

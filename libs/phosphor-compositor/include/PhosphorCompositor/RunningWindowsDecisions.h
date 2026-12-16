@@ -49,7 +49,7 @@ inline Row makeRow(const QString& rawClass, const QString& caption, const QStrin
 {
     Row row;
     row.windowClass = ::PhosphorIdentity::WindowId::normalizeAppId(QString(), rawClass);
-    row.rawWindowClass = rawClass.trimmed().isEmpty() ? QString() : rawClass;
+    row.rawWindowClass = QStringView(rawClass).trimmed().isEmpty() ? QString() : rawClass;
     const QString appId = ::PhosphorIdentity::WindowId::normalizeAppId(desktopFile, rawClass);
     const QString shortName = ::PhosphorIdentity::WindowId::deriveShortName(appId);
     row.appName = shortName.isEmpty() ? appId : shortName;
@@ -128,8 +128,9 @@ private:
         return row.desktopFile.isEmpty() ? KeySpace::None : KeySpace::ClasslessDesktopFile;
     }
 
-    static QString keyOf(const Row& row, KeySpace space)
+    static const QString& keyOf(const Row& row, KeySpace space)
     {
+        static const QString empty;
         switch (space) {
         case KeySpace::Class:
             return row.windowClass;
@@ -140,7 +141,7 @@ private:
         case KeySpace::None:
             break;
         }
-        return QString();
+        return empty;
     }
 
     static std::size_t slotOf(KeySpace space)
