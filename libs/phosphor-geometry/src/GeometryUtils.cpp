@@ -395,13 +395,15 @@ void pairwiseFallback(std::span<QRect> zones, std::span<const QSize> minSizes, i
     }
 }
 
+constexpr size_t kMaxIntChars = static_cast<size_t>(std::numeric_limits<int>::digits10) + 2U;
+
 inline char* appendLiteral(char* dst, QLatin1String s) noexcept
 {
     std::memcpy(dst, s.data(), static_cast<size_t>(s.size()));
     return dst + s.size();
 }
 
-inline char* appendJsonIntField(char* dst, char* bufEnd, bool leadingComma, QLatin1String key, int value) noexcept
+inline char* appendJsonIntField(char* dst, bool leadingComma, QLatin1String key, int value) noexcept
 {
     if (leadingComma) {
         *dst++ = ',';
@@ -410,9 +412,10 @@ inline char* appendJsonIntField(char* dst, char* bufEnd, bool leadingComma, QLat
     dst = appendLiteral(dst, key);
     *dst++ = '"';
     *dst++ = ':';
-    const auto [end, ec] = std::to_chars(dst, bufEnd, value);
+    const auto [end, ec] = std::to_chars(dst, dst + kMaxIntChars, value);
     Q_ASSERT(ec == std::errc{});
-    return end;
+    const size_t written = std::min(static_cast<size_t>(end - dst), kMaxIntChars);
+    return dst + written;
 }
 
 } // namespace
@@ -727,7 +730,6 @@ QString rectToJson(const QRect& rect)
 {
     // Format compact JSON directly on the stack in QJsonObject's sorted key
     // order (height, width, x, y).
-    constexpr size_t kMaxIntChars = static_cast<size_t>(std::numeric_limits<int>::digits10) + 2U;
     constexpr size_t kKeysBytes =
         static_cast<size_t>(JsonKeys::Height.size() + JsonKeys::Width.size() + JsonKeys::X.size() + JsonKeys::Y.size());
     // Braces (2) + 4 * (`"` + `"` + `:`) (12) + 3 commas (3) = 17 delimiter bytes.
@@ -736,12 +738,11 @@ QString rectToJson(const QRect& rect)
     static_assert(kMaxEncodedBytes <= sizeof(buf), "rectToJson stack buffer too small");
 
     char* p = buf.data();
-    char* const fieldEnd = buf.data() + buf.size() - 1U;
     *p++ = '{';
-    p = appendJsonIntField(p, fieldEnd, false, JsonKeys::Height, rect.height());
-    p = appendJsonIntField(p, fieldEnd, true, JsonKeys::Width, rect.width());
-    p = appendJsonIntField(p, fieldEnd, true, JsonKeys::X, rect.x());
-    p = appendJsonIntField(p, fieldEnd, true, JsonKeys::Y, rect.y());
+    p = appendJsonIntField(p, false, JsonKeys::Height, rect.height());
+    p = appendJsonIntField(p, true, JsonKeys::Width, rect.width());
+    p = appendJsonIntField(p, true, JsonKeys::X, rect.x());
+    p = appendJsonIntField(p, true, JsonKeys::Y, rect.y());
     *p++ = '}';
     return QString::fromLatin1(buf.data(), static_cast<qsizetype>(p - buf.data()));
 }
