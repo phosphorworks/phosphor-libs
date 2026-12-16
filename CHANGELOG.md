@@ -193,6 +193,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-surface-quick: `SurfaceShaderItem::syncBackdropRect()` skips `wallpaperTexture()` when either backdrop rect
+  is invalid. `SurfaceShaderItem::updatePaintNode()` skips `shaderSource()` reads when no reload is pending, skips
+  `shaderError()` in `Status::Error`, and reads `shaderError()` once during the status check. `SurfaceShaderItem`
+  probes local ASCII paths under 512 bytes on the stack during include and reload lookups, and spills other paths to
+  heap storage. `SurfaceDecoration.qml` replaces recursive `_findShaderAnchor()` traversal with an iterative stack
+  walk.
 - phosphor-mcp-ipc: `McpIpcManifest::problem()` and `McpIpcManifest::parse()` track up to 32 tool names on the stack
   and check up to 32 parameter names inline, spilling to `QSet` past 32. `McpIpcManifest::parse()` scans each tool and
   annotation object once, pre-reserves lists, and formats indices only on errors. `McpIpcBridge` returns clean

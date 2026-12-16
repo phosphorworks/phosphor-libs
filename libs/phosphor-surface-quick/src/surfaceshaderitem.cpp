@@ -17,10 +17,17 @@
 #include <QFileInfo>
 #include <QLoggingCategory>
 #include <QStandardPaths>
+#include <QStringView>
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <optional>
+
+#if defined(Q_OS_UNIX)
+#include <sys/stat.h>
+#endif
 
 namespace PhosphorSurfaceQuick {
 
@@ -34,6 +41,150 @@ static_assert(PhosphorSurfaceShaders::SurfaceShaderEffect::kMaxBufferPasses == P
               "surface buffer-pass budget must match the rendering node's iChannel slot count");
 
 namespace {
+
+constexpr QLatin1StringView kSharedSuffix("/shared");
+constexpr QLatin1StringView kSurfaceVertSuffix("/surface.vert");
+
+/// Returns true when @p path is a clean absolute Unix path without dot
+/// segments, redundant slashes, or backslashes. Callers slice its directory
+/// lexically without allocating a QFileInfo.
+bool isCleanAbsoluteLocalPath(QStringView path)
+{
+    if (path.size() < 2 || path.front() != QLatin1Char('/') || path.back() == QLatin1Char('/')) {
+        return false;
+    }
+    if (path.contains(QLatin1Char('\\')) || path.contains(QLatin1StringView("//"))
+        || path.contains(QLatin1StringView("/./")) || path.contains(QLatin1StringView("/../"))
+        || path.endsWith(QLatin1StringView("/.")) || path.endsWith(QLatin1StringView("/.."))) {
+        return false;
+    }
+    return true;
+}
+
+/// Returns the parent directory slice of a clean absolute directory path,
+/// matching QFileInfo::absolutePath(). Returns empty when the caller must fall
+/// back to QFileInfo, such as for UNC `//host` or non-`/` qrc roots.
+QStringView cleanParentDirSlice(QStringView cleanAbsDir)
+{
+    if (cleanAbsDir.isEmpty() || cleanAbsDir.startsWith(QLatin1StringView("//"))) {
+        return {};
+    }
+    if (cleanAbsDir.startsWith(QLatin1StringView(":/"))) {
+        const qsizetype slash = cleanAbsDir.lastIndexOf(QLatin1Char('/'));
+        return slash <= 1 ? cleanAbsDir.first(2) : cleanAbsDir.first(slash);
+    }
+    if (cleanAbsDir.front() == QLatin1Char('/')) {
+        const qsizetype slash = cleanAbsDir.lastIndexOf(QLatin1Char('/'));
+        return slash <= 0 ? cleanAbsDir.first(1) : cleanAbsDir.first(slash);
+    }
+    return {};
+}
+
+QString joinPath(QStringView dir, QLatin1StringView suffix)
+{
+    QString out;
+    out.reserve(dir.size() + suffix.size());
+    out.append(dir);
+    out.append(suffix);
+    return out;
+}
+
+bool listContainsJoined(const QStringList& list, QStringView dir, QLatin1StringView suffix)
+{
+    const qsizetype expectedSize = dir.size() + suffix.size();
+    for (const QString& entry : list) {
+        if (entry.size() == expectedSize && QStringView(entry).startsWith(dir) && QStringView(entry).endsWith(suffix)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+#if defined(Q_OS_UNIX)
+/// Encodes @p dir and @p suffix into a 512-byte stack buffer for ASCII local
+/// paths. Spills to a heap QByteArray for non-ASCII paths or paths of 512 bytes
+/// or more. Returns false when either part is empty or contains NUL.
+template<typename Fn>
+bool withLocalJoinedPathCString(QStringView dir, QLatin1StringView suffix, Fn&& fn)
+{
+    constexpr qsizetype kStackPathBytes = 512;
+    if (dir.isEmpty() || suffix.isEmpty()) {
+        return false;
+    }
+    const qsizetype dirLen = dir.size();
+    const qsizetype sufLen = suffix.size();
+    if (dirLen + sufLen < kStackPathBytes) {
+        std::array<char, kStackPathBytes> buf;
+        const char16_t* const data = dir.utf16();
+        bool asciiClean = true;
+        for (qsizetype i = 0; i < dirLen; ++i) {
+            const char16_t ch = data[i];
+            if (ch == 0) {
+                return false;
+            }
+            if (ch >= 0x80) {
+                asciiClean = false;
+                break;
+            }
+            buf[static_cast<std::size_t>(i)] = static_cast<char>(ch);
+        }
+        if (asciiClean) {
+            for (qsizetype i = 0; i < sufLen; ++i) {
+                const char ch = suffix.data()[i];
+                if (ch == '\0') {
+                    return false;
+                }
+                if (static_cast<unsigned char>(ch) >= 0x80) {
+                    asciiClean = false;
+                    break;
+                }
+                buf[static_cast<std::size_t>(dirLen + i)] = ch;
+            }
+        }
+        if (asciiClean) {
+            buf[static_cast<std::size_t>(dirLen + sufLen)] = '\0';
+            return fn(buf.data());
+        }
+    }
+    if (dir.contains(QChar(u'\0')) || suffix.contains(QLatin1Char('\0'))) {
+        return false;
+    }
+    const QByteArray encoded = QFile::encodeName(joinPath(dir, suffix));
+    return fn(encoded.constData());
+}
+#endif
+
+bool directoryExistsJoined(QStringView dir, QLatin1StringView suffix)
+{
+    if (dir.isEmpty()) {
+        return false;
+    }
+#if defined(Q_OS_UNIX)
+    if (!dir.startsWith(QLatin1Char(':'))) {
+        return withLocalJoinedPathCString(dir, suffix, [](const char* cPath) {
+            struct stat st{};
+            return ::stat(cPath, &st) == 0 && S_ISDIR(st.st_mode);
+        });
+    }
+#endif
+    return QDir(joinPath(dir, suffix)).exists();
+}
+
+bool pathExistsJoined(QStringView dir, QLatin1StringView suffix)
+{
+    if (dir.isEmpty()) {
+        return false;
+    }
+#if defined(Q_OS_UNIX)
+    if (!dir.startsWith(QLatin1Char(':'))) {
+        return withLocalJoinedPathCString(dir, suffix, [](const char* cPath) {
+            struct stat st{};
+            return ::stat(cPath, &st) == 0;
+        });
+    }
+#endif
+    return QFile::exists(joinPath(dir, suffix));
+}
 
 /// @p base with the `shared/` dir that sits BESIDE THE PACK DIR prepended.
 ///
@@ -61,19 +212,26 @@ namespace {
 ///
 /// Prepended to @p base rather than replacing it, so a caller that set its own
 /// include paths keeps them.
-QStringList withPackSiblingShared(const QString& fragmentShaderPath, const QStringList& base)
+QStringList withPackSiblingShared(QStringView packDir, const QStringList& base)
 {
-    if (fragmentShaderPath.isEmpty()) {
+    if (packDir.isEmpty()) {
         return base;
     }
-    const QString packDir = QFileInfo(fragmentShaderPath).absolutePath();
-    const QString siblingShared = QFileInfo(packDir).absolutePath() + QStringLiteral("/shared");
-    if (!QDir(siblingShared).exists() || base.contains(siblingShared)) {
+    QString fallbackParent;
+    QStringView parentDir = cleanParentDirSlice(packDir);
+    if (parentDir.isEmpty()) {
+        fallbackParent = QFileInfo(packDir.toString()).absolutePath();
+        parentDir = fallbackParent;
+    }
+    // Check base containment before touching the filesystem. Every XDG-installed
+    // pack already has its root's `shared/` in @p base, which skips stat() and
+    // avoids heap allocations on the common path.
+    if (listContainsJoined(base, parentDir, kSharedSuffix) || !directoryExistsJoined(parentDir, kSharedSuffix)) {
         return base;
     }
     QStringList paths;
     paths.reserve(base.size() + 1);
-    paths.append(siblingShared);
+    paths.append(joinPath(parentDir, kSharedSuffix));
     paths.append(base);
     return paths;
 }
@@ -101,10 +259,10 @@ QStringList SurfaceShaderItem::surfaceIncludePaths()
     const QStringList allSurfaceDirs =
         QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, subdir, QStandardPaths::LocateDirectory);
     QStringList includePaths;
+    includePaths.reserve(allSurfaceDirs.size() * 2);
     for (const QString& dir : allSurfaceDirs) {
-        const QString sharedDir = dir + QStringLiteral("/shared");
-        if (QDir(sharedDir).exists()) {
-            includePaths.append(sharedDir);
+        if (directoryExistsJoined(dir, kSharedSuffix)) {
+            includePaths.append(joinPath(dir, kSharedSuffix));
         }
         includePaths.append(dir);
     }
@@ -252,8 +410,15 @@ void SurfaceShaderItem::syncBackdropRect(PhosphorRendering::ShaderNodeRhi* node)
     // placement to offer and the behavior every host had before this existed.
     constexpr float kWholeTexture[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 
+    // Skip locking m_wallpaperTextureMutex and copying the QImage refcount when
+    // either placement rect is invalid.
+    if (!m_backdropScreenRect.isValid() || !m_backdropSurfaceRect.isValid()) {
+        node->setBackdropRect(kWholeTexture[0], kWholeTexture[1], kWholeTexture[2], kWholeTexture[3]);
+        return;
+    }
+
     const QImage wallpaper = wallpaperTexture();
-    if (wallpaper.isNull() || !m_backdropScreenRect.isValid() || !m_backdropSurfaceRect.isValid()) {
+    if (wallpaper.isNull()) {
         node->setBackdropRect(kWholeTexture[0], kWholeTexture[1], kWholeTexture[2], kWholeTexture[3]);
         return;
     }
@@ -380,7 +545,6 @@ QSGNode* SurfaceShaderItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     // reloading on it re-runs the loader + glslang bake on EVERY frame.
     const bool wasDirty = consumeShaderDirty();
     const bool needLoad = wasDirty || freshNode;
-    const bool shaderSourceValid = shaderSource().isValid() && !shaderSource().isEmpty();
     // Set only by a SUCCESSFUL load in this sync, and read by the status block at
     // the bottom. Mirrors ShaderEffect::updatePaintNode, which this override
     // replaces rather than delegates to, so the base's latch does not cover it.
@@ -391,6 +555,8 @@ QSGNode* SurfaceShaderItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     bool loadSucceededThisSync = false;
 
     if (needLoad) {
+        const QUrl source = shaderSource();
+        const bool shaderSourceValid = source.isValid() && !source.isEmpty();
         if (shaderSourceValid) {
             // The base's resolver, not a local copy. Both overrides had hand-rolled one that
             // dropped its `url.path()` fallback, so a scheme-less URL (which setShaderSource
@@ -400,7 +566,19 @@ QSGNode* SurfaceShaderItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
             // one shape that reported Ready. The base's form is also stricter now (it rejects
             // a non-local scheme and a relative path), which is why a subclass must not roll
             // its own.
-            const QString fragPath = localShaderPath(shaderSource());
+            const QString fragPath = localShaderPath(source);
+
+            QString fallbackPackDir;
+            QStringView packDir;
+            if (!fragPath.isEmpty()) {
+                if (isCleanAbsoluteLocalPath(fragPath)) {
+                    const qsizetype slash = fragPath.lastIndexOf(QLatin1Char('/'));
+                    packDir = slash == 0 ? QStringView(fragPath).first(1) : QStringView(fragPath).first(slash);
+                } else {
+                    fallbackPackDir = QFileInfo(fragPath).absolutePath();
+                    packDir = fallbackPackDir;
+                }
+            }
 
             // Resolve the vertex shader: an explicit per-item vertexShaderUrl
             // wins, then a per-pack `surface.vert` beside the fragment, then a
@@ -416,21 +594,18 @@ QSGNode* SurfaceShaderItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
             // Resolved ONCE and used for both the surface.vert lookup below and
             // the node's own include paths, so the vertex stage and the fragment
             // stage cannot disagree about which tree a shared header came from.
-            const QStringList effectiveIncludePaths = withPackSiblingShared(fragPath, shaderIncludePaths());
+            const QStringList effectiveIncludePaths = withPackSiblingShared(packDir, shaderIncludePaths());
 
             // Same resolver as the fragment path, so an explicit per-item vertex URL cannot
             // be dropped for a scheme the fragment side handles.
             QString vertPath = localShaderPath(vertexShaderUrl());
-            if (vertPath.isEmpty() && !fragPath.isEmpty()) {
-                const QString dir = QFileInfo(fragPath).absolutePath();
-                const QString vertLocal = dir + QStringLiteral("/surface.vert");
-                if (QFile::exists(vertLocal)) {
-                    vertPath = vertLocal;
+            if (vertPath.isEmpty() && !packDir.isEmpty()) {
+                if (pathExistsJoined(packDir, kSurfaceVertSuffix)) {
+                    vertPath = joinPath(packDir, kSurfaceVertSuffix);
                 } else {
                     for (const QString& incDir : effectiveIncludePaths) {
-                        const QString candidate = incDir + QStringLiteral("/surface.vert");
-                        if (QFile::exists(candidate)) {
-                            vertPath = candidate;
+                        if (pathExistsJoined(incDir, kSurfaceVertSuffix)) {
+                            vertPath = joinPath(incDir, kSurfaceVertSuffix);
                             break;
                         }
                     }
@@ -466,9 +641,8 @@ QSGNode* SurfaceShaderItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
             // shader's compile error as its reason.
             QString failureReason;
             if (fragPath.isEmpty()) {
-                qCWarning(lcSurfaceQuick)
-                    << "SurfaceShaderItem: shader URL resolved to no usable path:" << shaderSource();
-                failureReason = QStringLiteral("Shader URL resolved to no usable path: ") + shaderSource().toString();
+                qCWarning(lcSurfaceQuick) << "SurfaceShaderItem: shader URL resolved to no usable path:" << source;
+                failureReason = QStringLiteral("Shader URL resolved to no usable path: ") + source.toString();
                 loaded = false;
             }
             if (loaded && !vertPath.isEmpty()) {
@@ -567,8 +741,11 @@ QSGNode* SurfaceShaderItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     const Status currentStatus = status();
     if (node->isShaderReady() && currentStatus != Status::Ready) {
         setStatus(Status::Ready);
-    } else if (!loadSucceededThisSync && !node->shaderError().isEmpty() && currentStatus != Status::Error) {
-        setError(node->shaderError());
+    } else if (!loadSucceededThisSync && currentStatus != Status::Error) {
+        const QString err = node->shaderError();
+        if (!err.isEmpty()) {
+            setError(err);
+        }
     }
 
     // Mark node as dirty to trigger re-render.
