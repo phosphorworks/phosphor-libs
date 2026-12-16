@@ -8,22 +8,62 @@
 
 #include <QDebug>
 #include <QLatin1String>
+#include <QLatin1StringView>
 #include <QLoggingCategory>
 
+#include <cstdint>
 #include <cstdlib>
+#include <limits>
 
 namespace PhosphorProtocol {
 
 namespace {
-// Wire-format strings for DragBypassReason. Kept as named constants so THIS
-// enum's two converters (toWireString / bypassReasonFromWireString) can never
-// drift from each other. (Other wire sentinels in this file — REJECTED, the
-// stacking directions — are validated inline against literals defined at
-// their producer sites; unifying those is a separate, wider change.)
-constexpr QLatin1String kBypassAutotileScreen("autotile_screen");
-constexpr QLatin1String kBypassSnappingDisabled("snapping_disabled");
-constexpr QLatin1String kBypassContextDisabled("context_disabled");
-constexpr QLatin1String kBypassLayoutSuppressed("layout_suppressed");
+// Wire-format strings for DragBypassReason. Single macro definitions feed both
+// QStringLiteral (zero-allocation QString return) and QLatin1StringView
+// (zero-allocation QStringView compare) so toWireString() and
+// bypassReasonFromWireString() can never drift from each other.
+#define PHOSPHOR_BYPASS_AUTOTILE_SCREEN "autotile_screen"
+#define PHOSPHOR_BYPASS_SNAPPING_DISABLED "snapping_disabled"
+#define PHOSPHOR_BYPASS_CONTEXT_DISABLED "context_disabled"
+#define PHOSPHOR_BYPASS_LAYOUT_SUPPRESSED "layout_suppressed"
+
+constexpr QLatin1StringView kBypassAutotileScreen(PHOSPHOR_BYPASS_AUTOTILE_SCREEN);
+constexpr QLatin1StringView kBypassSnappingDisabled(PHOSPHOR_BYPASS_SNAPPING_DISABLED);
+constexpr QLatin1StringView kBypassContextDisabled(PHOSPHOR_BYPASS_CONTEXT_DISABLED);
+constexpr QLatin1StringView kBypassLayoutSuppressed(PHOSPHOR_BYPASS_LAYOUT_SUPPRESSED);
+
+[[nodiscard]] bool isValidBase10Int(QStringView text) noexcept
+{
+    if (text.isEmpty()) {
+        return false;
+    }
+    const QChar* const data = text.constData();
+    const qsizetype len = text.size();
+    qsizetype i = 0;
+    bool negative = false;
+    const char16_t first = data[0].unicode();
+    if (first == u'-' || first == u'+') {
+        negative = (first == u'-');
+        i = 1;
+        if (i == len) {
+            return false;
+        }
+    }
+    std::uint64_t acc = 0;
+    const std::uint64_t limit = negative ? static_cast<std::uint64_t>(std::numeric_limits<int>::max()) + 1u
+                                         : static_cast<std::uint64_t>(std::numeric_limits<int>::max());
+    for (; i < len; ++i) {
+        const char16_t u = data[i].unicode();
+        if (u < u'0' || u > u'9') {
+            return false;
+        }
+        acc = acc * 10u + static_cast<std::uint64_t>(u - u'0');
+        if (acc > limit) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // File-local category sharing the library's "phosphor.protocol" name (same
 // name = same filter rules). ClientHelpers' accessor lives in the
@@ -42,18 +82,23 @@ QString toWireString(DragBypassReason r)
     case DragBypassReason::None:
         return {};
     case DragBypassReason::EngineOwnedScreen:
-        return kBypassAutotileScreen;
+        return QStringLiteral(PHOSPHOR_BYPASS_AUTOTILE_SCREEN);
     case DragBypassReason::SnappingDisabled:
-        return kBypassSnappingDisabled;
+        return QStringLiteral(PHOSPHOR_BYPASS_SNAPPING_DISABLED);
     case DragBypassReason::ContextDisabled:
-        return kBypassContextDisabled;
+        return QStringLiteral(PHOSPHOR_BYPASS_CONTEXT_DISABLED);
     case DragBypassReason::LayoutSuppressed:
-        return kBypassLayoutSuppressed;
+        return QStringLiteral(PHOSPHOR_BYPASS_LAYOUT_SUPPRESSED);
     }
     return {};
 }
 
-DragBypassReason bypassReasonFromWireString(const QString& s)
+#undef PHOSPHOR_BYPASS_AUTOTILE_SCREEN
+#undef PHOSPHOR_BYPASS_SNAPPING_DISABLED
+#undef PHOSPHOR_BYPASS_CONTEXT_DISABLED
+#undef PHOSPHOR_BYPASS_LAYOUT_SUPPRESSED
+
+DragBypassReason bypassReasonFromWireString(QStringView s)
 {
     if (s.isEmpty()) {
         return DragBypassReason::None;
@@ -75,6 +120,11 @@ DragBypassReason bypassReasonFromWireString(const QString& s)
     // every policy carrying it.
     qCWarning(lcProtocolTypes()) << "bypassReasonFromWireString: unknown wire value" << s << "— mapping to None";
     return DragBypassReason::None;
+}
+
+DragBypassReason bypassReasonFromWireString(const QString& s)
+{
+    return bypassReasonFromWireString(QStringView(s));
 }
 
 QString TileRequestEntry::validationError() const
@@ -229,10 +279,12 @@ QString BridgeRegistrationResult::validationError() const
     if (apiVersion.isEmpty()) {
         return QStringLiteral("BridgeRegistrationResult: empty apiVersion");
     }
-    bool ok = false;
-    apiVersion.toInt(&ok);
-    if (!ok) {
-        return QStringLiteral("BridgeRegistrationResult: apiVersion not an integer: '%1'").arg(apiVersion);
+    if (!isValidBase10Int(apiVersion)) {
+        bool ok = false;
+        apiVersion.toInt(&ok);
+        if (!ok) {
+            return QStringLiteral("BridgeRegistrationResult: apiVersion not an integer: '%1'").arg(apiVersion);
+        }
     }
     if (bridgeName.isEmpty()) {
         return QStringLiteral("BridgeRegistrationResult: empty bridgeName");

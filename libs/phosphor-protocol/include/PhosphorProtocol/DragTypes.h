@@ -9,6 +9,7 @@
 #include <QMetaType>
 #include <QRect>
 #include <QString>
+#include <QStringView>
 
 class QDebug;
 
@@ -52,6 +53,9 @@ inline constexpr int DragBypassReasonCount = 5;
 
 /// Convert to the legacy wire-format string. Returns an empty QString for None.
 PHOSPHORPROTOCOLTYPES_EXPORT QString toWireString(DragBypassReason r);
+
+/// Parse from the legacy wire-format string view without allocating. Unknown values map to None.
+PHOSPHORPROTOCOLTYPES_EXPORT DragBypassReason bypassReasonFromWireString(QStringView s);
 
 /// Parse from the legacy wire-format string. Unknown values map to None.
 PHOSPHORPROTOCOLTYPES_EXPORT DragBypassReason bypassReasonFromWireString(const QString& s);

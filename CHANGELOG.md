@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-protocol: add zero-allocation `bypassReasonFromWireString(QStringView)` overload in `DragTypes.h`.
 - phosphor-animation: add zero-allocation view helper `ProfilePaths::parentPathView(QStringView)`.
 - phosphor-identity: add zero-allocation view helpers `WindowId::extractAppIdView()`,
   `WindowId::extractInstanceIdView()`, and `VirtualScreenId::extractPhysicalIdView()`.
@@ -193,6 +194,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-protocol: return static `QStringLiteral` values from `toWireString(DragBypassReason)`, use `QStringLiteral`
+  service constants in `ClientHelpers`, check environment switches directly through `std::getenv` without `QByteArray`
+  allocations in `ServiceConstants.h`, use a fast base-10 ASCII check in `BridgeRegistrationResult::validationError()`,
+  and guard `registerWireTypes()` with `std::call_once`.
 - phosphor-compositor: optimize placement handlers and decision helpers for data-oriented hot paths.
   `PlacementTilingHandler`, `PlacementSnapHandler`, `TilingBatchPlanner`, `PlacementSnapAssistHandler`, and
   `PlacementScreenChangeHandler` use `QStringView` suffix and physical-screen lookups, stack-buffered output and
