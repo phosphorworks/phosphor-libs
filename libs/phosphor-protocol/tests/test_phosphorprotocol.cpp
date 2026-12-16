@@ -590,6 +590,34 @@ private Q_SLOTS:
         QCOMPARE(autoScrollAxisFor(0, 1), ScrollAxis::Vertical); // strictly greater, even degenerate-thin
         QCOMPARE(autoScrollAxisFor(1000, 1001), ScrollAxis::Vertical); // strictly greater, no threshold
     }
+
+    void testLinkedColumnProtocolKeys()
+    {
+        QCOMPARE(Service::StripPreviewKey::Link, QLatin1String("link"));
+        QCOMPARE(Service::StripModelKey::Link, QLatin1String("link"));
+        QCOMPARE(Service::ScrollColumnGroupKey::Link, QLatin1String("link"));
+        QCOMPARE(Service::ScrollColumnGroupKey::Axis, QLatin1String("axis"));
+        QCOMPARE(Service::ScrollColumnGroupKey::X, QLatin1String("x"));
+        QCOMPARE(Service::ScrollColumnGroupKey::Y, QLatin1String("y"));
+        QCOMPARE(Service::ScrollColumnGroupKey::Width, QLatin1String("width"));
+        QCOMPARE(Service::ScrollColumnGroupKey::Height, QLatin1String("height"));
+        QCOMPARE(Service::ScrollColumnGroupKey::Windows, QLatin1String("windows"));
+
+        const QSet<QString> previewKeys{
+            QString(Service::StripPreviewKey::TabCount),    QString(Service::StripPreviewKey::ActiveTab),
+            QString(Service::StripPreviewKey::TabPosition), QString(Service::StripPreviewKey::TabLength),
+            QString(Service::StripPreviewKey::Link),
+        };
+        QCOMPARE(previewKeys.size(), 5);
+
+        const QSet<QString> modelColumnKeys{
+            QString(Service::StripModelKey::Index),      QString(Service::StripModelKey::StripPosPx),
+            QString(Service::StripModelKey::ExtentPx),   QString(Service::StripModelKey::Display),
+            QString(Service::StripModelKey::ActiveTile), QString(Service::StripModelKey::Maximized),
+            QString(Service::StripModelKey::Link),       QString(Service::StripModelKey::Tiles),
+        };
+        QCOMPARE(modelColumnKeys.size(), 8);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestPhosphorProtocol)

@@ -244,9 +244,9 @@ inline constexpr QLatin1String CropStraddlers("cropStraddlers");
 inline constexpr QLatin1String VerticalAxis("verticalAxis");
 }
 
-/// Tab keys on the STRIP PREVIEW payload — the per-tile description of the
-/// tab indicator its column draws, so a preview of the strip shows a tabbed
-/// column as tabbed instead of as a plain window.
+/// Per-tile column metadata keys on the STRIP PREVIEW payload: the tab
+/// indicator its column draws and its linked-column group id, so a strip
+/// preview shows tabbed and linked columns instead of plain windows.
 ///
 /// These C++ surfaces spell them through the constants and must agree: the
 /// daemon's visibleStripJson wire, the daemon's
@@ -293,6 +293,9 @@ inline constexpr QLatin1String TabPosition("tabPosition");
 /// sub-pixel once a screen is scaled into a thumbnail, so a preview floors
 /// the thickness at whatever it can actually draw.
 inline constexpr QLatin1String TabLength("tabLength");
+/// Non-zero linked-column group id for the tile's column, or 0 when standalone.
+/// Absent or 0 means the column is not linked.
+inline constexpr QLatin1String Link("link");
 }
 
 /// Keys of the STRIP MODEL payload, org.phosphor_works.Placement.Scrolling.stripModelJson:
@@ -304,9 +307,9 @@ inline constexpr QLatin1String TabLength("tabLength");
 /// compile against one definition. Distinct from StripPreviewKey above, which
 /// describes only the VISIBLE tiles as screen-normalized rects for a thumbnail.
 ///
-/// Display, ActiveTile, Maximized and CrossPx are forward payload: the daemon
-/// writes them and nothing in production reads them. The shell's parser reads
-/// the rest.
+/// Display, ActiveTile, Maximized, Link and CrossPx are forward payload: the
+/// daemon writes them and the shell's parser does not read them yet. The
+/// shell's parser reads the rest.
 namespace StripModelKey {
 /// 0 for a horizontal strip, 1 for a vertical one. Every other pixel value
 /// on the payload runs along this axis (main) or across it (cross).
@@ -335,6 +338,8 @@ inline constexpr QLatin1String Display("display");
 inline constexpr QLatin1String ActiveTile("activeTile");
 /// The column's declared maximize-to-edges state.
 inline constexpr QLatin1String Maximized("maximized");
+/// Non-zero linked-column group id for the column, or 0 when standalone.
+inline constexpr QLatin1String Link("link");
 /// The column's tile array, in stack order, minimized tiles included.
 inline constexpr QLatin1String Tiles("tiles");
 /// A tile's window id.
@@ -343,6 +348,27 @@ inline constexpr QLatin1String WindowId("windowId");
 inline constexpr QLatin1String CrossPx("crossPx");
 /// Whether the tile is minimized (kept in the stack order, laid out nowhere).
 inline constexpr QLatin1String Minimized("minimized");
+}
+
+/// Keys of the scrolling linked-column group payload on
+/// org.phosphor_works.Placement.Scrolling. The signal
+/// scrollColumnGroupsChanged(screenId, groupsJson) emits a JSON array of
+/// objects using these keys, and emits "[]" to clear a screen. The replay
+/// method scrollColumnGroups() returns a screen-id to JSON-string map (a{sv})
+/// with the same array format. Coordinates use absolute logical screen
+/// coordinates matching TileRequestEntry and scrollTabStripsChanged.
+namespace ScrollColumnGroupKey {
+/// Non-zero linked-column group id within the strip.
+inline constexpr QLatin1String Link("link");
+/// 0 for a horizontal strip, 1 for a vertical strip.
+inline constexpr QLatin1String Axis("axis");
+/// Group bounding rectangle in absolute logical coordinates.
+inline constexpr QLatin1String X("x");
+inline constexpr QLatin1String Y("y");
+inline constexpr QLatin1String Width("width");
+inline constexpr QLatin1String Height("height");
+/// Canonical window ids of the group's visible member tiles in strip order.
+inline constexpr QLatin1String Windows("windows");
 }
 
 /// Keys of the drop-proxy JSON a shell registers on
@@ -896,6 +922,16 @@ inline constexpr QLatin1String Id("id");
 //       was announced reads the epoch here, so its first switch retires the
 //       strip state like every later switch. It folds in here because v11
 //       has not shipped.
+//
+//       Scrolling gains linkColumn (si) -> b and unlinkColumn (s) -> b for
+//       linked-column scripts and probes. linkColumn takes a window id and a
+//       neighbor direction delta (-1 or +1). unlinkColumn takes a window id.
+//       An empty window id targets the active column in both methods.
+//       StripModelKey::Link and StripPreviewKey::Link carry the column link
+//       id on the strip JSON payloads. Scrolling also reserves the additive
+//       scrollColumnGroupsChanged (ss) signal and scrollColumnGroups () ->
+//       a{sv} replay query using ScrollColumnGroupKey. All fold into v11
+//       because v11 has not shipped.
 
 inline constexpr int ApiVersion = 11;
 inline constexpr int MinPeerApiVersion = 11;

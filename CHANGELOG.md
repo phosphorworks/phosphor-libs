@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-protocol: add `StripPreviewKey::Link`, `StripModelKey::Link`, and `ScrollColumnGroupKey` constants in
+  `ServiceConstants.h` for linked-column strip payloads.
 - phosphor-protocol: add zero-allocation `bypassReasonFromWireString(QStringView)` overload in `DragTypes.h`.
 - phosphor-animation: add zero-allocation view helper `ProfilePaths::parentPathView(QStringView)`.
 - phosphor-identity: add zero-allocation view helpers `WindowId::extractAppIdView()`,
