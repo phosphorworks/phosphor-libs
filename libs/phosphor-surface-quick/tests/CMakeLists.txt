@@ -29,3 +29,7 @@ function(phosphorsurfacequick_add_test name)
 endfunction()
 
 phosphorsurfacequick_add_test(test_surfaceshaderitem)
+phosphorsurfacequick_add_test(test_surfaceshaderitem_dod)
+target_link_libraries(test_surfaceshaderitem_dod PRIVATE ${CMAKE_DL_LIBS})
+phosphorsurfacequick_add_test(test_surfaceshaderitem_benchmark)
+set_property(TEST test_surfaceshaderitem_benchmark APPEND PROPERTY LABELS "bench")

@@ -506,22 +506,33 @@ Item {
 
     onDecorationDrawingChanged: root._applyAnchorRouting()
 
-    // Depth-first search for the shaderAnchor: matches EITHER a truthy
-    // `shaderAnchor` property OR objectName === "shaderAnchor", and checks the
-    // node ITSELF before its descendants — snap-assist's anchor IS
-    // the content root passed in as contentItem (only a `shaderAnchor: true`
-    // property, no objectName, no nested PopupFrame). QML has no built-in
-    // recursive findChild for visual items.
+    // Iterative depth-first search for the shaderAnchor item. Matches either
+    // `shaderAnchor === true` or `objectName === "shaderAnchor"`. Checks the
+    // node itself before its descendants, because snap-assist passes the anchor
+    // as contentItem with no nested PopupFrame. Returns without allocating an
+    // array when the root node matches or has no children.
     function _findShaderAnchor(node) {
         if (!node)
             return null;
         if (node.shaderAnchor === true || node.objectName === "shaderAnchor")
             return node;
         var kids = node.children;
-        for (var i = 0; i < kids.length; i++) {
-            var found = _findShaderAnchor(kids[i]);
-            if (found)
-                return found;
+        if (!kids || kids.length === 0)
+            return null;
+        var stack = [];
+        for (var i = kids.length - 1; i >= 0; i--)
+            stack.push(kids[i]);
+        while (stack.length > 0) {
+            var current = stack.pop();
+            if (!current)
+                continue;
+            if (current.shaderAnchor === true || current.objectName === "shaderAnchor")
+                return current;
+            var currentKids = current.children;
+            if (currentKids) {
+                for (var j = currentKids.length - 1; j >= 0; j--)
+                    stack.push(currentKids[j]);
+            }
         }
         return null;
     }
