@@ -445,6 +445,26 @@ inline QPoint reseatOrigin(const QRect& column, const QSize& live)
                   column.y() + qMax(0, column.height() - live.height()) / 2);
 }
 
+/// The largest difference between a committed and an offered extent that is
+/// not an answer. A server-side decoration with fractional borders at a
+/// fractional scale rounds the frame of a client that took its column exactly
+/// a pixel either way, depending on where the frame sits, and reporting that
+/// pixel would leave the engine a floor the client never asked for.
+///
+/// The wire constant itself, not a copy: both ends of
+/// Scrolling.reportCommittedSize read it from the protocol header, where its
+/// doc says why they must agree (PhosphorProtocol::Service::
+/// CommittedSizeTolerancePx).
+inline constexpr int CommittedSizeTolerancePx = PhosphorProtocol::Service::CommittedSizeTolerancePx;
+
+/// Whether two frame sizes are the same size but for rounding: within
+/// CommittedSizeTolerancePx on both axes.
+inline bool withinCommittedSizeTolerance(const QSize& a, const QSize& b)
+{
+    return qAbs(a.width() - b.width()) <= CommittedSizeTolerancePx
+        && qAbs(a.height() - b.height()) <= CommittedSizeTolerancePx;
+}
+
 /// Whether the scroll size-continuity cache may carry a client's committed
 /// size forward as this batch's offer, instead of offering the column rect.
 ///
@@ -468,43 +488,32 @@ inline QPoint reseatOrigin(const QRect& column, const QSize& live)
 /// @p committed     the client's current frame size.
 /// @p column        this batch's column size.
 ///
-/// A committed size LARGER than the column on either axis is refused too. It
-/// can be a stale frame from a bigger column the client has not been
-/// reconfigured out of yet, which is reachable on the un-maximize batch: the
-/// column is back at its stored width while the client still holds the raw
-/// work area, and carrying it forward would commit the maximized size at the
-/// restored column's origin. It can also be a genuine answer from a client that
-/// will not fit the column, and that one is not this cache's to settle either:
-/// the frame hook reports it to the engine (shouldReportCommittedSize), which
-/// widens the column to it, and re-offering the column keeps the client's
-/// answer readable until then. Carrying it forward would freeze an overhang the
-/// engine has not been told about.
+/// A committed size LARGER than the column on either axis by more than
+/// CommittedSizeTolerancePx is refused too, for two reasons. First, it can be a
+/// stale frame from a bigger column. This happens on the un-maximize batch.
+/// The column is back at its stored width, but the client still holds the raw
+/// work area. Carrying that frame forward would commit the maximized size at
+/// the restored column's origin. Second, it can be a genuine answer from a
+/// client that does not fit the column. The frame hook reports that answer to
+/// the engine (shouldReportCommittedSize), and the engine widens the column to
+/// it. Until then, the column is offered again, so that the answer stays
+/// readable. A carry would keep an overhang that the engine does not know of.
+///
+/// An overhang of CommittedSizeTolerancePx or less is carried. The engine reads
+/// it as rounding and takes it for the offer (reportedCommittedSize), so it
+/// never widens the column. A client that keeps an aspect ratio answers that
+/// way: a Firefox Picture-in-Picture window commits 1269x713 for a 1268x1394
+/// column. A refusal would offer the column again on every batch, at the
+/// column's top-left corner. KWin seats the answer there, and the centering
+/// pass moves the window back down. The window would jump to the top of its
+/// column at each batch.
 inline bool mayCarryCommittedSize(bool declaredRect, bool columnAnswered, const QSize& committed, const QSize& column)
 {
     if (declaredRect || !columnAnswered || committed.isEmpty() || committed == column) {
         return false;
     }
-    return committed.width() <= column.width() && committed.height() <= column.height();
-}
-
-/// The largest difference between a committed and an offered extent that is
-/// not an answer. A server-side decoration with fractional borders at a
-/// fractional scale rounds the frame of a client that took its column exactly
-/// a pixel either way, depending on where the frame sits, and reporting that
-/// pixel would leave the engine a floor the client never asked for.
-///
-/// The wire constant itself, not a copy: both ends of
-/// Scrolling.reportCommittedSize read it from the protocol header, where its
-/// doc says why they must agree (PhosphorProtocol::Service::
-/// CommittedSizeTolerancePx).
-inline constexpr int CommittedSizeTolerancePx = PhosphorProtocol::Service::CommittedSizeTolerancePx;
-
-/// Whether two frame sizes are the same size but for rounding: within
-/// CommittedSizeTolerancePx on both axes.
-inline bool withinCommittedSizeTolerance(const QSize& a, const QSize& b)
-{
-    return qAbs(a.width() - b.width()) <= CommittedSizeTolerancePx
-        && qAbs(a.height() - b.height()) <= CommittedSizeTolerancePx;
+    return committed.width() <= column.width() + CommittedSizeTolerancePx
+        && committed.height() <= column.height() + CommittedSizeTolerancePx;
 }
 
 /// Whether a strip batch's entry is a new offer: it sends the client a SIZE,
