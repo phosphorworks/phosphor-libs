@@ -33,6 +33,9 @@ public:
 
     bool isExposed() const override;
     void applyConfigure() override;
+#if defined(PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE)
+    bool commitSurfaceRole() const override;
+#endif
 
     /// False when the constructor could not create the lock surface (no
     /// wl_surface, no active lock, or the window's screen has no wl_output).

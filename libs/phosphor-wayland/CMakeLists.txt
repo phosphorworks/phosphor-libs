@@ -311,6 +311,25 @@ target_include_directories(PhosphorWayland
 # configuration.
 target_compile_features(PhosphorWayland PUBLIC cxx_std_20)
 
+if(NOT "${Qt6WaylandClient_VERSION}" STREQUAL "${_PHOSPHOR_WAYLAND_COMMIT_ROLE_CHECKED_QT}")
+    unset(PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE CACHE)
+endif()
+include(CheckCXXSourceCompiles)
+include(CMakePushCheckState)
+cmake_push_check_state(RESET)
+set(CMAKE_REQUIRED_LIBRARIES Qt6::Core Qt6::Gui Qt6::WaylandClientPrivate)
+check_cxx_source_compiles([=[
+#include <QtWaylandClient/private/qwaylandshellsurface_p.h>
+int main() {
+    bool (QtWaylandClient::QWaylandShellSurface::*fn)() const =
+        &QtWaylandClient::QWaylandShellSurface::commitSurfaceRole;
+    return fn != nullptr ? 0 : 1;
+}
+]=] PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE)
+cmake_pop_check_state()
+set(_PHOSPHOR_WAYLAND_COMMIT_ROLE_CHECKED_QT "${Qt6WaylandClient_VERSION}" CACHE INTERNAL
+    "Qt6WaylandClient version last probed for QWaylandShellSurface::commitSurfaceRole")
+
 target_link_libraries(PhosphorWayland
     PUBLIC
         Qt6::Core
@@ -324,6 +343,10 @@ target_link_libraries(PhosphorWayland
         # dladdr, for bundledPluginDirectory()
         ${CMAKE_DL_LIBS}
 )
+
+if(PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE)
+    target_compile_definitions(PhosphorWayland PRIVATE PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE=1)
+endif()
 
 set_target_properties(PhosphorWayland PROPERTIES
     VERSION ${PHOSPHORWAYLAND_VERSION}
@@ -363,6 +386,9 @@ if(CMAKE_PROJECT_NAME STREQUAL "PhosphorWayland" OR PHOSPHOR_LIBS_TESTS)
     )
     target_compile_features(PhosphorWaylandGrownLayout PUBLIC cxx_std_20)
     target_compile_definitions(PhosphorWaylandGrownLayout PUBLIC PHOSPHORWAYLAND_TEST_LAYOUT_GROWTH=512)
+    if(PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE)
+        target_compile_definitions(PhosphorWaylandGrownLayout PRIVATE PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE=1)
+    endif()
     target_link_libraries(PhosphorWaylandGrownLayout
         PUBLIC
             Qt6::Core

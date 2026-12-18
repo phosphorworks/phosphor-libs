@@ -7,8 +7,11 @@
 #include <QDBusConnection>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
+
+#include <memory>
 
 using PhosphorDBus::InterfaceMap;
 using PhosphorDBus::ObjectManager;
@@ -145,6 +148,97 @@ private Q_SLOTS:
 
         bus.unregisterObject(QStringLiteral("/"));
         bus.unregisterService(QLatin1String(kService));
+    }
+
+    void testMultipleObserversShareSignalDeliverySafely()
+    {
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        if (!bus.isConnected())
+            QSKIP("no session bus available");
+        if (!bus.registerService(QLatin1String(kService)))
+            QSKIP("could not own the test service name");
+        const auto serviceCleanup = qScopeGuard([&bus]() {
+            bus.unregisterService(QLatin1String(kService));
+        });
+
+        FakeObjectManager fake;
+        QVERIFY(bus.registerObject(QStringLiteral("/"), &fake,
+                                   QDBusConnection::ExportAdaptors | QDBusConnection::ExportAllContents));
+        const auto objectCleanup = qScopeGuard([&bus]() {
+            bus.unregisterObject(QStringLiteral("/"));
+        });
+
+        // Two observers on the same (bus, service, rootPath) must both receive
+        // InterfacesAdded and InterfacesRemoved without exhausting a shared
+        // QDBusArgument cursor.
+        auto om1 = std::make_unique<ObjectManager>(bus, QLatin1String(kService), QStringLiteral("/"));
+        auto om2 = std::make_unique<ObjectManager>(bus, QLatin1String(kService), QStringLiteral("/"));
+        QSignalSpy ready1(om1.get(), &ObjectManager::ready);
+        QSignalSpy ready2(om2.get(), &ObjectManager::ready);
+        QSignalSpy added1(om1.get(), &ObjectManager::interfacesAdded);
+        QSignalSpy added2(om2.get(), &ObjectManager::interfacesAdded);
+        QSignalSpy removed1(om1.get(), &ObjectManager::interfacesRemoved);
+        QSignalSpy removed2(om2.get(), &ObjectManager::interfacesRemoved);
+
+        QTRY_COMPARE(ready1.count(), 1);
+        QTRY_COMPARE(ready2.count(), 1);
+
+        fake.emitInterfacesAdded(
+            QStringLiteral("/org/test/adapter/dev_BB"),
+            makeInterfaces(QStringLiteral("org.test.Device1"), QStringLiteral("Name"), QStringLiteral("Headphones")));
+        QTRY_COMPARE(added1.count(), 1);
+        QTRY_COMPARE(added2.count(), 1);
+        QCOMPARE(added1.at(0).at(0).toString(), QStringLiteral("/org/test/adapter/dev_BB"));
+        QCOMPARE(added2.at(0).at(0).toString(), QStringLiteral("/org/test/adapter/dev_BB"));
+        QCOMPARE(added1.at(0)
+                     .at(1)
+                     .value<InterfaceMap>()
+                     .value(QStringLiteral("org.test.Device1"))
+                     .value(QStringLiteral("Name"))
+                     .toString(),
+                 QStringLiteral("Headphones"));
+        QCOMPARE(added2.at(0)
+                     .at(1)
+                     .value<InterfaceMap>()
+                     .value(QStringLiteral("org.test.Device1"))
+                     .value(QStringLiteral("Name"))
+                     .toString(),
+                 QStringLiteral("Headphones"));
+
+        fake.emitInterfacesRemoved(QStringLiteral("/org/test/adapter/dev_BB"), {QStringLiteral("org.test.Device1")});
+        QTRY_COMPARE(removed1.count(), 1);
+        QTRY_COMPARE(removed2.count(), 1);
+        QCOMPARE(removed1.at(0).at(1).toStringList(), QStringList{QStringLiteral("org.test.Device1")});
+        QCOMPARE(removed2.at(0).at(1).toStringList(), QStringList{QStringLiteral("org.test.Device1")});
+
+        // Partial teardown: destroying om1 leaves om2 receiving signals through the shared hub.
+        om1.reset();
+        fake.emitInterfacesAdded(
+            QStringLiteral("/org/test/adapter/dev_CC"),
+            makeInterfaces(QStringLiteral("org.test.Device1"), QStringLiteral("Name"), QStringLiteral("Mouse")));
+        QTRY_COMPARE(added2.count(), 2);
+        QCOMPARE(added2.at(1).at(0).toString(), QStringLiteral("/org/test/adapter/dev_CC"));
+
+        // Hub re-acquisition after all observers destroy must subscribe cleanly again.
+        om2.reset();
+        auto om3 = std::make_unique<ObjectManager>(bus, QLatin1String(kService), QStringLiteral("/"));
+        QSignalSpy ready3(om3.get(), &ObjectManager::ready);
+        QSignalSpy added3(om3.get(), &ObjectManager::interfacesAdded);
+        QTRY_COMPARE(ready3.count(), 1);
+
+        // Sole-observer self-destruction inside interfacesAdded must keep the hub alive until emit returns.
+        QString destroyedPath;
+        QObject::connect(om3.get(), &ObjectManager::interfacesAdded, this,
+                         [&om3, &destroyedPath](const QString& path, const InterfaceMap&) {
+                             destroyedPath = path;
+                             om3.reset();
+                         });
+        fake.emitInterfacesAdded(
+            QStringLiteral("/org/test/adapter/dev_DD"),
+            makeInterfaces(QStringLiteral("org.test.Device1"), QStringLiteral("Name"), QStringLiteral("Gamepad")));
+        QTRY_VERIFY(!om3);
+        QCOMPARE(destroyedPath, QStringLiteral("/org/test/adapter/dev_DD"));
+        QCOMPARE(added3.count(), 1);
     }
 
     void testErrorReplyStillFiresReady()
