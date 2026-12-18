@@ -42,6 +42,44 @@ target_link_libraries(test_wayland_dod PRIVATE ${CMAKE_DL_LIBS})
 phosphorwayland_add_test(test_wayland_benchmark)
 set_property(TEST test_wayland_benchmark APPEND PROPERTY LABELS "bench")
 
+# Exercises SessionLockWindow's QWaylandShellSurface contract directly (no live
+# compositor needed). Compiles sessionlockwindow.cpp directly because QPA helper
+# classes keep hidden symbol visibility inside PhosphorWayland.
+set(_pw_session_lock_proto_c "${_ps_gen_dir}/ext-session-lock-v1-protocol.c")
+set_source_files_properties(${_pw_session_lock_proto_c} PROPERTIES
+    GENERATED TRUE
+    SKIP_PRECOMPILE_HEADERS ON
+    SKIP_UNITY_BUILD_INCLUSION ON
+)
+add_executable(test_sessionlockwindow
+    test_sessionlockwindow.cpp
+    ../src/qpa/sessionlockwindow.cpp
+    ${_pw_session_lock_proto_c}
+)
+set_target_properties(test_sessionlockwindow PROPERTIES AUTOMOC ON)
+target_compile_features(test_sessionlockwindow PRIVATE cxx_std_20)
+target_include_directories(test_sessionlockwindow PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${_ps_gen_dir}
+)
+target_link_libraries(test_sessionlockwindow PRIVATE
+    Qt6::Test
+    Qt6::Gui
+    Qt6::GuiPrivate
+    Qt6::WaylandClientPrivate
+    Wayland::Client
+    PhosphorWayland::PhosphorWayland
+)
+if(PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE)
+    target_compile_definitions(test_sessionlockwindow PRIVATE PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE=1)
+endif()
+add_dependencies(test_sessionlockwindow PhosphorWayland)
+add_test(NAME test_sessionlockwindow COMMAND test_sessionlockwindow)
+phosphor_apply_test_isolation(test_sessionlockwindow)
+set_tests_properties(test_sessionlockwindow PROPERTIES LABELS "phosphorwayland")
+phosphor_append_test_environment(test_sessionlockwindow "QT_QPA_PLATFORM=offscreen")
+
 # The QPA plugin against a newer build of this library: links
 # PhosphorWaylandGrownLayout (see ../CMakeLists.txt) in place of
 # PhosphorWayland, so the plugin binds to that build when it loads.

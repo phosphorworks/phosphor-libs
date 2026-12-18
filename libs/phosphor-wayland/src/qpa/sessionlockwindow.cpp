@@ -26,7 +26,13 @@ SessionLockWindow::SessionLockWindow(LayerShellIntegration* integration, QtWayla
     , m_integration(integration)
     , m_waylandWindow(waylandWindow)
 {
+    if (!integration || !waylandWindow) {
+        return;
+    }
     QWindow* qwindow = waylandWindow->window();
+    if (!qwindow) {
+        return;
+    }
 
     m_wlSurface = QtWaylandClient::QWaylandShellIntegration::wlSurfaceForWindow(waylandWindow);
     if (!m_wlSurface) {
@@ -88,6 +94,17 @@ bool SessionLockWindow::isExposed() const
 {
     return m_configured;
 }
+
+#if defined(PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE)
+bool SessionLockWindow::commitSurfaceRole() const
+{
+    // ext-session-lock-v1 forbids committing a lock surface before the first
+    // ack_configure (fatal error commit_before_first_ack). The compositor sends
+    // the initial configure immediately on get_lock_surface, so QWaylandWindow
+    // must not perform an initial bufferless role commit.
+    return false;
+}
+#endif
 
 void SessionLockWindow::applyConfigure()
 {
