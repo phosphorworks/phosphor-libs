@@ -8,11 +8,14 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLatin1String>
 #include <QLocale>
+#include <QLoggingCategory>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTranslator>
+#include <QtGlobal>
 
 #include <memory>
 
@@ -154,6 +157,49 @@ private Q_SLOTS:
 
         QCOMPARE(installedCatalogs(),
                  (QStringList{QFileInfo(appFile).canonicalFilePath(), QFileInfo(commonFile).canonicalFilePath()}));
+    }
+
+    void loggingIsSilentByDefaultAndLogsWhenDebugIsEnabled()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(writeCatalog(dir.filePath(QStringLiteral("example_de.qm"))));
+
+        static QStringList captured;
+        static QtMessageHandler previousHandler = nullptr;
+        captured.clear();
+        previousHandler = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+            if (ctx.category && QLatin1String(ctx.category) == QLatin1String("phosphorpaths.translations")) {
+                captured.append(msg);
+                return;
+            }
+            if (previousHandler) {
+                previousHandler(type, ctx, msg);
+            }
+        });
+        const auto restore = qScopeGuard([] {
+            qInstallMessageHandler(previousHandler);
+            previousHandler = nullptr;
+            QLoggingCategory::setFilterRules(QString());
+        });
+
+        // Default threshold is QtInfoMsg, so neither a loaded catalog nor a
+        // missing one writes debug output to stderr.
+        QVERIFY(PhosphorPaths::installTranslationCatalog(QCoreApplication::instance(), QStringLiteral("example"),
+                                                         {dir.path()}));
+        QVERIFY(!PhosphorPaths::installTranslationCatalog(QCoreApplication::instance(), QStringLiteral("missing"),
+                                                          {dir.path()}));
+        QVERIFY2(captured.isEmpty(), qPrintable(captured.join(QLatin1Char('\n'))));
+
+        // Enabling debug for the category still surfaces both trace lines.
+        QLoggingCategory::setFilterRules(QStringLiteral("phosphorpaths.translations.debug=true"));
+        QVERIFY(PhosphorPaths::installTranslationCatalog(QCoreApplication::instance(), QStringLiteral("example"),
+                                                         {dir.path()}));
+        QVERIFY(!PhosphorPaths::installTranslationCatalog(QCoreApplication::instance(), QStringLiteral("missing"),
+                                                          {dir.path()}));
+        QCOMPARE(captured.size(), 2);
+        QVERIFY(captured.at(0).contains(QLatin1String("Loaded")));
+        QVERIFY(captured.at(1).contains(QLatin1String("No")));
     }
 };
 

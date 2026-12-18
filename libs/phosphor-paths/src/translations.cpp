@@ -14,7 +14,7 @@
 namespace PhosphorPaths {
 
 namespace {
-Q_LOGGING_CATEGORY(lcTranslations, "phosphorpaths.translations")
+Q_LOGGING_CATEGORY(lcTranslations, "phosphorpaths.translations", QtInfoMsg)
 
 QString shareDir()
 {
