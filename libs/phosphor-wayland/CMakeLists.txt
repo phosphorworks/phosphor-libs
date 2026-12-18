@@ -195,6 +195,19 @@ add_custom_command(
     COMMENT "PhosphorWayland: generating ext-background-effect protocol code"
 )
 
+add_custom_command(
+    OUTPUT ${_ps_gen_dir}/wlr-output-power-management-unstable-v1-client-protocol.h
+           ${_ps_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
+    COMMAND ${WAYLAND_SCANNER} client-header
+            ${_ps_proto_dir}/wlr-output-power-management-unstable-v1.xml
+            ${_ps_gen_dir}/wlr-output-power-management-unstable-v1-client-protocol.h
+    COMMAND ${WAYLAND_SCANNER} private-code
+            ${_ps_proto_dir}/wlr-output-power-management-unstable-v1.xml
+            ${_ps_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
+    DEPENDS ${_ps_proto_dir}/wlr-output-power-management-unstable-v1.xml
+    COMMENT "PhosphorWayland: generating wlr-output-power-management protocol code"
+)
+
 # Generated C code: skip PCH and unity build
 set_source_files_properties(
     ${_ps_gen_dir}/wlr-layer-shell-unstable-v1-protocol.c
@@ -207,6 +220,7 @@ set_source_files_properties(
     ${_ps_gen_dir}/ext-data-control-v1-protocol.c
     ${_ps_gen_dir}/ext-session-lock-v1-protocol.c
     ${_ps_gen_dir}/ext-background-effect-v1-protocol.c
+    ${_ps_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
     src/qpa/xdg_popup_stub.c
     src/qpa/xdg_toplevel_stub.c
     PROPERTIES
@@ -231,6 +245,7 @@ set(phosphorwayland_public_HDRS
     include/PhosphorWayland/SessionLock.h
     include/PhosphorWayland/LockSurface.h
     include/PhosphorWayland/BackgroundEffect.h
+    include/PhosphorWayland/OutputPowerManager.h
 )
 
 # --- Layer-shell sources ---
@@ -250,6 +265,7 @@ set(phosphorwayland_layershell_SRCS
     src/pluginlocation.cpp
     src/backgroundeffect.cpp
     src/backgroundeffect_internal.h
+    src/outputpowermanager.cpp
     src/qpa/layershellintegration.cpp
     src/qpa/layershellintegration.h
     src/qpa/layershellwindow.cpp
@@ -268,6 +284,7 @@ set(phosphorwayland_layershell_SRCS
     ${_ps_gen_dir}/ext-data-control-v1-protocol.c
     ${_ps_gen_dir}/ext-session-lock-v1-protocol.c
     ${_ps_gen_dir}/ext-background-effect-v1-protocol.c
+    ${_ps_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
 )
 
 add_library(PhosphorWayland SHARED

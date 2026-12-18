@@ -16,6 +16,7 @@
 #include <PhosphorWayland/IdleNotifier.h>
 #include <PhosphorWayland/LayerSurface.h>
 #include <PhosphorWayland/LockSurface.h>
+#include <PhosphorWayland/OutputPowerManager.h>
 #include <PhosphorWayland/SessionLock.h>
 #include <PhosphorWayland/SinglePixelBuffer.h>
 #include <PhosphorWayland/ToplevelDrag.h>

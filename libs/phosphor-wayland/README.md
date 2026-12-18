@@ -44,6 +44,7 @@ surface registry for each screen, the topology coordinator). Application code us
 | `PhosphorWayland::registerLayerShellPlugin`| Header-only setup of the environment variable before `QGuiApplication` |
 | `PhosphorWayland::addCompositorLostCallback` / `removeCompositorLostCallback` | Process-wide subscription to the global removal of `zwlr_layer_shell_v1` (one-shot, thread-safe) |
 | `PhosphorWayland::BackgroundEffect`        | Compositor blur behind a region of a window (`ext-background-effect-v1`). `blurSupported` says if the compositor applies it. The region has no effect until the compositor applies it |
+| `PhosphorWayland::OutputPowerManager`      | Per-output DPMS power control over `zwlr_output_power_manager_v1`. Tracks outputs across hotplug, reports `Mode::On` or `Mode::Off`, and sends `set_mode` requests |
 
 ## Use
 

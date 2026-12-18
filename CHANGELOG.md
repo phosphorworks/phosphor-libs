@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-wayland: add `OutputPowerManager` (`OutputPowerManager.h`) wrapping `zwlr_output_power_manager_v1` for
+  per-output DPMS power state tracking, hotplug lifecycle management, and `setOutputPower()` / `setAllOutputsPower()`
+  requests.
 - phosphor-protocol: add `StripPreviewKey::Link`, `StripModelKey::Link`, and `ScrollColumnGroupKey` constants in
   `ServiceConstants.h` for linked-column strip payloads.
 - phosphor-protocol: add zero-allocation `bypassReasonFromWireString(QStringView)` overload in `DragTypes.h`.
