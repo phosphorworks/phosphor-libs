@@ -372,24 +372,25 @@ inline constexpr QLatin1String Windows("windows");
 }
 
 /// Keys of the drop-proxy JSON a shell registers on
-/// org.phosphor_works.Placement.WindowDrag (registerDropProxy). The Phosphor shell's
-/// placement map is a miniature of a snapping screen's zones; registering it
-/// as a drop proxy lets a real compositor drag that lands on the miniature
-/// resolve to the full-size zone under the cursor. The shell builds the
-/// object (phosphor-shell-libs/libs/phosphor-shell/src/placementmapparser.cpp),
+/// org.phosphor_works.Placement.WindowDrag (registerDropProxy). A shell's
+/// placement map is a miniature of a screen's placement targets (snapping
+/// zones, tiling slots, or scrolling columns). Registering it as a drop proxy
+/// lets a compositor drag on the miniature resolve to the full-size target
+/// under the cursor. The shell builds the object
+/// (phosphor-shell-libs/libs/phosphor-shell/src/placementmapparser.cpp), and
 /// the daemon's drop proxy parses it.
-/// Every rect is [x, y, w, h] in the registering screen's LOGICAL pixels,
-/// the units the compositor lays windows out in (not the output's device
-/// pixels, which differ on a scaled output), with the screen's top-left
-/// corner as the origin.
+/// Every rect uses [x, y, w, h] in the registering screen's logical pixels,
+/// with the screen's top-left corner as the origin. Logical pixels are the
+/// units the compositor uses for window layout, rather than device pixels on a
+/// scaled output.
 namespace DropProxyKey {
 /// The miniature's bounding rect on its screen. A cursor outside it is not
-/// over the proxy at all.
+/// over the proxy.
 inline constexpr QLatin1String Rect("rect");
-/// Array of cells, one per drawn zone, each {id, rect}.
+/// Array of cells, one per drawn placement target, each {id, rect}.
 inline constexpr QLatin1String Cells("cells");
-/// A cell's target: the snapping zone id, braces included, as the layout
-/// interfaces spell it.
+/// A cell's target identifier (for example a snapping zone id with braces, or
+/// a tiling or scrolling target id as the layout interfaces spell it).
 inline constexpr QLatin1String Id("id");
 }
 

@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Phosphor Works Team
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-# PhosphorWayland unit tests, on the offscreen platform: no compositor, so no
-# protocol traffic. They cover what the library decides without one.
+# PhosphorWayland unit tests on the offscreen platform. Most tests run without a
+# compositor, while test_outputpowermanager runs an in-process libwayland server
+# over a socket pair.
 
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
@@ -41,6 +42,44 @@ phosphorwayland_add_test(test_wayland_dod)
 target_link_libraries(test_wayland_dod PRIVATE ${CMAKE_DL_LIBS})
 phosphorwayland_add_test(test_wayland_benchmark)
 set_property(TEST test_wayland_benchmark APPEND PROPERTY LABELS "bench")
+
+# OutputPowerManager against an in-process libwayland server over a socket pair.
+find_package(Wayland REQUIRED COMPONENTS Server)
+set(_pw_test_gen_dir ${CMAKE_CURRENT_BINARY_DIR}/generated-protocols)
+file(MAKE_DIRECTORY ${_pw_test_gen_dir})
+add_custom_command(
+    OUTPUT ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-server-protocol.h
+           ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
+    COMMAND ${WAYLAND_SCANNER} server-header
+            ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/wlr-output-power-management-unstable-v1.xml
+            ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-server-protocol.h
+    COMMAND ${WAYLAND_SCANNER} private-code
+            ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/wlr-output-power-management-unstable-v1.xml
+            ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/wlr-output-power-management-unstable-v1.xml
+    COMMENT "PhosphorWayland tests: generating wlr-output-power-management server code"
+)
+set_source_files_properties(
+    ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
+    PROPERTIES
+        SKIP_PRECOMPILE_HEADERS ON
+        SKIP_UNITY_BUILD_INCLUSION ON
+)
+add_library(phosphorwayland_test_outputpower_server STATIC
+    ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-server-protocol.h
+    ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
+)
+set_target_properties(phosphorwayland_test_outputpower_server PROPERTIES UNITY_BUILD OFF AUTOMOC OFF)
+target_include_directories(phosphorwayland_test_outputpower_server PUBLIC ${_pw_test_gen_dir})
+target_link_libraries(phosphorwayland_test_outputpower_server PUBLIC Wayland::Server)
+
+phosphorwayland_add_test(test_outputpowermanager)
+target_link_libraries(test_outputpowermanager
+    PRIVATE
+        phosphorwayland_test_outputpower_server
+        Wayland::Client
+)
+set_tests_properties(test_outputpowermanager PROPERTIES TIMEOUT 30)
 
 # Exercises SessionLockWindow's QWaylandShellSurface contract directly (no live
 # compositor needed). Compiles sessionlockwindow.cpp directly because QPA helper
