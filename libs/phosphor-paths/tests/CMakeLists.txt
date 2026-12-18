@@ -32,5 +32,8 @@ endfunction()
 phosphor_paths_add_test(phosphor_paths_test_suite_directories test_suite_directories.cpp)
 phosphor_paths_add_test(phosphor_paths_test_tree_move test_tree_move.cpp)
 phosphor_paths_add_test(phosphor_paths_test_translations test_translations.cpp)
+set_property(TEST phosphor_paths_test_translations APPEND PROPERTY ENVIRONMENT_MODIFICATION
+    "QT_LOGGING_RULES=unset:"
+    "QT_LOGGING_CONF=unset:")
 phosphor_paths_add_test(phosphor_paths_test_isolated_home test_isolated_home.cpp)
 phosphor_paths_add_test(phosphor_paths_test_qml_runtime test_qml_runtime.cpp)
