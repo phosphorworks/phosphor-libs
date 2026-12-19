@@ -19,6 +19,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-wayland: add `XdgActivation` (`XdgActivation.h`), a client of `xdg-activation-v1`. It requests an
+  activation token with the app ID, the surface and the serial of the input event, and gives the token as a
+  `QFuture<QString>`. It binds the protocol through Qt's own registry, so it works with any Qt Wayland shell
+  integration and waits for nothing. It binds again when Qt reconnects to a restarted compositor. A canceled future
+  ends its request. It sends no app ID longer than 255 bytes or with control characters, and it refuses a token that
+  is too long, not valid UTF-8 or has control characters.
 - phosphor-wayland: add `OutputPowerManager` (`OutputPowerManager.h`) wrapping `zwlr_output_power_manager_v1` for
   per-output DPMS power state tracking, hotplug lifecycle management, and `setOutputPower()` / `setAllOutputsPower()`
   requests.
@@ -199,6 +205,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-wayland: `BackgroundEffect` binds `ext_background_effect_manager_v1` through Qt's own registry, not
+  through the phosphorwayland shell integration. Blur now works on every Qt Wayland window with any Qt Wayland shell
+  integration. `instance()` waits for no answer of the compositor: `blurSupported` is false until the capabilities
+  arrive, and `blurSupportedChanged` then reports them. A region set before that is sent when they arrive. It binds
+  again when Qt reconnects to a restarted compositor. A second advertised manager takes over when the compositor
+  removes the bound one, and blur goes on while its capabilities are on their way. `instance()` returns null without
+  an application object.
 - phosphor-protocol: return static `QStringLiteral` values from `toWireString(DragBypassReason)`, use `QStringLiteral`
   service constants in `ClientHelpers`, check environment switches directly through `std::getenv` without `QByteArray`
   allocations in `ServiceConstants.h`, use a fast base-10 ASCII check in `BridgeRegistrationResult::validationError()`,

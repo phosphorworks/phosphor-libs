@@ -1,12 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-// BackgroundEffect without a compositor: the offscreen platform, where the
-// phosphorwayland shell integration is not loaded. What this covers is the
-// no-op contract and the per-window bookkeeping. The protocol traffic itself
-// (the manager's capabilities, the per-surface object across a wl_surface
-// recreation) needs a compositor that speaks ext-background-effect-v1, which
-// the test environment does not have.
+// BackgroundEffect without a compositor: the offscreen platform, where Qt has
+// no Wayland connection. What this covers is the no-op contract and the
+// per-window bookkeeping. test_backgroundeffectbinding covers the manager
+// binding and its capabilities against an in-process server. The rest needs
+// Qt's own Wayland connection, which BackgroundEffect binds on and which the
+// offscreen platform does not have: the step from a capabilities change to
+// blurSupportedChanged, a region set before the capabilities arrive, the
+// effect kept while a new manager's capabilities are on their way, the rebind
+// after Qt reconnects, and the per-surface object across a wl_surface
+// recreation. Those need a live check in a nested compositor.
 
 #include <PhosphorWayland/BackgroundEffect.h>
 
