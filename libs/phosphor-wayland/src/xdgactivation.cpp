@@ -195,6 +195,11 @@ QFuture<QString> XdgActivation::requestToken(QWindow* window, const QString& app
         qCWarning(lcXdgActivation) << "requestToken(QWindow*) needs an instance for Qt's display";
         return emptyToken();
     }
+    // An inert instance, such as one constructed off the GUI thread, reads
+    // none of Qt's state.
+    if (!activationSupported(d->state)) {
+        return emptyToken();
+    }
     return requestToken(requestFor(window, appId));
 }
 

@@ -337,13 +337,15 @@ private:
 
 /// The client proxies of a connection that the state left. Nothing destroys
 /// them on the wire, as Qt keeps a replaced connection allocated. The test
-/// frees them before the connection goes.
+/// frees them before the connection goes. take() records them while the
+/// state still owns them, and arm() hands them over once the state left
+/// them, so that a test that fails in between frees each proxy once.
 struct LeftProxies
 {
     ~LeftProxies()
     {
-        for (wl_proxy* proxy : proxies) {
-            wl_proxy_destroy(proxy);
+        for (std::size_t i = 0; i < armed; ++i) {
+            wl_proxy_destroy(proxies[i]);
         }
     }
     void take(ActivationState& state)
@@ -353,7 +355,12 @@ struct LeftProxies
             proxies.push_back(reinterpret_cast<wl_proxy*>(entry->token));
         }
     }
+    void arm()
+    {
+        armed = proxies.size();
+    }
     std::vector<wl_proxy*> proxies;
+    std::size_t armed = 0;
 };
 
 QFuture<QString> requestOn(ActivationState& state)
@@ -909,6 +916,7 @@ private Q_SLOTS:
         PhosphorWayland::activationGlobalRemoved(path.state, oldName);
         // Qt removes the other globals of the connection too.
         PhosphorWayland::activationGlobalRemoved(path.state, oldName + 1);
+        left.arm();
         QVERIFY(!open.isFinished());
         QCOMPARE(wl_proxy_get_user_data(oldToken), nullptr);
 
@@ -948,12 +956,43 @@ private Q_SLOTS:
         before.breakConnection();
         QVERIFY(!before.pump());
         PhosphorWayland::activationGlobalRemoved(path.state, oldName);
+        left.arm();
         QVERIFY(path.changes.empty());
         QtRegistry newRegistry(after.clientDisplay, path.state);
         QVERIFY(after.pump());
         QVERIFY(path.changes.empty());
         PhosphorWayland::activationConnected(path.state);
         QCOMPARE(path.changes, std::vector<bool>{false});
+        oldRegistry.reset();
+    }
+
+    // The new connection has the global and the old one had none: support
+    // comes at connected(), not with the global.
+    void supportComesAtConnectedWhenOnlyTheNewConnectionHasIt()
+    {
+        ActivationServer before;
+        before.advertiseSeatAndCompositor();
+        ActivationServer after;
+        after.advertiseActivation();
+        QtPath path;
+        auto oldRegistry = std::make_unique<QtRegistry>(before.clientDisplay, path.state);
+        QVERIFY(before.pump());
+        PhosphorWayland::activationConnected(path.state);
+        QVERIFY(!PhosphorWayland::activationSupported(path.state));
+        QVERIFY(path.changes.empty());
+
+        before.breakConnection();
+        QVERIFY(!before.pump());
+        // Qt removes the globals of the broken connection: a wl_seat and a
+        // wl_compositor.
+        PhosphorWayland::activationGlobalRemoved(path.state, 1);
+        PhosphorWayland::activationGlobalRemoved(path.state, 2);
+        QtRegistry newRegistry(after.clientDisplay, path.state);
+        QVERIFY(after.pump());
+        QVERIFY(PhosphorWayland::activationSupported(path.state));
+        QVERIFY(path.changes.empty());
+        PhosphorWayland::activationConnected(path.state);
+        QCOMPARE(path.changes, std::vector<bool>{true});
         oldRegistry.reset();
     }
 
@@ -980,6 +1019,7 @@ private Q_SLOTS:
         before.breakConnection();
         QVERIFY(!before.pump());
         PhosphorWayland::activationGlobalRemoved(path.state, oldName);
+        left.arm();
         auto newRegistry = std::make_unique<QtRegistry>(after.clientDisplay, path.state);
         QVERIFY(after.pump());
         const QFuture<QString> second = requestOn(path.state);
@@ -988,6 +1028,7 @@ private Q_SLOTS:
         left.take(path.state);
 
         PhosphorWayland::activationDisplayClosed(path.state);
+        left.arm();
         QCOMPARE(resultOf(first), QString());
         QCOMPARE(resultOf(second), QString());
         QVERIFY(!PhosphorWayland::activationSupported(path.state));
@@ -1020,6 +1061,7 @@ private Q_SLOTS:
 
         QtRegistry newRegistry(after.clientDisplay, path.state);
         QVERIFY(after.pump());
+        left.arm();
         QVERIFY(!open.isFinished());
         PhosphorWayland::activationConnected(path.state);
         QCOMPARE(resultOf(open), QString());
