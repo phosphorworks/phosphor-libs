@@ -20,3 +20,4 @@
 #include <PhosphorWayland/SessionLock.h>
 #include <PhosphorWayland/SinglePixelBuffer.h>
 #include <PhosphorWayland/ToplevelDrag.h>
+#include <PhosphorWayland/XdgActivation.h>

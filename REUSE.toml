@@ -76,6 +76,11 @@ SPDX-FileCopyrightText = ["2019 Purism SPC"]
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
+path = "libs/phosphor-wayland/protocols/xdg-activation-v1.xml"
+SPDX-FileCopyrightText = ["2020 Aleix Pol Gonzalez", "2020 Carlos Garnacho"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
 path = "libs/phosphor-wayland/protocols/xdg-toplevel-drag-v1.xml"
 SPDX-FileCopyrightText = ["2023 David Redondo"]
 SPDX-License-Identifier = "MIT"

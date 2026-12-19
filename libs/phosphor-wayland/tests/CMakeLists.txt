@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Phosphor Works Team
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-# PhosphorWayland unit tests on the offscreen platform. Most tests run without a
-# compositor, while test_outputpowermanager runs an in-process libwayland server
-# over a socket pair.
+# PhosphorWayland unit tests. Most tests run on the offscreen platform without a
+# compositor. test_outputpowermanager, test_xdgactivation and
+# test_backgroundeffectbinding run an in-process libwayland server over a
+# socket pair.
 
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
@@ -43,28 +44,32 @@ target_link_libraries(test_wayland_dod PRIVATE ${CMAKE_DL_LIBS})
 phosphorwayland_add_test(test_wayland_benchmark)
 set_property(TEST test_wayland_benchmark APPEND PROPERTY LABELS "bench")
 
-# OutputPowerManager against an in-process libwayland server over a socket pair.
+# Server code of the protocols that the tests below serve from an in-process
+# libwayland server.
 find_package(Wayland REQUIRED COMPONENTS Server)
 set(_pw_test_gen_dir ${CMAKE_CURRENT_BINARY_DIR}/generated-protocols)
 file(MAKE_DIRECTORY ${_pw_test_gen_dir})
-add_custom_command(
-    OUTPUT ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-server-protocol.h
-           ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
-    COMMAND ${WAYLAND_SCANNER} server-header
-            ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/wlr-output-power-management-unstable-v1.xml
-            ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-server-protocol.h
-    COMMAND ${WAYLAND_SCANNER} private-code
-            ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/wlr-output-power-management-unstable-v1.xml
-            ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/wlr-output-power-management-unstable-v1.xml
-    COMMENT "PhosphorWayland tests: generating wlr-output-power-management server code"
-)
-set_source_files_properties(
-    ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
-    PROPERTIES
+function(phosphorwayland_test_server_protocol _name)
+    add_custom_command(
+        OUTPUT ${_pw_test_gen_dir}/${_name}-server-protocol.h
+               ${_pw_test_gen_dir}/${_name}-protocol.c
+        COMMAND ${WAYLAND_SCANNER} server-header
+                ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/${_name}.xml
+                ${_pw_test_gen_dir}/${_name}-server-protocol.h
+        COMMAND ${WAYLAND_SCANNER} private-code
+                ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/${_name}.xml
+                ${_pw_test_gen_dir}/${_name}-protocol.c
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/${_name}.xml
+        COMMENT "PhosphorWayland tests: generating ${_name} server code"
+    )
+    set_source_files_properties(${_pw_test_gen_dir}/${_name}-protocol.c PROPERTIES
         SKIP_PRECOMPILE_HEADERS ON
         SKIP_UNITY_BUILD_INCLUSION ON
-)
+    )
+endfunction()
+
+# OutputPowerManager against an in-process libwayland server over a socket pair.
+phosphorwayland_test_server_protocol(wlr-output-power-management-unstable-v1)
 add_library(phosphorwayland_test_outputpower_server STATIC
     ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-server-protocol.h
     ${_pw_test_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
@@ -80,6 +85,52 @@ target_link_libraries(test_outputpowermanager
         Wayland::Client
 )
 set_tests_properties(test_outputpowermanager PROPERTIES TIMEOUT 30)
+
+phosphorwayland_test_server_protocol(xdg-activation-v1)
+phosphorwayland_test_server_protocol(ext-background-effect-v1)
+
+# XdgActivation against an in-process libwayland server over a socket pair.
+phosphorwayland_add_test(test_xdgactivation)
+# Compiles xdgactivationstate.cpp directly as well, for the functions that
+# follow Qt's display, because the library keeps its symbols hidden.
+target_sources(test_xdgactivation PRIVATE
+    FakeWaylandServer.h
+    ../src/xdgactivationstate.cpp
+    ${_pw_test_gen_dir}/xdg-activation-v1-server-protocol.h
+    ${_pw_test_gen_dir}/xdg-activation-v1-protocol.c
+)
+target_include_directories(test_xdgactivation PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${_ps_gen_dir}
+    ${_pw_test_gen_dir}
+)
+target_link_libraries(test_xdgactivation PRIVATE Wayland::Client Wayland::Server)
+set_target_properties(test_xdgactivation PROPERTIES UNITY_BUILD OFF)
+set_tests_properties(test_xdgactivation PROPERTIES TIMEOUT 30)
+
+# The binding that BackgroundEffect owns, against an in-process libwayland
+# server. Compiles backgroundeffectbinding.cpp directly because the library
+# keeps its symbols hidden. The one protocol code file serves both ends.
+add_executable(test_backgroundeffectbinding
+    test_backgroundeffectbinding.cpp
+    FakeWaylandServer.h
+    ../src/backgroundeffectbinding.cpp
+    ${_pw_test_gen_dir}/ext-background-effect-v1-server-protocol.h
+    ${_pw_test_gen_dir}/ext-background-effect-v1-protocol.c
+)
+set_target_properties(test_backgroundeffectbinding PROPERTIES AUTOMOC ON UNITY_BUILD OFF)
+target_compile_features(test_backgroundeffectbinding PRIVATE cxx_std_20)
+target_include_directories(test_backgroundeffectbinding PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${_ps_gen_dir}
+    ${_pw_test_gen_dir}
+)
+target_link_libraries(test_backgroundeffectbinding PRIVATE Qt6::Test Qt6::Core Wayland::Client Wayland::Server)
+# The client header of the protocol comes from the library's generation step.
+add_dependencies(test_backgroundeffectbinding PhosphorWayland)
+add_test(NAME test_backgroundeffectbinding COMMAND test_backgroundeffectbinding)
+phosphor_apply_test_isolation(test_backgroundeffectbinding)
+set_tests_properties(test_backgroundeffectbinding PROPERTIES LABELS "phosphorwayland" TIMEOUT 30)
 
 # Exercises SessionLockWindow's QWaylandShellSurface contract directly (no live
 # compositor needed). Compiles sessionlockwindow.cpp directly because QPA helper

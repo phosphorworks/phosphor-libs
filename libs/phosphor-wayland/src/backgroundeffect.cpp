@@ -5,7 +5,7 @@
 
 #include "backgroundeffect_internal.h"
 #include "qpa/background_effect_protocol.h"
-#include "qpa/layershellintegration.h"
+#include "qtwaylanddisplay_internal.h"
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -17,10 +17,8 @@
 #include <QPointer>
 #include <QThread>
 #include <QWindow>
-// Private Qt Wayland: no public API gives the wl_surface of a QWindow with its lifetime signals, or loads the shell
-// integration.
-#include <QtWaylandClient/private/qwaylanddisplay_p.h>
-#include <QtWaylandClient/private/qwaylandintegration_p.h>
+// Private Qt Wayland: no public API gives the wl_surface of a QWindow with its lifetime signals, or the
+// wl_compositor of Qt's connection.
 #include <QtWaylandClient/private/qwaylandsurface_p.h>
 #include <QtWaylandClient/private/qwaylandwindow_p.h>
 
@@ -31,8 +29,9 @@ namespace PhosphorWayland {
 namespace {
 
 QPointer<BackgroundEffect> s_instance;
-// What blurSupportedChanged last said, so a capabilities event that changes
-// nothing about blur (a future capability bit) emits nothing.
+// What blurSupportedChanged last said, and what isBlurSupported() answers. A
+// capabilities event that changes nothing about blur (a future capability
+// bit) emits nothing.
 bool s_reportedSupport = false;
 
 class WindowBlur;
@@ -42,18 +41,20 @@ class WindowBlur;
 using WindowBlurRegistry = QHash<const QWindow*, WindowBlur*>;
 Q_GLOBAL_STATIC(WindowBlurRegistry, s_windowBlurs)
 
+// The binding of the process's instance. Null while there is none.
+BackgroundEffectBinding* s_binding = nullptr;
+
 ext_background_effect_manager_v1* blurManager()
 {
-    auto* integration = LayerShellIntegration::instance();
-    if (!integration) {
-        return nullptr;
-    }
-    auto* manager = integration->backgroundEffectManager();
-    if (!manager || !(integration->backgroundEffectCapabilities() & EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR)) {
-        return nullptr;
-    }
-    return manager;
+    return s_binding ? PhosphorWayland::blurManager(*s_binding) : nullptr;
 }
+
+BlurSupport currentBlurSupport()
+{
+    return s_binding ? blurSupport(*s_binding) : BlurSupport::Unsupported;
+}
+
+void backgroundEffectCapabilitiesChanged(void* data);
 
 /// One window's blur request and the protocol object that carries it. A child
 /// of the window, so it goes with it. Tracks the window's platform window and
@@ -97,26 +98,8 @@ public:
 
     void setRegion(const QRegion& region)
     {
-        if (m_region == region) {
-            if (!m_window->handle() && !m_effect) {
-                return;
-            }
-            hookPlatformWindow();
-            ::wl_surface* surface = currentSurface();
-            if (!surface) {
-                if (!m_effect) {
-                    return;
-                }
-            } else {
-                const bool wantEffect = !m_region.isEmpty() && blurManager() != nullptr;
-                if (!wantEffect && m_effect == nullptr) {
-                    return;
-                }
-                if (wantEffect && m_effect != nullptr && m_effectSurface == surface && m_waylandWindow
-                    && m_appliedMargins == m_waylandWindow->windowContentMargins()) {
-                    return;
-                }
-            }
+        if (m_region == region && upToDate()) {
+            return;
         }
         m_region = region;
         apply();
@@ -128,14 +111,20 @@ public:
     {
         hookPlatformWindow();
         ::wl_surface* surface = currentSurface();
-        if (m_effect && m_effectSurface != surface) {
+        const BlurSupport support = currentBlurSupport();
+        // An effect object belongs to one surface and to the manager that
+        // made it. A new manager (after the compositor replaced the global)
+        // makes a new one once its capabilities say it blurs: the protocol
+        // allows one per surface, so the old one goes first.
+        if (m_effect
+            && (m_effectSurface != surface
+                || (support == BlurSupport::Supported && m_effectGeneration != s_binding->generation))) {
             destroyEffect();
         }
         if (!surface) {
             return; // Sent from wlSurfaceCreated once there is one.
         }
-        ext_background_effect_manager_v1* manager = blurManager();
-        if (!manager || m_region.isEmpty()) {
+        if (m_region.isEmpty() || support == BlurSupport::Unsupported) {
             if (m_effect) {
                 // Destroying the object removes the effect on the next commit.
                 destroyEffect();
@@ -143,14 +132,21 @@ public:
             }
             return;
         }
-        auto* integration = LayerShellIntegration::instance();
-        QtWayland::wl_compositor* compositor = integration->display()->compositor();
+        // While the capabilities of a new manager are on their way, an
+        // existing effect object stays and takes the new region. The
+        // capabilities apply again when they arrive.
+        if (support == BlurSupport::Unknown && !m_effect) {
+            return;
+        }
+        QtWaylandClient::QWaylandDisplay* display = qtWaylandDisplay();
+        QtWayland::wl_compositor* compositor = display ? display->compositor() : nullptr;
         if (!compositor) {
             return;
         }
         if (!m_effect) {
-            m_effect = ext_background_effect_manager_v1_get_background_effect(manager, surface);
+            m_effect = ext_background_effect_manager_v1_get_background_effect(blurManager(), surface);
             m_effectSurface = surface;
+            m_effectGeneration = s_binding->generation;
         }
         // Window-local to surface-local: a window with client-side decorations
         // has its content inset in the surface by the decoration margins.
@@ -186,6 +182,31 @@ protected:
     }
 
 private:
+    /// Whether the protocol state already matches m_region, so that apply()
+    /// would change nothing.
+    bool upToDate()
+    {
+        if (!m_window->handle() && !m_effect) {
+            return true;
+        }
+        hookPlatformWindow();
+        ::wl_surface* surface = currentSurface();
+        if (!surface || m_region.isEmpty()) {
+            return !m_effect;
+        }
+        switch (currentBlurSupport()) {
+        case BlurSupport::Unsupported:
+            return !m_effect;
+        case BlurSupport::Unknown:
+            return !m_effect
+                || (m_effectSurface == surface && m_appliedMargins == m_waylandWindow->windowContentMargins());
+        case BlurSupport::Supported:
+            break;
+        }
+        return m_effect && m_effectSurface == surface && m_effectGeneration == s_binding->generation
+            && m_appliedMargins == m_waylandWindow->windowContentMargins();
+    }
+
     ::wl_surface* currentSurface() const
     {
         // waylandSurface(), not wlSurface(): the latter takes the window's
@@ -207,8 +228,8 @@ private:
         }
         m_surfaceCreated = connect(waylandWindow, &QtWaylandClient::QWaylandWindow::wlSurfaceCreated, this,
                                    &WindowBlur::apply, Qt::DirectConnection);
-        // Direct, and nothing but the destroy: Qt emits this while it still
-        // holds the surface, which the effect object must not outlive.
+        // Direct, and nothing but the destroy: Qt emits this right after it
+        // destroys the surface. Only the destroy request may follow.
         m_surfaceDestroyed = connect(waylandWindow, &QtWaylandClient::QWaylandWindow::wlSurfaceDestroyed, this,
                                      &WindowBlur::destroyEffect, Qt::DirectConnection);
     }
@@ -228,6 +249,7 @@ private:
         ext_background_effect_surface_v1_destroy(m_effect);
         m_effect = nullptr;
         m_effectSurface = nullptr;
+        m_effectGeneration = 0;
         m_appliedMargins = QMargins();
     }
 
@@ -239,36 +261,100 @@ private:
     QMetaObject::Connection m_surfaceDestroyed;
     ext_background_effect_surface_v1* m_effect = nullptr;
     ::wl_surface* m_effectSurface = nullptr;
+    /// The BackgroundEffectBinding::generation of the manager that made
+    /// m_effect.
+    uint64_t m_effectGeneration = 0;
 };
 
 } // namespace
 
 BackgroundEffect::BackgroundEffect(QObject* parent)
     : QObject(parent)
+    , m_binding(std::make_unique<BackgroundEffectBinding>())
 {
-    // Qt loads the shell integration with the first window, and only it binds
-    // the manager. Load it now, so blurSupported is already true or false for
-    // real when the app first asks, rather than false until a window exists.
-    if (auto* wayland = QtWaylandClient::QWaylandIntegration::instance()) {
-        wayland->shellIntegration();
+    s_instance = this;
+    s_reportedSupport = false;
+    m_binding->changed = &backgroundEffectCapabilitiesChanged;
+    s_binding = m_binding.get();
+    QtWaylandClient::QWaylandDisplay* display = qtWaylandDisplay();
+    // Qt dispatches its connection on the GUI thread, and the binding is
+    // used only there.
+    const QCoreApplication* app = QCoreApplication::instance();
+    const bool onGuiThread = app && QThread::currentThread() == app->thread();
+    Q_ASSERT_X(onGuiThread, "BackgroundEffect", "construct on the GUI thread");
+    if (display && !onGuiThread) {
+        qCWarning(lcBackgroundEffect) << "BackgroundEffect created off the GUI thread stays inert";
+        display = nullptr;
     }
-    s_reportedSupport = isBlurSupported();
+    if (!display) {
+        return;
+    }
+    // The manager is bound through Qt's own registry, not through a shell
+    // integration, so blur works on every Qt Wayland window. Nothing waits
+    // for the compositor: the bind goes out now, and the capabilities that
+    // answer it say whether blur is supported (blurSupportedChanged).
+    attachBackgroundEffect(*m_binding, display->wl_display());
+    const auto add = [this, display](const QtWaylandClient::QWaylandDisplay::RegistryGlobal& global) {
+        // Qt makes a new connection when it reconnects to a restarted
+        // compositor, and announces its globals before connected().
+        if (m_binding->display != display->wl_display()) {
+            if (m_binding->display) {
+                abandonBackgroundEffect(*m_binding);
+            }
+            attachBackgroundEffect(*m_binding, display->wl_display());
+        }
+        addBackgroundEffectGlobal(*m_binding, global.registry, global.id, global.interface.toLatin1().constData(),
+                                  global.version);
+    };
+    for (const auto& global : display->globals()) {
+        add(global);
+    }
+    connect(display, &QtWaylandClient::QWaylandDisplay::globalAdded, this, add);
+    // On a reconnect, Qt removes every global of the broken connection
+    // first: the binding then abandons that connection with no signal, so a
+    // compositor that comes back with blur reports no change.
+    connect(display, &QtWaylandClient::QWaylandDisplay::globalRemoved, this,
+            [this](const QtWaylandClient::QWaylandDisplay::RegistryGlobal& global) {
+                removeBackgroundEffectGlobal(*m_binding, global.id);
+            });
+    // connected() comes after the globals of a new connection. A connection
+    // without the manager has no capabilities to wait for, so blur support
+    // ends now. Each window sends its region again when its new surface
+    // comes, or when the capabilities arrive (WindowBlur::apply).
+    connect(display, &QtWaylandClient::QWaylandDisplay::connected, this, [] {
+        backgroundEffectCapabilitiesChanged(nullptr);
+    });
+}
+
+BackgroundEffect::~BackgroundEffect()
+{
+    if (s_binding == m_binding.get()) {
+        s_binding = nullptr;
+    }
+    releaseBackgroundEffect(*m_binding);
 }
 
 BackgroundEffect* BackgroundEffect::instance()
 {
-    Q_ASSERT_X(qobject_cast<QGuiApplication*>(QCoreApplication::instance()), "BackgroundEffect::instance",
-               "requires a QGuiApplication");
-    Q_ASSERT(QThread::currentThread() == QCoreApplication::instance()->thread());
+    QCoreApplication* app = QCoreApplication::instance();
+    Q_ASSERT_X(qobject_cast<QGuiApplication*>(app), "BackgroundEffect::instance", "requires a QGuiApplication");
+    Q_ASSERT(app && QThread::currentThread() == app->thread());
     if (!s_instance) {
-        s_instance = new BackgroundEffect(QCoreApplication::instance());
+        if (!app) {
+            qCWarning(lcBackgroundEffect) << "BackgroundEffect::instance() needs a QGuiApplication";
+            return nullptr;
+        }
+        // The constructor sets s_instance.
+        new BackgroundEffect(app);
     }
     return s_instance;
 }
 
 bool BackgroundEffect::isBlurSupported() const
 {
-    return blurManager() != nullptr;
+    // What blurSupportedChanged last said: it stands while the capabilities
+    // of a new manager are on their way.
+    return s_reportedSupport;
 }
 
 void BackgroundEffect::setBlurRegion(QWindow* window, const QRegion& region)
@@ -292,7 +378,9 @@ QRegion BackgroundEffect::blurRegion(const QWindow* window) const
     return blur ? blur->region() : QRegion();
 }
 
-void backgroundEffectCapabilitiesChanged()
+namespace {
+
+void backgroundEffectCapabilitiesChanged(void*)
 {
     if (!s_instance) {
         // Nothing has asked for blur, so no window holds a region to resend.
@@ -314,12 +402,18 @@ void backgroundEffectCapabilitiesChanged()
             }
         }
     }
-    const bool supported = s_instance->isBlurSupported();
+    const BlurSupport support = currentBlurSupport();
+    if (support == BlurSupport::Unknown) {
+        return;
+    }
+    const bool supported = support == BlurSupport::Supported;
     if (supported != s_reportedSupport) {
         s_reportedSupport = supported;
         Q_EMIT s_instance->blurSupportedChanged(supported);
     }
 }
+
+} // namespace
 
 } // namespace PhosphorWayland
 

@@ -8,6 +8,7 @@
 
 #include <PhosphorWayland/OutputPowerManager.h>
 
+#include "FakeWaylandServer.h"
 #include "wlr-output-power-management-unstable-v1-server-protocol.h"
 
 #include <QList>
@@ -24,18 +25,14 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <poll.h>
-#include <sys/socket.h>
 #include <vector>
 
 using PhosphorWayland::OutputPowerManager;
 
 namespace {
 
-class FakeCompositor
+class FakeCompositor : public FakeWaylandServer
 {
-    Q_DISABLE_COPY_MOVE(FakeCompositor)
-
 public:
     struct OutputSpec
     {
@@ -58,28 +55,9 @@ public:
         wl_resource* resource = nullptr;
     };
 
-    FakeCompositor()
-    {
-        display = wl_display_create();
-        if (!display) {
-            qFatal("wl_display_create failed");
-        }
-        int fds[2];
-        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0) {
-            qFatal("socketpair failed");
-        }
-        client = wl_client_create(display, fds[0]);
-        if (!client) {
-            qFatal("wl_client_create failed");
-        }
-        clientDisplay = wl_display_connect_to_fd(fds[1]);
-        if (!clientDisplay) {
-            qFatal("wl_display_connect_to_fd failed");
-        }
-    }
-
     ~FakeCompositor()
     {
+        shutdown();
         for (auto& spec : outputs) {
             if (spec->global) {
                 wl_global_destroy(spec->global);
@@ -90,46 +68,6 @@ public:
             wl_global_destroy(managerGlobal);
             managerGlobal = nullptr;
         }
-        if (clientDisplay) {
-            wl_display_disconnect(clientDisplay);
-            clientDisplay = nullptr;
-        }
-        if (display) {
-            wl_event_loop_dispatch(wl_display_get_event_loop(display), 0);
-            wl_display_destroy(display);
-            display = nullptr;
-        }
-    }
-
-    void pump()
-    {
-        for (int round = 0; round < 8; ++round) {
-            wl_display_flush(clientDisplay);
-            wl_event_loop_dispatch(wl_display_get_event_loop(display), 0);
-            wl_display_flush_clients(display);
-            bool failed = false;
-            while (wl_display_prepare_read(clientDisplay) != 0) {
-                if (wl_display_dispatch_pending(clientDisplay) < 0) {
-                    failed = true;
-                    break;
-                }
-            }
-            if (failed) {
-                break;
-            }
-            pollfd fd{wl_display_get_fd(clientDisplay), POLLIN, 0};
-            if (poll(&fd, 1, 0) > 0) {
-                if (wl_display_read_events(clientDisplay) < 0) {
-                    break;
-                }
-            } else {
-                wl_display_cancel_read(clientDisplay);
-            }
-            if (wl_display_dispatch_pending(clientDisplay) < 0) {
-                break;
-            }
-        }
-        QCOMPARE(wl_display_get_error(clientDisplay), 0);
     }
 
     void advertiseManager()
@@ -193,9 +131,6 @@ public:
         }
     }
 
-    wl_display* display = nullptr;
-    wl_client* client = nullptr;
-    wl_display* clientDisplay = nullptr;
     wl_global* managerGlobal = nullptr;
     std::vector<std::unique_ptr<OutputSpec>> outputs;
     std::vector<std::unique_ptr<PowerBinding>> bindings;
@@ -349,7 +284,7 @@ private Q_SLOTS:
 
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
         QSignalSpy availSpy(&mgr, &OutputPowerManager::availableChanged);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QVERIFY(!mgr.isAvailable());
         QCOMPARE(availSpy.count(), 0);
@@ -372,7 +307,7 @@ private Q_SLOTS:
         QSignalSpy availSpy(&mgr, &OutputPowerManager::availableChanged);
         QSignalSpy powerSpy(&mgr, &OutputPowerManager::outputPowerChanged);
         QSignalSpy outputsSpy(&mgr, &OutputPowerManager::outputsChanged);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QVERIFY(mgr.isAvailable());
         QCOMPARE(availSpy.count(), 1);
@@ -389,7 +324,7 @@ private Q_SLOTS:
 
         // Duplicate identical mode event must not re-emit outputPowerChanged.
         comp.sendMode(dp1, ZWLR_OUTPUT_POWER_V1_MODE_ON);
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(powerSpy.count(), 2);
     }
 
@@ -401,7 +336,7 @@ private Q_SLOTS:
         comp.addOutput(QStringLiteral("HDMI-A-1"), ZWLR_OUTPUT_POWER_V1_MODE_ON);
 
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QSignalSpy powerSpy(&mgr, &OutputPowerManager::outputPowerChanged);
 
@@ -412,7 +347,7 @@ private Q_SLOTS:
 
         // Single output off.
         QVERIFY(mgr.setOutputPower(QStringLiteral("DP-1"), false));
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(comp.setModeCalls.size(), 1);
         QCOMPARE(comp.setModeCalls.at(0).first, QStringLiteral("DP-1"));
         QCOMPARE(comp.setModeCalls.at(0).second, uint32_t(ZWLR_OUTPUT_POWER_V1_MODE_OFF));
@@ -426,7 +361,7 @@ private Q_SLOTS:
         // All outputs off -> sends to both, only HDMI-A-1 transitions.
         comp.setModeCalls.clear();
         QVERIFY(mgr.setAllOutputsPower(false));
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(comp.setModeCalls.size(), 2);
         QCOMPARE(mgr.mode(QStringLiteral("HDMI-A-1")),
                  std::optional<OutputPowerManager::Mode>(OutputPowerManager::Mode::Off));
@@ -437,7 +372,7 @@ private Q_SLOTS:
         // All outputs back on -> both transition.
         comp.setModeCalls.clear();
         QVERIFY(mgr.setAllOutputsPower(true));
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(comp.setModeCalls.size(), 2);
         QVERIFY(mgr.isOutputOn(QStringLiteral("DP-1")));
         QVERIFY(mgr.isOutputOn(QStringLiteral("HDMI-A-1")));
@@ -451,7 +386,7 @@ private Q_SLOTS:
         auto* dp1 = comp.addOutput(QStringLiteral("DP-1"), ZWLR_OUTPUT_POWER_V1_MODE_ON);
 
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(mgr.outputNames(), QStringList({QStringLiteral("DP-1")}));
 
         QSignalSpy outputsSpy(&mgr, &OutputPowerManager::outputsChanged);
@@ -459,14 +394,14 @@ private Q_SLOTS:
 
         // Hot-add a second output.
         comp.addOutput(QStringLiteral("eDP-1"), ZWLR_OUTPUT_POWER_V1_MODE_ON);
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(mgr.outputNames(), QStringList({QStringLiteral("DP-1"), QStringLiteral("eDP-1")}));
         QCOMPARE(powerSpy.count(), 1);
         QCOMPARE(powerSpy.at(0).at(0).toString(), QStringLiteral("eDP-1"));
 
         // Hot-remove DP-1.
         comp.removeOutput(dp1);
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(mgr.outputNames(), QStringList({QStringLiteral("eDP-1")}));
         QVERIFY(!mgr.mode(QStringLiteral("DP-1")).has_value());
         QVERIFY(!mgr.setOutputPower(QStringLiteral("DP-1"), false));
@@ -476,12 +411,12 @@ private Q_SLOTS:
 
         // Replug DP-1 as a new global.
         comp.addOutput(QStringLiteral("DP-1"), ZWLR_OUTPUT_POWER_V1_MODE_OFF);
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(mgr.outputNames(), QStringList({QStringLiteral("eDP-1"), QStringLiteral("DP-1")}));
         QCOMPARE(mgr.mode(QStringLiteral("DP-1")),
                  std::optional<OutputPowerManager::Mode>(OutputPowerManager::Mode::Off));
         QVERIFY(mgr.setOutputPower(QStringLiteral("DP-1"), true));
-        comp.pump();
+        QVERIFY(comp.pump());
         QVERIFY(mgr.isOutputOn(QStringLiteral("DP-1")));
     }
 
@@ -493,13 +428,13 @@ private Q_SLOTS:
         comp.addOutput(QStringLiteral("HDMI-A-1"), ZWLR_OUTPUT_POWER_V1_MODE_ON);
 
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QSignalSpy failedSpy(&mgr, &OutputPowerManager::outputFailed);
         QSignalSpy outputsSpy(&mgr, &OutputPowerManager::outputsChanged);
 
         comp.sendFailed(dp1);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QCOMPARE(failedSpy.count(), 1);
         QCOMPARE(failedSpy.at(0).at(0).toString(), QStringLiteral("DP-1"));
@@ -513,13 +448,13 @@ private Q_SLOTS:
         // setAllOutputsPower skips the failed output and only targets HDMI-A-1.
         comp.setModeCalls.clear();
         QVERIFY(mgr.setAllOutputsPower(false));
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(comp.setModeCalls.size(), 1);
         QCOMPARE(comp.setModeCalls.at(0).first, QStringLiteral("HDMI-A-1"));
 
         // Removing the failed output's wl_output global cleans up cleanly without double destroy.
         comp.removeOutput(dp1);
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(comp.powerHandlesDestroyed, 1);
         QCOMPARE(comp.outputsDestroyed, 1);
     }
@@ -531,7 +466,7 @@ private Q_SLOTS:
         comp.addOutput(QStringLiteral("DP-1"), ZWLR_OUTPUT_POWER_V1_MODE_ON);
 
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
-        comp.pump();
+        QVERIFY(comp.pump());
         QVERIFY(mgr.isAvailable());
         QCOMPARE(mgr.outputNames(), QStringList({QStringLiteral("DP-1")}));
 
@@ -539,7 +474,7 @@ private Q_SLOTS:
         QSignalSpy outputsSpy(&mgr, &OutputPowerManager::outputsChanged);
 
         comp.withdrawManager();
-        comp.pump();
+        QVERIFY(comp.pump());
         QVERIFY(!mgr.isAvailable());
         QCOMPARE(availSpy.count(), 1);
         QCOMPARE(availSpy.at(0).at(0).toBool(), false);
@@ -552,14 +487,14 @@ private Q_SLOTS:
 
         // Re-advertise manager: re-acquires power handle for the existing output.
         comp.advertiseManager();
-        comp.pump();
+        QVERIFY(comp.pump());
         QVERIFY(mgr.isAvailable());
         QCOMPARE(availSpy.count(), 2);
         QCOMPARE(availSpy.at(1).at(0).toBool(), true);
         QCOMPARE(mgr.outputNames(), QStringList({QStringLiteral("DP-1")}));
         QVERIFY(mgr.isOutputOn(QStringLiteral("DP-1")));
         QVERIFY(mgr.setOutputPower(QStringLiteral("DP-1"), false));
-        comp.pump();
+        QVERIFY(comp.pump());
         QVERIFY(!mgr.isOutputOn(QStringLiteral("DP-1")));
     }
 
@@ -572,7 +507,7 @@ private Q_SLOTS:
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
         QSignalSpy powerSpy(&mgr, &OutputPowerManager::outputPowerChanged);
         QSignalSpy outputsSpy(&mgr, &OutputPowerManager::outputsChanged);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         // Mode arrived before name: no empty-name signal emitted.
         QCOMPARE(powerSpy.count(), 0);
@@ -581,7 +516,7 @@ private Q_SLOTS:
 
         // Deliver wl_output::name -> both outputsChanged and deferred outputPowerChanged fire.
         comp.sendDeferredOutputName(dp2);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QCOMPARE(mgr.outputNames(), QStringList({QStringLiteral("DP-2")}));
         QCOMPARE(outputsSpy.count(), 1);
@@ -597,7 +532,7 @@ private Q_SLOTS:
         comp.addOutput(QStringLiteral("DP-1"), ZWLR_OUTPUT_POWER_V1_MODE_OFF);
 
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
-        comp.pump();
+        QVERIFY(comp.pump());
         QVERIFY(!mgr.isAvailable());
         QVERIFY(mgr.outputNames().isEmpty());
 
@@ -606,7 +541,7 @@ private Q_SLOTS:
         QSignalSpy powerSpy(&mgr, &OutputPowerManager::outputPowerChanged);
 
         comp.advertiseManager();
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QVERIFY(mgr.isAvailable());
         QCOMPARE(availSpy.count(), 1);
@@ -625,18 +560,18 @@ private Q_SLOTS:
 
         {
             OutputPowerManager mgr(comp.clientDisplay, nullptr);
-            comp.pump();
+            QVERIFY(comp.pump());
 
             QCOMPARE(mgr.outputNames().size(), 1);
             const QString fallbackName = mgr.outputNames().first();
             QVERIFY(fallbackName.startsWith(QStringLiteral("output-")));
             QVERIFY(mgr.isOutputOn(fallbackName));
             QVERIFY(mgr.setOutputPower(fallbackName, false));
-            comp.pump();
+            QVERIFY(comp.pump());
             QVERIFY(!mgr.isOutputOn(fallbackName));
         }
 
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(comp.powerHandlesDestroyed, comp.powerHandlesCreated);
         QCOMPARE(comp.outputsDestroyed, comp.outputsBound);
         QCOMPARE(comp.managersDestroyed, comp.managersBound);
@@ -651,13 +586,13 @@ private Q_SLOTS:
 
         {
             OutputPowerManager mgr(comp.clientDisplay, nullptr);
-            comp.pump();
+            QVERIFY(comp.pump());
             QCOMPARE(comp.managersBound, 1);
             QCOMPARE(comp.outputsBound, 2);
             QCOMPARE(comp.powerHandlesCreated, 2);
         }
 
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(comp.powerHandlesDestroyed, 2);
         QCOMPARE(comp.outputsDestroyed, 2);
         QCOMPARE(comp.managersDestroyed, 1);
@@ -670,7 +605,7 @@ private Q_SLOTS:
         auto* dp1 = comp.addOutput(QStringLiteral("DP-1"), ZWLR_OUTPUT_POWER_V1_MODE_ON);
 
         auto mgr = std::make_unique<OutputPowerManager>(comp.clientDisplay, nullptr);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         bool destroyedFromSlot = false;
         connect(mgr.get(), &OutputPowerManager::outputsChanged, mgr.get(), [&] {
@@ -679,7 +614,7 @@ private Q_SLOTS:
         });
 
         comp.sendFailed(dp1);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QVERIFY(destroyedFromSlot);
         QCOMPARE(mgr.get(), nullptr);
@@ -697,24 +632,24 @@ private Q_SLOTS:
 
             {
                 OutputPowerManager mgr(comp.clientDisplay, nullptr);
-                comp.pump();
+                QVERIFY(comp.pump());
 
                 QCOMPARE(mgr.outputNames().size(), 1);
                 const QString fallbackName = mgr.outputNames().first();
                 QVERIFY(fallbackName.startsWith(QStringLiteral("output-")));
                 QVERIFY(mgr.isOutputOn(fallbackName));
                 QVERIFY(mgr.setOutputPower(fallbackName, false));
-                comp.pump();
+                QVERIFY(comp.pump());
                 QVERIFY(!mgr.isOutputOn(fallbackName));
 
                 // Removing the global tears down wl_output with wl_output_destroy (not release).
                 comp.removeOutput(out);
-                comp.pump();
+                QVERIFY(comp.pump());
                 QVERIFY(mgr.outputNames().isEmpty());
                 QCOMPARE(comp.powerHandlesDestroyed, comp.powerHandlesCreated);
             }
 
-            comp.pump();
+            QVERIFY(comp.pump());
             QCOMPARE(comp.managersDestroyed, comp.managersBound);
             QCOMPARE(wl_display_get_error(comp.clientDisplay), 0);
         }
@@ -730,7 +665,7 @@ private Q_SLOTS:
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
         QSignalSpy failedSpy(&mgr, &OutputPowerManager::outputFailed);
         QSignalSpy outputsSpy(&mgr, &OutputPowerManager::outputsChanged);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         // Failed arrived before name: power proxy destroyed, signal deferred.
         QCOMPARE(comp.powerHandlesDestroyed, 1);
@@ -740,7 +675,7 @@ private Q_SLOTS:
 
         // Delivering wl_output::name flushes the deferred outputFailed signal without outputsChanged.
         comp.sendDeferredOutputName(dp3);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QCOMPARE(failedSpy.count(), 1);
         QCOMPARE(failedSpy.at(0).at(0).toString(), QStringLiteral("DP-3"));
@@ -757,14 +692,14 @@ private Q_SLOTS:
         dp1->failOnSetMode = true;
 
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
-        comp.pump();
+        QVERIFY(comp.pump());
         QVERIFY(mgr.isOutputOn(QStringLiteral("DP-1")));
 
         QSignalSpy failedSpy(&mgr, &OutputPowerManager::outputFailed);
         QSignalSpy outputsSpy(&mgr, &OutputPowerManager::outputsChanged);
 
         QVERIFY(mgr.setOutputPower(QStringLiteral("DP-1"), false));
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QCOMPARE(comp.powerHandlesDestroyed, 1);
         QCOMPARE(outputsSpy.count(), 1);
@@ -783,7 +718,7 @@ private Q_SLOTS:
         auto* second = comp.addOutput(QStringLiteral("DP-1"), ZWLR_OUTPUT_POWER_V1_MODE_OFF);
 
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         // outputNames() deduplicates. mode() prefers the newest live output.
         QCOMPARE(mgr.outputNames(), QStringList({QStringLiteral("DP-1")}));
@@ -794,7 +729,7 @@ private Q_SLOTS:
         // setOutputPower() sends set_mode to every matching live handle.
         comp.setModeCalls.clear();
         QVERIFY(mgr.setOutputPower(QStringLiteral("DP-1"), true));
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(comp.setModeCalls.size(), 2);
         QCOMPARE(comp.setModeCalls.at(0), qMakePair(QStringLiteral("DP-1"), uint32_t(ZWLR_OUTPUT_POWER_V1_MODE_ON)));
         QCOMPARE(comp.setModeCalls.at(1), qMakePair(QStringLiteral("DP-1"), uint32_t(ZWLR_OUTPUT_POWER_V1_MODE_ON)));
@@ -802,12 +737,12 @@ private Q_SLOTS:
 
         // Removing the older global leaves the newer one active.
         comp.removeOutput(first);
-        comp.pump();
+        QVERIFY(comp.pump());
         QCOMPARE(mgr.outputNames(), QStringList({QStringLiteral("DP-1")}));
         QVERIFY(mgr.isOutputOn(QStringLiteral("DP-1")));
 
         comp.removeOutput(second);
-        comp.pump();
+        QVERIFY(comp.pump());
         QVERIFY(mgr.outputNames().isEmpty());
     }
 
@@ -818,11 +753,11 @@ private Q_SLOTS:
         auto* dp1 = comp.addOutput(QStringLiteral("DP-1"), ZWLR_OUTPUT_POWER_V1_MODE_ON);
 
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QSignalSpy powerSpy(&mgr, &OutputPowerManager::outputPowerChanged);
         comp.sendMode(dp1, 99u);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QCOMPARE(powerSpy.count(), 0);
         QCOMPARE(mgr.mode(QStringLiteral("DP-1")),
@@ -837,7 +772,7 @@ private Q_SLOTS:
         comp.addOutput(QStringLiteral("HDMI-A-1"), ZWLR_OUTPUT_POWER_V1_MODE_ON);
 
         OutputPowerManager mgr(comp.clientDisplay, nullptr);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         bool reentered = false;
         bool reentrantSetOk = false;
@@ -849,7 +784,7 @@ private Q_SLOTS:
         });
 
         comp.sendMode(dp1, ZWLR_OUTPUT_POWER_V1_MODE_OFF);
-        comp.pump();
+        QVERIFY(comp.pump());
 
         QVERIFY(reentered);
         QVERIFY(reentrantSetOk);
