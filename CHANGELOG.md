@@ -10,13 +10,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
-### Removed
-
-- phosphor-compositor (0.2.0): remove the legacy `DaemonClient`, `ICompositorBridge`, `IDragHandler`,
-  `IGeometryHandler`, `ILifecycleHandler`, `FloatingCache`, and `ZoneCache` types, and remove the `ICompositorBridge`
-  overloads from `DecorationManager` and `SnapAssistFilter`. Compositor hosts use `IHost` and `IPlacementTransport`
-  instead.
-
 ### Added
 
 - phosphor-wayland: add `XdgActivation` (`XdgActivation.h`), a client of `xdg-activation-v1`. It requests an
@@ -44,14 +37,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-service-idle: add `IdleStore`, `IdleHot`, `IdleInhibitHandle`, `IdleStageSpec`, `IdleInhibitResult`, and
   `IdleTransition` in `IdleStore.h`. The sorted stage ladder and generational idle-inhibition slot map now live in a
   QObject-free, Wayland-free store. `IdleService::store()` exposes read-only access.
-- phosphor-animation: split a Qt Quick-free `PhosphorAnimation::Shaders` (`PhosphorAnimationShaders`) target out of
-  `PhosphorAnimation`. Extend `AnimationUniformExtension` from 672 to 704 bytes (1376-byte total animation UBO) with
-  `iLayerRectInTexture`, `iWindowOpacity`, `iHasSurfaceLayer`, and `iOutputLinearColor`. This is an ABI layout change.
-  Rebuild consumers and pair with matching `phosphor-shader-packs`.
-- phosphor-rendering: add `setExternalUserTexture()`, `clearExternalUserTexture()`, `setExternalBackdropTexture()`,
-  `clearExternalBackdropTexture()`, `setBakedShaders()`, `setBakedBufferShaders()`, `setBlendMode()`,
-  `setBufferTextureFormat()`, and `clearBufferTextureFormat()` on `ShaderPass`. This is an ABI layout change. Rebuild
-  consumers.
+- **Breaking:** phosphor-animation: split a Qt Quick-free `PhosphorAnimation::Shaders` (`PhosphorAnimationShaders`)
+  target out of `PhosphorAnimation`. `AnimationShaderEffect`, `AnimationShaderRegistry`, `AnimationUniformExtension`,
+  `ShaderProfile` and `ShaderProfileTree` move into it, and `PhosphorAnimation` links it publicly. Extend
+  `AnimationUniformExtension` from 672 to 704 bytes (1376-byte total animation UBO) with `iLayerRectInTexture`,
+  `iWindowOpacity`, `iHasSurfaceLayer`, and `iOutputLinearColor`. This is an ABI layout change. Rebuild consumers and
+  pair with matching `phosphor-shader-packs`.
+- **Breaking:** phosphor-rendering: add `setExternalUserTexture()`, `clearExternalUserTexture()`,
+  `setExternalBackdropTexture()`, `clearExternalBackdropTexture()`, `setBakedShaders()`, `setBakedBufferShaders()`,
+  `setBlendMode()`, `setBufferTextureFormat()`, and `clearBufferTextureFormat()` on `ShaderPass`. This is an ABI layout
+  change. Rebuild consumers.
 - phosphor-registry: add `Registry<T>::contains()` for existence checks without `std::shared_ptr` reference-count
   changes, and add `PathKeyedOverrides<T>::findOverride(QStringView)` for zero-allocation prefix lookups.
 - phosphor-surface: add `SurfaceShaderRegistry::pack()` to borrow a registered `SurfacePack` without copying
@@ -59,9 +54,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-compositor: add `TilingBatchPlanner` (`PlacementTilingPlan.h`) and `PlacementTilingHandler`
   (`PlacementTilingHandler.h`) for shared tiling batch planning, managed-screen tracking, cross-output transfers, and
   untile reconciliation. Both operate over `IHost` and `IPlacementTransport`.
-- phosphor-compositor: route `PlacementScreenChangeHandler::reportCrossing()` through
-  `WindowTracking.reportWindowScreenCrossing` and `PlacementSnapAssistHandler::asyncShow()` through
-  `WindowTracking.getSnapAssistCandidates`.
 - phosphor-rendering: add `setAudioSpectrumSpan(std::span<const float>)` on `ShaderPass`, `ShaderNodeRhi`, and
   `ShaderEffect`, and `ZoneUniformExtension::updateFromZonesSpan(std::span<const ZoneData>)`.
 - phosphor-audio: add `SpectrumFrameParser` in `SpectrumFrameParser.h` for QObject-free streaming ASCII bar parsing
@@ -89,7 +81,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-rendering: `PhosphorRendering::Core` (`PhosphorRenderingCore`, `PhosphorRenderingCoreConfig.cmake`), a
   Quick-free core target with `ShaderPass` and `ShaderCompiler` linking only `Qt6::Core`, `Qt6::Gui`,
   `PhosphorShaders::PhosphorShaders` (plus private `Qt6::GuiPrivate` and `Qt6::ShaderToolsPrivate`). `ShaderNodeRhi`
-  adapts `ShaderPass` to `QSGRenderNode`, and `PhosphorRendering` links `PhosphorRendering::Core` publicly.
+  adapts `ShaderPass` to `QSGRenderNode`, and `PhosphorRendering` links `PhosphorRendering::Core` publicly. In a build
+  of phosphor-rendering alone, `PHOSPHOR_RENDERING_QUICK=OFF` builds only the core target. The full tree keeps it on.
 - phosphor-animation: `PhosphorAnimation::Core` (`PhosphorAnimationCore`), a Quick-free shared library for the motion
   runtime (`AnimatedValue`, `Curve`, `Easing`, `Spring`, `MotionSpec`, `IMotionClock`, profiles, and loaders). It links
   only `QtCore`, `QtGui`, `PhosphorRegistry`, and `PhosphorFsLoader`. `PhosphorAnimation::PhosphorAnimation` links it
@@ -101,9 +94,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-compositor: `HostTypes.h` (`WindowId`, `OutputId`, `TimerToken`, bitmask flag types, `WindowSnapshot`,
   `OutputSnapshot`) and `IHost.h` (`IHost`, `IHostObserver`), a typed compositor host interface with generational
   handles and flat value snapshots.
-- phosphor-paths: `applyQmlRuntimeFixes()`. Below Qt 6.12.2 it sets `QV4_GC_TIMELIMIT` to 0, unless the user set it
-  to a number. The incremental garbage collector of these Qt versions can destroy the JavaScript wrapper of a live
-  object (QTBUG-152364). The functions and declared properties of the object then read as undefined.
+- phosphor-compositor: the pure placement decision headers `CentringDecisions.h`, `DesktopArrivalParks.h`,
+  `DesktopMoveStash.h`, `DragPolicyTransition.h`, `GestureEndDecisions.h`, `MinimizeFloatMarks.h`,
+  `PixelSizeDecisions.h`, `PlacementStatement.h`, `PreTileDecisions.h`, `RunningWindowsDecisions.h`,
+  `ScrollDecisions.h`, `StackDecisions.h`, `StripKeys.h`, `UntileDecisions.h`, `WindowContextEdge.h`,
+  `WindowContextHold.h`, `WindowFlagEdges.h` and `WindowScreenDecisions.h`. Out-of-process and in-process compositor
+  hosts share these decisions.
+- phosphor-layer: `ILayerShellTransport::createWindow()` (with `WindowCreateArgs`) and `providesWindows()`. A transport
+  can give the `QQuickWindow` that a `Surface` renders into, such as an offscreen window on a `QQuickRenderControl`.
+  `Surface::rootItem()` gives the root item of Item-rooted content. phosphor-overlay: `ShellState::shellRoot()` gives
+  the root item of an Item-rooted shell.
 - phosphor-control: `PageController::coveredPageIds()`. A page that stands in for other pages, such as a condensed
   page of a group, takes in the domains attached to them: their dirty mark, their Reset and their Discard.
 - phosphor-control: `ApplicationController::canResetPage()` and `StagingDomain::supportsReset()`. A host shows the
@@ -115,7 +115,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   page discards its controller and the dirty domains attached to it. It does not change the other pages or the pages
   under it.
 - phosphor-rules: the `windowTag` window field (`Field::WindowTag`, `WindowQuery::windowTag`), the tag that an app gives
-  a toplevel through the xdg-toplevel-tag-v1 protocol. phosphor-protocol: the `windowTag` metadata key that carries it.
+  a toplevel through the xdg-toplevel-tag-v1 protocol. `BuiltinFieldCount` is now 38.
 - phosphor-control: group pages in the metadata of a control module (`"Group": true`). A group is a node with no QML
   and no controller. The host shows it while one of its children shows.
 - phosphor-control: collapsible pages in the metadata of a control module (`"Collapsible": true`). A page stays
@@ -205,13 +205,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
-- phosphor-wayland: `BackgroundEffect` binds `ext_background_effect_manager_v1` through Qt's own registry, not
-  through the phosphorwayland shell integration. Blur now works on every Qt Wayland window with any Qt Wayland shell
-  integration. `instance()` waits for no answer of the compositor: `blurSupported` is false until the capabilities
+- phosphor-compositor: routes `PlacementScreenChangeHandler::reportCrossing()` through
+  `WindowTracking.reportWindowScreenCrossing` and `PlacementSnapAssistHandler::asyncShow()` through
+  `WindowTracking.getSnapAssistCandidates`.
+- **Breaking:** phosphor-wayland: `BackgroundEffect` binds `ext_background_effect_manager_v1` through Qt's own registry,
+  not through the phosphorwayland shell integration. Blur now works on every Qt Wayland window with any Qt Wayland shell
+  integration. `instance()` waits for no answer of the compositor. `blurSupported` is false until the capabilities
   arrive, and `blurSupportedChanged` then reports them. A region set before that is sent when they arrive. It binds
-  again when Qt reconnects to a restarted compositor. A second advertised manager takes over when the compositor
-  removes the bound one, and blur goes on while its capabilities are on their way. `instance()` returns null without
-  an application object.
+  again when Qt reconnects to a restarted compositor. A second advertised manager takes over when the compositor removes
+  the bound one, and blur goes on while its capabilities are on their way. `instance()` returns null without an
+  application object.
 - phosphor-protocol: return static `QStringLiteral` values from `toWireString(DragBypassReason)`, use `QStringLiteral`
   service constants in `ClientHelpers`, check environment switches directly through `std::getenv` without `QByteArray`
   allocations in `ServiceConstants.h`, use a fast base-10 ASCII check in `BridgeRegistrationResult::validationError()`,
@@ -240,14 +243,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `SingleInstanceService::forward()` skip `setArguments()` when arguments are empty. `ObjectManager` uses direct
   metatype checks and cached D-Bus string names. It batch-demarshals `GetManagedObjects` replies before emitting
   `interfacesAdded` and guards callbacks against reentrant destruction with `QPointer`.
-- phosphor-animation: `AnimationController<Handle>` replaces its dual `std::unordered_map` tables with a paged
-  generational slot pool (32 slots per page), a dense active index list, and a flat open-addressed lookup table
+- **Breaking:** phosphor-animation: `AnimationController<Handle>` replaces its dual `std::unordered_map` tables with a
+  paged generational slot pool (32 slots per page), a dense active index list, and a flat open-addressed lookup table
   with backward-shift deletion for zero steady-state heap allocations and O(1) generational validation per tick.
-  `AnimatedValue<T, Space>` caches curve statefulness, stateful settle time, and the affine overshoot progress
-  range per segment instead of running 49 curve evaluations on every `bounds()`, `sweptSize()`, or `sweptRange()`
-  call. `SurfaceAnimator` moves its internal tracks into a paged generational slot pool with inline
-  `std::optional<AnimatedValue<qreal>>` storage, a reused tick snapshot buffer, and flat vectors for role configs
-  and parked shader reuse. `ProfileTree`, `ShaderProfileTree`, `resolveShaderWithDefault()`, and
+  `AnimatedValue<T, Space>` caches curve statefulness, stateful settle time, and the affine overshoot progress range per
+  segment instead of running 49 curve evaluations on every `bounds()`, `sweptSize()`, or `sweptRange()` call. This
+  changes the `AnimatedValue<T, Space>` layout and breaks the ABI. Rebuild code that uses `AnimatedValue`.
+  `SurfaceAnimator` moves its internal tracks into a paged generational slot pool with inline
+  `std::optional<AnimatedValue<qreal>>` storage, a reused tick snapshot buffer, and flat vectors for role configs and
+  parked shader reuse. `ProfileTree`, `ShaderProfileTree`, `resolveShaderWithDefault()`, and
   `PhosphorProfileRegistry::resolveWithInheritance()` walk ancestor paths through `QStringView` with zero heap
   allocations, and `Profile::withDefaults()` and `CurveRegistry::create()` share `defaultFallbackCurve()`.
   `Easing::tryParse()` and `Spring::tryParse()` parse through `QStringView` and `std::from_chars` with zero heap
@@ -259,15 +263,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   ASCII and bare short names with zero heap allocations. `VirtualScreenId::make()` and `ScreenId::normalizeHexSerial()`
   format numbers with `std::to_chars` into single-allocation strings. `ScreenId::buildBaseId()` writes into a
   single-allocation string.
-- phosphor-channel (0.2.0): `Stream` replaces its `std::map` channel tables with sorted parallel vectors. It replaces
-  its `std::set` scheduling queues with flat vectors and intrusive flags on `StreamWriter` and `StreamReader`. It
-  replaces its `std::deque` event queue with a flat vector and read cursor. `StreamWriter` and `StreamReader` replace
-  their frame deques with circular frame rings. Each ring retains idle string buffers up to 64 KiB per slot and
-  256 KiB total. It releases larger buffers on pop and shrinks to 8 slots when empty past 64 slots. This changes the
-  `Stream`, `StreamWriter`, and `StreamReader` layouts and breaks the ABI (`SOVERSION` 0.2). Rebuild code that uses
-  `Stream`. `StreamWriter::tryWrite()` writes single-fragment frames up to `Options::fragment` directly into the output
-  buffer when idle. `Stream` and `offerRing()` assemble packet headers, credit payloads, hellos, and ring offers on the
-  stack.
+- **Breaking:** phosphor-channel (0.2.0): `Stream` replaces its `std::map` channel tables with sorted parallel vectors.
+  It replaces its `std::set` scheduling queues with flat vectors and intrusive flags on `StreamWriter` and
+  `StreamReader`. It replaces its `std::deque` event queue with a flat vector and read cursor. `StreamWriter` and
+  `StreamReader` replace their frame deques with circular frame rings. Each ring retains idle string buffers up to 64
+  KiB per slot and 256 KiB total. It releases larger buffers on pop and shrinks to 8 slots when empty past 64 slots.
+  This changes the `Stream`, `StreamWriter`, and `StreamReader` layouts and breaks the ABI (`SOVERSION` 0.2). Rebuild
+  code that uses `Stream`. `StreamWriter::tryWrite()` writes single-fragment frames up to `Options::fragment` directly
+  into the output buffer when idle. `Stream` and `offerRing()` assemble packet headers, credit payloads, hellos, and
+  ring offers on the stack.
 - phosphor-control: `SearchRanker::foldForSearch()` uses a zero-allocation ASCII fast path for lowercase input and
   folds uppercase ASCII in one pass. `SearchRanker::editDistance()` uses a single stack row up to 127 UTF-16 code
   units and spills to heap storage past 127. `SearchRanker::closestTitle()` applies a length-difference bound and
@@ -277,18 +281,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   localized lookup keys in a stack buffer of 64 UTF-16 code units and spills to heap storage past 64. `SidebarRows`,
   `PageRegistry`, and `ExtensionSlotModel` reuse static `QString` keys and cache `ExtensionSlotModel::roleNames()`.
   `PageRegistry::pagesInTreeOrder()` keeps up to 64 pending indices on the stack and spills to heap storage past 64.
-- phosphor-layout-api: `CompositeLayoutSource` replaces its `QHash` of connection pairs with parallel connection arrays
-  aligned with `m_sources`. This changes the `CompositeLayoutSource` layout and breaks the ABI. Rebuild code that uses
-  `CompositeLayoutSource`. `CompositeLayoutSource::setSources()` filters up to 8 deduplicated sources on the stack and
-  spills past 8 sources to heap storage. `CompositeLayoutSource::availableLayouts()` returns single-source results
-  directly and moves detached previews during multi-source aggregation without detaching shared vectors.
-  `ScreenClassification::fromJsonValue()` reads JSON strings through `QAnyStringView` without allocating a `QString`.
-- phosphor-overlay: `ShellHost` replaces raw owning `QHash<QString, ShellState*>` and `QSet<QString>` members with
-  `OverlayShellStore`, and moves `ShellState`'s first-frame and keyboard-grab flags into `ShellHot`. This changes the
-  `ShellHost` and `ShellState` layouts and breaks the ABI. Rebuild code that uses `ShellHost` or `ShellState`.
-  `screenIds()` and `failureScreenIds()` return implicitly shared snapshots with zero steady-state allocations.
-  `makePerInstanceRole()` formats the generation counter with `std::to_chars`. Surface watchers capture generational
-  `ShellHandle` values and monotonic epochs instead of raw `ShellState*` pointers.
+- **Breaking:** phosphor-layout-api: `CompositeLayoutSource` replaces its `QHash` of connection pairs with parallel
+  connection arrays aligned with `m_sources`. This changes the `CompositeLayoutSource` layout and breaks the ABI.
+  Rebuild code that uses `CompositeLayoutSource`. `CompositeLayoutSource::setSources()` filters up to 8 deduplicated
+  sources on the stack and spills past 8 sources to heap storage. `CompositeLayoutSource::availableLayouts()` returns
+  single-source results directly and moves detached previews during multi-source aggregation without detaching shared
+  vectors. `ScreenClassification::fromJsonValue()` reads JSON strings through `QAnyStringView` without allocating a
+  `QString`.
+- **Breaking:** phosphor-overlay: `ShellHost` replaces raw owning `QHash<QString, ShellState*>` and `QSet<QString>`
+  members with `OverlayShellStore`, and moves `ShellState`'s first-frame and keyboard-grab flags into `ShellHot`. This
+  changes the `ShellHost` and `ShellState` layouts and breaks the ABI. Rebuild code that uses `ShellHost` or
+  `ShellState`. `screenIds()` and `failureScreenIds()` return implicitly shared snapshots with zero steady-state
+  allocations. `makePerInstanceRole()` formats the generation counter with `std::to_chars`. Surface watchers capture
+  generational `ShellHandle` values and monotonic epochs instead of raw `ShellState*` pointers.
 - phosphor-service-idle: `IdleService` and `IdleStateMachine` now delegate ladder state, generation guards, and
   inhibition tracking to `IdleStore`. `IdleService::stages()` caches its `QVariantList` view across reads for zero
   steady-state heap allocations, and signal paths guard reentrant teardown with `QPointer`.
@@ -299,28 +304,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   copies. `Tree::hashOf()` formats digests, sizes, and ASCII paths up to 256 bytes on the stack, spilling longer or
   non-ASCII paths to `QString::toUtf8()`. `PackageIndex::search()` scans up to 8 query words on the stack, spills past
   8 words to heap storage, and matches entry fields without concatenating strings.
-- phosphor-mcp: `McpTransport` adds read and write-queue cursors (`m_inputOffset`, `m_queueHead`) to avoid per-line
-  buffer shifts. It retains input buffer capacity up to 256 KiB and releases larger buffers after draining. This
-  changes the `McpTransport` layout and breaks the ABI. Rebuild code that uses `McpTransport`. `McpTool::isValidName()`
-  checks ASCII characters directly without `QRegularExpression`. `McpServer` uses zero-allocation blank-line,
-  text-validity, and non-finite pre-scans, stores active request ids in a tagged `RequestIdKey`, and caches
-  `resultMeta()`.
-- phosphor-ipc: `IpcRouter` caches per-target `QMetaMethod` tables, coerces call arguments on the stack, and tracks
-  dispatch sockets in flat arrays. This changes the `IpcRouter` layout and breaks the ABI. Rebuild code that uses
-  `IpcRouter`. `broadcastEvent()` snapshots up to 16 subscribers on the stack, spills to heap storage past 16
+- **Breaking:** phosphor-mcp: `McpTransport` adds read and write-queue cursors (`m_inputOffset`, `m_queueHead`) to avoid
+  per-line buffer shifts. It retains input buffer capacity up to 256 KiB and releases larger buffers after draining.
+  This changes the `McpTransport` layout and breaks the ABI. Rebuild code that uses `McpTransport`.
+  `McpTool::isValidName()` checks ASCII characters directly without `QRegularExpression`. `McpServer` uses
+  zero-allocation blank-line, text-validity, and non-finite pre-scans, stores active request ids in a tagged
+  `RequestIdKey`, and caches `resultMeta()`.
+- **Breaking:** phosphor-ipc: `IpcRouter` caches per-target `QMetaMethod` tables, coerces call arguments on the stack,
+  and tracks dispatch sockets in flat arrays. This changes the `IpcRouter` layout and breaks the ABI. Rebuild code that
+  uses `IpcRouter`. `broadcastEvent()` snapshots up to 16 subscribers on the stack, spills to heap storage past 16
   subscribers, and serializes event payloads once per broadcast. `variantToJson()` caches the `QJSValue` metatype and
   reads typed `QVariant` payloads directly. `IpcClient` validates outbound frames directly, rejects payloads deeper than
   1024 nesting levels without parsing JSON, and dispatches replies through flat delivery records.
-- phosphor-scripting: `LuauWatchdog` replaces `std::unordered_map` with Structure-of-Arrays hot and cold tables and
-  swap-and-pop removal. It wakes the supervisor thread only when a new deadline is earlier than the current wait,
-  which also fixes missed earlier deadlines across multiple engines. This changes the `LuauWatchdog` layout and breaks
-  the ABI. Rebuild code that uses `LuauWatchdog`. `Marshal` tracks table cycles in a fixed stack array instead of a
-  `QSet` and pre-sizes Luau tables. It reads `QVariant` storage directly and avoids copying `LUA_TSTRING` keys during
+- **Breaking:** phosphor-scripting: `LuauWatchdog` replaces `std::unordered_map` with Structure-of-Arrays hot and cold
+  tables and swap-and-pop removal. It wakes the supervisor thread only when a new deadline is earlier than the current
+  wait, which also fixes missed earlier deadlines across multiple engines. This changes the `LuauWatchdog` layout and
+  breaks the ABI. Rebuild code that uses `LuauWatchdog`. `Marshal` tracks table cycles in a fixed stack array instead of
+  a `QSet` and pre-sizes Luau tables. It reads `QVariant` storage directly and avoids copying `LUA_TSTRING` keys during
   `lua_next`. `Marshal::pushString()` encodes ASCII strings up to 256 bytes on the stack and falls back to
   `QString::toUtf8()` past 256 bytes. `Marshal::getField()`, `Marshal::setField()`, and `LuauEngine` encode NUL-free
-  ASCII keys up to 255 bytes on the stack and fall back at 256 bytes. `LuauEngine::guardedPcall()` skips `disarm()`
-  when `timeoutMs` is not positive.
-- phosphor-layer: `ScreenSurfaceRegistry<SurfaceT>` replaces its hash map with dense parallel arrays for
+  ASCII keys up to 255 bytes on the stack and fall back at 256 bytes. `LuauEngine::guardedPcall()` skips `disarm()` when
+  `timeoutMs` is not positive.
+- **Breaking:** phosphor-layer: `ScreenSurfaceRegistry<SurfaceT>` replaces its hash map with dense parallel arrays for
   zero-allocation `surfaces()` snapshots and swap-and-pop removal. `syncToScreens()` scans screen lists linearly up to
   32 screens and spills to a `QSet` past 32 screens. This changes the `ScreenSurfaceRegistry<SurfaceT>` layout and
   breaks the ABI. Rebuild code that instantiates `ScreenSurfaceRegistry<SurfaceT>`. `TopologyCoordinator` replaces
@@ -335,24 +340,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   O(1) removal. `CompositorLost` stores callback cookies and callbacks in parallel arrays with swap-and-pop removal and
   destroys removed callbacks outside the mutex. `ClipboardDevice` and `LayerShellIntegration` remove finished I/O
   contexts and callbacks with swap-and-pop.
-- phosphor-fsloader: `MetadataPackScanStrategy<Payload>` caches sorted `m_sortedPacks` and `m_sortedPackIds`
-  snapshots for zero-allocation `packs()` and `packIds()` queries. Its scan sorts and deduplicates watch lists in place
-  and formats SHA-1 numeric fields on the stack. `WatchedFileSet` replaces `QHash<QString, Fingerprint>` with a dense
-  parallel `QList<Fingerprint>` aligned with `m_paths`. Both changes alter member layouts and break the ABI. Rebuild
-  code that uses `MetadataPackScanStrategy` or `WatchedFileSet`. `DirectoryLoader` caches sorted entries and removes
-  duplicate hash storage during scans. `SchemaValidator` converts JSON with single-pass UTF-16 validation and UTF-8
-  encoding, hinted object insertion, borrowed `QStringView` pointer paths, and `constexpr` keyword tables.
-  `resolveWithinDirectory()` uses direct POSIX `realpath()` and `lstat()` stack walks.
+- **Breaking:** phosphor-fsloader: `MetadataPackScanStrategy<Payload>` caches sorted `m_sortedPacks` and
+  `m_sortedPackIds` snapshots for zero-allocation `packs()` and `packIds()` queries. Its scan sorts and deduplicates
+  watch lists in place and formats SHA-1 numeric fields on the stack. `WatchedFileSet` replaces `QHash<QString,
+  Fingerprint>` with a dense parallel `QList<Fingerprint>` aligned with `m_paths`. Both changes alter member layouts and
+  break the ABI. Rebuild code that uses `MetadataPackScanStrategy` or `WatchedFileSet`. `DirectoryLoader` caches sorted
+  entries and removes duplicate hash storage during scans. `SchemaValidator` converts JSON with single-pass UTF-16
+  validation and UTF-8 encoding, hinted object insertion, borrowed `QStringView` pointer paths, and `constexpr` keyword
+  tables. `resolveWithinDirectory()` uses direct POSIX `realpath()` and `lstat()` stack walks.
   `WatchedDirectorySet::syncFileWatches()` walks path components in a stack buffer for symlink checks, and
   `WatchedDirectorySet::filterNewSearchPaths()` switches from linear search to a set past 64 entries.
-- phosphor-shortcuts: `Registry` replaces `m_entries` with dense Structure-of-Arrays storage, compact flag masks, a
-  dirty-index list, and lazily sorted `bindings()` caches. This changes the `Registry` layout and breaks the ABI.
-  Rebuild code that uses `Registry`. `PortalBackend` sanitizes session tokens in place without `QRegularExpression` and
-  moves pending maps on dispatch. `KGlobalAccelBackend` constructs fixed-width wire key lists in one allocation.
-- phosphor-registry: `Registry<T>` and `PathKeyedOverrides<T>` replace hash-of-value maps with dense parallel arrays
-  indexed by key. `Registry<T>` takes zero-allocation snapshots in `forEach()` and compacts in one pass in
-  `unregisterByOwner()`. `PathKeyedOverrides<T>::forEachInOrder()` iterates the parallel arrays directly. Both changes
-  alter template member layouts and break the ABI. Rebuild code that instantiates `Registry<T>` or
+- **Breaking:** phosphor-shortcuts: `Registry` replaces `m_entries` with dense Structure-of-Arrays storage, compact flag
+  masks, a dirty-index list, and lazily sorted `bindings()` caches. This changes the `Registry` layout and breaks the
+  ABI. Rebuild code that uses `Registry`. `PortalBackend` sanitizes session tokens in place without `QRegularExpression`
+  and moves pending maps on dispatch. `KGlobalAccelBackend` constructs fixed-width wire key lists in one allocation.
+- **Breaking:** phosphor-registry: `Registry<T>` and `PathKeyedOverrides<T>` replace hash-of-value maps with dense
+  parallel arrays indexed by key. `Registry<T>` takes zero-allocation snapshots in `forEach()` and compacts in one pass
+  in `unregisterByOwner()`. `PathKeyedOverrides<T>::forEachInOrder()` iterates the parallel arrays directly. Both
+  changes alter template member layouts and break the ABI. Rebuild code that instantiates `Registry<T>` or
   `PathKeyedOverrides<T>`. `MetadataPackLoader::reconcile()` reuses one `QCryptographicHash` instance per pass.
   `AbiStamp` and `PluginCatalog` validate strings with `QStringView` scanners instead of `QRegularExpression`.
 - phosphor-surface: `SurfaceUniformProfile::fill()` copies contiguous std140 arrays with `std::memcpy`.
@@ -362,69 +367,89 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   handles to avoid temporary allocations. `decorationPathIsBaselineIsolated()` and `decorationSurfaceSupported()` match
   subtrees with zero allocations. `DecorationProfileTree::resolve()` and `withSeedDefaults()` walk up to 8 path
   segments on the stack and spill to heap storage past 8 segments.
-- phosphor-pointer: `PointerHistory` replaces its array of padded `Sample` structs with Structure-of-Arrays ring
-  buffers, 32-bit flag masks, and cached exponential blend factors. `PointerUniformExtension` adds active trail-count
-  tracking to zero only previously populated tail slots. Both changes alter member layouts and break the ABI. Rebuild
-  code that uses `PointerHistory` or `PointerUniformExtension`. `PointerShaderRegistry::translatePointerParams()` uses
-  static `uTexture<N>` key tables and a `QStringView` path-traversal check with a `".."` fast path instead of
-  `QRegularExpression`.
-- phosphor-screens: `ScreenManager` replaces `m_virtualGeometryCache` with a flat Structure-of-Arrays topology table
-  for steady-state zero-allocation hit-testing and geometry queries. This changes the `ScreenManager` layout and breaks
-  the ABI. Rebuild code that uses `ScreenManager`. `VirtualScreenConfig::rotateRegions()` and `VirtualScreenSwapper`
-  use stack buffers up to 16 virtual screens and spill to heap storage past that limit. `VirtualScreenConfig::isValid()`
-  tracks indices below 64 in a bitmask, keeps up to 16 larger indices on the stack, and spills past 16 to a set.
-  `ScreenIdentity` uses flat contiguous caches with `QStringView` lookup, and `PlasmaPanelSource` parses script output
-  with a zero-allocation line scanner instead of `QRegularExpression`. `screenInfoListToVariantList()` reuses static
-  keys and pre-reserves each display label buffer.
-- phosphor-audio: `CavaSpectrumProvider` replaces its internal byte buffer and smoothed vector with
+- **Breaking:** phosphor-pointer: `PointerHistory` replaces its array of padded `Sample` structs with
+  Structure-of-Arrays ring buffers, 32-bit flag masks, and cached exponential blend factors. `PointerUniformExtension`
+  adds active trail-count tracking to zero only previously populated tail slots. Both changes alter member layouts and
+  break the ABI. Rebuild code that uses `PointerHistory` or `PointerUniformExtension`.
+  `PointerShaderRegistry::translatePointerParams()` uses static `uTexture<N>` key tables and a `QStringView`
+  path-traversal check with a `".."` fast path instead of `QRegularExpression`.
+- **Breaking:** phosphor-screens: `ScreenManager` replaces `m_virtualGeometryCache` with a flat Structure-of-Arrays
+  topology table for steady-state zero-allocation hit-testing and geometry queries. This changes the `ScreenManager`
+  layout and breaks the ABI. Rebuild code that uses `ScreenManager`. `VirtualScreenConfig::rotateRegions()` and
+  `VirtualScreenSwapper` use stack buffers up to 16 virtual screens and spill to heap storage past that limit.
+  `VirtualScreenConfig::isValid()` tracks indices below 64 in a bitmask, keeps up to 16 larger indices on the stack, and
+  spills past 16 to a set. `ScreenIdentity` uses flat contiguous caches with `QStringView` lookup, and
+  `PlasmaPanelSource` parses script output with a zero-allocation line scanner instead of `QRegularExpression`.
+  `screenInfoListToVariantList()` reuses static keys and pre-reserves each display label buffer.
+- **Breaking:** phosphor-audio: `CavaSpectrumProvider` replaces its internal byte buffer and smoothed vector with
   `SpectrumFrameParser`, which changes its layout and breaks the ABI. Rebuild code that uses `CavaSpectrumProvider`.
-- phosphor-config: `IBackend` adds seven virtual single-key read hooks (`readGroupString()`, `readGroupInt()`,
-  `readGroupBool()`, `readGroupDouble()`, `readGroupColor()`, `readGroupJson()`, `groupHasKey()`). This breaks the
-  ABI. Rebuild each `IBackend` subclass.
-- phosphor-compositor: `DecorationManager` replaced `ICompositorBridge& m_bridge` with `IHost& m_host`. Rebuild code
-  that uses it.
-- phosphor-control: `StagingDomain` and `PageController` have new virtual functions (`supportsReset()`,
-  `discardPage()`). This breaks the ABI: rebuild each subclass. `discardCurrentPage()` calls `discardPage()` of the
-  page, not `discard()`.
+- **Breaking:** phosphor-config: `IBackend` adds seven virtual single-key read hooks (`readGroupString()`,
+  `readGroupInt()`, `readGroupBool()`, `readGroupDouble()`, `readGroupColor()`, `readGroupJson()`, `groupHasKey()`).
+  This breaks the ABI. Rebuild each `IBackend` subclass.
+- **Breaking:** phosphor-compositor: `DecorationManager` replaces `ICompositorBridge& m_bridge` with `IHost& m_host`.
+  Rebuild code that uses it.
+- **Breaking:** phosphor-control: `StagingDomain` and `PageController` have new virtual functions (`supportsReset()`,
+  `discardPage()`, `coveredPageIds()`). This breaks the ABI. Rebuild each subclass. `discardCurrentPage()` calls
+  `discardPage()` of the page, not `discard()`.
+- **Breaking:** phosphor-control: `ApplicationController`, `ModuleContext` and `ModuleHost` have new members for page
+  toggles, notices, attached domains, omitted pages and the primary module. Their layouts change, so rebuild code that
+  uses them.
 - phosphor-control: `ApplicationController::resetCurrentPage()` is refused, with a warning, while an async apply or
   discard of all pages is in flight, as `discardAll()` is.
 - phosphor-control: `ConfigPageController::dirtyChanged` now fires only on an edge of the value that `isDirty()`
   reports.
-- phosphor-control: `PageRegistry::Entry` has the new member `isHidden`, and `ModulePageMetadata` has the new members
-  `group` and `collapsible`. Their layouts changed, so rebuild code that uses them.
-- phosphor-registry: `PluginCatalog` refuses a plugin before it loads it when its metadata has no valid `"Abi"`
-  stamp, or when the stamp names a repository that the process has loaded at another major.minor version. Build each
-  seam plugin with `phosphor_install_seam_plugin()` or `phosphor_stamp_seam_plugin()`.
+- **Breaking:** phosphor-control: `PageRegistry::Entry` has the new member `isHidden`, and `ModulePageMetadata` has the
+  new members `group` and `collapsible`. Their layouts change, so rebuild code that uses them.
+- **Breaking:** phosphor-registry: `PluginCatalog` refuses a plugin before it loads it when its metadata has no valid
+  `"Abi"` stamp, or when the stamp names a repository that the process has loaded at another major.minor version. Build
+  each seam plugin with `phosphor_install_seam_plugin()` or `phosphor_stamp_seam_plugin()`.
 - phosphor-registry: `PluginCatalog` gives the right reason for a plugin whose metadata the running Qt cannot read,
   such as one from a newer Qt with a newer metadata format. The reason names the Qt version and the format of the
   plugin. A plugin with damaged metadata in a format that this Qt knows gets a reason of its own. Before, the
   catalog called both "not a Qt plugin".
-- `phosphor_install_targets()` stops the configure when the `project()` of the calling directory has no plain name or
-  no `VERSION`, because the ABI stamp needs both. It also adds a generated source, the ELF note, to each shared
-  library that it installs.
-- `org.phosphor.control` and `org.phosphor.surface` register the classes of their libraries as foreign types. The QML
-  modules no longer compile a second copy of `PhosphorControl` and `SurfaceShaderItem`, so a program and the QML engine
-  use one copy of each class. The public headers of `PhosphorControl` and `SurfaceShaderItem` no longer have
-  `QML_ELEMENT`, `QML_NAMED_ELEMENT` or `QML_UNCREATABLE`.
-- `PHOSPHOR_CONTROL_QML_INSTALL` and `PHOSPHOR_SURFACE_QUICK_QML_INSTALL` are `ON` by default, as
+- **Breaking:** `phosphor_install_targets()` stops the configure when the `project()` of the calling directory has no
+  plain name or no `VERSION`, because the ABI stamp needs both. It also adds a generated source, the ELF note, to each
+  shared library that it installs.
+- **Breaking:** `org.phosphor.control` and `org.phosphor.surface` register the classes of their libraries as foreign
+  types. The QML modules no longer compile a second copy of `PhosphorControl` and `SurfaceShaderItem`, so a program and
+  the QML engine use one copy of each class. The public headers of `PhosphorControl` and `SurfaceShaderItem` no longer
+  have `QML_ELEMENT`, `QML_NAMED_ELEMENT` or `QML_UNCREATABLE`.
+- **Breaking:** `PHOSPHOR_CONTROL_QML_INSTALL` and `PHOSPHOR_SURFACE_QUICK_QML_INSTALL` are `ON` by default, as
   `PHOSPHOR_ANIMATION_QML_INSTALL` is. An app that embeds the libraries installs a SHARED module only when it names it.
-- The developer install of a SHARED QML module puts the backing library in the libdir, not beside the plugin in Qt's
-  QML directory.
-- The libraries need Qt 6.11 or newer. The configure stops with an error on Qt 6.10. `QT_MIN_VERSION` is 6.11.0, and
-  each installed CMake package config asks for Qt 6.11.
-- `PhosphorRendering::ShaderEffect` has no member for the screen connection of Qt 6.10 now, so its layout changed.
-  Rebuild code that uses it.
+- **Breaking:** The developer install of a SHARED QML module puts the backing library in the libdir, not beside the
+  plugin in Qt's QML directory.
+- **Breaking:** The libraries need Qt 6.11 or newer. The configure stops with an error on Qt 6.10. `QT_MIN_VERSION` is
+  6.11.0, and each installed CMake package config asks for Qt 6.11.
+- **Breaking:** `PhosphorRendering::ShaderEffect` has no member for the screen connection of Qt 6.10 now, so its layout
+  changes. Rebuild code that uses it.
+- phosphor-shaders: `CustomParams::slotKey()`, `CustomParams::glslAccessor()`, `CustomColors::colorKey()`,
+  `CustomColors::glslAccessor()`, and `ShaderRegistry::ParameterInfo::uniformName()` use static `QStringLiteral`
+  lookup tables for zero-allocation queries. `buildParamPreamble()` assigns slots with fixed bitmasks instead of `QSet`.
+  `versionDirectiveEnd()`, `kwinGlesDialect()`, `kwinDesktopDialect()`, `ShaderIncludeResolver`, and
+  `ShaderEntryPoint.h` helpers scan `QStringView` slices without per-line `QStringList` splits or regex passes.
+  `ShaderRegistry` reads cached `ShaderPack` entries by reference.
+- **Breaking:** phosphor-rendering: change the object layout (ABI) of `ShaderPass`, `ShaderNodeRhi` (and subclasses
+  such as `ZoneShaderNodeRhi`), and `ZoneUniformExtension`. Rebuild code that uses them. `ShaderPass` replaces its
+  `std::map` extra-binding table with a 32-slot bitmask array and keeps a reusable RGBA8 audio-upload staging image.
+  `ZoneUniformExtension` tracks its active zone count, clears vacated tail slots in contiguous blocks, and omits dirty
+  marks when zone values stay unchanged. `ShaderEffect::setShaderParams()` decodes parameter, color, and texture keys in
+  one allocation-free pass. Steady-state `setAudioSpectrum()` and `setBufferShaderPaths()` calls perform zero heap
+  allocations.
+- **Breaking:** phosphor-rules: `ResolvedActions` moves to `CompiledRuleTable.h`, which `RuleEvaluator.h` includes, and
+  keeps its slots in a flat list. The layouts of `ResolvedActions`, `RuleEvaluator`, `RuleSet` and `WindowQuery`
+  change. Rebuild code that uses them.
+- **Breaking:** phosphor-layer: `ILayerShellTransport` has the new virtual functions `createWindow()` and
+  `providesWindows()`. This breaks the ABI. Rebuild each subclass.
+
+### Removed
+
+- **Breaking:** phosphor-compositor (0.2.0): remove the legacy `DaemonClient`, `ICompositorBridge`, `IDragHandler`,
+  `IGeometryHandler`, `ILifecycleHandler`, `FloatingCache`, and `ZoneCache` types, and remove the `ICompositorBridge`
+  overloads from `DecorationManager` and `SnapAssistFilter`. Compositor hosts use `IHost` and `IPlacementTransport`
+  instead.
 
 ### Fixed
 
-- phosphor-config: a flush of `JsonBackend` (`sync()`, `commit()` or the write at destruction) writes only the changes
-  of the backend over the file as it is then. Before, it wrote its whole document, which put back the old value of each
-  key that another process had changed since the backend read the file. This happened, for example, when a discarded
-  edit left the backend dirty and the backend wrote at destruction. A flush over a file that another process migrated
-  to another schema version is refused, and `applyMigration()` starts from the file as it is when it runs.
-- phosphor-config: `JsonBackend` does not write its file at a sync or at destruction when an undone edit leaves the
-  document as it was. A discarded staged edit is an example. The backend still writes when the file does not hold
-  every change of the backend yet.
 - phosphor-control: a control module plugin with translated metadata larger than 256 KiB now builds with GCC and
   Clang. Before, the build stopped in qplugin.h. `phosphor_add_control_module_metadata()` raises the constexpr limits
   of the compilers on the plugin, so metadata of up to 4 MiB builds.
@@ -434,6 +459,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   column by `CommittedSizeTolerancePx` or less. Before, it refused that size, and the column was offered again on
   every batch. A window that keeps an aspect ratio, such as a Firefox Picture-in-Picture window, then went to the top
   of its column and back to the center at each batch.
+- phosphor-wayland: a session lock surface does not commit before it acknowledges its first configure, which
+  `ext-session-lock-v1` forbids. Before, Qt committed the new surface at once, and the compositor could end the client
+  with a protocol error. The fix needs a Qt that has `QWaylandShellSurface::commitSurfaceRole()`.
+- phosphor-dbus: two or more `ObjectManager` instances that watch the same service on one connection no longer abort
+  the process. Before, each observer read the same `InterfacesAdded` or `InterfacesRemoved` argument, and libdbus
+  aborted at the second read. The instances now share one decode of each signal.
+
+## [0.3.2] - 2026-12-13
+
+### Added
+
+- phosphor-paths: `applyQmlRuntimeFixes()`. Below Qt 6.12.2 it sets `QV4_GC_TIMELIMIT` to 0, unless the user set it
+  to a number. The incremental garbage collector of these Qt versions can destroy the JavaScript wrapper of a live
+  object (QTBUG-152364). The functions and declared properties of the object then read as undefined.
+  It adds two exported functions, so the API and the ABI grow, and nothing breaks.
+- phosphor-protocol: the window metadata key `WindowMetadataKey::WindowTag` (`windowTag`), the tag that an app gives
+  a toplevel through the xdg-toplevel-tag-v1 protocol. It is a new constant in a header only, so the API grows and
+  the ABI does not change.
+
+### Changed
+
+- phosphor-config: a flush of `JsonBackend` measures the changes of the backend against the document of its last load
+  or flush. A caller that writes the document with `writeJsonAtomically()` after `replaceRoot()` must reload after it.
+  Before, such a caller called `clearDirty()`. A call of `clearDirty()` after `replaceRoot()` still puts the flag back
+  for a caller that restores a snapshot of the document.
+
+### Fixed
+
+- phosphor-config: a flush of `JsonBackend` (`sync()`, `commit()` or the write at destruction) writes only the changes
+  of the backend over the file as it is then. Before, it wrote its whole document, which put back the old value of each
+  key that another process had changed since the backend read the file. This happened, for example, when a discarded
+  edit left the backend dirty and the backend wrote at destruction. A flush over a file that another process migrated
+  to another schema version is refused. When the backend has no unsaved edit, `applyMigration()` starts from the file
+  as it is when it runs. It refuses to migrate while a `JsonGroup` view is open.
+- phosphor-config: `JsonBackend` does not write its file at a sync or at destruction when an undone edit leaves the
+  document as it was. A discarded staged edit is an example. The backend still writes when the file does not hold
+  every change of the backend yet.
 
 ## [0.3.1] - 2026-12-10
 
@@ -519,18 +581,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
-- phosphor-shaders: `CustomParams::slotKey()`, `CustomParams::glslAccessor()`, `CustomColors::colorKey()`,
-  `CustomColors::glslAccessor()`, and `ShaderRegistry::ParameterInfo::uniformName()` use static `QStringLiteral`
-  lookup tables for zero-allocation queries. `buildParamPreamble()` assigns slots with fixed bitmasks instead of `QSet`.
-  `versionDirectiveEnd()`, `kwinGlesDialect()`, `kwinDesktopDialect()`, `ShaderIncludeResolver`, and
-  `ShaderEntryPoint.h` helpers scan `QStringView` slices without per-line `QStringList` splits or regex passes.
-  `ShaderRegistry` reads cached `ShaderPack` entries by reference.
-- phosphor-rendering: change the object layout (ABI) of `ShaderPass`, `ShaderNodeRhi` (and subclasses such as
-  `ZoneShaderNodeRhi`), and `ZoneUniformExtension`. `ShaderPass` replaces its `std::map` extra-binding table with a
-  32-slot bitmask array and keeps a reusable RGBA8 audio-upload staging image. `ZoneUniformExtension` tracks its active
-  zone count, clears vacated tail slots in contiguous blocks, and omits dirty marks when zone values stay unchanged.
-  `ShaderEffect::setShaderParams()` decodes parameter, color, and texture keys in one allocation-free pass.
-  Steady-state `setAudioSpectrum()` and `setBufferShaderPaths()` calls perform zero heap allocations.
 - `phosphor_apply_test_isolation()` sets `HOME` to a folder for each test in the build tree, `test-home/<test>`.
   `QStandardPaths::setTestModeEnabled(true)` ignores `XDG_*_HOME` and writes to `$HOME/.qttest`, so before, every test
   in test mode wrote into the user's real `~/.qttest`.
@@ -709,7 +759,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 The first release. It has 32 libraries: `phosphor-animation`, `phosphor-audio`, `phosphor-channel`, `phosphor-compositor`, `phosphor-config`, `phosphor-control`, `phosphor-dbus`, `phosphor-fsloader`, `phosphor-geometry`, `phosphor-identity`, `phosphor-ipc`, `phosphor-layer`, `phosphor-layout-api`, `phosphor-mcp-ipc`, `phosphor-mcp`, `phosphor-overlay`, `phosphor-paths`, `phosphor-pointer`, `phosphor-protocol`, `phosphor-registry`, `phosphor-rendering`, `phosphor-rules`, `phosphor-screens`, `phosphor-scripting`, `phosphor-service-idle`, `phosphor-shaders`, `phosphor-shell-patterns`, `phosphor-shortcuts`, `phosphor-surface-quick`, `phosphor-surface`, `phosphor-surfaces`, `phosphor-wayland`. The tag `v0.1.0` is commit `5f7ce79f`, which PlasmaZones, Lambent and Afterglow pin.
 
-[Unreleased]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.0...v0.3.1
 [0.3.0]: https://git.phosphor-works.org/phosphor-works-archive/phosphor-libs/compare/v0.2.0...v0.3.0
 [0.2.0]: https://git.phosphor-works.org/phosphor-works-archive/phosphor-libs/compare/v0.1.0...v0.2.0
