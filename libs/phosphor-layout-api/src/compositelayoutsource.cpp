@@ -38,13 +38,14 @@ void CompositeLayoutSource::appendConnectedSource(ILayoutSource* source)
     QMetaObject::Connection changed =
         connect(source, &ILayoutSource::contentsChanged, this, &ILayoutSource::contentsChanged);
     // Auto-drop the entry if the caller deletes the source without calling
-    // removeSource() first. The QObject is partially destroyed at this point,
-    // so compare by pointer identity without dereferencing through the
-    // ILayoutSource subobject.
-    QMetaObject::Connection destroyed = connect(source, &QObject::destroyed, this, [this](QObject* obj) {
+    // removeSource() first. The object is a plain QObject at this point, so
+    // the slot compares the stored pointers with its captured copy. A
+    // conversion of a stored ILayoutSource* to QObject* would be undefined
+    // behavior for the pointer of the dying object.
+    QMetaObject::Connection destroyed = connect(source, &QObject::destroyed, this, [this, source]() {
         bool removed = false;
         for (qsizetype i = m_sources.size() - 1; i >= 0; --i) {
-            if (static_cast<QObject*>(m_sources.at(i)) == obj) {
+            if (m_sources.at(i) == source) {
                 m_sources.removeAt(i);
                 m_changedConnections.removeAt(i);
                 m_destroyedConnections.removeAt(i);

@@ -331,9 +331,12 @@ void SurfaceAnimator::Private::connectSurfaceCleanup(PhosphorLayer::Surface* sur
     if (m_destroyedConnections.contains(surface)) {
         return;
     }
+    // The slot takes the pointer from the capture, not from the argument of the signal.
+    // destroyed() fires from ~QObject, when the object is no longer a Surface, and a downcast of
+    // that argument is undefined behavior even if the result is only compared. `surf` is a key
+    // here and is never dereferenced.
     QMetaObject::Connection conn =
-        QObject::connect(surface, &QObject::destroyed, &m_driverTimer, [this](QObject* dying) {
-            auto* surf = static_cast<PhosphorLayer::Surface*>(dying);
+        QObject::connect(surface, &QObject::destroyed, &m_driverTimer, [this, surf = surface]() {
             destroyPendingReuseFor(surf);
             // Collect matching slot indices before retiring so swap-and-pop
             // does not skip active entries.

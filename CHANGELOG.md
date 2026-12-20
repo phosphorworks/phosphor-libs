@@ -10,6 +10,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+### Fixed
+
+- phosphor-animation: the cleanup slot of `SurfaceAnimator` for a destroyed surface no longer casts the argument of
+  `QObject::destroyed` to `Surface`. The object is a plain `QObject` at that point, so the cast was undefined
+  behavior, which UBSan reported at shutdown. The slot takes the pointer from its capture and uses it as a key only.
+- phosphor-layout-api: the cleanup slot of `CompositeLayoutSource` for a destroyed source compares the stored
+  pointers with its captured copy. It converted each stored `ILayoutSource*` to `QObject*`, which is undefined
+  behavior for the pointer of the object that is being destroyed.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added
