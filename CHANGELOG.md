@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
 ### Added
 
 - phosphor-wayland: add `XdgActivation` (`XdgActivation.h`), a client of `xdg-activation-v1`. It requests an
@@ -759,7 +761,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 The first release. It has 32 libraries: `phosphor-animation`, `phosphor-audio`, `phosphor-channel`, `phosphor-compositor`, `phosphor-config`, `phosphor-control`, `phosphor-dbus`, `phosphor-fsloader`, `phosphor-geometry`, `phosphor-identity`, `phosphor-ipc`, `phosphor-layer`, `phosphor-layout-api`, `phosphor-mcp-ipc`, `phosphor-mcp`, `phosphor-overlay`, `phosphor-paths`, `phosphor-pointer`, `phosphor-protocol`, `phosphor-registry`, `phosphor-rendering`, `phosphor-rules`, `phosphor-screens`, `phosphor-scripting`, `phosphor-service-idle`, `phosphor-shaders`, `phosphor-shell-patterns`, `phosphor-shortcuts`, `phosphor-surface-quick`, `phosphor-surface`, `phosphor-surfaces`, `phosphor-wayland`. The tag `v0.1.0` is commit `5f7ce79f`, which PlasmaZones, Lambent and Afterglow pin.
 
-[Unreleased]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/phosphorworks/phosphor-libs/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/phosphorworks/phosphor-libs/compare/v0.3.0...v0.3.1
 [0.3.0]: https://git.phosphor-works.org/phosphor-works-archive/phosphor-libs/compare/v0.2.0...v0.3.0
