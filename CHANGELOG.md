@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- The link closure of `cmake/PhosphorSuite.cmake` follows the targets in a generator expression, such as
+  `$<LINK_ONLY:...>`, which a static library exports for a PRIVATE link. It also follows the targets in an
+  expression that holds a `;`. The embedded install (`phosphor_install_embedded`) and the seam stamp
+  (`phosphor_stamp_seam_plugin`) left out a library that only such a link reached.
 - phosphor-animation: the cleanup slot of `SurfaceAnimator` for a destroyed surface no longer casts the argument of
   `QObject::destroyed` to `Surface`. The object is a plain `QObject` at that point, so the cast was undefined
   behavior, which UBSan reported at shutdown. The slot takes the pointer from its capture and uses it as a key only.

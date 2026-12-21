@@ -185,12 +185,17 @@ function(_phosphor_link_closure out)
         foreach(_item IN LISTS _items)
             # ::@(dir) marks a link made from another directory. A generator
             # expression is searched for target names: a link it might add
-            # counts.
+            # counts. A token holds a colon only in "::". So in
+            # $<LINK_ONLY:Qt6::Quick>, LINK_ONLY and Qt6::Quick are two tokens.
+            # Only an imported target can have a single colon in its name, and
+            # no Phosphor or Qt target has one.
+            # A list splits at each ";", also in a generator expression, so an
+            # item with "$<" or ">" can be a part of one.
             if(_item MATCHES "^::@")
                 continue()
             endif()
-            if(_item MATCHES "\\$<")
-                string(REGEX MATCHALL "[A-Za-z0-9_.+:-]+" _tokens "${_item}")
+            if(_item MATCHES "\\$<|>")
+                string(REGEX MATCHALL "[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*" _tokens "${_item}")
                 foreach(_token IN LISTS _tokens)
                     if(TARGET "${_token}")
                         list(APPEND _queue "${_token}")
