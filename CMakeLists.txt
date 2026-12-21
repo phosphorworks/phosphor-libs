@@ -276,6 +276,9 @@ if(PHOSPHOR_LIBS_TESTS)
     add_subdirectory(tests/shared-qml-install)
     # The link firewall (phosphor_link_firewall), on a fixture.
     add_subdirectory(tests/link-firewall)
+    # The link closure that the embedding, the seam stamp and the QML runtime
+    # fixes of the tests walk, on a fixture.
+    add_subdirectory(tests/link-closure)
     # The isolation of discovered GoogleTest tests, on a project of its own.
     add_subdirectory(tests/test-isolation)
     # The repository note of a shared library, which a clean must not break.
