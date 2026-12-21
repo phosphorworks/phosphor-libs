@@ -13,11 +13,15 @@
 
 #include <PhosphorWayland/ClipboardDevice.h>
 #include <PhosphorWayland/CompositorLost.h>
+#include <PhosphorWayland/ExtForeignToplevelList.h>
+#include <PhosphorWayland/ExtImageCaptureSource.h>
+#include <PhosphorWayland/ExtImageCopyCapture.h>
 #include <PhosphorWayland/IdleNotifier.h>
 #include <PhosphorWayland/LayerSurface.h>
 #include <PhosphorWayland/LockSurface.h>
 #include <PhosphorWayland/OutputPowerManager.h>
 #include <PhosphorWayland/SessionLock.h>
+#include <PhosphorWayland/ShmBuffer.h>
 #include <PhosphorWayland/SinglePixelBuffer.h>
 #include <PhosphorWayland/ToplevelDrag.h>
 #include <PhosphorWayland/XdgActivation.h>

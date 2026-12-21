@@ -46,6 +46,10 @@ surface registry for each screen, the topology coordinator). Application code us
 | `PhosphorWayland::BackgroundEffect`        | Compositor blur behind a region of a window (`ext-background-effect-v1`). `blurSupported` says if the compositor applies it. The region has no effect until the compositor applies it |
 | `PhosphorWayland::OutputPowerManager`      | Per-output DPMS power control over `zwlr_output_power_manager_v1`. Tracks outputs across hotplug, reports `Mode::On` or `Mode::Off`, and sends `set_mode` requests |
 | `PhosphorWayland::XdgActivation`           | Activation tokens over `xdg-activation-v1`, for a program that starts or wakes another program. A request carries the app ID, the surface and the serial of the input event, and a `QFuture<QString>` gives the token. It works with any Qt Wayland shell integration |
+| `PhosphorWayland::ExtForeignToplevelList` / `ExtForeignToplevelHandle` | Lists mapped toplevel windows over `ext-foreign-toplevel-list-v1` with atomic `done` updates, opaque identifiers, and raw handle access for capture sources |
+| `PhosphorWayland::ExtImageCaptureSourceManager` / `ExtImageCaptureSource` | Creates RAII capture source handles for outputs and foreign toplevels over `ext-image-capture-source-v1` |
+| `PhosphorWayland::ExtImageCopyCaptureManager` / `ExtImageCopyCaptureSession` / `ExtImageCopyCaptureFrame` | Captures outputs and toplevels over `ext-image-copy-capture-v1` with SHM and DMA-BUF constraint negotiation, frame metadata, and renegotiation |
+| `PhosphorWayland::ShmBuffer`               | Move-only RAII `wl_shm` shared-memory buffer backed by sealed `memfd`, with format selection and `QImage` readback |
 
 ## Use
 

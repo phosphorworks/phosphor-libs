@@ -221,6 +221,45 @@ add_custom_command(
     COMMENT "PhosphorWayland: generating xdg-activation protocol code"
 )
 
+add_custom_command(
+    OUTPUT ${_ps_gen_dir}/ext-foreign-toplevel-list-v1-client-protocol.h
+           ${_ps_gen_dir}/ext-foreign-toplevel-list-v1-protocol.c
+    COMMAND ${WAYLAND_SCANNER} client-header
+            ${_ps_proto_dir}/ext-foreign-toplevel-list-v1.xml
+            ${_ps_gen_dir}/ext-foreign-toplevel-list-v1-client-protocol.h
+    COMMAND ${WAYLAND_SCANNER} private-code
+            ${_ps_proto_dir}/ext-foreign-toplevel-list-v1.xml
+            ${_ps_gen_dir}/ext-foreign-toplevel-list-v1-protocol.c
+    DEPENDS ${_ps_proto_dir}/ext-foreign-toplevel-list-v1.xml
+    COMMENT "PhosphorWayland: generating ext-foreign-toplevel-list protocol code"
+)
+
+add_custom_command(
+    OUTPUT ${_ps_gen_dir}/ext-image-capture-source-v1-client-protocol.h
+           ${_ps_gen_dir}/ext-image-capture-source-v1-protocol.c
+    COMMAND ${WAYLAND_SCANNER} client-header
+            ${_ps_proto_dir}/ext-image-capture-source-v1.xml
+            ${_ps_gen_dir}/ext-image-capture-source-v1-client-protocol.h
+    COMMAND ${WAYLAND_SCANNER} private-code
+            ${_ps_proto_dir}/ext-image-capture-source-v1.xml
+            ${_ps_gen_dir}/ext-image-capture-source-v1-protocol.c
+    DEPENDS ${_ps_proto_dir}/ext-image-capture-source-v1.xml
+    COMMENT "PhosphorWayland: generating ext-image-capture-source protocol code"
+)
+
+add_custom_command(
+    OUTPUT ${_ps_gen_dir}/ext-image-copy-capture-v1-client-protocol.h
+           ${_ps_gen_dir}/ext-image-copy-capture-v1-protocol.c
+    COMMAND ${WAYLAND_SCANNER} client-header
+            ${_ps_proto_dir}/ext-image-copy-capture-v1.xml
+            ${_ps_gen_dir}/ext-image-copy-capture-v1-client-protocol.h
+    COMMAND ${WAYLAND_SCANNER} private-code
+            ${_ps_proto_dir}/ext-image-copy-capture-v1.xml
+            ${_ps_gen_dir}/ext-image-copy-capture-v1-protocol.c
+    DEPENDS ${_ps_proto_dir}/ext-image-copy-capture-v1.xml
+    COMMENT "PhosphorWayland: generating ext-image-copy-capture protocol code"
+)
+
 # Generated C code: skip PCH and unity build
 set_source_files_properties(
     ${_ps_gen_dir}/wlr-layer-shell-unstable-v1-protocol.c
@@ -235,6 +274,9 @@ set_source_files_properties(
     ${_ps_gen_dir}/ext-background-effect-v1-protocol.c
     ${_ps_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
     ${_ps_gen_dir}/xdg-activation-v1-protocol.c
+    ${_ps_gen_dir}/ext-foreign-toplevel-list-v1-protocol.c
+    ${_ps_gen_dir}/ext-image-capture-source-v1-protocol.c
+    ${_ps_gen_dir}/ext-image-copy-capture-v1-protocol.c
     src/qpa/xdg_popup_stub.c
     src/qpa/xdg_toplevel_stub.c
     PROPERTIES
@@ -261,6 +303,9 @@ set(phosphorwayland_public_HDRS
     include/PhosphorWayland/BackgroundEffect.h
     include/PhosphorWayland/OutputPowerManager.h
     include/PhosphorWayland/XdgActivation.h
+    include/PhosphorWayland/ExtForeignToplevelList.h
+    include/PhosphorWayland/ExtImageCaptureSource.h
+    include/PhosphorWayland/ExtImageCopyCapture.h
 )
 
 # --- Layer-shell sources ---
@@ -286,6 +331,12 @@ set(phosphorwayland_layershell_SRCS
     src/xdgactivation.cpp
     src/xdgactivation_internal.h
     src/xdgactivationstate.cpp
+    src/waylandconnectionstate_internal.h
+    src/waylandconnectionstate.cpp
+    src/shmbuffer.cpp
+    src/extforeigntoplevellist.cpp
+    src/extimagecapturesource.cpp
+    src/extimagecopycapture.cpp
     src/qpa/layershellintegration.cpp
     src/qpa/layershellintegration.h
     src/qpa/layershellwindow.cpp
@@ -306,6 +357,9 @@ set(phosphorwayland_layershell_SRCS
     ${_ps_gen_dir}/ext-background-effect-v1-protocol.c
     ${_ps_gen_dir}/wlr-output-power-management-unstable-v1-protocol.c
     ${_ps_gen_dir}/xdg-activation-v1-protocol.c
+    ${_ps_gen_dir}/ext-foreign-toplevel-list-v1-protocol.c
+    ${_ps_gen_dir}/ext-image-capture-source-v1-protocol.c
+    ${_ps_gen_dir}/ext-image-copy-capture-v1-protocol.c
 )
 
 add_library(PhosphorWayland SHARED

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 # PhosphorWayland unit tests. Most tests run on the offscreen platform without a
-# compositor. test_outputpowermanager, test_xdgactivation and
+# compositor. test_outputpowermanager, test_extforeigntoplevellist,
+# test_extimagecopycapture, test_captureconnection, test_xdgactivation and
 # test_backgroundeffectbinding run an in-process libwayland server over a
 # socket pair.
 
@@ -88,6 +89,75 @@ set_tests_properties(test_outputpowermanager PROPERTIES TIMEOUT 30)
 
 phosphorwayland_test_server_protocol(xdg-activation-v1)
 phosphorwayland_test_server_protocol(ext-background-effect-v1)
+phosphorwayland_test_server_protocol(ext-foreign-toplevel-list-v1)
+phosphorwayland_test_server_protocol(ext-image-capture-source-v1)
+phosphorwayland_test_server_protocol(ext-image-copy-capture-v1)
+
+add_library(phosphorwayland_test_capture_server STATIC
+    ${_pw_test_gen_dir}/ext-foreign-toplevel-list-v1-server-protocol.h
+    ${_pw_test_gen_dir}/ext-foreign-toplevel-list-v1-protocol.c
+    ${_pw_test_gen_dir}/ext-image-capture-source-v1-server-protocol.h
+    ${_pw_test_gen_dir}/ext-image-capture-source-v1-protocol.c
+    ${_pw_test_gen_dir}/ext-image-copy-capture-v1-server-protocol.h
+    ${_pw_test_gen_dir}/ext-image-copy-capture-v1-protocol.c
+)
+set_target_properties(phosphorwayland_test_capture_server PROPERTIES UNITY_BUILD OFF AUTOMOC OFF)
+target_include_directories(phosphorwayland_test_capture_server PUBLIC ${_pw_test_gen_dir})
+target_link_libraries(phosphorwayland_test_capture_server PUBLIC Wayland::Server)
+
+phosphorwayland_add_test(test_extforeigntoplevellist)
+target_link_libraries(test_extforeigntoplevellist
+    PRIVATE
+        phosphorwayland_test_capture_server
+        Wayland::Client
+)
+set_tests_properties(test_extforeigntoplevellist PROPERTIES TIMEOUT 30)
+
+phosphorwayland_add_test(test_extimagecopycapture)
+target_link_libraries(test_extimagecopycapture
+    PRIVATE
+        phosphorwayland_test_capture_server
+        Wayland::Client
+)
+set_tests_properties(test_extimagecopycapture PROPERTIES TIMEOUT 30)
+
+# White-box disconnect tests for WaylandConnectionState::markClosed(). Compiles
+# the capture sources directly because the library keeps internal symbols hidden.
+add_executable(test_captureconnection
+    test_captureconnection.cpp
+    FakeWaylandServer.h
+    ../include/PhosphorWayland/ExtForeignToplevelList.h
+    ../include/PhosphorWayland/ExtImageCaptureSource.h
+    ../include/PhosphorWayland/ExtImageCopyCapture.h
+    ../src/waylandconnectionstate.cpp
+    ../src/shmbuffer.cpp
+    ../src/extforeigntoplevellist.cpp
+    ../src/extimagecapturesource.cpp
+    ../src/extimagecopycapture.cpp
+)
+set_target_properties(test_captureconnection PROPERTIES AUTOMOC ON UNITY_BUILD OFF)
+target_compile_features(test_captureconnection PRIVATE cxx_std_20)
+target_compile_definitions(test_captureconnection PRIVATE PHOSPHORWAYLAND_STATIC_DEFINE)
+target_include_directories(test_captureconnection PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${CMAKE_CURRENT_BINARY_DIR}/..
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${_ps_gen_dir}
+    ${_pw_test_gen_dir}
+)
+target_link_libraries(test_captureconnection PRIVATE
+    Qt6::Test
+    Qt6::Gui
+    Qt6::GuiPrivate
+    Qt6::WaylandClientPrivate
+    phosphorwayland_test_capture_server
+    Wayland::Client
+)
+add_dependencies(test_captureconnection PhosphorWayland)
+add_test(NAME test_captureconnection COMMAND test_captureconnection)
+phosphor_apply_test_isolation(test_captureconnection)
+set_tests_properties(test_captureconnection PROPERTIES LABELS "phosphorwayland" TIMEOUT 30)
+phosphor_append_test_environment(test_captureconnection "QT_QPA_PLATFORM=offscreen")
 
 # XdgActivation against an in-process libwayland server over a socket pair.
 phosphorwayland_add_test(test_xdgactivation)

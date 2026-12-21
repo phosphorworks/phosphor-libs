@@ -41,8 +41,23 @@ SPDX-FileCopyrightText = ["2018 Simon Ser", "2019 Ivan Molodetskikh", "2024 Neal
 SPDX-License-Identifier = "HPND-sell-variant"
 
 [[annotations]]
+path = "libs/phosphor-wayland/protocols/ext-foreign-toplevel-list-v1.xml"
+SPDX-FileCopyrightText = ["2018 Ilia Bozhinov", "2020 Isaac Freund", "2022 wb9688", "2023 i509VCB"]
+SPDX-License-Identifier = "HPND-sell-variant"
+
+[[annotations]]
 path = "libs/phosphor-wayland/protocols/ext-idle-notify-v1.xml"
 SPDX-FileCopyrightText = ["2015 Martin Gräßlin", "2022 Simon Ser"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/ext-image-capture-source-v1.xml"
+SPDX-FileCopyrightText = ["2022 Andri Yngvason", "2024 Simon Ser"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/ext-image-copy-capture-v1.xml"
+SPDX-FileCopyrightText = ["2021-2023 Andri Yngvason", "2024 Simon Ser"]
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
