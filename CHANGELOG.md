@@ -10,6 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+### Added
+
+- phosphor-wayland: add `ExtForeignToplevelList` and `ExtForeignToplevelHandle` (`ExtForeignToplevelList.h`) wrapping
+  `ext-foreign-toplevel-list-v1` with atomic `done` commits, identifier lookup, and raw handle access.
+- phosphor-wayland: add `ExtImageCaptureSourceManager` and `ExtImageCaptureSource` (`ExtImageCaptureSource.h`)
+  wrapping `ext-image-capture-source-v1` for output and foreign toplevel capture sources.
+- phosphor-wayland: add `ExtImageCopyCaptureManager`, `ExtImageCopyCaptureSession`, and `ExtImageCopyCaptureFrame`
+  (`ExtImageCopyCapture.h`) wrapping `ext-image-copy-capture-v1` with SHM and DMA-BUF constraint negotiation, frame
+  metadata, and buffer renegotiation.
+- phosphor-wayland: add `ShmBuffer` (`ShmBuffer.h`), a move-only `wl_shm` buffer backed by sealed `memfd` with format
+  selection and `QImage` readback.
+
 ### Fixed
 
 - The link closure of `cmake/PhosphorSuite.cmake` follows the targets in a generator expression, such as
