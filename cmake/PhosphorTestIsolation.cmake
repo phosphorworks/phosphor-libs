@@ -31,6 +31,15 @@
 #     the test mode shares the developer's real ~/.qttest, and two such tests
 #     that run at the same time can delete each other's files.
 #
+#   * The appearance socket: a test that loads the design tokens follows the
+#     colors of the desktop shell of the developer. That shell serves the
+#     socket `phosphor-appearance` of phosphor-ipc in the real
+#     XDG_RUNTIME_DIR, so the colors of the test depend on the wallpaper of
+#     the machine. PHOSPHOR_APPEARANCE_SOCKET names a path in the XDG
+#     sandbox, where no shell listens. A test that needs a shell sets the
+#     variable itself, to a short path: the path in the sandbox can be longer
+#     than a socket address allows.
+#
 # They are cheap and none has a downside for a test that needs none, so
 # they are applied unconditionally rather than per-target. `dbus-run-session`
 # and CMake >= 3.29 (for TEST_LAUNCHER) are optional: without them tests run on
@@ -85,8 +94,9 @@ function(_phosphor_set_test_launcher _target)
     endif()
 endfunction()
 
-# The XDG sandbox (test-xdg/<xdg-key>), the HOME (test-home/<test>) and the
-# default timeout of the registered test <test>.
+# The XDG sandbox (test-xdg/<xdg-key>) with the appearance socket of the test,
+# the HOME (test-home/<test>) and the default timeout of the registered test
+# <test>.
 function(_phosphor_isolate_test_environment _test_name _xdg_key)
     # Per-key subdirectories, so a test that leaves state behind cannot
     # affect the next one and a parallel ctest run cannot interleave writes.
@@ -107,7 +117,8 @@ function(_phosphor_isolate_test_environment _test_name _xdg_key)
         "XDG_CONFIG_HOME=${_xdg}/config"
         "XDG_DATA_HOME=${_xdg}/data"
         "XDG_STATE_HOME=${_xdg}/state"
-        "XDG_CACHE_HOME=${_xdg}/cache")
+        "XDG_CACHE_HOME=${_xdg}/cache"
+        "PHOSPHOR_APPEARANCE_SOCKET=${_xdg}/phosphor-appearance.sock")
 
     # A HOME for each test, in the build tree, for the test mode of
     # QStandardPaths (see the top of this file). Keyed on the test name, not the
@@ -154,8 +165,8 @@ function(phosphor_apply_test_isolation _target)
     _phosphor_isolate_test_environment(${_test_name} ${_target})
 endfunction()
 
-# Apply the XDG sandbox, the HOME and the default timeout to registered tests
-# whose command is not a target by name: a script, a shell command, or a
+# Apply the XDG sandbox, the appearance socket, the HOME and the default timeout
+# to registered tests whose command is not a target by name: a script, a shell command, or a
 # program given as $<TARGET_FILE:...>. Such a test gets no TEST_LAUNCHER,
 # because CTest uses that property only for a command that names a target.
 #
@@ -178,7 +189,8 @@ endfunction()
 # them. This function sets the private-bus TEST_LAUNCHER of <target> before the
 # discovery, which then runs each test through it. It also adds a CTest include
 # file after the one of the discovery. That file gives each discovered test its
-# own XDG sandbox (test-xdg/<test>) and HOME (test-home/<test>), and creates them.
+# own XDG sandbox (test-xdg/<test>) with an appearance socket in it, and HOME
+# (test-home/<test>), and creates them.
 # The cases of one target run as separate processes at the same time, so they
 # do not share a sandbox. The variables go in ENVIRONMENT_MODIFICATION, because
 # a CTest include file cannot append to ENVIRONMENT. ENVIRONMENT in PROPERTIES
@@ -229,7 +241,7 @@ foreach(_phosphor_test IN LISTS ${_pgdt_list_var})
   file(MAKE_DIRECTORY \"\${_phosphor_xdg}/config\" \"\${_phosphor_xdg}/data\" \"\${_phosphor_xdg}/state\"
                       \"\${_phosphor_xdg}/cache\" \"\${_phosphor_home}\")
   set_tests_properties(\"\${_phosphor_test}\" PROPERTIES${_pgdt_timeout_property} ENVIRONMENT_MODIFICATION
-    \"XDG_CONFIG_HOME=set:\${_phosphor_xdg}/config;XDG_DATA_HOME=set:\${_phosphor_xdg}/data;XDG_STATE_HOME=set:\${_phosphor_xdg}/state;XDG_CACHE_HOME=set:\${_phosphor_xdg}/cache;HOME=set:\${_phosphor_home}\")
+    \"XDG_CONFIG_HOME=set:\${_phosphor_xdg}/config;XDG_DATA_HOME=set:\${_phosphor_xdg}/data;XDG_STATE_HOME=set:\${_phosphor_xdg}/state;XDG_CACHE_HOME=set:\${_phosphor_xdg}/cache;PHOSPHOR_APPEARANCE_SOCKET=set:\${_phosphor_xdg}/phosphor-appearance.sock;HOME=set:\${_phosphor_home}\")
 endforeach()
 ")
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${_pgdt_include}")
@@ -284,13 +296,13 @@ endfunction()
 #
 #   phosphor_check_test_isolation([EXCLUDE <test>...])
 #
-# Every test needs the XDG sandbox and a HOME of its own in its ENVIRONMENT. A
-# test whose name is a target also needs the private-bus launcher, when
-# dbus-run-session and CMake >= 3.29 are present. EXCLUDE names the tests that
-# are not Qt programs, such as a Python script or a check that a tool of
-# another project runs. ECM's appstreamtest, which only validates a metadata
-# file, is always excluded. The function walks every directory of the project, but
-# not the trees of the dependencies under .cache/, so a tests folder that
+# Every test needs the XDG sandbox, the appearance socket and a HOME of its own
+# in its ENVIRONMENT. A test whose name is a target also needs the private-bus
+# launcher, when dbus-run-session and CMake >= 3.29 are present. EXCLUDE names
+# the tests that are not Qt programs, such as a Python script or a check that a
+# tool of another project runs. ECM's appstreamtest, which only validates a
+# metadata file, is always excluded. The function walks every directory of the
+# project, but not the trees of the dependencies under .cache/, so a tests folder that
 # forgets the isolation, or a SET of ENVIRONMENT that replaces it, fails here.
 # A CTest include file adds tests only when CTest runs, so the configure cannot
 # see them. Each include file of a directory must come from
@@ -330,6 +342,10 @@ function(phosphor_check_test_isolation)
             endif()
             if(NOT _pcti_env MATCHES "(^|;)HOME=")
                 list(APPEND _pcti_bad "${_pcti_test} (no HOME of its own)")
+                continue()
+            endif()
+            if(NOT _pcti_env MATCHES "(^|;)PHOSPHOR_APPEARANCE_SOCKET=")
+                list(APPEND _pcti_bad "${_pcti_test} (no appearance socket of its own: it follows the desktop shell)")
                 continue()
             endif()
             if(_phosphor_dbus_run_session AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.29

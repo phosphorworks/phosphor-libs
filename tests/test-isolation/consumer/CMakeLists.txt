@@ -21,4 +21,11 @@ else()
     phosphor_gtest_discover_tests(fake_gtest_timeout DISCOVERY_MODE PRE_TEST TEST_PREFIX "Timeout."
         TEST_LIST timeout_tests PROPERTIES TIMEOUT 30 ENVIRONMENT "PHOSPHOR_KEPT=1")
 endif()
+if(SANDBOX_BY_HAND)
+    # What a tree with an isolation of its own sets: every variable but the
+    # appearance socket.
+    add_test(NAME by_hand COMMAND fake_gtest --gtest_filter=by_hand)
+    set_tests_properties(by_hand PROPERTIES ENVIRONMENT
+        "XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/by-hand/config;HOME=${CMAKE_BINARY_DIR}/by-hand")
+endif()
 phosphor_check_test_isolation()

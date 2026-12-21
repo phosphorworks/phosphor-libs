@@ -22,6 +22,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-wayland: add `ShmBuffer` (`ShmBuffer.h`), a move-only `wl_shm` buffer backed by sealed `memfd` with format
   selection and `QImage` readback.
 
+### Changed
+
+- **Breaking:** `PhosphorTestIsolation.cmake` sets `PHOSPHOR_APPEARANCE_SOCKET` to a path in the XDG sandbox of
+  each test, where nothing listens. A test that loads the design tokens of phosphor-components then never follows
+  the colors of the desktop shell that runs on the machine. `phosphor_check_test_isolation()` stops the configure
+  when a test has no such variable, so a tree with a test environment of its own must set it. The README of
+  phosphor-ipc names `phosphor-appearance` as the socket name of the appearance of the desktop shell.
+
 ### Fixed
 
 - The link closure of `cmake/PhosphorSuite.cmake` follows the targets in a generator expression, such as
