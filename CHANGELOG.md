@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+### Fixed
+
+- The link closure of `cmake/PhosphorSuite.cmake` follows the targets in a generator expression, such as
+  `$<LINK_ONLY:...>`, which a static library exports for a PRIVATE link. It also follows the targets in an
+  expression that holds a `;`. The embedded install (`phosphor_install_embedded`) and the seam stamp
+  (`phosphor_stamp_seam_plugin`) left out a library that only such a link reached.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added
