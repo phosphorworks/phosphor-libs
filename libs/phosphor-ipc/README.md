@@ -61,6 +61,11 @@ runtime directory loses that directory, and then a leading `/`. Each byte that i
 empty display is `wayland-0`. `displaySocketPath()` gives nothing when `XDG_RUNTIME_DIR` is not an absolute path, or
 when the path is longer than 107 bytes, the limit of a socket address on Linux.
 
+The name `phosphor-appearance` belongs to the appearance of the desktop shell. A shell serves the read-only target
+`appearance` on `socketPathForApp("phosphor-appearance")`, and each app that follows the colors of the desktop reads
+it there. `PhosphorTestIsolation.cmake` points `PHOSPHOR_APPEARANCE_SOCKET` at a path with no listener, so that no
+test follows the shell of the developer's machine.
+
 The name `phosphor` belongs to the Phosphor compositor. Its socket is `displaySocketPath("phosphor")`, and the
 compositor exports the path as `PHOSPHOR_SOCKET` to its clients.
 

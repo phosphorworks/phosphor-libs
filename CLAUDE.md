@@ -107,7 +107,7 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
   settings, `BUILD_TESTING` (default `OFF`), `QT_NO_CAST_FROM_ASCII` and clang-format. As a subproject the app's
   settings are in force. The Qt lookups and `cmake/PhosphorDependencies.cmake` run in both cases.
 - `PHOSPHOR_LIBS_CMAKE_DIR` names this tree's `cmake/`, so consumers reach the helpers by name: `PhosphorTestIsolation`
-  (private D-Bus, XDG and HOME per test, also for each GoogleTest case through `phosphor_gtest_discover_tests()`) and `PhosphorTestPch` (one PCH for all test targets, `phosphor_share_test_pch()`). Tests here include the isolation module by the relative
+  (private D-Bus, XDG, HOME and appearance socket per test, also for each GoogleTest case through `phosphor_gtest_discover_tests()`) and `PhosphorTestPch` (one PCH for all test targets, `phosphor_share_test_pch()`). Tests here include the isolation module by the relative
   path `../../../cmake/`, with a no-op stand-in when it is missing.
 - An app sets `PHOSPHOR_EMBED_APP` to its name before it adds the tree, and names its programs and plugins with
   `phosphor_install_embedded(FOR ...)`. The install then holds only the libraries those link, with the plugins,

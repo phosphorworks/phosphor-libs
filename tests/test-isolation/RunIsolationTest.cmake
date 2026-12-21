@@ -67,4 +67,16 @@ if(result EQUAL 0 OR NOT output MATCHES "not from phosphor_gtest_discover_tests"
 endif()
 message(STATUS "the check stops a plain gtest_discover_tests(): done")
 
+# 3. With a test whose sandbox is made by hand, without the appearance socket:
+#    the check stops the configure. Such a test would follow the desktop shell
+#    of the machine.
+set(build "${PHOSPHOR_WORK_DIR}/byhand")
+execute_process(COMMAND ${CMAKE_COMMAND} -S "${PHOSPHOR_CONSUMER_DIR}" -B "${build}" ${configure_args}
+                        -DSANDBOX_BY_HAND=ON
+                RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+if(result EQUAL 0 OR NOT output MATCHES "by_hand \\(no appearance socket of its own")
+    message(FATAL_ERROR "The configure with a sandbox made by hand did not fail on the check:\n${output}")
+endif()
+message(STATUS "the check stops a test with no appearance socket: done")
+
 file(REMOVE_RECURSE "${PHOSPHOR_WORK_DIR}")

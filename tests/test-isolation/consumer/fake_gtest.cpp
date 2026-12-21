@@ -3,8 +3,8 @@
 
 // A program that answers --gtest_list_tests as a GoogleTest program does. Each
 // case checks the environment that phosphor_gtest_discover_tests() gives it:
-// a HOME and an XDG sandbox of the test's own name, which exist, and the
-// ENVIRONMENT of the caller.
+// a HOME and an XDG sandbox of the test's own name, which exist, an appearance
+// socket in that sandbox, and the ENVIRONMENT of the caller.
 
 #include <cstdio>
 #include <cstdlib>
@@ -65,6 +65,18 @@ int main(int argc, char** argv)
     if (!checkDirectory("HOME", filter) || !checkDirectory("XDG_CONFIG_HOME", filter + "/config")
         || !checkDirectory("XDG_DATA_HOME", filter + "/data") || !checkDirectory("XDG_STATE_HOME", filter + "/state")
         || !checkDirectory("XDG_CACHE_HOME", filter + "/cache")) {
+        return 1;
+    }
+    // No test follows the desktop shell of the machine: the socket is a path
+    // of the sandbox, where nothing listens.
+    const char* socket = std::getenv("PHOSPHOR_APPEARANCE_SOCKET");
+    const char* sandbox = std::getenv("XDG_CONFIG_HOME");
+    const std::string expected =
+        std::string(sandbox).substr(0, std::strlen(sandbox) - std::strlen("config")) + "phosphor-appearance.sock";
+    struct stat info{};
+    if (!socket || expected != socket || stat(socket, &info) == 0) {
+        std::fprintf(stderr, "PHOSPHOR_APPEARANCE_SOCKET is %s, not the absent %s\n", socket ? socket : "unset",
+                     expected.c_str());
         return 1;
     }
     std::printf("[       OK ] %s\n", filter.c_str());
