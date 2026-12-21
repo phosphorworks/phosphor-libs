@@ -111,6 +111,68 @@ private Q_SLOTS:
         QCOMPARE(scratch, base);
     }
 
+    // A stack of 200 zones beside a main zone, every one at its minimum but the two donors at
+    // the ends, with one short zone in the middle. The room passes along a relay chain of about
+    // 100 zones on each side.
+    void benchmarkEnforceMinSizes_200ZoneStack_RelayChain()
+    {
+        constexpr int stack = 200;
+        QVector<QRect> base(stack + 1);
+        QVector<QSize> mins(stack + 1);
+        int top = 0;
+        for (int k = 1; k <= stack; ++k) {
+            const bool donor = k == 1 || k == stack;
+            const int height = donor ? 120 : 60;
+            base[k] = QRect(1000, top, 500, height);
+            mins[k] = QSize(0, k == stack / 2 ? 120 : 60);
+            top += height;
+        }
+        base[0] = QRect(0, 0, 1000, top);
+        QVector<QRect> scratch(base.size());
+
+        uint64_t sink = 0;
+        QBENCHMARK {
+            std::copy(base.cbegin(), base.cend(), scratch.begin());
+            enforceMinSizes(scratch, mins, 16, 0);
+            sink += static_cast<uint64_t>(scratch[stack / 2].height());
+        }
+        QVERIFY(sink > 0U);
+        QCOMPARE(scratch[stack / 2].height(), 120);
+    }
+
+    // One long edge with 100 zones above it and 100 zones below it, shifted by half a zone, so
+    // a steal moves all 200 zones together. A zone beside them spans both rows, so the axis
+    // solver gives up and the pairwise fallback runs. The zones are listed in reverse order.
+    void benchmarkEnforceMinSizes_200ZoneStaggeredEdge()
+    {
+        constexpr int perRow = 100;
+        constexpr int width = 100;
+        QVector<QRect> base;
+        QVector<QSize> mins;
+        base.append(QRect(0, 0, 200, 200));
+        mins.append(QSize(0, 0));
+        for (int k = perRow - 1; k >= 0; --k) {
+            base.append(QRect(200 + k * width + width / 2, 100, width, 100));
+            mins.append(QSize(0, 0));
+            base.append(QRect(200 + k * width, 0, width, 100));
+            mins.append(QSize(0, k == perRow / 2 ? 150 : 0));
+        }
+        const qsizetype shortIndex = mins.indexOf(QSize(0, 150));
+        QVector<QRect> scratch(base.size());
+
+        uint64_t sink = 0;
+        QBENCHMARK {
+            std::copy(base.cbegin(), base.cend(), scratch.begin());
+            enforceMinSizes(scratch, mins, 16, 0);
+            sink += static_cast<uint64_t>(scratch[shortIndex].height());
+        }
+        QVERIFY(sink > 0U);
+        QCOMPARE(scratch[shortIndex].height(), 150);
+        for (qsizetype k = 1; k < scratch.size(); ++k) {
+            QVERIFY(scratch[k].height() >= GeometryDefaults::MinRectSizePx);
+        }
+    }
+
     void benchmarkRectToJson_100Rects()
     {
         const QVector<QRect> rects = makeGridZones(10, 10, 190, 100, 4);

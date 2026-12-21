@@ -24,7 +24,9 @@ PHOSPHORGEOMETRY_EXPORT QRectF availableAreaToOverlayCoordinates(const QRectF& g
 PHOSPHORGEOMETRY_EXPORT QRect snapToRect(const QRectF& rf);
 
 // Grows zones to accommodate per-window minimum sizes by stealing surplus
-// from adjacent neighbors, then resolves any residual overlap.
+// from adjacent neighbors, then resolves any residual overlap. A neighbor at
+// its own minimum relays: it takes room from its far side and passes it on,
+// so room reaches a short zone from any distance along a stack.
 //
 // Vector tolerance (matches clampZonesToScreen): if minSizes is shorter than
 // zones, missing entries are treated as no minimum (zero size). Extra entries

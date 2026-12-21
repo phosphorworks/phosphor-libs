@@ -43,6 +43,13 @@ namespace {
 // std::pmr::new_delete_resource() automatically.
 constexpr size_t kAxisSolverStackBytes = 4096;
 
+// Stack arena size for pairwiseFallback(): the relay requests, the relay
+// chains, the moved-zone marks and their worklist (fourteen ints and four
+// flags per zone, about 60 bytes) fit about 64 zones with zero heap
+// allocations. Larger inputs spill to std::pmr::new_delete_resource()
+// automatically.
+constexpr size_t kPairwiseStackBytes = 4096;
+
 [[nodiscard]] inline int minDimAt(std::span<const QSize> minSizes, size_t index, bool horizontal) noexcept
 {
     if (index >= minSizes.size()) {
@@ -243,60 +250,310 @@ void pairwiseFallback(std::span<QRect> zones, std::span<const QSize> minSizes, i
         return std::max(minDimAt(minSizes, i, horizontal), GeometryDefaults::MinRectSizePx);
     };
 
-    auto applySteal = [&](size_t reqIdx, size_t donIdx, int delta, bool donorOnHighSide) {
-        if (horizontal) {
-            const int reqLeft = zones[reqIdx].left();
-            const int reqRight = zones[reqIdx].right();
-            const int donLeft = zones[donIdx].left();
-            const int donRight = zones[donIdx].right();
+    // Relay: a neighbor that sits at its own minimum cannot give room, but it
+    // can take room from its next neighbor on the same side and pass it on
+    // the next round. A stack of zones whose middle zone is at its minimum
+    // then still feeds a short zone from the zone past it. relayWant[k] is
+    // the room zone k takes this round, from the side relayHigh[k] names,
+    // for the zone relayFor[k]. nextWant, nextHigh and nextFor collect the
+    // requests for the next round.
+    alignas(std::max_align_t) std::array<std::byte, kPairwiseStackBytes> stackBuf;
+    std::pmr::monotonic_buffer_resource arena(stackBuf.data(), stackBuf.size(), std::pmr::new_delete_resource());
+    std::pmr::vector<int> relayWant(n, 0, &arena);
+    std::pmr::vector<uint8_t> relayHigh(n, uint8_t{0}, &arena);
+    std::pmr::vector<int> relayFor(n, -1, &arena);
+    std::pmr::vector<int> nextWant(n, 0, &arena);
+    std::pmr::vector<uint8_t> nextHigh(n, uint8_t{0}, &arena);
+    std::pmr::vector<int> nextFor(n, -1, &arena);
+
+    // The edges of a zone along the axis, inclusive as QRect gives them.
+    const auto lowEdge = [&](size_t k) -> int {
+        return horizontal ? zones[k].left() : zones[k].top();
+    };
+    const auto highEdge = [&](size_t k) -> int {
+        return horizontal ? zones[k].right() : zones[k].bottom();
+    };
+
+    // The zones a steal moves. The requester's side of the edge grows and the
+    // donor's side shrinks. A zone moves with the edge when it sits across the
+    // edge from a zone that moves, within the gap threshold, and overlaps it:
+    // else the two would overlap, or leave a hole. The search repeats, so a
+    // zone two steps away moves too. A zone in another column (or row) that
+    // only lines up with the edge keeps its rect. Each moved zone keeps its
+    // own gap, as the edge shifts the same amount in all of them. moved[k] is
+    // 0 for a zone that stays, 1 on the requester's side and 2 on the donor's
+    // side.
+    constexpr uint8_t kStays = 0;
+    constexpr uint8_t kRequesterSide = 1;
+    constexpr uint8_t kDonorSide = 2;
+    std::pmr::vector<uint8_t> moved(n, kStays, &arena);
+    // Whether zone k sits across the edge from zone m, on the low side of it
+    // when @p kOnLowSide.
+    const auto acrossFrom = [&](size_t k, size_t m, bool kOnLowSide) -> bool {
+        const int gap = kOnLowSide ? lowEdge(m) - (highEdge(k) + 1) : lowEdge(k) - (highEdge(m) + 1);
+        return std::abs(gap) <= gapThreshold && perpendicularOverlap(k, m);
+    };
+    // A worklist of the zones that move: each zone that joins is checked once
+    // against the zones that still stay, so one call costs O(moved * n).
+    std::pmr::vector<int> movedWork(&arena);
+    movedWork.reserve(n);
+    const auto collectMoved = [&](size_t reqIdx, size_t donIdx, bool donorOnHighSide) {
+        std::fill(moved.begin(), moved.end(), kStays);
+        moved[reqIdx] = kRequesterSide;
+        moved[donIdx] = kDonorSide;
+        movedWork.clear();
+        movedWork.push_back(static_cast<int>(reqIdx));
+        movedWork.push_back(static_cast<int>(donIdx));
+        // The requester's side is the low side when the donor is on the high side.
+        const bool requesterOnLowSide = donorOnHighSide;
+        while (!movedWork.empty()) {
+            const auto m = static_cast<size_t>(movedWork.back());
+            movedWork.pop_back();
+            const uint8_t side = (moved[m] == kRequesterSide) ? kDonorSide : kRequesterSide;
+            const bool kOnLowSide = (side == kRequesterSide) == requesterOnLowSide;
             for (size_t k = 0; k < n; ++k) {
-                if (donorOnHighSide) {
-                    if (zones[k].right() == reqRight) {
-                        zones[k].setRight(zones[k].right() + delta);
-                    }
-                    if (zones[k].left() == donLeft) {
-                        zones[k].setLeft(zones[k].left() + delta);
-                    }
-                } else {
-                    if (zones[k].left() == reqLeft) {
-                        zones[k].setLeft(zones[k].left() - delta);
-                    }
-                    if (zones[k].right() == donRight) {
-                        zones[k].setRight(zones[k].right() - delta);
-                    }
-                }
-            }
-        } else {
-            const int reqTop = zones[reqIdx].top();
-            const int reqBottom = zones[reqIdx].bottom();
-            const int donTop = zones[donIdx].top();
-            const int donBottom = zones[donIdx].bottom();
-            for (size_t k = 0; k < n; ++k) {
-                if (donorOnHighSide) {
-                    if (zones[k].bottom() == reqBottom) {
-                        zones[k].setBottom(zones[k].bottom() + delta);
-                    }
-                    if (zones[k].top() == donTop) {
-                        zones[k].setTop(zones[k].top() + delta);
-                    }
-                } else {
-                    if (zones[k].top() == reqTop) {
-                        zones[k].setTop(zones[k].top() - delta);
-                    }
-                    if (zones[k].bottom() == donBottom) {
-                        zones[k].setBottom(zones[k].bottom() - delta);
-                    }
+                if (moved[k] == kStays && acrossFrom(k, m, kOnLowSide)) {
+                    moved[k] = side;
+                    movedWork.push_back(static_cast<int>(k));
                 }
             }
         }
     };
 
-    constexpr int maxRounds = 10;
+    // The largest part of @p steal that keeps every moved zone on the donor's
+    // side at its minimum and keeps every moved zone on the requester's side
+    // clear of a zone that stays.
+    const auto stealLimit = [&](bool donorOnHighSide, int steal) -> int {
+        for (size_t k = 0; k < n && steal > 0; ++k) {
+            if (moved[k] == kDonorSide) {
+                steal = std::min(steal, std::max(0, getDim(k) - getMinDim(k)));
+            }
+        }
+        for (size_t a = 0; a < n && steal > 0; ++a) {
+            if (moved[a] != kRequesterSide) {
+                continue;
+            }
+            for (size_t k = 0; k < n && steal > 0; ++k) {
+                if (moved[k] != kStays || !perpendicularOverlap(a, k)) {
+                    continue;
+                }
+                const int clearance = donorOnHighSide ? lowEdge(k) - (highEdge(a) + 1) : lowEdge(a) - (highEdge(k) + 1);
+                if (clearance >= 0 && clearance < steal) {
+                    steal = clearance;
+                }
+            }
+        }
+        return steal;
+    };
+
+    // Moves the edge by @p delta toward the donor in every zone that moves.
+    const auto applySteal = [&](int delta, bool donorOnHighSide) {
+        for (size_t k = 0; k < n; ++k) {
+            if (moved[k] == kStays) {
+                continue;
+            }
+            // The requester's side moves its edge that faces the donor, and
+            // the donor's side the edge that faces the requester. Both go
+            // toward the donor.
+            const bool movesHighEdge = (moved[k] == kRequesterSide) == donorOnHighSide;
+            const int shift = donorOnHighSide ? delta : -delta;
+            if (horizontal) {
+                if (movesHighEdge) {
+                    zones[k].setRight(zones[k].right() + shift);
+                } else {
+                    zones[k].setLeft(zones[k].left() + shift);
+                }
+            } else {
+                if (movesHighEdge) {
+                    zones[k].setBottom(zones[k].bottom() + shift);
+                } else {
+                    zones[k].setTop(zones[k].top() + shift);
+                }
+            }
+        }
+    };
+
+    // The relay chains. A zone k with relayWant[k] > 0 takes room for the
+    // zone relayFor[k], so the requests form a forest: each short zone is a
+    // root, and the zones that relay for a zone are its children. Two short
+    // zones side by side ask each other, so a request can also close a
+    // cycle. One pass over the forest gives, for each zone:
+    // - relayed[k]: the room that the zones relaying for k hold for it. The
+    //   relays across one edge of k move together in a steal, so that edge
+    //   gives no more than the smallest of them holds. A short zone can have
+    //   relays across both of its edges, and the two edges add up.
+    // - held[k]: the room that k holds for its own requester: its surplus and
+    //   relayed[k]. A short zone holds nothing for another zone, because the
+    //   room its relays bring is for itself.
+    // - need[k]: the new room that k still needs: its own deficit, or the
+    //   relayed room it has yet to take, less relayed[k]. A relay needs no
+    //   more than its requester, up the chain. So a zone that asks a
+    //   neighbor on each side gets the room from one of them: the other side
+    //   finds the need covered and takes nothing.
+    // A cycle adds no room: the pass stops where it meets a zone again.
+    // A steal or a spent request changes the chains, and the next relay
+    // that reads them runs the pass again.
+    std::pmr::vector<int> firstRelay(n, -1, &arena);
+    std::pmr::vector<int> nextRelay(n, -1, &arena);
+    std::pmr::vector<int> cursor(n, -1, &arena);
+    std::pmr::vector<int> relayed(n, 0, &arena);
+    // The smallest room that a relay across the low (high) edge of a zone
+    // holds, or -1 while the zone has no relay there.
+    std::pmr::vector<int> lowEdgeRoom(n, -1, &arena);
+    std::pmr::vector<int> highEdgeRoom(n, -1, &arena);
+    std::pmr::vector<int> held(n, 0, &arena);
+    std::pmr::vector<int> need(n, 0, &arena);
+    std::pmr::vector<int> walk(&arena);
+    walk.reserve(n);
+    std::pmr::vector<uint8_t> visit(n, uint8_t{0}, &arena);
+    constexpr uint8_t kUnseen = 0;
+    constexpr uint8_t kOnPath = 1;
+    constexpr uint8_t kDone = 2;
+    const auto isShort = [&](size_t k) -> bool {
+        return getDim(k) < getMinDim(k);
+    };
+    const auto surplusOf = [&](size_t k) -> int {
+        return std::max(0, getDim(k) - getMinDim(k));
+    };
+    // Relay c of zone k holds @p room. relayHigh[c] says that c sits across
+    // the high edge of k: it takes from its own high side, away from k.
+    const auto addEdgeRoom = [&](size_t k, size_t c, int room) {
+        int& edge = relayHigh[c] != 0U ? highEdgeRoom[k] : lowEdgeRoom[k];
+        edge = edge < 0 ? room : std::min(edge, room);
+    };
+    const auto computeChains = [&]() {
+        std::fill(firstRelay.begin(), firstRelay.end(), -1);
+        for (size_t k = 0; k < n; ++k) {
+            const int r = relayFor[k];
+            if (relayWant[k] > 0 && r >= 0 && static_cast<size_t>(r) != k) {
+                nextRelay[k] = firstRelay[static_cast<size_t>(r)];
+                firstRelay[static_cast<size_t>(r)] = static_cast<int>(k);
+            }
+        }
+        // held and relayed, children before parents.
+        std::fill(visit.begin(), visit.end(), kUnseen);
+        for (size_t root = 0; root < n; ++root) {
+            if (visit[root] != kUnseen) {
+                continue;
+            }
+            walk.clear();
+            walk.push_back(static_cast<int>(root));
+            visit[root] = kOnPath;
+            lowEdgeRoom[root] = -1;
+            highEdgeRoom[root] = -1;
+            cursor[root] = firstRelay[root];
+            while (!walk.empty()) {
+                const auto k = static_cast<size_t>(walk.back());
+                const int child = cursor[k];
+                if (child >= 0) {
+                    const auto c = static_cast<size_t>(child);
+                    cursor[k] = nextRelay[c];
+                    if (visit[c] == kUnseen) {
+                        visit[c] = kOnPath;
+                        lowEdgeRoom[c] = -1;
+                        highEdgeRoom[c] = -1;
+                        cursor[c] = firstRelay[c];
+                        walk.push_back(child);
+                    } else {
+                        // A zone on the current path closes a cycle. It is a
+                        // short zone, which holds no room for another zone.
+                        addEdgeRoom(k, c, visit[c] == kDone ? held[c] : 0);
+                    }
+                    continue;
+                }
+                walk.pop_back();
+                relayed[k] = std::max(0, lowEdgeRoom[k]) + std::max(0, highEdgeRoom[k]);
+                held[k] = isShort(k) ? 0 : surplusOf(k) + relayed[k];
+                visit[k] = kDone;
+                if (!walk.empty()) {
+                    addEdgeRoom(static_cast<size_t>(walk.back()), k, held[k]);
+                }
+            }
+        }
+        // need, parents before children.
+        std::fill(visit.begin(), visit.end(), kUnseen);
+        for (size_t start = 0; start < n; ++start) {
+            if (visit[start] != kUnseen) {
+                continue;
+            }
+            walk.clear();
+            for (auto k = start;;) {
+                visit[k] = kOnPath;
+                walk.push_back(static_cast<int>(k));
+                const int r = relayFor[k];
+                if (isShort(k) || r < 0 || visit[static_cast<size_t>(r)] != kUnseen) {
+                    break;
+                }
+                k = static_cast<size_t>(r);
+            }
+            for (auto it = walk.rbegin(); it != walk.rend(); ++it) {
+                const auto k = static_cast<size_t>(*it);
+                int value = isShort(k) ? getMinDim(k) - getDim(k) : relayWant[k] - surplusOf(k);
+                value -= relayed[k];
+                const int r = relayFor[k];
+                if (!isShort(k) && r >= 0 && visit[static_cast<size_t>(r)] == kDone) {
+                    value = std::min(value, need[static_cast<size_t>(r)]);
+                }
+                need[k] = value;
+                visit[k] = kDone;
+            }
+        }
+    };
+    bool chainsStale = true;
+
+    // Asks zone k to take @p rest from its far side next round, for the zone
+    // @p requester on its low side (high side when @p high is false). A zone
+    // keeps one request. A request from a short zone replaces a request from
+    // a relay. A relay can ask for room that its own requester does not need,
+    // and a short zone that lost to it would wait forever. Of two requests of
+    // the same kind, the larger one stays.
+    const auto askRelay = [&](size_t k, int rest, bool high, size_t requester) {
+        const int prior = nextFor[k];
+        if (prior >= 0) {
+            const bool newShort = isShort(requester);
+            const bool priorShort = isShort(static_cast<size_t>(prior));
+            if (newShort != priorShort ? priorShort : rest <= nextWant[k]) {
+                return;
+            }
+        }
+        nextWant[k] = rest;
+        nextHigh[k] = high ? 1U : 0U;
+        nextFor[k] = static_cast<int>(requester);
+    };
+
+    // A relay moves room one zone along per round, so a long stack needs a
+    // round per zone each way. The no-progress stop below ends most inputs
+    // much sooner.
+    const int maxRounds = std::max(10, 2 * static_cast<int>(std::min<size_t>(n, 4096)) + 2);
     for (int round = 0; round < maxRounds; ++round) {
         bool anyStolen = false;
+        std::fill(nextWant.begin(), nextWant.end(), 0);
+        std::fill(nextHigh.begin(), nextHigh.end(), uint8_t{0});
+        std::fill(nextFor.begin(), nextFor.end(), -1);
+        chainsStale = true;
 
         for (size_t i = 0; i < n; ++i) {
-            int deficit = std::max(0, getMinDim(i) - getDim(i));
+            // A zone short of its own minimum takes room from either side. A
+            // zone at or past it takes only the relayed room, and only from
+            // the side the request goes on, so the room moves one way.
+            const int ownDeficit = std::max(0, getMinDim(i) - getDim(i));
+            const bool relayOnly = ownDeficit <= 0;
+            int deficit = ownDeficit;
+            if (relayOnly) {
+                deficit = relayWant[i];
+                if (deficit > 0 && relayFor[i] >= 0) {
+                    // Room the requester no longer needs stays where it is.
+                    // The requester's need counts the room this zone and its
+                    // own relays hold. The room that this zone's relays hold
+                    // still has to pass through it, and the room at it is
+                    // already here.
+                    if (chainsStale) {
+                        computeChains();
+                        chainsStale = false;
+                    }
+                    deficit = std::min(deficit, need[static_cast<size_t>(relayFor[i])] + relayed[i]);
+                }
+            }
             if (deficit <= 0) {
                 continue;
             }
@@ -307,9 +564,6 @@ void pairwiseFallback(std::span<QRect> zones, std::span<const QSize> minSizes, i
                 }
 
                 const int surplus = std::max(0, getDim(j) - getMinDim(j));
-                if (surplus <= 0) {
-                    continue;
-                }
 
                 bool donorOnHighSide = false;
                 bool isAdjacent = false;
@@ -335,63 +589,55 @@ void pairwiseFallback(std::span<QRect> zones, std::span<const QSize> minSizes, i
                 if (!isAdjacent) {
                     continue;
                 }
-
-                int steal = std::min(deficit, surplus);
-
-                for (size_t k = 0; k < n && steal > 0; ++k) {
-                    if (k == i || k == j || !perpendicularOverlap(i, k)) {
-                        continue;
-                    }
-                    if (horizontal) {
-                        if (donorOnHighSide) {
-                            if (zones[k].right() == zones[i].right() || zones[k].left() == zones[j].left()) {
-                                continue;
-                            }
-                            const int clearance = zones[k].left() - (zones[i].left() + zones[i].width());
-                            if (clearance >= 0 && clearance < steal) {
-                                steal = clearance;
-                            }
-                        } else {
-                            if (zones[k].left() == zones[i].left() || zones[k].right() == zones[j].right()) {
-                                continue;
-                            }
-                            const int clearance = zones[i].left() - (zones[k].left() + zones[k].width());
-                            if (clearance >= 0 && clearance < steal) {
-                                steal = clearance;
-                            }
-                        }
-                    } else {
-                        if (donorOnHighSide) {
-                            if (zones[k].bottom() == zones[i].bottom() || zones[k].top() == zones[j].top()) {
-                                continue;
-                            }
-                            const int clearance = zones[k].top() - (zones[i].top() + zones[i].height());
-                            if (clearance >= 0 && clearance < steal) {
-                                steal = clearance;
-                            }
-                        } else {
-                            if (zones[k].top() == zones[i].top() || zones[k].bottom() == zones[j].bottom()) {
-                                continue;
-                            }
-                            const int clearance = zones[i].top() - (zones[k].top() + zones[k].height());
-                            if (clearance >= 0 && clearance < steal) {
-                                steal = clearance;
-                            }
-                        }
-                    }
+                if (relayOnly && donorOnHighSide != (relayHigh[i] != 0U)) {
+                    continue;
+                }
+                if (surplus < deficit) {
+                    // Ask the donor to take the rest from its far side first.
+                    askRelay(j, deficit - surplus, donorOnHighSide, i);
+                }
+                if (surplus <= 0) {
+                    continue;
                 }
 
+                collectMoved(i, j, donorOnHighSide);
+                // Every zone that moves with the donor gives room too. One
+                // with less room than the steal caps it. It takes the rest
+                // from its far side, as the donor does. Else the short zone
+                // waits for it forever.
+                const int want = std::min(deficit, surplus);
+                for (size_t k = 0; k < n; ++k) {
+                    if (moved[k] != kDonorSide || k == j) {
+                        continue;
+                    }
+                    const int room = surplusOf(k);
+                    if (room >= want) {
+                        continue;
+                    }
+                    askRelay(k, deficit - room, donorOnHighSide, i);
+                }
+                const int steal = stealLimit(donorOnHighSide, want);
+
                 if (steal > 0) {
-                    applySteal(i, j, steal, donorOnHighSide);
+                    applySteal(steal, donorOnHighSide);
                     deficit -= steal;
+                    // Room the donor took for a relay and has now given on is
+                    // spent: it does not take it again for the same request.
+                    relayWant[j] = std::max(0, relayWant[j] - steal);
                     anyStolen = true;
+                    chainsStale = true;
                 }
             }
         }
 
-        if (!anyStolen) {
+        // A round that moved nothing and asks for the same relays as the last
+        // one would repeat itself: no layout it can reach is closer.
+        if (!anyStolen && nextWant == relayWant && nextHigh == relayHigh && nextFor == relayFor) {
             break;
         }
+        relayWant.swap(nextWant);
+        relayHigh.swap(nextHigh);
+        relayFor.swap(nextFor);
     }
 }
 

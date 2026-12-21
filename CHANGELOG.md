@@ -22,6 +22,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-layout-api: the cleanup slot of `CompositeLayoutSource` for a destroyed source compares the stored
   pointers with its captured copy. It converted each stored `ILayoutSource*` to `QObject*`, which is undefined
   behavior for the pointer of the object that is being destroyed.
+- phosphor-geometry: the pairwise fallback of `enforceMinSizes` now passes room along a stack. A zone at its own
+  minimum relays: it takes room from its far side and passes it on. Each round moves the room one zone further, so
+  a short zone gets room from any distance. Before, the zone stayed short although the minimums fit, for example in a
+  sidebar stack beside a main zone that spans every row. A relay passes on only the room that the short zone still
+  needs. A short zone with relays on each side takes the room from one side only. Two short zones side by side each
+  get their room. Zones across one edge move together, so they hold only the room of the smallest of them. The
+  fallback counts the relay chains in one pass and collects the zones of a steal with a worklist. The benchmarks
+  `benchmarkEnforceMinSizes_200ZoneStack_RelayChain` and `benchmarkEnforceMinSizes_200ZoneStaggeredEdge` cover
+  200 zones.
+- phosphor-geometry: a steal of the pairwise fallback moves the edge in each zone that holds it and overlaps, across
+  the edge, a zone that moves. A zone in another column whose edge only lines up keeps its rect. Before, the steal
+  moved that zone too, which could push it below its minimum. Then the two columns moved the edge back and forth, and
+  the short zone stayed short. The steal also stops at the minimum of each zone that gives room, not only at the
+  minimum of the donor. A zone that moves with the donor and stops the steal at its minimum takes the rest from its
+  far side, as the donor does. Before, nothing asked that zone for room, and the short zone stayed short. When a short
+  zone and a relay ask the same zone for room, the short zone goes first. The steal finds the zones across an edge
+  also when an inner gap separates them, and each zone keeps its own gap.
 
 ## [0.4.0] - 2026-12-19
 
