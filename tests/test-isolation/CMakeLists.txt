@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Phosphor Works Team
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
-# phosphor_gtest_discover_tests() and phosphor_check_test_isolation() on a
-# project of their own (consumer/). RunIsolationTest.cmake configures and
-# builds it, runs its discovered tests, and checks that the configure fails
-# when a target uses a plain gtest_discover_tests(), and when a test has an
-# environment of its own without an appearance socket.
+# phosphor_gtest_discover_tests(), phosphor_apply_test_isolation(),
+# phosphor_apply_command_test_isolation(), phosphor_add_test_data_dirs() and
+# phosphor_check_test_isolation() on a project of their own (consumer/).
+# RunIsolationTest.cmake configures and builds it, runs its tests, and checks
+# that the configure fails when a target uses a plain gtest_discover_tests(),
+# when a test has an environment of its own without an appearance socket, and
+# when a test misuses XDG_DATA_DIRS.
 include("${PHOSPHOR_LIBS_CMAKE_DIR}/PhosphorTestIsolation.cmake")
 
 add_test(NAME phosphor_libs_gtest_isolation

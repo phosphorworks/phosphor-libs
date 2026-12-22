@@ -21,9 +21,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   metadata, and buffer renegotiation.
 - phosphor-wayland: add `ShmBuffer` (`ShmBuffer.h`), a move-only `wl_shm` buffer backed by sealed `memfd` with format
   selection and `QImage` readback.
+- `cmake/PhosphorTestIsolation.cmake`: add `phosphor_add_test_data_dirs()` and the `DATA_DIRS` option of
+  `phosphor_gtest_discover_tests()`, which give a test the folders of the data that it reads.
+- `cmake/PhosphorTestIsolation.cmake`: add the `NO_LAUNCHER` option of `phosphor_check_test_isolation()`, for a
+  project whose tests start the buses that they need.
 
 ### Changed
 
+- **Breaking:** the test isolation (`cmake/PhosphorTestIsolation.cmake`) gives a test only the MIME database and
+  the Vulkan drivers and explicit layers of the system data. A test that reads other data names its folders with
+  `phosphor_add_test_data_dirs()`, or with `DATA_DIRS` of `phosphor_gtest_discover_tests()`. A test that sets
+  `XDG_DATA_DIRS` in its `ENVIRONMENT` or `ENVIRONMENT_MODIFICATION` now stops the configure.
 - **Breaking:** `PhosphorTestIsolation.cmake` sets `PHOSPHOR_APPEARANCE_SOCKET` to a path in the XDG sandbox of
   each test, where nothing listens. A test that loads the design tokens of phosphor-components then never follows
   the colors of the desktop shell that runs on the machine. `phosphor_check_test_isolation()` stops the configure
@@ -32,6 +40,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- The test isolation (`cmake/PhosphorTestIsolation.cmake`) gives each test an `XDG_DATA_DIRS` of its own sandbox.
+  Before, a test could load data that a package installed, such as scripted algorithms, and pass locally but fail
+  in CI.
 - The link closure of `cmake/PhosphorSuite.cmake` follows the targets in a generator expression, such as
   `$<LINK_ONLY:...>`, which a static library exports for a PRIVATE link. It also follows the targets in an
   expression that holds a `;`. The embedded install (`phosphor_install_embedded`) and the seam stamp
