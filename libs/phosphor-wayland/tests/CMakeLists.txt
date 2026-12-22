@@ -3,9 +3,9 @@
 
 # PhosphorWayland unit tests. Most tests run on the offscreen platform without a
 # compositor. test_outputpowermanager, test_extforeigntoplevellist,
-# test_extimagecopycapture, test_captureconnection, test_xdgactivation and
-# test_backgroundeffectbinding run an in-process libwayland server over a
-# socket pair.
+# test_extimagecopycapture, test_captureconnection, test_xdgactivation,
+# test_backgroundeffectbinding and test_idlenotifier run an in-process
+# libwayland server over a socket pair.
 
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
@@ -89,6 +89,7 @@ set_tests_properties(test_outputpowermanager PROPERTIES TIMEOUT 30)
 
 phosphorwayland_test_server_protocol(xdg-activation-v1)
 phosphorwayland_test_server_protocol(ext-background-effect-v1)
+phosphorwayland_test_server_protocol(ext-idle-notify-v1)
 phosphorwayland_test_server_protocol(ext-foreign-toplevel-list-v1)
 phosphorwayland_test_server_protocol(ext-image-capture-source-v1)
 phosphorwayland_test_server_protocol(ext-image-copy-capture-v1)
@@ -201,6 +202,30 @@ add_dependencies(test_backgroundeffectbinding PhosphorWayland)
 add_test(NAME test_backgroundeffectbinding COMMAND test_backgroundeffectbinding)
 phosphor_apply_test_isolation(test_backgroundeffectbinding)
 set_tests_properties(test_backgroundeffectbinding PROPERTIES LABELS "phosphorwayland" TIMEOUT 30)
+
+# IdleNotifier and LayerShellIntegration ext_idle_notifier_v1 v1/v2 tests
+# against an in-process libwayland server.
+add_library(phosphorwayland_test_idlenotify_server STATIC
+    ${_pw_test_gen_dir}/ext-idle-notify-v1-server-protocol.h
+    ${_pw_test_gen_dir}/ext-idle-notify-v1-protocol.c
+)
+set_target_properties(phosphorwayland_test_idlenotify_server PROPERTIES UNITY_BUILD OFF AUTOMOC OFF)
+target_include_directories(phosphorwayland_test_idlenotify_server PUBLIC ${_pw_test_gen_dir})
+target_link_libraries(phosphorwayland_test_idlenotify_server PUBLIC Wayland::Server)
+
+phosphorwayland_add_test(test_idlenotifier)
+target_include_directories(test_idlenotifier PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${_ps_gen_dir}
+)
+target_link_libraries(test_idlenotifier
+    PRIVATE
+        Qt6::WaylandClientPrivate
+        phosphorwayland_test_idlenotify_server
+        Wayland::Client
+)
+set_target_properties(test_idlenotifier PROPERTIES UNITY_BUILD OFF)
+set_tests_properties(test_idlenotifier PROPERTIES TIMEOUT 30)
 
 # Exercises SessionLockWindow's QWaylandShellSurface contract directly (no live
 # compositor needed). Compiles sessionlockwindow.cpp directly because QPA helper

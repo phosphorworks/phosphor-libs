@@ -8,7 +8,10 @@
 #include <QObject>
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
+
+struct wl_display;
 
 namespace PhosphorWayland {
 
@@ -16,17 +19,42 @@ class PHOSPHORWAYLAND_EXPORT IdleNotifier : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool idle READ isIdle NOTIFY idleChanged)
+    Q_PROPERTY(bool inputOnly READ isInputOnly WRITE setInputOnly NOTIFY inputOnlyChanged)
 
 public:
     explicit IdleNotifier(QObject* parent = nullptr);
+
+    /// Connect to an explicit Wayland display (null stays inert). Intended for
+    /// tests and callers that own a `wl_display` directly.
+    explicit IdleNotifier(struct wl_display* display, QObject* parent);
+
     ~IdleNotifier() override;
 
     void setTimeout(std::chrono::milliseconds timeout);
     std::chrono::milliseconds timeout() const;
 
+    /// Request input-only idle notifications (ext_idle_notifier_v1 v2
+    /// `get_input_idle_notification`), which ignore idle inhibitors and track
+    /// user input alone. Falls back to v1 `get_idle_notification` when the
+    /// compositor only advertises v1. Default is false.
+    void setInputOnly(bool inputOnly);
+    [[nodiscard]] bool isInputOnly() const;
+
     bool isIdle() const;
 
+    /// Negotiated `ext_idle_notifier_v1` protocol version on this notifier's
+    /// connection (0 when unavailable, 1 for v1, 2 for v2).
+    [[nodiscard]] uint32_t boundVersion() const;
+
+    /// True when this notifier's bound `ext_idle_notifier_v1` supports v2
+    /// `get_input_idle_notification`.
+    [[nodiscard]] bool isInputOnlySupported() const;
+
     static bool isSupported();
+
+    /// Negotiated `ext_idle_notifier_v1` protocol version on the session QPA
+    /// integration (0 when unavailable, 1 for v1, 2 for v2).
+    [[nodiscard]] static uint32_t protocolVersion();
 
     /// Whether an ext-idle-notification object is actually ARMED right now.
     ///
@@ -43,6 +71,7 @@ Q_SIGNALS:
     void idleChanged();
     void idled();
     void resumed();
+    void inputOnlyChanged();
 
 private:
     class Private;

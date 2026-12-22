@@ -113,6 +113,14 @@ public:
         return m_idleNotifierAvailable ? m_idleNotifier : nullptr;
     }
 
+    /// Negotiated ext_idle_notifier_v1 version (1-2), or 0 when unavailable.
+    ///   v1: get_idle_notification
+    ///   v2: get_input_idle_notification (ignores idle inhibitors)
+    uint32_t idleNotifierVersion() const
+    {
+        return m_idleNotifierAvailable ? m_idleNotifierVersion : 0;
+    }
+
     struct zwp_idle_inhibit_manager_v1* idleInhibitManager() const
     {
         return m_idleInhibitManagerAvailable ? m_idleInhibitManager : nullptr;
@@ -240,6 +248,7 @@ private:
 
     struct ext_idle_notifier_v1* m_idleNotifier = nullptr;
     uint32_t m_idleNotifierId = 0;
+    uint32_t m_idleNotifierVersion = 0;
     bool m_idleNotifierAvailable = false;
 
     struct zwp_idle_inhibit_manager_v1* m_idleInhibitManager = nullptr;

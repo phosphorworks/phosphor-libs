@@ -8,6 +8,7 @@
 #include <PhosphorWayland/LayerSurface.h>
 #include <PhosphorWayland/LockSurface.h>
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
 #include <QLoggingCategory>
@@ -260,14 +261,27 @@ void LayerShellIntegration::registryHandler(void* data, struct wl_registry* regi
     } else if (strcmp(interface, ext_idle_notifier_v1_interface.name) == 0) {
         if (self->m_idleNotifier && self->m_idleNotifierAvailable)
             return;
-        self->m_idleNotifier = nullptr;
-        static constexpr uint32_t kMaxVersion = 1;
-        uint32_t bindVersion = qMin(version, kMaxVersion);
+        if (version == 0) {
+            qCWarning(lcLayerShellIntegration) << "Ignoring ext_idle_notifier_v1 global with version 0";
+            return;
+        }
+        if (self->m_idleNotifier) {
+            ext_idle_notifier_v1_destroy(self->m_idleNotifier);
+            self->m_idleNotifier = nullptr;
+        }
+        // Maximum protocol version we bind:
+        //   v1: get_idle_notification
+        //   v2: get_input_idle_notification (ignores idle inhibitors)
+        static constexpr uint32_t kMaxVersion = 2;
+        uint32_t bindVersion = std::min(version, kMaxVersion);
         self->m_idleNotifier = static_cast<struct ext_idle_notifier_v1*>(
             wl_registry_bind(registry, id, &ext_idle_notifier_v1_interface, bindVersion));
-        self->m_idleNotifierId = id;
-        self->m_idleNotifierAvailable = true;
-        qCDebug(lcLayerShellIntegration).nospace() << "Bound ext_idle_notifier_v1 v" << bindVersion;
+        self->m_idleNotifierId = self->m_idleNotifier ? id : 0;
+        self->m_idleNotifierVersion = self->m_idleNotifier ? bindVersion : 0;
+        self->m_idleNotifierAvailable = self->m_idleNotifier != nullptr;
+        if (self->m_idleNotifier) {
+            qCDebug(lcLayerShellIntegration).nospace() << "Bound ext_idle_notifier_v1 v" << bindVersion;
+        }
     } else if (strcmp(interface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
         if (self->m_idleInhibitManager && self->m_idleInhibitManagerAvailable)
             return;
@@ -367,6 +381,11 @@ void LayerShellIntegration::registryRemoveHandler(void* data, struct wl_registry
     } else if (id == self->m_idleNotifierId) {
         self->m_idleNotifierAvailable = false;
         self->m_idleNotifierId = 0;
+        self->m_idleNotifierVersion = 0;
+        if (self->m_idleNotifier) {
+            ext_idle_notifier_v1_destroy(self->m_idleNotifier);
+            self->m_idleNotifier = nullptr;
+        }
         qCDebug(lcLayerShellIntegration) << "ext_idle_notifier_v1 global removed";
     } else if (id == self->m_idleInhibitManagerId) {
         self->m_idleInhibitManagerAvailable = false;
