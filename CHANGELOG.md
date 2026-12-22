@@ -14,6 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 - phosphor-animation: add `AnimationUniformExtension::kExtensionBytes`, the extension size as a compile-time constant
   for hosts that size their UBO at compile time.
+- phosphor-wayland: upgrade `ext_idle_notifier_v1` client binding from v1 to v2 with v1 fallback. `IdleNotifier` adds
+  `inputOnly` (`setInputOnly()`, `isInputOnly()`, `inputOnlyChanged()`), `boundVersion()`, `isInputOnlySupported()`,
+  `protocolVersion()`, and an explicit `wl_display*` constructor for v2 `get_input_idle_notification` support.
+  ([workspace#170](https://github.com/phosphorworks/workspace/issues/170))
 - phosphor-wayland: add `ExtForeignToplevelList` and `ExtForeignToplevelHandle` (`ExtForeignToplevelList.h`) wrapping
   `ext-foreign-toplevel-list-v1` with atomic `done` commits, identifier lookup, and raw handle access.
 - phosphor-wayland: add `ExtImageCaptureSourceManager` and `ExtImageCaptureSource` (`ExtImageCaptureSource.h`)
