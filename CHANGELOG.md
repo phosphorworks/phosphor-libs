@@ -28,6 +28,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- **Breaking:** phosphor-animation: `AnimationUniformExtension` grows from 704 to 720 bytes, so the animation UBO
+  grows from 1376 to 1392 bytes. The new `iOldAnchorRectInTexture` at UBO offset 1376 gives the UV sub-rect of the
+  card within the old-content snapshot, and `setIOldAnchorRectInTexture()` sets it. It is (0, 0, 0, 0) by default,
+  and `oldColor()` of phosphor-shader-packs then uses `iAnchorRectInTexture`. A host that binds the animation UBO
+  must bind 1392 bytes for packs that declare the new field.
+  ([workspace#162](https://github.com/phosphorworks/workspace/issues/162))
 - **Breaking:** the test isolation (`cmake/PhosphorTestIsolation.cmake`) gives a test only the MIME database and
   the Vulkan drivers and explicit layers of the system data. A test that reads other data names its folders with
   `phosphor_add_test_data_dirs()`, or with `DATA_DIRS` of `phosphor_gtest_discover_tests()`. A test that sets
