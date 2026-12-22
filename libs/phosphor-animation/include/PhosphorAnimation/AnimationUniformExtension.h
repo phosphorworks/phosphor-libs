@@ -80,6 +80,10 @@ namespace PhosphorAnimation {
 class PHOSPHORANIMATIONSHADERS_EXPORT AnimationUniformExtension : public PhosphorShaders::IUniformExtension
 {
 public:
+    /// The size of the extension in bytes, the same as extensionSize(). A host
+    /// that sizes its UBO at compile time uses it instead of a literal.
+    static constexpr int kExtensionBytes = 720;
+
     AnimationUniformExtension()
     {
         std::memset(&m_data, 0, sizeof(m_data));
@@ -479,7 +483,7 @@ private:
                                           //   within uOldWindow; see setIOldAnchorRectInTexture.
     };
     static_assert(
-        sizeof(AnimationExtensionData) == 720,
+        sizeof(AnimationExtensionData) == kExtensionBytes,
         "AnimationExtensionData must be exactly 720 bytes (std140 vec4-aligned, including explicit _reservedPad0)");
     static_assert(offsetof(AnimationExtensionData, iOldAnchorRectInTexture) == 704,
                   "iOldAnchorRectInTexture must sit at extension offset 704 (UBO offset 1376)");

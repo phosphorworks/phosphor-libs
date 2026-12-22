@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-animation: add `AnimationUniformExtension::kExtensionBytes`, the extension size as a compile-time constant
+  for hosts that size their UBO at compile time.
 - phosphor-wayland: add `ExtForeignToplevelList` and `ExtForeignToplevelHandle` (`ExtForeignToplevelList.h`) wrapping
   `ext-foreign-toplevel-list-v1` with atomic `done` commits, identifier lookup, and raw handle access.
 - phosphor-wayland: add `ExtImageCaptureSourceManager` and `ExtImageCaptureSource` (`ExtImageCaptureSource.h`)
