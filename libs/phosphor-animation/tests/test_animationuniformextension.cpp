@@ -59,6 +59,7 @@ private Q_SLOTS:
     {
         AnimationUniformExtension ext;
         QCOMPARE(ext.extensionSize(), 720);
+        QCOMPARE(ext.extensionSize(), AnimationUniformExtension::kExtensionBytes);
         QCOMPARE(static_cast<int>(sizeof(PhosphorShaders::BaseUniforms)) + ext.extensionSize(), 1392);
     }
 
