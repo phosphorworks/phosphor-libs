@@ -26,7 +26,7 @@ using PhosphorAnimation::AnimationUniformExtension;
 
 namespace {
 /// Pull one float out of the write() byte image at a byte offset.
-float floatAt(const std::array<char, 704>& buf, int byteOffset)
+float floatAt(const std::array<char, 720>& buf, int byteOffset)
 {
     float v = 0.0f;
     std::memcpy(&v, buf.data() + byteOffset, sizeof(float));
@@ -34,7 +34,7 @@ float floatAt(const std::array<char, 704>& buf, int byteOffset)
 }
 
 /// Same, for the tail's int fields (iHasOldWindow, iHasSurfaceLayer, iOutputLinearColor).
-int intAt(const std::array<char, 704>& buf, int byteOffset)
+int intAt(const std::array<char, 720>& buf, int byteOffset)
 {
     int v = 0;
     std::memcpy(&v, buf.data() + byteOffset, sizeof(int));
@@ -48,18 +48,18 @@ class TestAnimationUniformExtension : public QObject
 
 private Q_SLOTS:
 
-    // The extension appends exactly 704 bytes after BaseUniforms (anchor
+    // The extension appends exactly 720 bytes after BaseUniforms (anchor
     // fields, the transition-class tail, the icon rect, the two 16-slot
-    // move arrays at std140 vec2 stride 16, and the 32-byte compositor
-    // surface-layer + color-space tail), landing the animation UBO total at
-    // 1376. animation_uniforms.glsl's UBO branch declares the matching
+    // move arrays at std140 vec2 stride 16, the 32-byte compositor
+    // surface-layer + color-space tail and the old-content anchor), landing
+    // the animation UBO total at 1392. animation_uniforms.glsl's UBO branch declares the matching
     // trailing fields — a mismatch desyncs every animation shader's UBO
     // upload.
     void testExtensionSizeAndUboTotal()
     {
         AnimationUniformExtension ext;
-        QCOMPARE(ext.extensionSize(), 704);
-        QCOMPARE(static_cast<int>(sizeof(PhosphorShaders::BaseUniforms)) + ext.extensionSize(), 1376);
+        QCOMPARE(ext.extensionSize(), 720);
+        QCOMPARE(static_cast<int>(sizeof(PhosphorShaders::BaseUniforms)) + ext.extensionSize(), 1392);
     }
 
     // A freshly constructed extension carries the (0, 0, 1, 1) identity in
@@ -69,7 +69,7 @@ private Q_SLOTS:
     void testDefaultAnchorRectIsIdentity()
     {
         AnimationUniformExtension ext;
-        std::array<char, 704> buf{};
+        std::array<char, 720> buf{};
         ext.write(buf.data(), 0);
         QCOMPARE(floatAt(buf, 32), 0.0f); // iAnchorRectInTexture.x
         QCOMPARE(floatAt(buf, 36), 0.0f); // iAnchorRectInTexture.y
@@ -82,6 +82,33 @@ private Q_SLOTS:
         QCOMPARE(floatAt(buf, 688), 1.0f); // iWindowOpacity
         QCOMPARE(intAt(buf, 692), 0); // iHasSurfaceLayer
         QCOMPARE(intAt(buf, 696), 0); // iOutputLinearColor
+        // iOldAnchorRectInTexture is zero: oldColor() then uses iAnchorRectInTexture.
+        for (int offset = 704; offset < 720; offset += 4) {
+            QCOMPARE(floatAt(buf, offset), 0.0f);
+        }
+    }
+
+    // The old-content anchor lands at extension offset 704 (UBO 1376), the
+    // offset that animation_uniforms.glsl's UBO branch declares, and leaves
+    // the live anchor alone.
+    void testOldAnchorRectOffset()
+    {
+        AnimationUniformExtension ext;
+        ext.setIAnchorRectInTexture(QVector4D(0.1f, 0.2f, 0.5f, 0.625f));
+        ext.clearDirty();
+        ext.setIOldAnchorRectInTexture(QVector4D(0.25f, 0.125f, 0.5f, 0.75f));
+        QVERIFY(ext.isDirty());
+        std::array<char, 720> buf{};
+        ext.write(buf.data(), 0);
+        QCOMPARE(floatAt(buf, 704), 0.25f);
+        QCOMPARE(floatAt(buf, 708), 0.125f);
+        QCOMPARE(floatAt(buf, 712), 0.5f);
+        QCOMPARE(floatAt(buf, 716), 0.75f);
+        QCOMPARE(floatAt(buf, 32), 0.1f);
+        QCOMPARE(floatAt(buf, 44), 0.625f);
+        ext.clearDirty();
+        ext.setIOldAnchorRectInTexture(QVector4D(0.25f, 0.125f, 0.5f, 0.75f));
+        QVERIFY(!ext.isDirty());
     }
 
     // Every setter lands its value at the std140 offset
@@ -100,7 +127,7 @@ private Q_SLOTS:
         ext.setIAnchorPosInFbo(QPointF(77.0, 88.0));
         ext.setIAnchorRectInTexture(QVector4D(0.1f, 0.2f, 0.5f, 0.625f));
 
-        std::array<char, 704> buf{};
+        std::array<char, 720> buf{};
         ext.write(buf.data(), 0);
 
         QCOMPARE(floatAt(buf, 0), 11.0f);
@@ -144,7 +171,7 @@ private Q_SLOTS:
         ext.setIOldWindowOpacity(0.75f);
         ext.setIHasOldWindow(true);
 
-        std::array<char, 704> buf{};
+        std::array<char, 720> buf{};
         ext.write(buf.data(), 0);
 
         QCOMPARE(floatAt(buf, 48), 1.0f);
@@ -170,7 +197,7 @@ private Q_SLOTS:
         ext.setIMoveTrail({QVector2D(1.5f, -2.5f), QVector2D(3.0f, -4.0f)});
         ext.setIMoveMesh({QVector2D(7.0f, 8.0f)});
 
-        std::array<char, 704> buf{};
+        std::array<char, 720> buf{};
         ext.write(buf.data(), 0);
 
         QCOMPARE(floatAt(buf, 144), 30.0f);
@@ -199,7 +226,7 @@ private Q_SLOTS:
         ext.setIHasSurfaceLayer(true);
         ext.setIOutputLinearColor(true);
 
-        std::array<char, 704> buf{};
+        std::array<char, 720> buf{};
         ext.write(buf.data(), 0);
 
         QCOMPARE(floatAt(buf, 672), 0.05f);
@@ -217,7 +244,7 @@ private Q_SLOTS:
     {
         AnimationUniformExtension ext;
         ext.setIAnchorRectInTexture(QVector4D(0.25f, 0.5f, 0.75f, 1.0f));
-        std::array<char, 720> buf{};
+        std::array<char, 736> buf{};
         ext.write(buf.data(), 16);
         float v = 0.0f;
         std::memcpy(&v, buf.data() + 16 + 32, sizeof(float)); // iAnchorRectInTexture.x

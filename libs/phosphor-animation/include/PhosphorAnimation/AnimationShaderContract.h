@@ -73,8 +73,8 @@ namespace PhosphorAnimationShaders {
 ///     AnimationUniforms { ... };` — std140-aligned with
 ///     `PhosphorShaders::BaseUniforms` covering the base footprint
 ///     (672 bytes; pinned by BaseUniforms.h's static_asserts) plus the
-///     704-byte anchor + transition + surface-layer/color-space extension
-///     (AnimationUniformExtension, total 1376),
+///     720-byte anchor + transition + surface-layer/color-space + old-content
+///     anchor extension (AnimationUniformExtension, total 1392),
 ///     populated by Qt-RHI's binding=0 upload.
 ///
 ///   • `#ifdef PHOSPHOR_KWIN` branch (compositor path): plain
@@ -470,8 +470,21 @@ inline constexpr const char* kIIconRect = "iIconRect";
 /// is; packs that sample old content opt in via
 /// `data/animations/shared/old_content.glsl`, which declares the sampler
 /// under `PHOSPHOR_KWIN` and aliases it onto `uTexture3` on the
-/// preview branch, so a tab pack compiles on both.
+/// preview branch, so a tab pack compiles on both. The snapshot has a canvas
+/// of its own, so `oldColor()` maps the card into it through
+/// `iOldAnchorRectInTexture`, not through `iAnchorRectInTexture`.
 inline constexpr const char* kUOldWindow = "uOldWindow";
+
+/// `vec4 iOldAnchorRectInTexture` — the card's [0,1] sub-rect within the
+/// old-content snapshot `uOldWindow` (xy offset, zw scale). Client shadows
+/// and decorations can reach past the card by other amounts in the snapshot
+/// than in the live `uTexture0`, for example when a client drops its shadows
+/// as it tiles. `oldColor()` reads it. A zero width means "use
+/// `iAnchorRectInTexture`": that is the default on the UBO branch
+/// (AnimationUniformExtension, offset 1376, `(0, 0, 0, 0)`), and the value
+/// of the `#ifdef PHOSPHOR_KWIN` default-block uniform when a host leaves it
+/// unset.
+inline constexpr const char* kIOldAnchorRectInTexture = "iOldAnchorRectInTexture";
 
 /// `sampler2D uSurfaceLayer` — COMPOSITOR PATH ONLY. The window's surface
 /// after the surface-layer stack (border / rounded corners, and any future
@@ -745,7 +758,7 @@ inline QString colorKey(int slot)
 // The C++ side of the contract is pinned by `static_assert(offsetof(...))`
 // statements in `<PhosphorShaders/BaseUniforms.h>` for every BASE field
 // declared in the GLSL UBO (through iLegSeed at byte 664); the anchor
-// tail (iSurfaceScreenPos .. _reservedPad0, bytes 672-1375, 1376 total)
+// tail (iSurfaceScreenPos .. iOldAnchorRectInTexture, bytes 672-1391, 1392 total)
 // is supplied by AnimationUniformExtension and pinned by the size
 // static_asserts in `<PhosphorAnimation/AnimationUniformExtension.h>`.
 // If anyone reorders `BaseUniforms`, those asserts fail at compile time

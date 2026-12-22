@@ -17,6 +17,7 @@
 #include <QVector4D>
 
 #include <atomic>
+#include <cstddef>
 #include <cstring>
 
 namespace PhosphorAnimation {
@@ -41,13 +42,14 @@ namespace PhosphorAnimation {
 /// fields through this extension isolates the two pipelines: zone
 /// shaders attach `ZoneUniformExtension` (`kZoneExtensionBytes` after base) and
 /// never observe these fields at all; animation shaders attach
-/// `AnimationUniformExtension` (704 bytes after base) — `iSurfaceScreenPos`
+/// `AnimationUniformExtension` (720 bytes after base) — `iSurfaceScreenPos`
 /// at offset 672, `iAnchorSize` at 688, `iAnchorPosInFbo` at 696,
 /// `iAnchorRectInTexture` at 704, the transition-class tail
 /// (`iSwitchDelta` 720 through `iHasOldWindow` 812, `iIconRect` 816,
 /// `iMoveTrail` 832, `iMoveMesh` 1088-1343), and the surface-layer /
 /// linear-color tail (`iLayerRectInTexture` 1344, `iWindowOpacity` 1360,
-/// `iHasSurfaceLayer` 1364, `iOutputLinearColor` 1368, `_reservedPad0` 1372)
+/// `iHasSurfaceLayer` 1364, `iOutputLinearColor` 1368, `_reservedPad0` 1372),
+/// and the old-content anchor (`iOldAnchorRectInTexture` 1376-1391)
 /// — matching the trailing-field layout
 /// `data/animations/shared/animation_uniforms.glsl`'s UBO branch declares.
 ///
@@ -388,6 +390,18 @@ public:
         m_dirty.store(true, std::memory_order_release);
     }
 
+    /// Card UV sub-rect within the captured old-content snapshot
+    /// (`uOldWindow`), which `oldColor()` of old_content.glsl reads. The
+    /// snapshot has its own canvas: client shadows and decorations can reach
+    /// past the card by other amounts than in the live texture, so the live
+    /// `iAnchorRectInTexture` does not place the old card. Defaults to
+    /// `(0, 0, 0, 0)`: a zero width tells `oldColor()` to use
+    /// `iAnchorRectInTexture`, as before this field existed.
+    void setIOldAnchorRectInTexture(const QVector4D& rect)
+    {
+        setVec4(m_data.iOldAnchorRectInTexture, rect);
+    }
+
     /// True when rendering onto a linear HDR output target so
     /// `PHOSPHOR_FINALIZE_COLOR` decodes premultiplied sRGB pack output.
     void setIOutputLinearColor(bool linear)
@@ -461,12 +475,16 @@ private:
         int iHasSurfaceLayer; // offset 692 (4 bytes), UBO offset 1364
         int iOutputLinearColor; // offset 696 (4 bytes), UBO offset 1368
         int _reservedPad0; // offset 700 (4 bytes), UBO offset 1372
+        float iOldAnchorRectInTexture[4]; // offset 704 (16 bytes), UBO offset 1376. Card's UV sub-rect
+                                          //   within uOldWindow; see setIOldAnchorRectInTexture.
     };
     static_assert(
-        sizeof(AnimationExtensionData) == 704,
-        "AnimationExtensionData must be exactly 704 bytes (std140 vec4-aligned, including explicit _reservedPad0)");
-    static_assert(sizeof(PhosphorShaders::BaseUniforms) + sizeof(AnimationExtensionData) == 1376,
-                  "BaseUniforms + AnimationExtensionData must total 1376 bytes — matches the trailing-field "
+        sizeof(AnimationExtensionData) == 720,
+        "AnimationExtensionData must be exactly 720 bytes (std140 vec4-aligned, including explicit _reservedPad0)");
+    static_assert(offsetof(AnimationExtensionData, iOldAnchorRectInTexture) == 704,
+                  "iOldAnchorRectInTexture must sit at extension offset 704 (UBO offset 1376)");
+    static_assert(sizeof(PhosphorShaders::BaseUniforms) + sizeof(AnimationExtensionData) == 1392,
+                  "BaseUniforms + AnimationExtensionData must total 1392 bytes — matches the trailing-field "
                   "layout declared in data/animations/shared/animation_uniforms.glsl");
     static_assert(sizeof(PhosphorShaders::BaseUniforms) == 672,
                   "BaseUniforms must remain at 672 bytes — growing it shifts ZoneUniformExtension's "
