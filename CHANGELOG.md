@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-screens: `DBusScreenAdaptor` no longer handles a screen that changes or goes away after the adaptor is gone.
+  It wrote to freed memory then, and a program could crash at its exit.
+- phosphor-screens: `DBusScreenAdaptor` no longer announces a screen again that came, got virtual screens and went away
+  in one turn of the event loop.
 - The link closure of `cmake/PhosphorSuite.cmake` follows the targets in a generator expression, such as
   `$<LINK_ONLY:...>`, which a static library exports for a PRIVATE link. It also follows the targets in an
   expression that holds a `;`. The embedded install (`phosphor_install_embedded`) and the seam stamp
