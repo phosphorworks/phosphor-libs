@@ -258,7 +258,7 @@ if(DEFINED CACHE{PHOSPHOR_ANIMATION_QUICK} AND NOT PHOSPHOR_ANIMATION_QUICK)
 endif()
 set(PHOSPHOR_ANIMATION_QUICK ON CACHE BOOL "Build QtQuickClock (required by the org.phosphor.animation QML plugin)" FORCE)
 add_subdirectory(libs/phosphor-animation)   # unified animation library: motion runtime, QML module, shaders, layer
-add_subdirectory(libs/phosphor-audio)       # audio spectrum provider (CAVA backend)
+add_subdirectory(libs/phosphor-audio)       # native PipeWire audio spectrum provider and FFT analyzer
 add_subdirectory(libs/phosphor-surfaces)    # managed surface lifecycle (engine, keep-alive, scope gen)
 add_subdirectory(libs/phosphor-overlay)     # per-screen shell-host + slot mechanism (rides on layer/shell-patterns/surfaces/animation/screens)
 add_subdirectory(libs/phosphor-compositor)  # compositor-plugin SDK

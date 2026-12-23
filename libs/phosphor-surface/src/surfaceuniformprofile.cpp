@@ -95,9 +95,9 @@ void SurfaceUniformProfile::fill(const PhosphorShaders::UboFrameState& state)
         m_u.iChannelResolution[i][3] = 0.0f;
     }
 
-    // Audio spectrum bar count (0 when CAVA is off). The node uploads the
-    // spectrum texture (binding 10) via setAudioSpectrum; only the size crosses
-    // into the UBO. The pad stays zero from the m_u{} value-init.
+    // Audio spectrum bar count (0 when audio visualization is off). The node
+    // uploads the spectrum texture (binding 10) via setAudioSpectrum; only the
+    // size crosses into the UBO. The pad stays zero from the m_u{} value-init.
     m_u.iAudioSpectrumSize = state.audioSpectrumSize;
 
     // Cursor position, already in device px (ShaderEffect scales its iMouse

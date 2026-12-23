@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-audio: add `PipeWireSpectrumProvider` (`PipeWireSpectrumProvider.h`), `SpectrumAnalyzer`
+  (`SpectrumAnalyzer.h`), and lock-free SPSC `AudioRingBuffer` (`AudioRingBuffer.h`). They compute PipeWire audio
+  spectra in-process with zero real-time callback allocations and zero steady-state frame allocations.
+  ([workspace#191](https://github.com/phosphorworks/workspace/issues/191))
 - phosphor-animation: add `AnimationUniformExtension::kExtensionBytes`, the extension size as a compile-time constant
   for hosts that size their UBO at compile time.
 - phosphor-wayland: upgrade `ext_idle_notifier_v1` client binding from v1 to v2 with v1 fallback. `IdleNotifier` adds
@@ -34,6 +38,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- **Breaking:** phosphor-audio: remove `CavaSpectrumProvider`, `SpectrumFrameParser`, `SpectrumOptions::inputMethod`,
+  and `inputMethodFromSetting()`. `PhosphorAudio` now links `libpipewire-0.3 >= 1.0.0` privately behind a pimpl and
+  captures desktop monitor audio natively. Rebuild consumers against `PipeWireSpectrumProvider`.
+  ([workspace#191](https://github.com/phosphorworks/workspace/issues/191))
 - **Breaking:** phosphor-animation: `AnimationUniformExtension` grows from 704 to 720 bytes, so the animation UBO
   grows from 1376 to 1392 bytes. The new `iOldAnchorRectInTexture` at UBO offset 1376 gives the UV sub-rect of the
   card within the old-content snapshot, and `setIOldAnchorRectInTexture()` sets it. It is (0, 0, 0, 0) by default,

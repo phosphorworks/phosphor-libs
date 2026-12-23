@@ -43,7 +43,7 @@
         },
         "audio": {
             "type": "boolean",
-            "description": "The pack samples the CAVA spectrum through data/animations/shared/audio.glsl. This flag is what keys the compositor's CAVA run-gate. The daemon reads it nowhere, including in its own run-gate, so an audio animation pack hosted by the daemon can be fed a spectrum that was never started."
+            "description": "The pack samples the audio spectrum through data/animations/shared/audio.glsl. This flag is what keys the compositor's audio spectrum run-gate. The daemon reads it nowhere, including in its own run-gate, so an audio animation pack hosted by the daemon can be fed a spectrum that was never started."
         },
         "multipass": { "type": "boolean" },
         "bufferShaders": {

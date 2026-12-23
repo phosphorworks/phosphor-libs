@@ -61,6 +61,7 @@ The build needs these tools and libraries:
 | Wayland | Required |
 | Vulkan headers | Required only when Qt was built with Vulkan support. Most distributions build Qt that way. |
 | libarchive | 3.6, for `phosphor-packages`. `-DPHOSPHOR_LIBS_PACKAGES=OFF` builds without that library. |
+| libpipewire | 1.0.0 (via `pkg-config`), required for `phosphor-audio`. |
 | git | The program, for the tests of `phosphor-packages` |
 
 The first configure downloads the pinned Luau and jsoncons archives (`cmake/PhosphorDependencies.cmake`) into

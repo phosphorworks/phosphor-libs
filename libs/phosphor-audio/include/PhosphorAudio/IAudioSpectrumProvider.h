@@ -13,8 +13,8 @@
 namespace PhosphorAudio {
 
 /// How the analyzed channels map onto the emitted bar vector. Stereo emits
-/// left bars low→high followed by right bars low→high (cava's raw layout);
-/// the mono modes collapse to a single low→high block.
+/// left bars low-to-high followed by right bars low-to-high. The mono modes
+/// collapse to one low-to-high block.
 enum class ChannelMode {
     Stereo,
     MonoAverage,
@@ -33,21 +33,16 @@ PHOSPHORAUDIO_EXPORT ChannelMode channelModeFromString(const QString& mode);
 
 /// Conversions between the persisted settings representation and the
 /// SpectrumOptions field values, shared by every settings consumer so the
-/// percent scale and the "auto" sentinel are spelled exactly once.
+/// percent scale is spelled once.
 inline double extraSmoothingFromPercent(int percent)
 {
     return percent / 100.0;
 }
-inline QString inputMethodFromSetting(const QString& configured)
-{
-    return configured == QLatin1String("auto") ? QString() : configured;
-}
 
-/// Full analysis parameter set for a spectrum provider. A plain value type:
-/// build one (or copy the provider's current set via options()), adjust the
-/// fields, and hand it back through setOptions() — the provider normalizes
-/// (clamps ranges, rounds bars to even, sanitizes strings) and applies the
-/// whole set as one change, so a multi-field edit costs a single restart.
+/// Full analysis parameter set for a spectrum provider. Build a value or copy
+/// the current set via options(), adjust the fields, and pass it to
+/// setOptions(). The provider normalizes ranges, rounds bars to even,
+/// sanitizes strings, and applies the whole set at once.
 struct PHOSPHORAUDIO_EXPORT SpectrumOptions
 {
     int barCount = Defaults::DefaultBarCount;
@@ -57,8 +52,8 @@ struct PHOSPHORAUDIO_EXPORT SpectrumOptions
     /// Percent gain (100 = unity). With autosens on this is only the
     /// starting point the auto-gain adapts from.
     int sensitivity = Defaults::DefaultSensitivity;
-    /// Primary smoothing knob (cava's [smoothing] noise_reduction, 0-100):
-    /// 0 = fast and twitchy, 100 = slow and smooth.
+    /// Primary smoothing knob (0-100): 0 = fast and responsive,
+    /// 100 = slow and smooth gravity fall and integral blend.
     int noiseReduction = Defaults::DefaultNoiseReduction;
     /// Analyzed frequency band. The defaults' ranges guarantee
     /// lowerCutoffHz < higherCutoffHz for any pair of in-range values.
@@ -71,12 +66,11 @@ struct PHOSPHORAUDIO_EXPORT SpectrumOptions
     ChannelMode channelMode = ChannelMode::Stereo;
     /// Reverse the frequency order of the emitted bars.
     bool reverse = Defaults::DefaultReverse;
-    /// Provider-side EMA on top of noiseReduction: fraction of the previous
+    /// Extra EMA pass on top of noiseReduction: fraction of the previous
     /// frame retained per update (0 = off).
     double extraSmoothing = Defaults::DefaultExtraSmoothing;
-    /// Capture backend override ("pipewire", "pulse", ...). Empty = detect.
-    QString inputMethod;
-    /// Capture device/source for the backend. "auto" = the backend default.
+    /// Capture target for the backend. Use "auto" for the default desktop sink
+    /// monitor. Any other string targets a PipeWire node name or object serial.
     QString inputSource = QStringLiteral("auto");
 
     bool operator==(const SpectrumOptions& other) const = default;
@@ -102,8 +96,7 @@ public:
     /// The provider's current (normalized) parameter set.
     virtual SpectrumOptions options() const = 0;
     /// Apply a full parameter set. Implementations normalize the values,
-    /// no-op when nothing changed, and restart capture at most once for
-    /// however many fields differ.
+    /// no-op when nothing changed, and reconnect capture only when needed.
     virtual void setOptions(const SpectrumOptions& options) = 0;
 
     virtual QVector<float> spectrum() const = 0;

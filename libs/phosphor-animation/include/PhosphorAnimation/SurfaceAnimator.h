@@ -265,10 +265,10 @@ public:
     ///
     /// The single uniform that NEEDS consumer wiring is
     /// `setAudioSpectrum` below — there is no centralized QML producer
-    /// for CAVA data the way there is for hover events.
+    /// for audio-spectrum data the way there is for hover events.
     /// @{
 
-    /// Push the latest CAVA / audio-spectrum sample to every active
+    /// Push the latest audio-spectrum sample to every active
     /// animation shader item. Mirrors the overlay path's
     /// `OverlayService::onAudioSpectrumUpdated` → `audioSpectrum` QML
     /// property write — animation shaders programmatically attached by

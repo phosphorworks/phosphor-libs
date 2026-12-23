@@ -156,14 +156,14 @@ struct PHOSPHORANIMATIONSHADERS_EXPORT AnimationShaderEffect
     bool useDepthBuffer = false;
 
     /// Audio-reactive opt-in (JSON key `audio`, matching the surface pack
-    /// vocabulary). The pack samples the CAVA spectrum via
+    /// vocabulary). The pack samples the audio spectrum via
     /// `data/animations/shared/audio.glsl`. Unlike the overlay family, where
     /// audio is implicit/session-global, animation packs must declare it:
-    /// the kwin-effect keys its CAVA run-gate on this flag (an assigned
+    /// the kwin-effect keys its audio run-gate on this flag (an assigned
     /// audio pack keeps the provider warm so a transition's first frame has
     /// a spectrum), and the daemon's SurfaceAnimator feeds the spectrum
     /// unconditionally. Helpers read 0 (render static) when the visualizer
-    /// is off or cava is unavailable.
+    /// is off or PipeWire is unavailable.
     ///
     /// The daemon reads this flag nowhere, its own run-gate included: that
     /// gate counts a displaying zone overlay or a visible audio-reactive

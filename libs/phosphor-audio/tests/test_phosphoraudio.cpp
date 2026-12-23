@@ -2,13 +2,58 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #include <PhosphorAudio/AudioDefaults.h>
-#include <PhosphorAudio/CavaSpectrumProvider.h>
 #include <PhosphorAudio/IAudioSpectrumProvider.h>
+#include <PhosphorAudio/PipeWireSpectrumProvider.h>
 
+#include <QByteArray>
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 
+#include <limits>
+#include <memory>
+
 using PhosphorAudio::ChannelMode;
+using PhosphorAudio::PipeWireSpectrumProvider;
 using PhosphorAudio::SpectrumOptions;
+
+namespace {
+
+class ScopedEnvVar
+{
+public:
+    ScopedEnvVar(const char* name, const QByteArray& value)
+        : m_name(name)
+        , m_hadOld(qEnvironmentVariableIsSet(name))
+        , m_oldValue(qgetenv(name))
+    {
+        qputenv(m_name, value);
+    }
+
+    explicit ScopedEnvVar(const char* name)
+        : m_name(name)
+        , m_hadOld(qEnvironmentVariableIsSet(name))
+        , m_oldValue(qgetenv(name))
+    {
+        qunsetenv(m_name);
+    }
+
+    ~ScopedEnvVar()
+    {
+        if (m_hadOld) {
+            qputenv(m_name, m_oldValue);
+        } else {
+            qunsetenv(m_name);
+        }
+    }
+
+private:
+    const char* m_name;
+    bool m_hadOld;
+    QByteArray m_oldValue;
+};
+
+} // namespace
 
 class TestPhosphorAudio : public QObject
 {
@@ -21,14 +66,33 @@ private Q_SLOTS:
         QCOMPARE(PhosphorAudio::Defaults::MaxBars, 256);
         QVERIFY(PhosphorAudio::Defaults::MinBars % 2 == 0);
         QVERIFY(PhosphorAudio::Defaults::MaxBars % 2 == 0);
-        // The cutoff ranges must be disjoint so lower < higher holds for any
-        // in-range pair (cava rejects lower_cutoff_freq >= higher_cutoff_freq).
+        // The cutoff ranges must stay disjoint so lower < higher holds for any
+        // in-range pair.
         QVERIFY(PhosphorAudio::Defaults::MaxLowerCutoffHz < PhosphorAudio::Defaults::MinHigherCutoffHz);
+    }
+
+    void testExtraSmoothingFromPercent()
+    {
+        QCOMPARE(PhosphorAudio::extraSmoothingFromPercent(0), 0.0);
+        QCOMPARE(PhosphorAudio::extraSmoothingFromPercent(50), 0.5);
+        QCOMPARE(PhosphorAudio::extraSmoothingFromPercent(95), 0.95);
+    }
+
+    void testChannelModeStrings()
+    {
+        using PhosphorAudio::channelModeFromString;
+        using PhosphorAudio::channelModeToString;
+        const auto modes = {ChannelMode::Stereo, ChannelMode::MonoAverage, ChannelMode::MonoLeft,
+                            ChannelMode::MonoRight};
+        for (const ChannelMode mode : modes) {
+            QCOMPARE(channelModeFromString(channelModeToString(mode)), mode);
+        }
+        QCOMPARE(channelModeFromString(QStringLiteral("garbage")), ChannelMode::Stereo);
     }
 
     void testProviderConstruction()
     {
-        PhosphorAudio::CavaSpectrumProvider provider;
+        PipeWireSpectrumProvider provider;
         QVERIFY(!provider.isRunning());
         const SpectrumOptions opts = provider.options();
         QCOMPARE(opts.barCount, PhosphorAudio::Defaults::DefaultBarCount);
@@ -43,7 +107,6 @@ private Q_SLOTS:
         QVERIFY(!opts.waves);
         QVERIFY(!opts.reverse);
         QCOMPARE(opts.extraSmoothing, PhosphorAudio::Defaults::DefaultExtraSmoothing);
-        QVERIFY(opts.inputMethod.isEmpty());
         QCOMPARE(opts.inputSource, QStringLiteral("auto"));
         QVERIFY(provider.spectrum().isEmpty());
         QVERIFY(provider.spectrumSpan().empty());
@@ -51,7 +114,7 @@ private Q_SLOTS:
 
     void testBarCountClamping()
     {
-        PhosphorAudio::CavaSpectrumProvider provider;
+        PipeWireSpectrumProvider provider;
         SpectrumOptions opts = provider.options();
 
         opts.barCount = 8;
@@ -62,6 +125,10 @@ private Q_SLOTS:
         provider.setOptions(opts);
         QCOMPARE(provider.options().barCount, PhosphorAudio::Defaults::MaxBars);
 
+        opts.barCount = std::numeric_limits<int>::max();
+        provider.setOptions(opts);
+        QCOMPARE(provider.options().barCount, PhosphorAudio::Defaults::MaxBars);
+
         opts.barCount = 33;
         provider.setOptions(opts);
         QCOMPARE(provider.options().barCount, 34);
@@ -69,7 +136,7 @@ private Q_SLOTS:
 
     void testFramerateClamping()
     {
-        PhosphorAudio::CavaSpectrumProvider provider;
+        PipeWireSpectrumProvider provider;
         SpectrumOptions opts = provider.options();
 
         opts.framerate = 10;
@@ -87,7 +154,7 @@ private Q_SLOTS:
 
     void testAnalysisRangeClamping()
     {
-        PhosphorAudio::CavaSpectrumProvider provider;
+        PipeWireSpectrumProvider provider;
         SpectrumOptions opts = provider.options();
         opts.sensitivity = 5000;
         opts.noiseReduction = -3;
@@ -103,104 +170,40 @@ private Q_SLOTS:
         QCOMPARE(applied.higherCutoffHz, PhosphorAudio::Defaults::MaxHigherCutoffHz);
         QCOMPARE(applied.extraSmoothing, PhosphorAudio::Defaults::MaxExtraSmoothing);
         QVERIFY(applied.lowerCutoffHz < applied.higherCutoffHz);
+
+        // Non-finite extraSmoothing falls back to the canonical default so
+        // SpectrumOptions::operator== stays reflexive.
+        SpectrumOptions nanOpts;
+        nanOpts.extraSmoothing = std::numeric_limits<double>::quiet_NaN();
+        const SpectrumOptions normalizedNan = PipeWireSpectrumProvider::normalizedOptions(nanOpts);
+        QCOMPARE(normalizedNan.extraSmoothing, PhosphorAudio::Defaults::DefaultExtraSmoothing);
+        QVERIFY(normalizedNan == normalizedNan);
+
+        SpectrumOptions infOpts;
+        infOpts.extraSmoothing = std::numeric_limits<double>::infinity();
+        const SpectrumOptions normalizedInf = PipeWireSpectrumProvider::normalizedOptions(infOpts);
+        QCOMPARE(normalizedInf.extraSmoothing, PhosphorAudio::Defaults::DefaultExtraSmoothing);
+        QVERIFY(normalizedInf == normalizedInf);
     }
 
-    void testInputStringSanitization()
+    void testInputSourceSanitization()
     {
         SpectrumOptions opts;
-        // Control characters must not survive into the generated config: a
-        // newline in the source string would otherwise start a new config
-        // line (e.g. redirect raw_target).
-        opts.inputSource = QStringLiteral("alsa_output\n[output]\nraw_target=/tmp/evil");
-        opts.inputMethod = QStringLiteral("pulse\nsource=x");
-        const SpectrumOptions normalized = PhosphorAudio::CavaSpectrumProvider::normalizedOptions(opts);
+        opts.inputSource = QStringLiteral("  alsa_output.pci\n\t\r.analog-stereo  ");
+        const SpectrumOptions normalized = PipeWireSpectrumProvider::normalizedOptions(opts);
         QVERIFY(!normalized.inputSource.contains(QLatin1Char('\n')));
-        QVERIFY(!normalized.inputMethod.contains(QLatin1Char('\n')));
+        QVERIFY(!normalized.inputSource.contains(QLatin1Char('\r')));
+        QVERIFY(!normalized.inputSource.contains(QLatin1Char('\t')));
+        QCOMPARE(normalized.inputSource, QStringLiteral("alsa_output.pci.analog-stereo"));
 
-        // Unknown methods fall back to auto-detection (empty).
-        SpectrumOptions bogus;
-        bogus.inputMethod = QStringLiteral("nonsense");
-        QVERIFY(PhosphorAudio::CavaSpectrumProvider::normalizedOptions(bogus).inputMethod.isEmpty());
-
-        // Empty source falls back to "auto".
         SpectrumOptions blank;
-        blank.inputSource = QStringLiteral("   ");
-        QCOMPARE(PhosphorAudio::CavaSpectrumProvider::normalizedOptions(blank).inputSource, QStringLiteral("auto"));
-
-        // Known methods pass through case-insensitively.
-        SpectrumOptions known;
-        known.inputMethod = QStringLiteral("PipeWire");
-        QCOMPARE(PhosphorAudio::CavaSpectrumProvider::normalizedOptions(known).inputMethod, QStringLiteral("pipewire"));
-    }
-
-    void testGeneratedConfigDefaults()
-    {
-        SpectrumOptions opts;
-        // Pin the method so the config is environment-independent (empty
-        // would run the pipewire/pulse autodetect probe).
-        opts.inputMethod = QStringLiteral("pulse");
-        const QString config = PhosphorAudio::CavaSpectrumProvider::generateConfig(opts);
-        QVERIFY(config.contains(QStringLiteral("framerate=60\n")));
-        QVERIFY(config.contains(QStringLiteral("bars=64\n")));
-        QVERIFY(config.contains(QStringLiteral("autosens=1\n")));
-        QVERIFY(config.contains(QStringLiteral("sensitivity=100\n")));
-        QVERIFY(config.contains(QStringLiteral("lower_cutoff_freq=50\n")));
-        QVERIFY(config.contains(QStringLiteral("higher_cutoff_freq=10000\n")));
-        QVERIFY(config.contains(QStringLiteral("method=pulse\n")));
-        QVERIFY(config.contains(QStringLiteral("source=auto\n")));
-        QVERIFY(config.contains(QStringLiteral("channels=stereo\n")));
-        QVERIFY(config.contains(QStringLiteral("reverse=0\n")));
-        QVERIFY(config.contains(QStringLiteral("noise_reduction=77\n")));
-        QVERIFY(config.contains(QStringLiteral("monstercat=0\n")));
-        QVERIFY(config.contains(QStringLiteral("waves=0\n")));
-    }
-
-    void testGeneratedConfigVariantMapping()
-    {
-        SpectrumOptions opts;
-        opts.inputMethod = QStringLiteral("pipewire");
-        opts.channelMode = ChannelMode::MonoLeft;
-        opts.reverse = true;
-        opts.monstercat = true;
-        opts.autosens = false;
-        const QString config = PhosphorAudio::CavaSpectrumProvider::generateConfig(opts);
-        QVERIFY(config.contains(QStringLiteral("method=pipewire\n")));
-        QVERIFY(config.contains(QStringLiteral("channels=mono\n")));
-        QVERIFY(config.contains(QStringLiteral("mono_option=left\n")));
-        QVERIFY(config.contains(QStringLiteral("reverse=1\n")));
-        QVERIFY(config.contains(QStringLiteral("monstercat=1\n")));
-        QVERIFY(config.contains(QStringLiteral("autosens=0\n")));
-    }
-
-    void testGeneratedConfigBlocksInjection()
-    {
-        // A hostile source must not be able to open a new config line: the
-        // sanitizer strips the newlines, so the whole payload stays inline on
-        // the single source= line and no second raw_target can appear.
-        SpectrumOptions opts;
-        opts.inputMethod = QStringLiteral("pulse");
-        opts.inputSource = QStringLiteral("evil\n[output]\nraw_target=/tmp/evil");
-        const QString config = PhosphorAudio::CavaSpectrumProvider::generateConfig(opts);
-        QVERIFY(config.contains(QStringLiteral("source=evil[output]raw_target=/tmp/evil\n")));
-        QVERIFY(!config.contains(QStringLiteral("\nraw_target=/tmp/evil")));
-        QVERIFY(config.contains(QStringLiteral("raw_target=/dev/stdout\n")));
-    }
-
-    void testChannelModeStrings()
-    {
-        using PhosphorAudio::channelModeFromString;
-        using PhosphorAudio::channelModeToString;
-        const auto modes = {ChannelMode::Stereo, ChannelMode::MonoAverage, ChannelMode::MonoLeft,
-                            ChannelMode::MonoRight};
-        for (ChannelMode mode : modes) {
-            QCOMPARE(channelModeFromString(channelModeToString(mode)), mode);
-        }
-        QCOMPARE(channelModeFromString(QStringLiteral("garbage")), ChannelMode::Stereo);
+        blank.inputSource = QStringLiteral("   \n\t  ");
+        QCOMPARE(PipeWireSpectrumProvider::normalizedOptions(blank).inputSource, QStringLiteral("auto"));
     }
 
     void testInterfacePolymorphism()
     {
-        PhosphorAudio::CavaSpectrumProvider concrete;
+        PipeWireSpectrumProvider concrete;
         PhosphorAudio::IAudioSpectrumProvider* iface = &concrete;
         QVERIFY(!iface->isRunning());
         QCOMPARE(iface->options().barCount, PhosphorAudio::Defaults::DefaultBarCount);
@@ -211,6 +214,45 @@ private Q_SLOTS:
         iface->setOptions(opts);
         QCOMPARE(iface->options().channelMode, ChannelMode::MonoAverage);
         QVERIFY(iface->options().monstercat);
+    }
+
+    void testGracefulDegradationWithoutPipeWire()
+    {
+        QTemporaryDir emptyRuntimeDir;
+        QVERIFY(emptyRuntimeDir.isValid());
+        const ScopedEnvVar clearRemote("PIPEWIRE_REMOTE");
+        const ScopedEnvVar clearPwRuntime("PIPEWIRE_RUNTIME_DIR");
+        const ScopedEnvVar setXdgRuntime("XDG_RUNTIME_DIR", emptyRuntimeDir.path().toLocal8Bit());
+
+        PipeWireSpectrumProvider provider;
+        QVERIFY(!provider.isAvailable());
+        QVERIFY(!provider.isRunning());
+
+        QSignalSpy errorSpy(&provider, &PhosphorAudio::IAudioSpectrumProvider::errorOccurred);
+        QSignalSpy runningSpy(&provider, &PhosphorAudio::IAudioSpectrumProvider::runningChanged);
+
+        // Rapid start/stop cycles without a PipeWire daemon must never hang,
+        // crash, or enter the running state.
+        for (int i = 0; i < 5; ++i) {
+            provider.start();
+            QVERIFY(!provider.isRunning());
+            provider.stop();
+            QVERIFY(!provider.isRunning());
+        }
+
+        QCOMPARE(errorSpy.count(), 5);
+        QCOMPARE(runningSpy.count(), 0);
+        QVERIFY(provider.spectrum().isEmpty());
+        QVERIFY(provider.spectrumSpan().empty());
+
+        // Destroy right after a failed start while options change.
+        auto transient = std::make_unique<PipeWireSpectrumProvider>();
+        SpectrumOptions opts = transient->options();
+        opts.inputSource = QStringLiteral("nonexistent.sink");
+        transient->setOptions(opts);
+        transient->start();
+        QVERIFY(!transient->isRunning());
+        transient.reset();
     }
 };
 

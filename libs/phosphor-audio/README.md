@@ -3,28 +3,29 @@
 
 # phosphor-audio
 
-phosphor-audio supplies an audio spectrum to audio-reactive shaders and overlays. Its bundled provider runs the
-`cava` program of the user and emits the spectrum as a vector of bars.
+phosphor-audio supplies an audio spectrum to audio-reactive shaders and overlays. Its bundled provider captures
+desktop audio directly from PipeWire and computes normalized spectrum bars in-process.
 
 ## Responsibility
 
-The library is a small audio-spectrum feed for shader effects and QML overlays. It has one contract
-(`IAudioSpectrumProvider`) and one bundled implementation, which starts the `cava` program that the user installed.
-Consumers send the emitted bar vector into a `ShaderEffect` UBO.
+The library provides a low-latency audio spectrum feed for shader effects and QML overlays. It defines the
+`IAudioSpectrumProvider` contract and bundles `PipeWireSpectrumProvider` with `AudioRingBuffer` and
+`SpectrumAnalyzer`. Consumers upload the emitted bar vector or span into a shader UBO or texture.
 
 ## Key types
 
 | Type | Purpose |
 |------|---------|
-| `PhosphorAudio::IAudioSpectrumProvider` | Provider contract: `start`, `stop`, `options()`/`setOptions()` (the full `SpectrumOptions` parameter set), `spectrum()` snapshot. |
-| `PhosphorAudio::CavaSpectrumProvider`   | Provider that uses `cava`. It detects the install and selects PipeWire or PulseAudio automatically. Other backends, such as ALSA, use the `inputMethod` override. It generates a config, gives it to `cava` on standard input (`-p /dev/stdin`) and emits normalized FFT bars. |
-| `PhosphorAudio::SpectrumOptions`        | The options that a provider runs with. `AudioDefaults.h` gives the defaults and limits. |
-| `PhosphorAudio::SpectrumFrameParser`    | QObject-free streaming parser and exponential moving average (EMA) smoother for raw ASCII spectrum frames. It keeps fixed-capacity bar storage and a bounded 65,536-byte staging buffer with zero steady-state heap allocations. |
+| `PhosphorAudio::IAudioSpectrumProvider` | Provider contract: `start`, `stop`, `options()`/`setOptions()` (the full `SpectrumOptions` parameter set), and `spectrum()` snapshot. |
+| `PhosphorAudio::PipeWireSpectrumProvider` | Captures the default desktop sink monitor or an explicit `inputSource` target via `libpipewire` on a thread loop and emits `[0.0, 1.0]` bars. |
+| `PhosphorAudio::SpectrumAnalyzer` | QObject-free C++20 radix-2 FFT and logarithmic frequency-band analyzer with preallocated flat arrays and zero steady-state heap allocations. |
+| `PhosphorAudio::AudioRingBuffer` | Lock-free single-producer single-consumer ring buffer for interleaved stereo `float` PCM frames with cache-line-aligned atomic indices. |
+| `PhosphorAudio::SpectrumOptions` | Analysis and smoothing parameters. `AudioDefaults.h` defines the defaults and limits. |
 
 ## Use
 
 ```cpp
-auto* provider = new PhosphorAudio::CavaSpectrumProvider(parent);
+auto* provider = new PhosphorAudio::PipeWireSpectrumProvider(parent);
 PhosphorAudio::SpectrumOptions options;
 options.barCount = 64;
 options.framerate = 60;
@@ -36,8 +37,9 @@ provider->start();
 
 ## Option limits
 
-`CavaSpectrumProvider::normalizedOptions()` clamps each option to these limits from `AudioDefaults.h`. It also rounds
-an odd bar count up to the next even number. Call it to see the values that the provider will use.
+`PipeWireSpectrumProvider::normalizedOptions()` and `SpectrumAnalyzer::normalizedOptions()` clamp each option to these
+limits from `AudioDefaults.h`. They also round an odd bar count up to the next even number and coerce an empty
+`inputSource` to `"auto"`. Call either helper to see the values that the provider applies.
 
 | Option | Default | Minimum | Maximum |
 |--------|---------|---------|---------|
@@ -51,15 +53,18 @@ an odd bar count up to the next even number. Call it to see the values that the 
 
 ## Design notes
 
-- **No direct audio backend.** `CavaSpectrumProvider` starts `cava`, which owns the audio capture and the FFT. The
-  library selects PipeWire or PulseAudio (or uses an explicit `inputMethod` override) for the generated config, and
-  parses the framed byte output of cava.
-- **Graceful degradation.** `isAvailable()` returns false when `cava` is not installed. In that case, consumers
-  must hide or disable audio-reactive overlays and not fail.
+- **Real-time audio safety.** The PipeWire `onProcess` callback runs on the real-time audio thread with zero heap
+  allocations, zero locks, and zero Qt calls. It writes interleaved stereo samples into `AudioRingBuffer`, and a
+  main-thread timer drains them into `SpectrumAnalyzer`.
+- **Private PipeWire dependency.** `libpipewire-0.3` links privately behind a pimpl in `PipeWireSpectrumProvider`.
+  Public headers stay free of PipeWire headers, so consumers link only `Qt6::Core`.
+- **Graceful degradation.** `isAvailable()` returns false when no PipeWire daemon is reachable. Calling `start()`
+  without a daemon emits `errorOccurred()` and leaves `isRunning()` false.
 
 ## Dependencies
 
 - `QtCore`
+- `libpipewire-0.3 >= 1.0.0` (private)
 
 ## See also
 

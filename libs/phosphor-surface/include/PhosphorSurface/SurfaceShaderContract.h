@@ -257,16 +257,16 @@ inline constexpr const char* kUTexture1 = "uTexture1";
 inline constexpr const char* kUTexture2 = "uTexture2";
 inline constexpr const char* kUTexture3 = "uTexture3";
 
-/// `int iAudioSpectrumSize` — number of CAVA spectrum bars, or 0 when audio
+/// `int iAudioSpectrumSize` — number of audio spectrum bars, or 0 when audio
 /// is off. Declared in surface_uniforms.glsl (always present) and read by the
 /// surface_audio.glsl helpers to gate every audio read: a pack that never
 /// includes surface_audio.glsl leaves this unreferenced and the linker drops
 /// it. Populated on both runtimes: the daemon writes the UBO member, and the
 /// compositor pushes it as a loose int uniform from its own
-/// CavaSpectrumProvider.
+/// PipeWireSpectrumProvider.
 inline constexpr const char* kIAudioSpectrumSize = "iAudioSpectrumSize";
 
-/// `sampler2D uAudioSpectrum` — the CAVA spectrum as a `bars×1` texture (R =
+/// `sampler2D uAudioSpectrum` — the audio spectrum as a `bars×1` texture (R =
 /// bar value in 0..1). Lives in surface_audio.glsl, not the UBO: `binding = 10`
 /// on the daemon's RHI pipeline, a loose named sampler on the compositor's
 /// classic-GL pipeline (the `#ifdef PHOSPHOR_KWIN` branch). Only sampled

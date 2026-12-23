@@ -1,22 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Phosphor Works Team
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
-# PhosphorAudio — audio spectrum provider for Phosphor-based shells.
+# PhosphorAudio — native PipeWire audio spectrum provider for Phosphor shells.
 #
 # A Qt6/C++20 library providing audio spectrum data to shell components
 # (overlays, desktop effects, panel widgets, lock screen animations, etc.)
 # via a backend-agnostic interface:
 #
 #   • IAudioSpectrumProvider — abstract QObject interface for spectrum data.
-#   • CavaSpectrumProvider — concrete backend that spawns CAVA as a subprocess,
-#     reads raw ASCII bar data, applies EMA smoothing, and emits normalized
-#     (0.0–1.0) spectrum frames. Auto-detects PipeWire vs PulseAudio.
-#   • AudioDefaults — bar count / framerate constraints.
+#   • PipeWireSpectrumProvider — native libpipewire capture backend with a
+#     lock-free SPSC AudioRingBuffer and SpectrumAnalyzer FFT pipeline.
+#   • SpectrumAnalyzer — QObject-free data-oriented radix-2 FFT and logarithmic
+#     band analyzer with zero steady-state heap allocations.
+#   • AudioRingBuffer — lock-free SPSC ring buffer for interleaved stereo PCM.
+#   • AudioDefaults — bar count, framerate, and analysis bounds.
 #
-# Depends on Qt6::Core only (QProcess, QStandardPaths).
-#
-# Future backends (PipeWire native, JACK, PulseAudio direct) can implement
-# IAudioSpectrumProvider without touching this library.
+# Public API links Qt6::Core only. libpipewire-0.3 links PRIVATE behind a pimpl
+# so consumers do not depend on PipeWire headers transitively.
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -48,22 +48,31 @@ include(GenerateExportHeader)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 find_package(Qt6 ${PHOSPHORAUDIO_QT_MIN} REQUIRED COMPONENTS Core)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3>=1.0.0)
+
+if(COMMAND add_feature_info)
+    add_feature_info("PipeWire"
+                     PIPEWIRE_FOUND
+                     "Native PipeWire audio capture for phosphor-audio")
+endif()
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # PhosphorAudio Library
 # ═══════════════════════════════════════════════════════════════════════════════
 
 set(phosphoraudio_SRCS
-    src/cavaspectrumprovider.cpp
-    src/spectrumframeparser.cpp
+    src/pipewirespectrumprovider.cpp
+    src/spectrumanalyzer.cpp
 )
 
 set(phosphoraudio_public_HDRS
-    include/PhosphorAudio/PhosphorAudio.h
-    include/PhosphorAudio/IAudioSpectrumProvider.h
-    include/PhosphorAudio/CavaSpectrumProvider.h
     include/PhosphorAudio/AudioDefaults.h
-    include/PhosphorAudio/SpectrumFrameParser.h
+    include/PhosphorAudio/AudioRingBuffer.h
+    include/PhosphorAudio/IAudioSpectrumProvider.h
+    include/PhosphorAudio/PhosphorAudio.h
+    include/PhosphorAudio/PipeWireSpectrumProvider.h
+    include/PhosphorAudio/SpectrumAnalyzer.h
 )
 
 add_library(PhosphorAudio SHARED
@@ -105,6 +114,8 @@ target_compile_features(PhosphorAudio PUBLIC cxx_std_20)
 target_link_libraries(PhosphorAudio
     PUBLIC
         Qt6::Core
+    PRIVATE
+        PkgConfig::PIPEWIRE
 )
 
 set_target_properties(PhosphorAudio PROPERTIES
