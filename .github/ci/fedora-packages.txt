@@ -30,3 +30,5 @@ mesa-dri-drivers
 mesa-libEGL
 # phosphor-packages unpacks the archives of packages with libarchive.
 libarchive-devel
+# phosphor-audio captures desktop monitor audio through libpipewire.
+pipewire-devel

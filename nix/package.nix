@@ -20,6 +20,7 @@
   vulkan-headers,
   dbus,
   libarchive,
+  pipewire,
   git,
   src,
   version,
@@ -103,6 +104,8 @@ stdenv.mkDerivation {
     kdePackages.kirigami
     # phosphor-packages unpacks the archives of packages with it.
     libarchive
+    # phosphor-audio captures desktop monitor audio with libpipewire.
+    pipewire
   ];
 
   # dbus-run-session gives each test a private session bus

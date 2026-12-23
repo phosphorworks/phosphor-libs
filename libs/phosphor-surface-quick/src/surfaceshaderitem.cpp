@@ -528,7 +528,7 @@ QSGNode* SurfaceShaderItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeDat
     // on that image as much as on the two rects.
     syncBackdropRect(node);
 
-    // NB: the audio spectrum (CAVA, binding 10 + the UBO's iAudioSpectrumSize) is
+    // NB: the audio spectrum (binding 10 + the UBO's iAudioSpectrumSize) is
     // pushed by syncBasePropertiesToNode above — the daemon writes the inherited
     // audioSpectrum Q_PROPERTY via OverlayService, and a pack reads it through
     // surface_audio.glsl. The base ShaderEffect's own setAudioSpectrum /

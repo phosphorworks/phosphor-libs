@@ -158,7 +158,7 @@ Item {
     /// ordinary chain edit as well.
     property int decorationReloadGeneration: 0
 
-    // Live CAVA audio spectrum, forwarded to every stage's SurfaceShaderItem so
+    // Live audio spectrum, forwarded to every stage's SurfaceShaderItem so
     // an audio-reactive pack (one that includes surface_audio.glsl) reacts.
     // Empty when the audio visualizer is off. The daemon writes it via
     // OverlayService while a decoration host is displaying and audio is enabled.

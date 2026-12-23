@@ -155,16 +155,16 @@ namespace PhosphorAnimationShaders {
 /// module: a pack includes `data/animations/shared/audio.glsl` (after the
 /// canonical header) and declares `"audio": true` in its metadata. The
 /// daemon feeds them via `SurfaceAnimator::setAudioSpectrum` (the
-/// `OverlayService` wires CAVA's `IAudioSpectrumProvider::spectrumUpdated`
-/// here); the kwin-effect reuses its surface-decoration CAVA provider and
-/// pushes both per frame from `paintWindow`. The metadata flag is what
-/// keys the kwin CAVA run-gate — an assigned audio pack keeps the
+/// `OverlayService` wires `IAudioSpectrumProvider::spectrumUpdated`
+/// here); the kwin-effect reuses its surface-decoration audio spectrum
+/// provider and pushes both per frame from `paintWindow`. The metadata flag
+/// is what keys the kwin audio run-gate — an assigned audio pack keeps the
 /// provider warm so a transition's first frame already has a spectrum.
 /// The helpers read 0 (render static) while the visualizer is off.
 ///
 /// The daemon does not read that flag anywhere. Its feed to attached
 /// shaders is unconditional, so a pack needs no flag to be fed, but its
-/// CAVA run-gate counts only a displaying zone overlay or a visible
+/// audio run-gate counts only a displaying zone overlay or a visible
 /// audio-reactive DECORATION slot. An audio animation pack on a
 /// daemon-hosted surface can therefore be fed a spectrum that was never
 /// started, which looks exactly like the visualizer being off.
@@ -614,15 +614,15 @@ inline constexpr int kMaxUserTextureSlots = 3;
 /// four; a pass reading a later channel sizes it with `textureSize()`.
 inline constexpr int kMaxBufferPasses = PhosphorShaders::kMaxBufferPasses;
 
-/// `int iAudioSpectrumSize` — CAVA bar count, 0 while the audio visualizer
-/// is off or cava is unavailable. Daemon: BaseUniforms UBO member fed by
-/// `SurfaceAnimator::setAudioSpectrum`. Kwin: default-block uniform
-/// declared by the opt-in `data/animations/shared/audio.glsl` module,
+/// `int iAudioSpectrumSize` — audio spectrum bar count, 0 while the audio
+/// visualizer is off or PipeWire is unavailable. Daemon: BaseUniforms UBO
+/// member fed by `SurfaceAnimator::setAudioSpectrum`. Kwin: default-block
+/// uniform declared by the opt-in `data/animations/shared/audio.glsl` module,
 /// pushed per frame via `bindSurfaceAudio` (shared with the surface
 /// decoration path).
 inline constexpr const char* kIAudioSpectrumSize = "iAudioSpectrumSize";
 
-/// `sampler2D uAudioSpectrum` — the CAVA spectrum texture (`bars×1`,
+/// `sampler2D uAudioSpectrum` — the audio spectrum texture (`bars×1`,
 /// R = bar value in 0..1). Declared by the opt-in audio.glsl module:
 /// binding 10 on the daemon (the overlay convention), a named sampler
 /// bound to a dedicated unit at draw time on the kwin path. Never

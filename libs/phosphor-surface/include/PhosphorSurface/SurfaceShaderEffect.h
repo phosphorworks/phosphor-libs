@@ -205,13 +205,14 @@ struct PHOSPHORSURFACE_EXPORT SurfaceShaderEffect
     /// Gates seeding, not rendering.
     bool providesOpacityTint = false;
 
-    /// Declares that the pack reacts to the CAVA audio spectrum (it includes
+    /// Declares that the pack reacts to the audio spectrum (it includes
     /// surface_audio.glsl and reads audioBar / getBass / …). Both runtimes feed
     /// it when the audio visualizer is on: the daemon pushes the live spectrum to
     /// a decorated OSD / popup carrying an audio pack, and the KWin effect runs
-    /// its own CAVA provider to feed window decorations. Session-global like the
-    /// overlay category. The flag is what lets each host gate CAVA on an audio
-    /// pack being present, so a plain decoration never spins up audio capture.
+    /// its own audio spectrum provider to feed window decorations. Session-global
+    /// like the overlay category. The flag is what lets each host gate audio
+    /// capture on an audio pack being present, so a plain decoration never spins
+    /// up audio capture.
     bool audio = false;
 
     /// Buffer-pass shader paths (relative to effect dir). When non-empty

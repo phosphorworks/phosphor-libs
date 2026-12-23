@@ -79,10 +79,10 @@ struct alignas(16) SurfaceUniforms
 
     // Audio spectrum bar count (0 when audio is disabled). This UBO is the
     // DAEMON's layout: the daemon writes this member for every surface item when
-    // CAVA is on. The KWin effect uses no UBO and pushes the same value as a
-    // loose `iAudioSpectrumSize` uniform from its own CAVA provider. The
-    // uAudioSpectrum sampler (binding 10) lives in surface_audio.glsl, not the
-    // UBO; only the size is a UBO member. A pack reads it via surface_audio.glsl
+    // audio visualization is on. The KWin effect uses no UBO and pushes the same
+    // value as a loose `iAudioSpectrumSize` uniform from its own audio spectrum
+    // provider. The uAudioSpectrum sampler (binding 10) lives in surface_audio.glsl,
+    // not the UBO; only the size is a UBO member. A pack reads it via surface_audio.glsl
     // (audioBar / getBass).
     int iAudioSpectrumSize; // int: 4 bytes at offset 560
     int _pad_after_audioSpectrum[3]; // std140 pads to the 16-byte-aligned vec4 below

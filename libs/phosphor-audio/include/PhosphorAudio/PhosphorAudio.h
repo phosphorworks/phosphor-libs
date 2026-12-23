@@ -4,6 +4,7 @@
 #pragma once
 
 #include <PhosphorAudio/AudioDefaults.h>
-#include <PhosphorAudio/CavaSpectrumProvider.h>
+#include <PhosphorAudio/AudioRingBuffer.h>
 #include <PhosphorAudio/IAudioSpectrumProvider.h>
-#include <PhosphorAudio/SpectrumFrameParser.h>
+#include <PhosphorAudio/PipeWireSpectrumProvider.h>
+#include <PhosphorAudio/SpectrumAnalyzer.h>
