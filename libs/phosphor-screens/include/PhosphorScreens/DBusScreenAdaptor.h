@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QRect>
+#include <QSet>
 #include <QStringList>
 
 #include <functional>
@@ -163,7 +164,7 @@ protected:
 
 private:
     void handleScreenGeometryChanged(QScreen* screen, const QString& physId);
-    void handleScreenRemoved(QScreen* removedScreen, QScreen* targetScreen, const QString& cachedId);
+    void handleScreenRemoved(const QString& cachedId);
     /// Re-key the adaptor's per-screen caches from @p oldId to @p newId and
     /// surface the flip over D-Bus as a retract-of-old + announce-of-new pair.
     /// Called from @ref ScreenManager::screenIdentifierChanged — wired in
@@ -177,8 +178,7 @@ private:
     void invalidateScreenInfoCache();
     void connectScreenManagerSignals(ScreenManager* mgr);
     void wireQGuiApplicationSignals();
-    /// Per-screen connect(geometryChanged) + connect(qGuiApp::screenRemoved)
-    /// pair. Called both from the existing-screens loop in
+    /// Per-screen connect(geometryChanged). Called both from the existing-screens loop in
     /// wireQGuiApplicationSignals and from the screenAdded handler so the
     /// wiring details can't drift between the two paths.
     void wirePerScreenSignals(QScreen* screen);
@@ -195,6 +195,8 @@ private:
 
     QStringList m_lastEmittedEffectiveIds;
     QHash<QString, QStringList> m_cachedEffectiveIdsPerScreen;
+    /// New screens whose virtual screens the next event loop turn looks for again.
+    QSet<QString> m_screensToCheckAgain;
     QHash<QString, QString> m_cachedScreenInfoJson;
 
     bool m_qGuiAppSignalsWired = false;
