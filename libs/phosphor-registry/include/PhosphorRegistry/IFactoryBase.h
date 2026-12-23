@@ -19,8 +19,8 @@ namespace PhosphorRegistry {
 // every factory ships with the list so the enforcement layer can be
 // added without an ABI break.
 //
-// All five UI-seam interfaces (IBarWidgetFactory,
-// IControlCenterTileFactory, ILauncherProviderFactory, IOSDFactory,
+// All four UI-seam interfaces (IBarWidgetFactory,
+// IControlCenterTileFactory, ILauncherProviderFactory,
 // IDesktopWidgetFactory) inherit this base and add a single
 // surface-specific create*() method.
 class PHOSPHORREGISTRY_EXPORT IFactoryBase

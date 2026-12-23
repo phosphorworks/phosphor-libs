@@ -73,6 +73,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   when a test has no such variable, so a tree with a test environment of its own must set it. The README of
   phosphor-ipc names `phosphor-appearance` as the socket name of the appearance of the desktop shell.
 
+### Removed
+
+- **Breaking:** phosphor-registry: remove `IOSDFactory` (`IOSDFactory.h`). No surface used it.
+
 ### Fixed
 
 - phosphor-control: the description of a `SettingsRow` and the caption of an `ExtensionFrame` have the font of the app.

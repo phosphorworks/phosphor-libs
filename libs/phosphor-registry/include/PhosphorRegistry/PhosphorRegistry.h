@@ -14,7 +14,6 @@
 #include <PhosphorRegistry/IFactoryBase.h>
 #include <PhosphorRegistry/ILauncherProvider.h>
 #include <PhosphorRegistry/ILauncherProviderFactory.h>
-#include <PhosphorRegistry/IOSDFactory.h>
 #include <PhosphorRegistry/MetadataPackLoader.h>
 #include <PhosphorRegistry/PathKeyedOverrides.h>
 #include <PhosphorRegistry/PluginCatalog.h>
