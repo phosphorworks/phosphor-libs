@@ -3,7 +3,9 @@
 
 #include <PhosphorPaths/SuiteDirectories.h>
 
+#include <QScopeGuard>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTest>
 
 class TestSuiteDirectories : public QObject
@@ -68,6 +70,49 @@ private Q_SLOTS:
         QCOMPARE(PhosphorPaths::appPackagesLockFile(),
                  QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
                      + QStringLiteral("/phosphor-works/pathstest/packages.lock.json"));
+    }
+
+    void crossAppLookupsValidateAndRespectStateHome()
+    {
+        QCOMPARE(PhosphorPaths::appDataSubdirFor(QStringLiteral("example-app")),
+                 QStringLiteral("phosphor-works/example-app"));
+        QCOMPARE(PhosphorPaths::appStateDirFor(QStringLiteral("example-app")),
+                 QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation)
+                     + QStringLiteral("/phosphor-works/example-app"));
+
+        const QStringList refused{QString(),
+                                  QStringLiteral("   "),
+                                  QStringLiteral("."),
+                                  QStringLiteral(".."),
+                                  QStringLiteral("../escape"),
+                                  QStringLiteral("foo/bar"),
+                                  QStringLiteral("/etc"),
+                                  QStringLiteral("a\\b"),
+                                  QStringLiteral("line\nbreak"),
+                                  QString(QStringLiteral("nul")) + QChar(0)};
+        for (const QString& name : refused) {
+            QVERIFY2(PhosphorPaths::appDataSubdirFor(name).isEmpty(), qPrintable(name));
+            QVERIFY2(PhosphorPaths::appStateDirFor(name).isEmpty(), qPrintable(name));
+        }
+
+        QTemporaryDir stateHome;
+        QVERIFY(stateHome.isValid());
+        const bool hadStateEnv = qEnvironmentVariableIsSet("XDG_STATE_HOME");
+        const QByteArray oldStateEnv = qgetenv("XDG_STATE_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (hadStateEnv) {
+                qputenv("XDG_STATE_HOME", oldStateEnv);
+            } else {
+                qunsetenv("XDG_STATE_HOME");
+            }
+            QStandardPaths::setTestModeEnabled(true);
+        });
+        QStandardPaths::setTestModeEnabled(false);
+        qputenv("XDG_STATE_HOME", stateHome.path().toUtf8());
+
+        QCOMPARE(PhosphorPaths::appStateDirFor(QStringLiteral("other-app")),
+                 stateHome.path() + QStringLiteral("/phosphor-works/other-app"));
+        QVERIFY(PhosphorPaths::appStateDirFor(QStringLiteral("..")).isEmpty());
     }
 };
 

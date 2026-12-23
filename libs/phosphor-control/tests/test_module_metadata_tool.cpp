@@ -890,6 +890,52 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(paths.value(QStringLiteral("$out"))));
     }
 
+    void injectsAndValidatesVersionFlag()
+    {
+        QString source;
+        QVERIFY(write(QStringLiteral("m.json"), ValidMetadata, &source));
+        const QString out = m_dir->filePath(QStringLiteral("out.json"));
+
+        // Injects Version when absent.
+        QString errors;
+        QString outcome =
+            run(0, {QStringLiteral("--version"), QStringLiteral("1.5.0"), QStringLiteral("localize"), source, out},
+                &errors);
+        QVERIFY2(outcome.isEmpty(), qPrintable(outcome));
+        QVERIFY2(errors.isEmpty(), qPrintable(errors));
+        QJsonObject generated = QJsonDocument::fromJson(read(out).toUtf8()).object();
+        QCOMPARE(generated.value(QLatin1String("Version")).toString(), QStringLiteral("1.5.0"));
+
+        // Overrides an existing Version field.
+        QString withVersion;
+        QVERIFY(write(QStringLiteral("v.json"),
+                      R"({ "Id": "m", "Name": "Hello", "Version": "0.1.0", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+                      &withVersion));
+        outcome = run(
+            0,
+            {QStringLiteral("--version"), QStringLiteral("2.0.0-rc.1"), QStringLiteral("localize"), withVersion, out},
+            &errors);
+        QVERIFY2(outcome.isEmpty(), qPrintable(outcome));
+        generated = QJsonDocument::fromJson(read(out).toUtf8()).object();
+        QCOMPARE(generated.value(QLatin1String("Version")).toString(), QStringLiteral("2.0.0-rc.1"));
+
+        // Rejects an empty Version unless --allow-invalid is set.
+        const QString badOut = m_dir->filePath(QStringLiteral("bad_out.json"));
+        outcome = run(1, {QStringLiteral("--version"), QString(), QStringLiteral("localize"), source, badOut}, &errors);
+        QVERIFY2(outcome.isEmpty(), qPrintable(outcome));
+        QVERIFY2(errors.contains(QStringLiteral("\"Version\" must be a valid version number")), qPrintable(errors));
+        QVERIFY(!QFile::exists(badOut));
+
+        // Rejects --version on non-localize commands.
+        outcome =
+            run(2, {QStringLiteral("--version"), QStringLiteral("1.5.0"), QStringLiteral("strings"), source, badOut},
+                &errors);
+        QVERIFY2(outcome.isEmpty(), qPrintable(outcome));
+        QVERIFY2(errors.contains(QStringLiteral("--version is only supported with the localize command")),
+                 qPrintable(errors));
+        QVERIFY(!QFile::exists(badOut));
+    }
+
 private:
     // Localizes @p metadata with one catalog per language in @p languages,
     // each translating "Hello" as its own language, checks the output's

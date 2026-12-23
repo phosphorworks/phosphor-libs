@@ -12,6 +12,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-paths: add `appDataSubdirFor()` and `appStateDirFor()` (`SuiteDirectories.h`) for cross-app suite data and
+  state directory lookups. Both validate the directory name and return an empty string for invalid input.
+  ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))
+- phosphor-fsloader: add the embedded release-notes JSON schema (`:/phosphor/schemas/whatsnew.schema.json`),
+  `loadReleaseNotes()`, `releaseNotesToVariantList()`, and `ReleaseNotesStore` (`ReleaseNotes.h`). The store validates
+  release files, clamps entries to the app version, and tracks seen and notified versions in a shared state file.
+  ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))
+- phosphor-control: add `--version` to `phosphor-control-metadata` and `VERSION` to
+  `phosphor_add_control_module_metadata()`. Add `ModuleReleaseNotes` (`ModuleReleaseNotes.h`, registered in
+  `org.phosphor.control`) to aggregate release notes across modules without loading plugins.
+  Add `ModuleHost::modulesChanged()` to announce catalog updates after `start()` and live reload.
+  ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))
 - phosphor-audio: add `PipeWireSpectrumProvider` (`PipeWireSpectrumProvider.h`), `SpectrumAnalyzer`
   (`SpectrumAnalyzer.h`), and lock-free SPSC `AudioRingBuffer` (`AudioRingBuffer.h`). They compute PipeWire audio
   spectra in-process with zero real-time callback allocations and zero steady-state frame allocations.
@@ -38,6 +50,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- **Breaking:** phosphor-control: `ModuleMetadata` adds `version`, `appDirectory`, `releaseNotes`, and `issuesUrl`
+  fields. This changes the struct layout, so consumers of `PhosphorControl` must rebuild.
+  ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))
 - **Breaking:** phosphor-audio: remove `CavaSpectrumProvider`, `SpectrumFrameParser`, `SpectrumOptions::inputMethod`,
   and `inputMethodFromSetting()`. `PhosphorAudio` now links `libpipewire-0.3 >= 1.0.0` privately behind a pimpl and
   captures desktop monitor audio natively. Rebuild consumers against `PipeWireSpectrumProvider`.

@@ -1123,6 +1123,120 @@ private Q_SLOTS:
         // a translation would be refused in every other locale.
         row("name only translated", R"({ "Id": "m", "Name[de]": "M", "Pages": [ { "Id": "p", "Name": "P" } ] })",
             QStringLiteral("\"Name\" is missing"));
+        row("version not a string",
+            R"({ "Id": "m", "Name": "M", "Version": 1, "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Version\" must be a string"));
+        row("version empty", R"({ "Id": "m", "Name": "M", "Version": "  ", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Version\" must be a valid version number"));
+        row("version with control char",
+            R"({ "Id": "m", "Name": "M", "Version": "1.0\n", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Version\" must be a valid version number"));
+        row("version with v prefix",
+            R"({ "Id": "m", "Name": "M", "Version": "v1.2.0", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Version\" must be a valid version number"));
+        row("version with surrounding spaces",
+            R"({ "Id": "m", "Name": "M", "Version": " 1.0.0 ", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Version\" must be a valid version number"));
+        row("version not a version",
+            R"({ "Id": "m", "Name": "M", "Version": "not-a-version", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Version\" must be a valid version number"));
+        row("version empty prerelease before plus",
+            R"({ "Id": "m", "Name": "M", "Version": "1.0.0-+", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Version\" must be a valid version number"));
+        row("version trailing plus",
+            R"({ "Id": "m", "Name": "M", "Version": "1.0.0-rc.1+", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Version\" must be a valid version number"));
+        row("version double plus",
+            R"({ "Id": "m", "Name": "M", "Version": "1.0.0++build", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Version\" must be a valid version number"));
+        row("version empty prerelease ident",
+            R"({ "Id": "m", "Name": "M", "Version": "1.0.0-a..b", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Version\" must be a valid version number"));
+        row("app directory not a string",
+            R"({ "Id": "m", "Name": "M", "AppDirectory": 7, "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppDirectory\" must be a string"));
+        row("app directory empty",
+            R"({ "Id": "m", "Name": "M", "AppDirectory": "", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppDirectory\" must be a single directory name"));
+        row("app directory leading space",
+            R"({ "Id": "m", "Name": "M", "AppDirectory": " app", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppDirectory\" must be a single directory name"));
+        row("app directory trailing space",
+            R"({ "Id": "m", "Name": "M", "AppDirectory": "app ", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppDirectory\" must be a single directory name"));
+        row("app directory slash",
+            R"({ "Id": "m", "Name": "M", "AppDirectory": "a/b", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppDirectory\" must be a single directory name"));
+        row("app directory backslash",
+            R"({ "Id": "m", "Name": "M", "AppDirectory": "a\\b", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppDirectory\" must be a single directory name"));
+        row("app directory dotdot",
+            R"({ "Id": "m", "Name": "M", "AppDirectory": "..", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppDirectory\" must be a single directory name"));
+        row("app directory leading dot",
+            R"({ "Id": "m", "Name": "M", "AppDirectory": ".hidden", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppDirectory\" must be a single directory name"));
+        row("app directory embedded dotdot",
+            R"({ "Id": "m", "Name": "M", "AppDirectory": "a..b", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppDirectory\" must be a single directory name"));
+        row("app directory control char",
+            R"({ "Id": "m", "Name": "M", "AppDirectory": "app\u0000x", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppDirectory\" must be a single directory name"));
+        row("release notes absolute path",
+            R"({ "Id": "m", "Name": "M", "ReleaseNotes": "/etc/passwd", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"ReleaseNotes\" must be a relative path"));
+        row("release notes dotdot traversal",
+            R"({ "Id": "m", "Name": "M", "ReleaseNotes": "a/../b.json", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"ReleaseNotes\" must be a relative path"));
+        row("release notes padded segment",
+            R"({ "Id": "m", "Name": "M", "ReleaseNotes": "a/ b.json", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"ReleaseNotes\" must be a relative path"));
+        row("release notes backslash",
+            R"({ "Id": "m", "Name": "M", "ReleaseNotes": "a\\b.json", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"ReleaseNotes\" must be a relative path"));
+        row("release notes control char",
+            R"({ "Id": "m", "Name": "M", "ReleaseNotes": "a/\u0000b.json", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"ReleaseNotes\" must be a relative path"));
+        row("issues url http rejected",
+            "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"http://example.org/issues\",\"Pages\":[{\"Id\":\"p\","
+            "\"Name\":\"P\"}]}",
+            QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("issues url javascript rejected",
+            "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"javascript:alert(1)\",\"Pages\":[{\"Id\":\"p\","
+            "\"Name\":\"P\"}]}",
+            QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("issues url missing host",
+            "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"https:///issues\",\"Pages\":[{\"Id\":\"p\","
+            "\"Name\":\"P\"}]}",
+            QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("issues url userinfo rejected",
+            "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"https://user@example.org/issues\",\"Pages\":[{\"Id\":\"p\","
+            "\"Name\":\"P\"}]}",
+            QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("issues url empty userinfo at rejected",
+            "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"https://@example.org/issues\",\"Pages\":[{\"Id\":\"p\","
+            "\"Name\":\"P\"}]}",
+            QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("issues url query rejected",
+            "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"https://example.org/issues?a=1\",\"Pages\":[{\"Id\":\"p\","
+            "\"Name\":\"P\"}]}",
+            QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("issues url fragment rejected",
+            "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"https://example.org/issues#frag\",\"Pages\":[{\"Id\":\"p\","
+            "\"Name\":\"P\"}]}",
+            QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("issues url dotdot path rejected",
+            "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"https://example.org/a/../issues\",\"Pages\":[{\"Id\":\"p\","
+            "\"Name\":\"P\"}]}",
+            QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("issues url encoded dotdot path rejected",
+            "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"https://example.org/a/%2e%2e/issues\",\"Pages\":[{\"Id\":"
+            "\"p\",\"Name\":\"P\"}]}",
+            QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("issues url backslash rejected",
+            "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"https://example.org/a\\\\b\",\"Pages\":[{\"Id\":\"p\","
+            "\"Name\":\"P\"}]}",
+            QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
     }
 
     void reportsEveryProblem()
@@ -1153,6 +1267,28 @@ private Q_SLOTS:
         QVERIFY2(all.contains(QStringLiteral("\"Name\" is missing")), qPrintable(all));
         QVERIFY2(all.contains(QStringLiteral("\"Category\" Bad Cat")), qPrintable(all));
         QVERIFY2(all.contains(QStringLiteral("does not declare")), qPrintable(all));
+    }
+
+    void parsesReleaseNotesMetadataFields()
+    {
+        QJsonObject object;
+        QVERIFY(
+            json("{\"Id\":\"example\",\"ApiVersion\":1,\"Name\":\"Example App\","
+                 "\"Version\":\"2.4.0-rc.1\","
+                 "\"AppDirectory\":\"example-app\","
+                 "\"ReleaseNotes\":\"phosphor-works/example-app/whatsnew.json\","
+                 "\"IssuesUrl\":\"https://example.org/team/example/issues\","
+                 "\"Pages\":[{\"Id\":\"general\",\"Name\":\"General\"}]}",
+                 &object));
+        QStringList errors;
+        QStringList warnings;
+        const ModuleMetadata metadata = ModuleMetadata::parse(object, QLocale::c(), &errors, &warnings);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
+        QCOMPARE(metadata.version, QStringLiteral("2.4.0-rc.1"));
+        QCOMPARE(metadata.appDirectory, QStringLiteral("example-app"));
+        QCOMPARE(metadata.releaseNotes, QStringLiteral("phosphor-works/example-app/whatsnew.json"));
+        QCOMPARE(metadata.issuesUrl, QStringLiteral("https://example.org/team/example/issues"));
     }
 };
 

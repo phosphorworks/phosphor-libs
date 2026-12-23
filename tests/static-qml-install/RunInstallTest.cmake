@@ -46,10 +46,17 @@ if(step_output MATCHES "link target it defines[ \n]*\\(Phosphor[A-Za-z]*Qmlplugi
 endif()
 run_step("build the consumer" ${CMAKE_COMMAND} --build "${consumer_build}")
 
-# 3. Run both programs. No display, and no session bus: nothing here may reach
-#    the user's session.
+# 3. Run both programs with no display and no session bus so nothing reaches the
+#    user's session. Shared libraries installed to a system prefix carry no
+#    INSTALL_RPATH. A DESTDIR install therefore needs its library directory on
+#    LD_LIBRARY_PATH for private sibling dependencies.
 set(ENV{QT_QPA_PLATFORM} "offscreen")
 set(ENV{DBUS_SESSION_BUS_ADDRESS} "unix:path=${PHOSPHOR_WORK_DIR}/no-bus")
+if(DEFINED ENV{LD_LIBRARY_PATH} AND NOT "$ENV{LD_LIBRARY_PATH}" STREQUAL "")
+    set(ENV{LD_LIBRARY_PATH} "${prefix}/${PHOSPHOR_INSTALL_LIBDIR}:$ENV{LD_LIBRARY_PATH}")
+else()
+    set(ENV{LD_LIBRARY_PATH} "${prefix}/${PHOSPHOR_INSTALL_LIBDIR}")
+endif()
 unset(ENV{QML_IMPORT_PATH})
 unset(ENV{QML2_IMPORT_PATH})
 foreach(program IN ITEMS static_qml_direct_link static_qml_import_scan)

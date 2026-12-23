@@ -8,6 +8,7 @@
 #include <PhosphorControl/ExtensionSlotModel.h>
 #include <PhosphorControl/LocalizedContext.h>
 #include <PhosphorControl/ModulePlaceholderPage.h>
+#include <PhosphorControl/ModuleReleaseNotes.h>
 #include <PhosphorControl/Notice.h>
 #include <PhosphorControl/PageController.h>
 #include <PhosphorControl/PageRegistry.h>
@@ -61,6 +62,14 @@ struct ModulePlaceholderPageForeign
     QML_FOREIGN(PhosphorControl::ModulePlaceholderPage)
     QML_NAMED_ELEMENT(ModulePlaceholderPage)
     QML_UNCREATABLE("ModulePlaceholderPage is an abstract base; ModuleHost creates the placeholders.")
+};
+
+struct ModuleReleaseNotesForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::ModuleReleaseNotes)
+    QML_NAMED_ELEMENT(ModuleReleaseNotes)
+    QML_UNCREATABLE("ModuleReleaseNotes is created in C++ with a ModuleHost.")
 };
 
 struct NoticeForeign

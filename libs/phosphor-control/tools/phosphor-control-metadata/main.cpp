@@ -7,9 +7,9 @@
 //   phosphor-control-metadata strings  <metadata.json> <out.cpp>
 //       The translatable strings as QT_TRANSLATE_NOOP calls in context
 //       "PhosphorControlModule", for lupdate. Not compiled.
-//   phosphor-control-metadata [--unfinished] localize <metadata.json> <out.json> [<file.ts>...]
+//   phosphor-control-metadata [--unfinished] [--version <ver>] localize <metadata.json> <out.json> [<file.ts>...]
 //       The metadata with `Key[<lang>]` added for every string a catalog
-//       translates, which is what the module embeds.
+//       translates, and optional `Version` injected, which is what the module embeds.
 //   phosphor-control-metadata anchors  <metadata.json> <out.json>
 //       Each page's anchors, the version of its `anchors` extension point and
 //       the version of each of its named extension points, for
@@ -644,6 +644,11 @@ int main(int argc, char* argv[])
         QStringLiteral("unfinished"),
         QStringLiteral("localize: also use unfinished translations, as lrelease does without -nounfinished."));
     parser.addOption(unfinished);
+    const QCommandLineOption versionOption(
+        QStringLiteral("version"),
+        QStringLiteral("localize: set or override the top-level \"Version\" field in the output metadata."),
+        QStringLiteral("version"));
+    parser.addOption(versionOption);
     parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("strings, localize or anchors"));
     parser.addPositionalArgument(QStringLiteral("metadata"), QStringLiteral("The module's metadata.json"));
     parser.addPositionalArgument(QStringLiteral("output"), QStringLiteral("The file to write"));
@@ -663,12 +668,19 @@ int main(int argc, char* argv[])
                  .arg(args.join(QLatin1Char(' ')), parser.helpText()));
         return 2;
     }
+    if (parser.isSet(versionOption) && command != QLatin1String("localize")) {
+        fail(QStringLiteral("--version is only supported with the localize command"));
+        return 2;
+    }
     const QString& source = args.at(1);
     const QString& output = args.at(2);
 
     QJsonObject root;
     if (!readJson(source, &root)) {
         return 1;
+    }
+    if (parser.isSet(versionOption)) {
+        root.insert(QLatin1String("Version"), parser.value(versionOption));
     }
     QStringList errors;
     QStringList warnings;

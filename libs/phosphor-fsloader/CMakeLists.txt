@@ -187,6 +187,7 @@ set(phosphorfsloader_SRCS
     src/directoryloader.cpp
     src/identitychain.cpp
     src/metadatapackscanstrategy.cpp
+    src/releasenotes.cpp
     src/schemavalidator.cpp
     src/watcheddirectoryset.cpp
     src/watchedfileset.cpp
@@ -202,6 +203,7 @@ set(phosphorfsloader_public_HDRS
     include/PhosphorFsLoader/PackPathGuard.h
     include/PhosphorFsLoader/MetadataPackScanStrategy.h
     include/PhosphorFsLoader/ParsedEntry.h
+    include/PhosphorFsLoader/ReleaseNotes.h
     include/PhosphorFsLoader/SchemaValidator.h
     include/PhosphorFsLoader/WatchedDirectorySet.h
     include/PhosphorFsLoader/WatchedFileSet.h
@@ -216,6 +218,14 @@ add_library(PhosphorFsLoader SHARED
 )
 
 add_library(PhosphorFsLoader::PhosphorFsLoader ALIAS PhosphorFsLoader)
+
+# Embed the canonical release-notes schema so loadReleaseNotes() validates
+# files without needing an installed data path.
+qt_add_resources(PhosphorFsLoader "phosphorfsloader_schemas"
+    PREFIX "/phosphor/schemas"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/schemas"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/schemas/whatsnew.schema.json"
+)
 
 generate_export_header(PhosphorFsLoader
     EXPORT_FILE_NAME ${CMAKE_CURRENT_BINARY_DIR}/PhosphorFsLoader/phosphorfsloader_export.h

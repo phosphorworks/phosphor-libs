@@ -148,6 +148,9 @@ struct PHOSPHORCONTROL_EXPORT ModuleSearchEntryMetadata
 ///       "Description": "...", "Icon": "video-display",
 ///       "Category": "hardware", "Parent": "devices", "Order": 20,
 ///       "Keywords": ["screen"], "TranslationDomain": "control-module-display",
+///       "Version": "1.2.0", "AppDirectory": "display",
+///       "ReleaseNotes": "phosphor-works/display/whatsnew.json",
+///       "IssuesUrl": "https://example.org/org/display/issues",
 ///       "Categories": [{"Id": "...", "Name": "...", "Icon": "...", "Order": 0}],
 ///       "Pages": [{"Id": "colors", "Name": "Colors", "Icon": "...",
 ///                  "Parent": "", "Category": "", "Keywords": ["gamma"],
@@ -237,6 +240,18 @@ struct PHOSPHORCONTROL_EXPORT ModuleMetadata
     /// TS_FILES (phosphor_add_control_module_metadata()), and the module
     /// installs a translator for its QML itself.
     QString translationDomain;
+    /// Optional app version string used to clamp unreleased release notes.
+    QString version;
+    /// Optional single directory name under `phosphor-works/` for the app's
+    /// shared data and state directories (no `/`, `\`, `..`, control characters
+    /// or leading `.`).
+    QString appDirectory;
+    /// Optional relative path under XDG data roots to the app's `whatsnew.json`
+    /// file (overrides the default `phosphor-works/<appDirectory>/whatsnew.json`).
+    QString releaseNotes;
+    /// Optional `https://` base URL for the app's issue tracker (for example
+    /// `https://example.org/org/app/issues`).
+    QString issuesUrl;
     QList<ModuleCategoryMetadata> categories;
     /// Pre-order: each page is followed by its local descendants, and
     /// siblings keep their declaration order, which is the order the sidebar

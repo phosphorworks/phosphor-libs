@@ -9,11 +9,15 @@ find_dependency(Qt6 @PHOSPHORCONTROL_QT_MIN@ COMPONENTS Core DBus Gui Qml Quick)
 
 # PhosphorControl links PhosphorRegistry PUBLIC (ModuleHost.h exposes its
 # types) and PhosphorConfig PUBLIC (ModuleContext::configBackend hands out its
-# IBackend), so the exported targets reference both. The static QML module
-# links the one of PhosphorAnimation, and its plugin that module's plugin.
+# IBackend), so the exported targets reference both. It also links
+# PhosphorFsLoader and PhosphorPaths PRIVATE for ModuleReleaseNotes, which
+# static installs reference through the exported targets. The static QML module
+# links the one of PhosphorAnimation, and its plugin links that module's plugin.
 find_dependency(PhosphorRegistry)
 find_dependency(PhosphorConfig)
 find_dependency(PhosphorAnimation)
+find_dependency(PhosphorFsLoader)
+find_dependency(PhosphorPaths)
 
 include("${CMAKE_CURRENT_LIST_DIR}/PhosphorControlTargets.cmake")
 # phosphor_add_control_module_metadata(), for building control modules.
