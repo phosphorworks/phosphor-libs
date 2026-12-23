@@ -117,7 +117,8 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
   notices and data of their directories, in the app's own directories (README, "Use from an app"). Every install rule
   goes through the functions of `cmake/PhosphorSuite.cmake` (`phosphor_install_targets`, `_devel`, `_qt_plugin`,
   `_seam_plugin`, `_qml_module`, `_notice`, `_app_data`), never a bare `install()`, or the embedded install misses or
-  leaks a file. A plugin, notice or data file goes with the libraries of the directory that registers it.
+  leaks a file. A plugin goes with the shared libraries of the directory that registers it. A notice or data file
+  goes with each library of that directory, also a static one.
 - `PHOSPHOR_LIBS_QT=OFF` builds only the libraries without Qt (`phosphor-channel`), for a program with no Qt.
 - `PHOSPHOR_LIBS_PACKAGES` builds `phosphor-packages`. It is `ON` at the top level and `OFF` as a subproject, so an app
   that installs no packages needs no libarchive.

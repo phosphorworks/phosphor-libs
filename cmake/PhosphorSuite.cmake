@@ -51,8 +51,9 @@ set_property(GLOBAL PROPERTY PHOSPHOR_SUITE_DIRECTORY_NAME "${PHOSPHOR_SUITE_DIR
 # Embedded, the install rules wait for the end of the app's top-level
 # directory: _phosphor_embed_record notes a target or a file with the directory
 # that registers it, and _phosphor_embed_finish installs what the app's
-# targets use. A plugin, notice or data file goes with the libraries of its
-# directory.
+# targets use. A plugin goes with the shared libraries of its directory. A
+# notice or data file goes with each library of its directory, also a static
+# one.
 function(_phosphor_embed_defer)
     get_property(_deferred GLOBAL PROPERTY _PHOSPHOR_EMBED_DEFERRED)
     if(NOT _deferred)
@@ -246,6 +247,16 @@ function(_phosphor_embed_finish)
         install(TARGETS ${_plugin} LIBRARY DESTINATION ${_destination})
         install(FILES ${_files} DESTINATION ${_destination})
     endforeach()
+    # A notice or a data file also goes with the static library of its
+    # directory: the code and the resources of the library are in the program.
+    set(_file_directories ${_directories})
+    foreach(_target IN LISTS _used)
+        get_target_property(_imported ${_target} IMPORTED)
+        if(NOT _imported)
+            get_target_property(_directory ${_target} SOURCE_DIR)
+            list(APPEND _file_directories "${_directory}")
+        endif()
+    endforeach()
     get_property(_plugins GLOBAL PROPERTY _PHOSPHOR_EMBED_PLUGINS)
     foreach(_target IN LISTS _plugins)
         get_target_property(_directory ${_target} _PHOSPHOR_EMBED_DIRECTORY)
@@ -259,7 +270,7 @@ function(_phosphor_embed_finish)
         math(EXPR _last "${_count} - 1")
         foreach(_i RANGE ${_last})
             get_property(_directory GLOBAL PROPERTY _PHOSPHOR_EMBED_FILE_${_i}_DIRECTORY)
-            if(_directory IN_LIST _directories)
+            if(_directory IN_LIST _file_directories)
                 get_property(_file GLOBAL PROPERTY _PHOSPHOR_EMBED_FILE_${_i})
                 get_property(_destination GLOBAL PROPERTY _PHOSPHOR_EMBED_FILE_${_i}_DESTINATION)
                 get_property(_rename GLOBAL PROPERTY _PHOSPHOR_EMBED_FILE_${_i}_RENAME)

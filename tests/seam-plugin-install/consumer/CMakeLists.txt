@@ -36,9 +36,12 @@ add_library(seam_consumer_core SHARED core.cpp)
 target_link_libraries(seam_consumer_core PUBLIC Qt6::Core)
 phosphor_install_targets(TARGETS seam_consumer_core)
 
+add_subdirectory(static)
+add_subdirectory(unused)
+
 add_library(example_seam_plugin MODULE plugin.cpp)
 set_target_properties(example_seam_plugin PROPERTIES PREFIX "")
-target_link_libraries(example_seam_plugin PRIVATE seam_consumer_core PhosphorRegistry::PhosphorRegistry)
+target_link_libraries(example_seam_plugin PRIVATE seam_consumer_core seam_consumer_static PhosphorRegistry::PhosphorRegistry)
 phosphor_install_seam_plugin(example_seam_plugin SEAM example-seam)
 
 # The closure that a stamp reads. The probe is configured, never built. It
@@ -84,10 +87,12 @@ else()
     set(_plugindir "${QT6_INSTALL_PLUGINS}")
 endif()
 if(SEAM_CONSUMER_EMBED)
-    phosphor_embedded_dirs(LIBDIR _libdir)
+    phosphor_embedded_dirs(LIBDIR _libdir LICENSEDIR _licensedir)
 else()
     set(_libdir "${CMAKE_INSTALL_LIBDIR}")
+    set(_licensedir "${CMAKE_INSTALL_DATADIR}/licenses/phosphor-libs")
 endif()
 file(WRITE "${CMAKE_BINARY_DIR}/seam-dirs.cmake"
     "set(SEAM_PLUGIN_DIR \"${_plugindir}/phosphor-works/example-seam\")\n"
-    "set(SEAM_LIBRARY_DIR \"${_libdir}\")\n")
+    "set(SEAM_LIBRARY_DIR \"${_libdir}\")\n"
+    "set(SEAM_LICENSE_DIR \"${_licensedir}\")\n")

@@ -75,6 +75,16 @@ foreach(mode IN ITEMS developer embedded)
         message(FATAL_ERROR "${mode}: the consumer's library is not installed in ${library_dir}")
     endif()
 
+    # The notice of a static library goes with the program that has its code. An
+    # embedded install has only the notices of what the app links.
+    set(license_dir "${consumer_destdir}${consumer_prefix}/${SEAM_LICENSE_DIR}")
+    if(NOT EXISTS "${license_dir}/LICENSE.SeamStatic")
+        message(FATAL_ERROR "${mode}: the notice of the static library is not installed in ${license_dir}")
+    endif()
+    if(embed AND EXISTS "${license_dir}/LICENSE.SeamUnused")
+        message(FATAL_ERROR "${mode}: the notice of a library that nothing links is in ${license_dir}")
+    endif()
+
     # 3. The run path: one $ORIGIN entry that reaches the library directory.
     run_step("${mode}: read the plugin's dynamic section" "${PHOSPHOR_READELF}" -d "${plugin}")
     if(NOT step_output MATCHES "\\(RUNPATH\\)[^\n]*\\[([^]\n]*)\\]")

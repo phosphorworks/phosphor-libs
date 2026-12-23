@@ -102,13 +102,14 @@ phosphor_install_embedded(FOR <target>...)
 ```
 
 The install then holds only the libraries that these targets link, directly or through other libraries. With each
-library come the plugins, notices and data of its directory. All of it goes in the app's own directories:
+library come the plugins, notices and data of its directory. The notices and data of a static library come too,
+because its code is in the program. All of it goes in the app's own directories:
 
 | What | Where |
 | --- | --- |
 | The shared libraries, with an `$ORIGIN` run path to each other | `<libdir>/phosphor-works/<app>` |
 | The Qt plugins, such as the Wayland shell integration | `<libdir>/phosphor-works/<app>/plugins/<type>` |
-| The license notices of the code compiled in (Luau, Lua, jsoncons, the Wayland protocols) | `share/licenses/<app>` |
+| The license notices of the code compiled in (Luau, Lua, jsoncons, the Wayland protocols) and of bundled fonts | `share/licenses/<app>` |
 | Data for the app's users, such as the type definitions for tiling scripts | `share/phosphor-works/<app>` |
 | The shared QML modules that the app names, as the import directory of its programs | `<libdir>/phosphor-works/<app>/qml` |
 
