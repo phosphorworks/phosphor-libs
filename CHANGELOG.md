@@ -60,6 +60,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-screens: `DBusScreenAdaptor` no longer handles a screen that changes or goes away after the adaptor is gone.
+  It wrote to freed memory then, and a program could crash at its exit.
+- phosphor-screens: `DBusScreenAdaptor` no longer announces a screen again that came, got virtual screens and went away
+  in one turn of the event loop.
 - The test isolation (`cmake/PhosphorTestIsolation.cmake`) gives each test an `XDG_DATA_DIRS` of its own sandbox.
   Before, a test could load data that a package installed, such as scripted algorithms, and pass locally but fail
   in CI.
