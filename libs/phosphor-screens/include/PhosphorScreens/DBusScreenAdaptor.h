@@ -10,7 +10,6 @@
 #include <QObject>
 #include <QPointer>
 #include <QRect>
-#include <QSet>
 #include <QStringList>
 
 #include <functional>
@@ -164,7 +163,7 @@ protected:
 
 private:
     void handleScreenGeometryChanged(QScreen* screen, const QString& physId);
-    void handleScreenRemoved(const QString& cachedId);
+    void handleScreenRemoved(QScreen* removedScreen, QScreen* targetScreen, const QString& cachedId);
     /// Re-key the adaptor's per-screen caches from @p oldId to @p newId and
     /// surface the flip over D-Bus as a retract-of-old + announce-of-new pair.
     /// Called from @ref ScreenManager::screenIdentifierChanged — wired in
@@ -195,8 +194,6 @@ private:
 
     QStringList m_lastEmittedEffectiveIds;
     QHash<QString, QStringList> m_cachedEffectiveIdsPerScreen;
-    /// New screens whose virtual screens the next event loop turn looks for again.
-    QSet<QString> m_screensToCheckAgain;
     QHash<QString, QString> m_cachedScreenInfoJson;
 
     bool m_qGuiAppSignalsWired = false;
