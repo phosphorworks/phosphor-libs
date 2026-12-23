@@ -131,7 +131,9 @@ Item {
                 text: root.description
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                font: Kirigami.Theme.smallFont
+                // Only the size: the family stays that of the app. A desktop that sets no small
+                // font gives the default font of Qt, which can be larger than the normal text.
+                font.pointSize: Math.min(Kirigami.Theme.smallFont.pointSize, Kirigami.Theme.defaultFont.pointSize)
                 color: Kirigami.Theme.disabledTextColor
                 visible: root.description.length > 0
                 wrapMode: Text.Wrap
