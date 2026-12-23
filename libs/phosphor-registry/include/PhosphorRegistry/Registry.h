@@ -23,7 +23,7 @@ namespace PhosphorRegistry {
 // and change signals are uniform instead of hand-rolled per registry.
 //
 // Used by the shell's five UI seams (bar widgets, control-center tiles,
-// launcher providers, OSDs, desktop widgets) AND by the domain registries
+// launcher providers, desktop widgets) AND by the domain registries
 // (shader packs, animation effects, tiling algorithms, layout sources,
 // easing curves). Entries are populated explicitly (UI built-ins, the curve
 // built-ins), by PluginLoader (.so packs), or by MetadataPackLoader<T>

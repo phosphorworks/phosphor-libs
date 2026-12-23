@@ -4,7 +4,7 @@
 # phosphor-registry
 
 phosphor-registry is a generic registry of factories by name. It serves the five UI extension seams of phosphor-shell
-(bar widgets, control center tiles, launcher providers, OSDs and desktop widgets). It also has the plugin catalog that
+(bar widgets, control center tiles, launcher providers and desktop widgets). It also has the plugin catalog that
 all plugin seams of the suite share, and the bar-widget plugin loader built on that catalog.
 
 ## Responsibility
@@ -55,7 +55,6 @@ the same template for each UI seam.
 | `PhosphorRegistry::IControlCenterTileFactory` | Factory for one tile in the Control Center popout. Adds `createTile(QQmlEngine*, QObject*)`. `phosphor-shell-libs/libs/phosphor-shell-control-center` uses it, over the registry that `phosphor-shell/src/ControlCenterController` fills. Give the returned item `JavaScriptOwnership`, because the surface destroys the tiles that it built. |
 | `PhosphorRegistry::ILauncherProvider` | The query contract of the launcher. Each provider implements it. Declares `setQuery()`, `results()`, `resultsChanged()` and `activate(id, Primary\|Alternate)`. If `activate` returns false, the surface stays open. |
 | `PhosphorRegistry::ILauncherProviderFactory` | Factory for a launcher query provider (apps, calculator, and others). Adds `createProvider(QObject*) -> ILauncherProvider*`. `phosphor-shell-libs/libs/phosphor-shell-launcher` uses it, over the registry that `phosphor-shell/src/LauncherController` fills. |
-| `PhosphorRegistry::IOSDFactory` | Factory for an on-screen display (volume / mic / brightness). Adds `createOSD(QQmlEngine*, QObject*)`. **No surface uses it.** |
 | `PhosphorRegistry::IDesktopWidgetFactory` | Factory for a desktop card / widget. Adds `createWidget(QQmlEngine*, QObject*)`. **No surface uses it.** |
 | `PhosphorRegistry::PluginCatalog` | Finds the plugins of one `PluginSeam` on the search paths. Offers their `PluginMetadata` without loading them, records each `RefusedPlugin` with the reason, and loads one plugin on `load(id)`. Reloads when the filesystem changes. |
 | `PhosphorRegistry::RepositoryVersion` | A repository of Phosphor libraries at one version. `loadedRepositories()` lists the ones loaded in the process, from the ELF note of each shared Phosphor library. `parseAbiStamp()` reads the stamp of a plugin, and `abiMismatch()` compares it with the loaded ones. |

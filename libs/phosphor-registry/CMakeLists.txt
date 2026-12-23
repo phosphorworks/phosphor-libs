@@ -3,7 +3,7 @@
 #
 # PhosphorRegistry: generic factory-by-name registry for the phosphor-shell
 # UI extension seams (bar widgets, control-center tiles, launcher providers,
-# OSDs, desktop widgets), the PluginCatalog every plugin seam shares, and the
+# desktop widgets), the PluginCatalog every plugin seam shares, and the
 # bar-widget PluginLoader built on it.
 #
 # Phase 1.3 deliverable per docs/phosphor-shell-design/04-implementation-plan.md.
@@ -95,7 +95,6 @@ set(phosphorregistry_public_HDRS
     include/PhosphorRegistry/IControlCenterTileFactory.h
     include/PhosphorRegistry/ILauncherProvider.h
     include/PhosphorRegistry/ILauncherProviderFactory.h
-    include/PhosphorRegistry/IOSDFactory.h
     include/PhosphorRegistry/IDesktopWidgetFactory.h
     include/PhosphorRegistry/IBarWidgetPlugin.h
     include/PhosphorRegistry/AbiStamp.h
