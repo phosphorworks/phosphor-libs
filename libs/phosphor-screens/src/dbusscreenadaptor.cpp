@@ -27,6 +27,7 @@
 
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <optional>
 
 namespace PhosphorScreens {
@@ -124,9 +125,14 @@ void DBusScreenAdaptor::wireQGuiApplicationSignals()
     }
     m_qGuiAppSignalsWired = true;
 
+    // New screens whose virtual screens the next event loop turn looks for
+    // again. The slots share it: a member would change the size of this
+    // installed class, and a patch release keeps the ABI.
+    const auto screensToCheckAgain = std::make_shared<QSet<QString>>();
+
     // Connect to screen-added — track per-screen geometry signals + emit D-Bus
     // screenAdded for either the virtual IDs or the physical ID.
-    connect(qGuiApp, &QGuiApplication::screenAdded, this, [this](QScreen* screen) {
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, [this, screensToCheckAgain](QScreen* screen) {
         const QString physId = ScreenIdentity::identifierFor(screen);
         invalidateScreenInfoCache();
 
@@ -153,10 +159,10 @@ void DBusScreenAdaptor::wireQGuiApplicationSignals()
             // with a matching `screenRemoved(physId)` before announcing the
             // virtuals, so D-Bus consumers never see a phantom physical
             // alongside its own VS children.
-            m_screensToCheckAgain.insert(physId);
-            QTimer::singleShot(0, this, [this, physId]() {
+            screensToCheckAgain->insert(physId);
+            QTimer::singleShot(0, this, [this, physId, screensToCheckAgain]() {
                 // The screen can go away before the re-check. Its removal is announced then.
-                if (!m_screensToCheckAgain.remove(physId) || !m_screenManager) {
+                if (!screensToCheckAgain->remove(physId) || !m_screenManager) {
                     return;
                 }
                 QStringList currentEffective = m_screenManager->effectiveScreenIds();
@@ -191,11 +197,13 @@ void DBusScreenAdaptor::wireQGuiApplicationSignals()
 
     // One connection for every screen, with the adaptor as the context: the
     // application can remove a screen after the adaptor is gone.
-    connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen* screen) {
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this, screensToCheckAgain](QScreen* screen) {
         // identifierFor is safe to call here: it reads QScreen
         // name/manufacturer/model/serialNumber, and the signal fires while the
         // QScreen is still a live object. Only the underlying output is gone.
-        handleScreenRemoved(ScreenIdentity::identifierFor(screen));
+        const QString physId = ScreenIdentity::identifierFor(screen);
+        screensToCheckAgain->remove(physId);
+        handleScreenRemoved(screen, screen, physId);
     });
 
     // Wire per-screen signals for currently-connected screens. The manager's
@@ -351,9 +359,11 @@ void DBusScreenAdaptor::handleScreenGeometryChanged(QScreen* /*screen*/, const Q
     });
 }
 
-void DBusScreenAdaptor::handleScreenRemoved(const QString& cachedId)
+void DBusScreenAdaptor::handleScreenRemoved(QScreen* removedScreen, QScreen* targetScreen, const QString& cachedId)
 {
-    m_screensToCheckAgain.remove(cachedId);
+    if (removedScreen != targetScreen) {
+        return;
+    }
     invalidateScreenInfoCache();
     QStringList effectiveIds = m_cachedEffectiveIdsPerScreen.take(cachedId);
     // Cold-cache fallback: VSs may have been configured for this screen
