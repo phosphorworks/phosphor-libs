@@ -75,6 +75,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- The embedded install (`phosphor_install_embedded`) installs the notices and data of a static library that the app
+  links. Before, it dropped them with no message, so an app could ship a library without its license.
 - phosphor-screens: `DBusScreenAdaptor` no longer handles a screen that changes or goes away after the adaptor is gone.
   It wrote to freed memory then, and a program could crash at its exit.
 - phosphor-screens: `DBusScreenAdaptor` no longer announces a screen again that came, got virtual screens and went away
