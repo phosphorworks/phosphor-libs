@@ -28,6 +28,11 @@
 #include <QString>
 #include <QTest>
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <new>
+
 using PhosphorScreens::DBusScreenAdaptor;
 using PhosphorScreens::InMemoryConfigStore;
 using PhosphorScreens::NoOpPanelSource;
@@ -112,6 +117,75 @@ class TestDBusScreenAdaptor : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+
+    /// The application changes and removes a screen after the adaptor is gone, as at the exit of a program.
+    void testScreenOutlivesTheAdaptor()
+    {
+        QScreen* const screen = QGuiApplication::primaryScreen();
+        if (!screen) {
+            QSKIP("no primary screen available under offscreen QPA");
+        }
+        InMemoryConfigStore store(/*maxScreensPerPhysical=*/2);
+        AdaptorHost host;
+        // The bytes of the adaptor stay readable after its end, so a late access gets values that are not valid.
+        alignas(DBusScreenAdaptor) std::array<std::byte, sizeof(DBusScreenAdaptor)> storage;
+        auto* const adaptor = new (storage.data()) DBusScreenAdaptor(nullptr, &store, &host);
+        adaptor->~DBusScreenAdaptor();
+        storage.fill(std::byte{0xAB});
+        Q_EMIT screen->geometryChanged(screen->geometry());
+        Q_EMIT qGuiApp->screenRemoved(screen);
+        QVERIFY(std::all_of(storage.cbegin(), storage.cend(), [](std::byte b) {
+            return b == std::byte{0xAB};
+        }));
+    }
+
+    void testScreenRemovalIsAnnouncedOnce()
+    {
+        QScreen* const screen = QGuiApplication::primaryScreen();
+        if (!screen) {
+            QSKIP("no primary screen available under offscreen QPA");
+        }
+        InMemoryConfigStore store(/*maxScreensPerPhysical=*/2);
+        AdaptorHost host;
+        DBusScreenAdaptor adaptor(nullptr, &store, &host);
+        QSignalSpy removed(&adaptor, &DBusScreenAdaptor::screenRemoved);
+        Q_EMIT qGuiApp->screenRemoved(screen);
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(removed.first().first().toString(), PhosphorScreens::ScreenIdentity::identifierFor(screen));
+    }
+
+    /// A screen comes, gets virtual screens and goes away in one turn of the event loop.
+    void testRemovedScreenIsNotAnnouncedAgain()
+    {
+        const QString physId = physIdForPrimary();
+        if (physId.isEmpty()) {
+            QSKIP("no primary screen available under offscreen QPA");
+        }
+        QScreen* const screen = QGuiApplication::primaryScreen();
+        InMemoryConfigStore store;
+        NoOpPanelSource panelSrc;
+        ScreenManager mgr(ScreenManagerConfig{.panelSource = &panelSrc,
+                                              .configStore = &store,
+                                              .useGeometrySensors = false,
+                                              .maxVirtualScreensPerPhysical = 8});
+        mgr.start();
+        AdaptorHost host;
+        DBusScreenAdaptor adaptor(&mgr, &store, &host);
+
+        Q_EMIT qGuiApp->screenAdded(screen);
+        VirtualScreenConfig cfg;
+        cfg.physicalScreenId = physId;
+        cfg.screens.append(makeDef(physId, 0, QRectF(0.0, 0.0, 0.5, 1.0)));
+        cfg.screens.append(makeDef(physId, 1, QRectF(0.5, 0.0, 0.5, 1.0)));
+        QVERIFY(store.save(physId, cfg));
+        QSignalSpy added(&adaptor, &DBusScreenAdaptor::screenAdded);
+        QSignalSpy removed(&adaptor, &DBusScreenAdaptor::screenRemoved);
+        Q_EMIT qGuiApp->screenRemoved(screen);
+        QCOMPARE(removed.count(), 2);
+        QCoreApplication::processEvents();
+        QCOMPARE(removed.count(), 2);
+        QCOMPARE(added.count(), 0);
+    }
 
     void testCapEnforcedAtStoreBoundary()
     {
