@@ -13,7 +13,9 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QLatin1String>
+#include <QString>
 #include <QStringView>
+#include <QUrl>
 #include <QtTypes>
 
 #include <algorithm>
@@ -95,6 +97,10 @@ inline constexpr Key Module[] = {
     {QLatin1String("Order")},
     {QLatin1String("Keywords"), Localizable::List},
     {QLatin1String("TranslationDomain")},
+    {QLatin1String("Version")},
+    {QLatin1String("AppDirectory")},
+    {QLatin1String("ReleaseNotes")},
+    {QLatin1String("IssuesUrl")},
     {QLatin1String("Categories")},
     {QLatin1String("Pages")},
     {QLatin1String("ExtensionPoints")},
@@ -162,5 +168,177 @@ inline constexpr ObjectList ObjectLists[] = {
     {QLatin1String("Extensions"), QLatin1String("extension"), Extension},
     {QLatin1String("Search"), QLatin1String("search entry"), SearchEntry},
 };
+
+inline bool hasControlCharacter(QStringView s)
+{
+    for (const QChar ch : s) {
+        if (ch.category() == QChar::Other_Control) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool isValidSemVerIdentifierList(QStringView s)
+{
+    if (s.isEmpty()) {
+        return false;
+    }
+    qsizetype start = 0;
+    while (start <= s.size()) {
+        const qsizetype dot = s.indexOf(u'.', start);
+        const qsizetype end = dot < 0 ? s.size() : dot;
+        const QStringView ident = s.sliced(start, end - start);
+        if (ident.isEmpty()) {
+            return false;
+        }
+        for (const QChar ch : ident) {
+            const char16_t u = ch.unicode();
+            const bool ok =
+                (u >= u'0' && u <= u'9') || (u >= u'A' && u <= u'Z') || (u >= u'a' && u <= u'z') || u == u'-';
+            if (!ok) {
+                return false;
+            }
+        }
+        if (dot < 0) {
+            break;
+        }
+        start = dot + 1;
+    }
+    return true;
+}
+
+/// Validates a SemVer 2.0.0 version string (dot-separated non-negative
+/// integer core, optional `-prerelease` and `+build` suffixes, no whitespace).
+inline bool isValidSemVer(QStringView s)
+{
+    if (s.isEmpty()) {
+        return false;
+    }
+    qsizetype pos = 0;
+    while (true) {
+        const qsizetype segStart = pos;
+        while (pos < s.size() && s.at(pos).unicode() >= u'0' && s.at(pos).unicode() <= u'9') {
+            ++pos;
+        }
+        if (pos == segStart) {
+            return false;
+        }
+        bool ok = false;
+        const int value = s.sliced(segStart, pos - segStart).toInt(&ok);
+        if (!ok || value < 0) {
+            return false;
+        }
+        if (pos == s.size()) {
+            break;
+        }
+        const char16_t ch = s.at(pos).unicode();
+        if (ch == u'.') {
+            ++pos;
+            continue;
+        }
+        if (ch == u'-' || ch == u'+') {
+            break;
+        }
+        return false;
+    }
+    if (pos < s.size() && s.at(pos) == u'-') {
+        const qsizetype preStart = pos + 1;
+        const qsizetype plusPos = s.indexOf(u'+', preStart);
+        const QStringView preView = plusPos < 0 ? s.sliced(preStart) : s.sliced(preStart, plusPos - preStart);
+        if (!isValidSemVerIdentifierList(preView)) {
+            return false;
+        }
+        pos = plusPos < 0 ? s.size() : plusPos;
+    }
+    if (pos < s.size() && s.at(pos) == u'+') {
+        if (!isValidSemVerIdentifierList(s.sliced(pos + 1))) {
+            return false;
+        }
+        pos = s.size();
+    }
+    return pos == s.size();
+}
+
+/// Single safe path component for "AppDirectory": no leading/trailing spaces,
+/// '/', '\', '..', control characters (including NUL), or leading '.'.
+inline bool isValidAppDirectory(QStringView s)
+{
+    if (s.isEmpty() || s != s.trimmed() || s.startsWith(u'.')) {
+        return false;
+    }
+    if (s.contains(u'/') || s.contains(u'\\') || s.contains(QLatin1String(".."))) {
+        return false;
+    }
+    return !hasControlCharacter(s);
+}
+
+/// Safe relative path under XDG data roots for "ReleaseNotes": rejects empty
+/// strings, leading/trailing whitespace, absolute paths, trailing '/', empty
+/// segments, '.' or '..' segments, backslashes and control characters.
+inline bool isValidRelativeDataPath(QStringView s)
+{
+    if (s.isEmpty() || s != s.trimmed() || s.startsWith(u'/') || s.endsWith(u'/') || s.contains(u'\\')) {
+        return false;
+    }
+    if (hasControlCharacter(s)) {
+        return false;
+    }
+    qsizetype start = 0;
+    while (start < s.size()) {
+        const qsizetype slash = s.indexOf(u'/', start);
+        const qsizetype end = slash < 0 ? s.size() : slash;
+        const QStringView segment = s.sliced(start, end - start);
+        if (segment.isEmpty() || segment != segment.trimmed() || segment == QLatin1String(".")
+            || segment == QLatin1String("..")) {
+            return false;
+        }
+        if (slash < 0) {
+            break;
+        }
+        start = slash + 1;
+    }
+    return true;
+}
+
+/// Validated https:// base URL with a non-empty host and no userinfo, '@',
+/// query, fragment, backslash, or '.'/'..' path segments.
+inline bool isValidIssuesUrl(const QString& s, QUrl* parsedOut = nullptr)
+{
+    if (s.isEmpty() || s != s.trimmed() || s.contains(u'\\') || hasControlCharacter(s)) {
+        return false;
+    }
+    const QUrl url(s, QUrl::StrictMode);
+    if (!url.isValid() || url.scheme() != QLatin1String("https") || url.host().isEmpty() || !url.userInfo().isEmpty()
+        || url.authority(QUrl::FullyEncoded).contains(QLatin1Char('@')) || url.hasQuery() || url.hasFragment()) {
+        return false;
+    }
+    const auto hasUnsafePath = [](QStringView p) {
+        if (p.contains(u'\\')) {
+            return true;
+        }
+        qsizetype start = 0;
+        while (start < p.size()) {
+            const qsizetype slash = p.indexOf(u'/', start);
+            const qsizetype end = slash < 0 ? p.size() : slash;
+            const QStringView seg = p.sliced(start, end - start);
+            if (seg == QLatin1String(".") || seg == QLatin1String("..")) {
+                return true;
+            }
+            if (slash < 0) {
+                break;
+            }
+            start = slash + 1;
+        }
+        return false;
+    };
+    if (hasUnsafePath(url.path()) || hasUnsafePath(url.path(QUrl::FullyEncoded))) {
+        return false;
+    }
+    if (parsedOut) {
+        *parsedOut = url;
+    }
+    return true;
+}
 
 } // namespace PhosphorControl::ModuleMetadataKeys

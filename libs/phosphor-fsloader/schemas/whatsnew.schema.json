@@ -1,0 +1,77 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:phosphor-works:schema:whatsnew",
+    "title": "Phosphor Suite Release Notes",
+    "description": "The release history for an app in the suite, derived from CHANGELOG.md. Every highlight starts with New:, Changed: or Fixed:, which the view turns into a group and a filter. List releases newest first. The loader skips entries newer than the running build.",
+    "type": "object",
+    "required": ["releases"],
+    "additionalProperties": false,
+    "properties": {
+        "releases": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/release" }
+        }
+    },
+    "$defs": {
+        "release": {
+            "type": "object",
+            "description": "One release with highlights, notes or both.",
+            "required": ["version", "date"],
+            "anyOf": [
+                { "required": ["highlights"] },
+                { "required": ["notes"] }
+            ],
+            "additionalProperties": false,
+            "properties": {
+                "version": {
+                    "type": "string",
+                    "pattern": "^[0-9]+(\\.[0-9]+){0,3}$",
+                    "description": "Release version parsed with QVersionNumber."
+                },
+                "date": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Release date in ISO 8601 (YYYY-MM-DD)."
+                },
+                "highlights": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^(New|Changed|Fixed): (?!(New|Changed|Fixed): ).",
+                        "description": "One highlight prefixed with New, Changed or Fixed. May end with one or more issue references."
+                    }
+                },
+                "notes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "$ref": "#/$defs/note" }
+                }
+            }
+        },
+        "note": {
+            "type": "object",
+            "required": ["kind", "paragraphs"],
+            "additionalProperties": false,
+            "properties": {
+                "kind": {
+                    "enum": ["announcement", "note"]
+                },
+                "title": {
+                    "type": "string",
+                    "minLength": 1
+                },
+                "paragraphs": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        }
+    }
+}

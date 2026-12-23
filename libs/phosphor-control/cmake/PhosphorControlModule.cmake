@@ -3,7 +3,8 @@
 
 # phosphor_add_control_module_metadata(<target> METADATA <metadata.json>
 #                                      [TS_FILES <file.ts>...] [ALLOW_INVALID]
-#                                      [UNFINISHED] [RESOURCE <resource path>])
+#                                      [UNFINISHED] [VERSION <version>]
+#                                      [RESOURCE <resource path>])
 #
 # Generates a control module's metadata for the plugin <target>, with the
 # phosphor-control-metadata tool, into ${CMAKE_CURRENT_BINARY_DIR}/<target>_module/:
@@ -70,6 +71,10 @@
 # <target>, because moc embeds the metadata with a constexpr copy, and the
 # translations of many catalogs make it larger than the default limits allow.
 #
+# VERSION sets or overrides the top-level "Version" field in the generated
+# module_metadata.json (for example ${PROJECT_VERSION}), so static metadata
+# does not drift from the build version.
+#
 # RESOURCE is for a module that is built into an app, not a plugin. The
 # generated metadata then goes into <target> as the Qt resource at
 # <resource path> (absolute, such as /myapp/modules/general.json), which the
@@ -95,9 +100,15 @@ function(phosphor_add_control_module_metadata target)
     set(fn "phosphor_add_control_module_metadata(${target})")
     # PARSE_ARGV keeps an empty argument, which the caller may pass for an
     # empty TS_FILES list, and does not split one that holds a ';'.
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "ALLOW_INVALID;UNFINISHED" "METADATA;RESOURCE" "TS_FILES")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "ALLOW_INVALID;UNFINISHED" "METADATA;RESOURCE;VERSION" "TS_FILES")
     if(DEFINED ARG_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "${fn}: unexpected arguments: ${ARG_UNPARSED_ARGUMENTS}")
+    endif()
+    if("VERSION" IN_LIST ARG_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "${fn}: VERSION requires a value")
+    endif()
+    if("RESOURCE" IN_LIST ARG_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "${fn}: RESOURCE requires a value")
     endif()
     if(NOT TARGET ${target})
         message(FATAL_ERROR "${fn}: there is no target named ${target}. Create the module's target first.")
@@ -155,7 +166,13 @@ function(phosphor_add_control_module_metadata target)
     endif()
     set(localizeFlags "")
     if(ARG_UNFINISHED)
-        set(localizeFlags --unfinished)
+        list(APPEND localizeFlags --unfinished)
+    endif()
+    if(DEFINED ARG_VERSION)
+        if(ARG_VERSION STREQUAL "")
+            message(FATAL_ERROR "${fn}: VERSION must not be empty")
+        endif()
+        list(APPEND localizeFlags --version "${ARG_VERSION}")
     endif()
 
     set(outDir "${CMAKE_CURRENT_BINARY_DIR}/${target}_module")

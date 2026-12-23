@@ -77,6 +77,23 @@ QString appSubdir()
     return suiteDirectoryName() + QLatin1Char('/') + appDirectoryName();
 }
 
+QString appDataSubdirFor(const QString& appDir)
+{
+    if (!isValidDirectoryName(appDir)) {
+        return {};
+    }
+    return suiteDirectoryName() + QLatin1Char('/') + appDir;
+}
+
+QString appStateDirFor(const QString& appDir)
+{
+    const QString subdir = appDataSubdirFor(appDir);
+    if (subdir.isEmpty()) {
+        return {};
+    }
+    return genericLocation(QStandardPaths::GenericStateLocation, ".local/state") + QLatin1Char('/') + subdir;
+}
+
 QString appConfigDir()
 {
     return genericLocation(QStandardPaths::GenericConfigLocation, ".config") + QLatin1Char('/') + appSubdir();

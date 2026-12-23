@@ -509,6 +509,53 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
     baseKindOk(json, QLatin1String("Keywords"), Localizable::List, top, &problems);
     metadata.keywords = stringList(localized(json, QLatin1String("Keywords"), Localizable::List, variants));
     metadata.translationDomain = stringValue(json, QLatin1String("TranslationDomain"), top, &problems);
+    if (json.contains(QLatin1String("Version"))) {
+        const qsizetype versionProblemsBefore = problems.size();
+        const QString version = stringValue(json, QLatin1String("Version"), top, &problems);
+        if (problems.size() == versionProblemsBefore) {
+            if (!ModuleMetadataKeys::isValidSemVer(version)) {
+                problems.append(QStringLiteral("\"Version\" must be a valid version number"));
+            } else {
+                metadata.version = version;
+            }
+        }
+    }
+    if (json.contains(QLatin1String("AppDirectory"))) {
+        const qsizetype appDirProblemsBefore = problems.size();
+        const QString appDir = stringValue(json, QLatin1String("AppDirectory"), top, &problems);
+        if (problems.size() == appDirProblemsBefore) {
+            if (!ModuleMetadataKeys::isValidAppDirectory(appDir)) {
+                problems.append(
+                    QStringLiteral("\"AppDirectory\" must be a single directory name with no /, \\, .., control "
+                                   "characters or leading '.'"));
+            } else {
+                metadata.appDirectory = appDir;
+            }
+        }
+    }
+    if (json.contains(QLatin1String("ReleaseNotes"))) {
+        const qsizetype releaseNotesProblemsBefore = problems.size();
+        const QString releaseNotes = stringValue(json, QLatin1String("ReleaseNotes"), top, &problems);
+        if (problems.size() == releaseNotesProblemsBefore) {
+            if (!ModuleMetadataKeys::isValidRelativeDataPath(releaseNotes)) {
+                problems.append(
+                    QStringLiteral("\"ReleaseNotes\" must be a relative path with no .., \\ or control characters"));
+            } else {
+                metadata.releaseNotes = releaseNotes;
+            }
+        }
+    }
+    if (json.contains(QLatin1String("IssuesUrl"))) {
+        const qsizetype issuesUrlProblemsBefore = problems.size();
+        const QString issuesUrl = stringValue(json, QLatin1String("IssuesUrl"), top, &problems);
+        if (problems.size() == issuesUrlProblemsBefore) {
+            if (!ModuleMetadataKeys::isValidIssuesUrl(issuesUrl)) {
+                problems.append(QStringLiteral("\"IssuesUrl\" must be an https:// URL with a non-empty host"));
+            } else {
+                metadata.issuesUrl = issuesUrl;
+            }
+        }
+    }
     checkLocalizableText(json, ModuleMetadataKeys::Module, top, &problems);
     noteUnknownKeys(json, ModuleMetadataKeys::Module, top, &notes);
 

@@ -40,6 +40,16 @@ PHOSPHORPATHS_EXPORT QString appDirectoryName();
 /// QStandardPaths::locate takes for data only this app reads.
 PHOSPHORPATHS_EXPORT QString appSubdir();
 
+/// Another app's data folder relative to an XDG data root:
+/// `phosphor-works/<appDir>`, the form QStandardPaths::locate takes.
+/// Returns an empty string when isValidDirectoryName(@p appDir) is false.
+PHOSPHORPATHS_EXPORT QString appDataSubdirFor(const QString& appDir);
+
+/// Another app's writable state directory:
+/// `<XDG_STATE_HOME>/phosphor-works/<appDir>`.
+/// Returns an empty string when isValidDirectoryName(@p appDir) is false.
+PHOSPHORPATHS_EXPORT QString appStateDirFor(const QString& appDir);
+
 /// The application's writable config, data, state and cache directories:
 /// `phosphor-works/<app>` under the generic config, data, state and cache
 /// locations. One per app, whichever of its executables asks.

@@ -14,7 +14,8 @@ SPDX-License-Identifier = "CC0-1.0"
 # JSON has no comment syntax: the schemas, the metadata of the QPA plugin and
 # the metadata of a test module and a test seam plugin.
 [[annotations]]
-path = ["data/schemas/*.json", "libs/phosphor-wayland/src/qpa/phosphorwayland.json",
+path = ["data/schemas/*.json", "libs/phosphor-fsloader/schemas/*.json",
+        "libs/phosphor-wayland/src/qpa/phosphorwayland.json",
         "libs/phosphor-control/tests/builtin_module/metadata.json",
         "tests/seam-plugin-install/consumer/metadata.json"]
 SPDX-FileCopyrightText = "2026 Phosphor Works Team"

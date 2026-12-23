@@ -414,6 +414,9 @@ Q_SIGNALS:
     void moduleStateChanged(const QString& moduleId, PhosphorControl::ModuleHost::ModuleState state);
     /// refusedExtensions() changed.
     void refusedExtensionsChanged();
+    /// The set of known modules (moduleIds()) changed after start() or a
+    /// live catalog update.
+    void modulesChanged();
 
 private:
     // For sharedConfigBackend and m_controller (ModuleContext::application).

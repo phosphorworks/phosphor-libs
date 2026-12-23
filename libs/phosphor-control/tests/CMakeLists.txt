@@ -158,7 +158,7 @@ set(phosphorcontrol_fixture_targets "")
 # bound PLT slot and only the eager bind PluginCatalog::load asks for reports
 # it. Without -fplt a -fno-plt in CXXFLAGS would bind it at dlopen anyway.
 function(phosphorcontrol_add_fake_module variant)
-    cmake_parse_arguments(ARG "INVALID" "MODE;METADATA;SOURCE" "TS_FILES" ${ARGN})
+    cmake_parse_arguments(ARG "INVALID" "MODE;METADATA;SOURCE;VERSION" "TS_FILES" ${ARGN})
     if(DEFINED ARG_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR
             "phosphorcontrol_add_fake_module(${variant}): unexpected arguments: ${ARG_UNPARSED_ARGUMENTS}")
@@ -209,7 +209,11 @@ function(phosphorcontrol_add_fake_module variant)
         AUTORCC ON
         UNITY_BUILD OFF
     )
-    phosphor_add_control_module_metadata(${target} METADATA ${configDir}/metadata.json TS_FILES ${ARG_TS_FILES} ${invalid})
+    set(versionArg "")
+    if(DEFINED ARG_VERSION)
+        set(versionArg VERSION "${ARG_VERSION}")
+    endif()
+    phosphor_add_control_module_metadata(${target} METADATA ${configDir}/metadata.json TS_FILES ${ARG_TS_FILES} ${versionArg} ${invalid})
     # The ABI stamp, without which PluginCatalog refuses the module.
     phosphor_stamp_seam_plugin(${target})
     set(phosphorcontrol_fixture_targets ${phosphorcontrol_fixture_targets} ${target} PARENT_SCOPE)
@@ -566,10 +570,34 @@ phosphorcontrol_add_fake_module(large MODE 0 METADATA
     "{ \"Id\": \"large\", \"ApiVersion\": 1, \"Name\": \"Large\", \"Pages\": [ { \"Id\": \"main\", \"Name\": \"Main\", \"Keywords\": [ ${_large_keywords}\"needle\" ] } ] }")
 unset(_large_keywords)
 
+# Release-notes aggregation fixtures: rnalpha uses MODE 44 (unloadable) to prove
+# ModuleReleaseNotes never loads any module binary, and sets Version via CMake.
+phosphorcontrol_add_fake_module(rnalpha MODE 44 VERSION 1.2.0 METADATA [=[{
+    "Id": "rnalpha", "ApiVersion": 1, "Name": "Alpha App",
+    "AppDirectory": "alpha-app",
+    "IssuesUrl": "https://example.org/org/alpha/issues",
+    "Pages": [ { "Id": "main", "Name": "Main" } ] }]=])
+phosphorcontrol_add_fake_module(rnbeta MODE 0 METADATA [=[{
+    "Id": "rnbeta", "ApiVersion": 1, "Name": "Beta App",
+    "Version": "2.0.0",
+    "AppDirectory": "beta-app",
+    "ReleaseNotes": "custom/beta-notes.json",
+    "IssuesUrl": "https://example.org/org%20name/beta/issues/",
+    "Pages": [ { "Id": "main", "Name": "Main" } ] }]=])
+phosphorcontrol_add_fake_module(rngamma MODE 0 METADATA [=[{
+    "Id": "rngamma", "ApiVersion": 1, "Name": "Gamma App",
+    "AppDirectory": "gamma-app",
+    "Pages": [ { "Id": "main", "Name": "Main" } ] }]=])
+phosphorcontrol_add_fake_module(rnplain MODE 0 METADATA [=[{
+    "Id": "rnplain", "ApiVersion": 1, "Name": "Plain Module",
+    "Pages": [ { "Id": "main", "Name": "Main" } ] }]=])
+
 phosphorcontrol_add_test(test_module_host)
 # Its page controller stub is simple_page.h, which declares Q_OBJECT in a
 # header: AUTOMOC runs moc on it only when it is one of the target's sources.
 target_sources(test_module_host PRIVATE simple_page.h)
+phosphorcontrol_add_test(test_module_release_notes)
+target_link_libraries(test_module_release_notes PRIVATE PhosphorFsLoader::PhosphorFsLoader)
 phosphorcontrol_add_test(test_module_test_host)
 target_link_libraries(test_module_test_host PRIVATE PhosphorControl::PhosphorControlTest)
 # The anchors files phosphor_add_control_module_metadata generates, so the test
@@ -609,7 +637,7 @@ if(KF6Kirigami_FOUND)
 else()
     message(STATUS "phosphor-control: KF6 Kirigami not found, so its QML tests are not built")
 endif()
-foreach(test test_module_host test_module_test_host)
+foreach(test test_module_host test_module_release_notes test_module_test_host)
     target_compile_definitions(${test} PRIVATE
         PHOSPHOR_CONTROL_FIXTURE_DIR="${PHOSPHOR_CONTROL_FIXTURE_DIR}"
         PHOSPHOR_CONTROL_STAGING_DIR="${PHOSPHOR_CONTROL_STAGING_DIR}")

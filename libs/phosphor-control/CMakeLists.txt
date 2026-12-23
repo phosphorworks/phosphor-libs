@@ -98,6 +98,15 @@ if(NOT TARGET PhosphorConfig::PhosphorConfig)
     find_package(PhosphorConfig CONFIG REQUIRED)
 endif()
 
+# Private dependencies of ModuleReleaseNotes: shared release-notes store and
+# cross-app suite directory lookups.
+if(NOT TARGET PhosphorFsLoader::PhosphorFsLoader)
+    find_package(PhosphorFsLoader CONFIG REQUIRED)
+endif()
+if(NOT TARGET PhosphorPaths::PhosphorPaths)
+    find_package(PhosphorPaths CONFIG REQUIRED)
+endif()
+
 # Shared-vs-static lib type. SHARED is the LGPL-friendly default: an
 # end-user can relink against a modified copy of this library without
 # also having to relink the consuming application, satisfying the
@@ -147,6 +156,7 @@ set(phosphorcontrol_public_HDRS
     include/PhosphorControl/ModuleHost.h
     include/PhosphorControl/ExtensionSlotModel.h
     include/PhosphorControl/ModulePlaceholderPage.h
+    include/PhosphorControl/ModuleReleaseNotes.h
     include/PhosphorControl/ConfigValueSource.h
     include/PhosphorControl/ConfigPageController.h
     include/PhosphorControl/Notice.h
@@ -176,6 +186,7 @@ set(phosphorcontrol_SRCS
     src/moduleconfigbackends.cpp
     src/extensionslotmodel.cpp
     src/moduleplaceholderpage.cpp
+    src/modulereleasenotes.cpp
     src/configvaluesource.cpp
     src/configpagecontroller.cpp
     src/configvaluemap_p.h
@@ -239,6 +250,8 @@ target_link_libraries(PhosphorControl
         # links it PUBLIC, and passes it on to everything that links this
         # library. The QML targets below also add Gui PUBLIC themselves.
         Qt6::Gui
+        PhosphorFsLoader::PhosphorFsLoader
+        PhosphorPaths::PhosphorPaths
 )
 
 set_target_properties(PhosphorControl PROPERTIES

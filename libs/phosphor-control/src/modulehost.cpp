@@ -726,6 +726,7 @@ void ModuleHost::start()
     // its modules with providers load now that the sidebar is complete and
     // announced.
     loadOwedSearchProviders();
+    Q_EMIT modulesChanged();
 }
 
 std::shared_ptr<ModuleHost::Module> ModuleHost::parseModule(const QString& moduleId)
@@ -794,6 +795,7 @@ void ModuleHost::addModule(const QString& moduleId, const Module* previous)
         // from now on, where one aimed at a module that is not installed is
         // only inactive.
         updateExtensions();
+        Q_EMIT modulesChanged();
         return;
     }
     // A new module starts Available, which is not announced. One offered
@@ -839,6 +841,7 @@ void ModuleHost::addModule(const QString& moduleId, const Module* previous)
     // its entries are found. Also pays a query changed while it took its
     // place, which placeModules left owed.
     loadOwedSearchProviders();
+    Q_EMIT modulesChanged();
 }
 
 void ModuleHost::onPluginAdded(const QString& moduleId)
@@ -894,6 +897,8 @@ void ModuleHost::onPluginAdded(const QString& moduleId)
         addModule(moduleId, existing.get());
         if (m_modules.contains(moduleId)) {
             updateOnceSettled.dismiss();
+        } else {
+            Q_EMIT modulesChanged();
         }
         return;
     }
