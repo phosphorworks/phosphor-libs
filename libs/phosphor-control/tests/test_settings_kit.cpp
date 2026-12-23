@@ -13,6 +13,7 @@
 #include <PhosphorControl/ApplicationController.h>
 
 #include <QFile>
+#include <QFont>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -121,6 +122,21 @@ SettingsFlickable {
 }
 )";
 
+/// The first item below @p item whose text is @p text.
+QQuickItem* findByText(QQuickItem* item, const QString& text)
+{
+    if (item->property("text").toString() == text) {
+        return item;
+    }
+    const QList<QQuickItem*> children = item->childItems();
+    for (QQuickItem* const child : children) {
+        if (QQuickItem* const found = findByText(child, text)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
 
 class TestSettingsKit : public QObject
@@ -189,6 +205,65 @@ private Q_SLOTS:
         QTRY_VERIFY2(item->mapToItem(page, QPointF(0, 0)).y() >= 0.0
                          && item->mapToItem(page, QPointF(0, 0)).y() < page->height(),
                      qPrintable(QString::number(item->mapToItem(page, QPointF(0, 0)).y())));
+    }
+
+    /// The small text takes only its size from the desktop. An app that selects
+    /// another font shows it there too.
+    void theSmallTextHasTheFontOfTheApp()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+import org.phosphor.control
+
+ApplicationWindow {
+    property real smallSize: Math.min(Kirigami.Theme.smallFont.pointSize, Qt.application.font.pointSize)
+
+    width: 600
+    height: 200
+    font.family: "Test Family"
+
+    ColumnLayout {
+        SettingsRow {
+            objectName: "row"
+            title: "Row"
+            description: "What it does"
+        }
+        ExtensionFrame {
+            objectName: "frame"
+            extensionId: "test"
+            moduleName: "Test"
+            modulePageId: ""
+            qmlSource: ""
+            domain: null
+            failed: true
+            moduleFailed: false
+            disabledAfterCrash: false
+            error: "failed"
+            settingsApp: null
+        }
+    }
+}
+)",
+                          QUrl(QStringLiteral("qrc:/test/Fonts.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto* const window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY(window);
+        QQuickItem* const row = findByObjectName(window->contentItem(), QStringLiteral("row"));
+        QVERIFY(row);
+        QQuickItem* const description = findByText(row, QStringLiteral("What it does"));
+        QQuickItem* const caption = findByObjectName(window->contentItem(), QStringLiteral("module-extension-caption"));
+        QVERIFY(description && caption);
+        for (const QQuickItem* const text : {description, caption}) {
+            const QFont font = text->property("font").value<QFont>();
+            QCOMPARE(font.family(), QStringLiteral("Test Family"));
+            QCOMPARE(font.pointSizeF(), window->property("smallSize").toReal());
+        }
     }
 
     void aCardMakesItsHeaderAccessoryOnlyWhenItHasOne()

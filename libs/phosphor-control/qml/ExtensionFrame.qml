@@ -146,7 +146,9 @@ ColumnLayout {
         Layout.fillWidth: true
         text: qsTr("From %1").arg(root.moduleName)
         textFormat: Text.PlainText
-        font: Kirigami.Theme.smallFont
+        // Only the size: the family stays that of the app. A desktop that sets no small
+        // font gives the default font of Qt, which can be larger than the normal text.
+        font.pointSize: Math.min(Kirigami.Theme.smallFont.pointSize, Kirigami.Theme.defaultFont.pointSize)
         color: Kirigami.Theme.disabledTextColor
         elide: Text.ElideRight
     }

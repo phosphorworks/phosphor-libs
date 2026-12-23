@@ -75,6 +75,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-control: the description of a `SettingsRow` and the caption of an `ExtensionFrame` have the font of the app.
+  They take only their size from the small font of the desktop, and are never larger than the normal text.
 - The embedded install (`phosphor_install_embedded`) installs the notices and data of a static library that the app
   links. Before, it dropped them with no message, so an app could ship a library without its license.
 - phosphor-screens: `DBusScreenAdaptor` no longer handles a screen that changes or goes away after the adaptor is gone.
