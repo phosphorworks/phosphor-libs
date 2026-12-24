@@ -256,6 +256,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   far side, as the donor does. Before, nothing asked that zone for room, and the short zone stayed short. When a short
   zone and a relay ask the same zone for room, the short zone goes first. The steal finds the zones across an edge
   also when an inner gap separates them, and each zone keeps its own gap.
+- A configure tries the download of CPM.cmake again after a network fault, and the fetch script
+  (`-DPHOSPHOR_DEPS_FETCH=<dir>`) does the same for each archive. Each makes three tries at most. A 404 or a wrong
+  hash still stops it at once.
 
 ## [0.4.0] - 2026-12-19
 
