@@ -102,6 +102,7 @@ compositor exports the path as `PHOSPHOR_SOCKET` to its clients.
 | `PhosphorIpc::IpcSchemaGenerator` | Converts a `QMetaObject` to a JSON Schema. The schema response uses it, and the CLI uses it to validate arguments on the client side. |
 | `PhosphorIpc::IpcCallContext` | Mixin for a C++ target. `sendErrorReply(code, message, detail)` fails the running wire call, as `QDBusContext` does for D-Bus. `isReduced()` tells whether the access check reduced it. `deferReply()` gives the answer to an `IpcPendingReply` for later. `connectionId()` names the client connection that made the call, and `connectionPid()` names the process that opened it. |
 | `IpcAccess.h` | The function table (`IpcFunctionInfo`, `IpcLockClass`), the event table (`IpcEventInfo`) and the types of the access check (`IpcCallInfo`, `IpcAccess`). See [Functions and access](#functions-and-access). |
+| `PhosphorIpc::IpcReconnectingClient` | An `IpcClient` that connects again after a restart of the server, and subscribes again. |
 | `PhosphorIpc::IpcClient` | Asynchronous client over one `QLocalSocket`: calls, the target list, schemas and subscriptions. It never blocks the event loop. |
 | `PhosphorIpc::IpcPendingReply` | Move-only handle to a deferred call. `finish(result)` or `fail(...)` answers it one time. If the handle is dropped without an answer, the call fails with `CALL_ABANDONED`. |
 
@@ -568,6 +569,8 @@ agree on a version. An incompatible change shows as malformed-request errors wit
 // Subscribe to a signal. Server streams events tagged with this id
 // until unsubscribe / disconnect
 {"type":"subscribe","id":45,"target":"count","signal":"countChanged"}
+// The same with a query. The reply has the result of the query
+{"type":"subscribe","id":47,"target":"count","signal":"countChanged","query":{"fn":"status","args":[]}}
 // Cancel a subscription
 {"type":"unsubscribe","id":46,"subscriptionId":45}
 ```
@@ -598,7 +601,8 @@ The router sends these codes: `NO_SUCH_TARGET`, `NO_SUCH_FN`, `NO_SUCH_SIGNAL`, 
 | `CALL_ABANDONED` | The target deferred the reply and then dropped the call without an answer (see [Answering later](#answering-later)). |
 
 A target sends these codes, and `INVALID_ARG`. An access check sends `SESSION_LOCKED` and `ACCESS_DENIED`. The
-router sends `SESSION_LOCKED` in place of an answer that a target did not reduce. The codes are constants in
+router sends `SESSION_LOCKED` in place of an answer that a target did not reduce. It sends `CANCELED` to a subscribe
+that an unsubscribe ends (see [Subscribe with a query](#subscribe-with-a-query)). The codes are constants in
 `ErrorCode` (`IpcProtocol.h`). A target can define its own code for a case that this table does not have, and its
 documentation lists the code.
 
@@ -612,7 +616,7 @@ documentation lists the code.
 | `NOT_CONFIRMED` | `confirm=true` is missing. |
 | `UNAVAILABLE` | The service is not there. |
 | `NOT_SUPPORTED` | The object exists, but cannot do this. |
-| `CANCELED` | The user or an app stopped the action. |
+| `CANCELED` | The user, an app or the client itself stopped the action. |
 | `WRITE_FAILED` | The file was not written. |
 
 ### Request ids and order
@@ -631,6 +635,16 @@ that id. The error for a line that it could not read has no id.
 
 A subscribe needs no id. A subscription without one has the id 0, which no unsubscribe can name. It ends with its
 connection.
+
+### Subscribe with a query
+
+A client that reads a state and then subscribes can miss a change between the two. With a `query`, the router runs the
+function of the same target and adds the subscription in one step. Each change is in the result of the query, or comes
+as an event after the reply. The access check applies to the query. When the query fails, the client gets its error,
+and there is no subscription. A query can defer its reply. The subscription then starts with the answer, so the target
+reads its state when it answers. For the same reason, a query runs no event loop after it reads its state.
+An unsubscribe before the answer ends the subscribe with the error `CANCELED`. An older router does not know
+`query`: it subscribes and answers with `null`.
 
 ### Calls without a reply
 
@@ -745,6 +759,32 @@ apart.
 - An error that the server sends under the id of a subscription ends the subscription with `subscriptionEnded`. An
   example is `NO_SUCH_TARGET` when the target goes away.
 - Events that a target sends to the connection (`IpcRouter::sendEvent`) come with the subscription id 0.
+
+### A server that restarts
+
+`IpcReconnectingClient` keeps its connection and its subscriptions over a restart of the server:
+
+```cpp
+PhosphorIpc::IpcReconnectingClient client(PhosphorIpc::IpcRouter::socketPathForApp(QStringLiteral("myapp")));
+client.subscribe(QStringLiteral("theme"), QStringLiteral("modeChanged"));
+QObject::connect(&client, &PhosphorIpc::IpcReconnectingClient::ready, [] {
+    // Read the state again.
+});
+client.start();
+```
+
+- `ready()` comes when all subscriptions are active, after each interruption: a new connection, or the end of one
+  subscription by the server. It also comes after a new `subscribe()`. Events can be missing before it.
+- `disconnected(reason)` comes one time after each `ready()`, when the connection is lost. It also comes one time after
+  `start()`, when the connection fails before the first `ready()`.
+- The client watches the directory of the socket, and connects when the socket appears. A timer from 250 ms to 5 s is
+  the backup.
+- A subscription that the server refuses holds back `ready()`. The client writes one warning and asks again.
+- A call without a connection fails at once with `NOT_CONNECTED`. The client never keeps it for the next connection.
+  The time limit of a call is 5 seconds by default.
+
+`IpcClient::subscribeWithQuery()` subscribes and reads the state in one step
+(see [Subscribe with a query](#subscribe-with-a-query)).
 
 ### Limits of the client
 

@@ -84,6 +84,7 @@ set(phosphoripccore_public_HDRS
     include/PhosphorIpc/IpcCallContext.h
     include/PhosphorIpc/IpcClient.h
     include/PhosphorIpc/IpcPendingReply.h
+    include/PhosphorIpc/IpcReconnectingClient.h
     include/PhosphorIpc/IpcRouter.h
     include/PhosphorIpc/IpcProtocol.h
     include/PhosphorIpc/IpcSchemaGenerator.h
@@ -102,6 +103,7 @@ add_library(PhosphorIpcCore SHARED
     src/ipcclient.cpp
     src/ipcpendingreply.cpp
     src/ipcprotocol.cpp
+    src/ipcreconnectingclient.cpp
     src/ipcrouter.cpp
     src/ipcrouterdetail.h
     src/ipcrouterdispatch.cpp

@@ -283,6 +283,14 @@ public:
     // Subscribes to a signal of a target. The callback tells whether the
     // server took the subscription. Events come only after that.
     qint64 subscribe(const QString& target, const QString& signalName, Callback callback = {});
+    // The same, and the server runs the query target.fn with `args` and
+    // subscribes in one step. The callback gets the result of the query. So
+    // each change of the state is in that result, or comes as an event after
+    // it. When the query fails, the callback gets its error, and there is no
+    // subscription. The error is CANCELED after an unsubscribe() that comes
+    // before the answer.
+    qint64 subscribeWithQuery(const QString& target, const QString& signalName, const QString& fn,
+                              const QJsonArray& args, Callback callback);
     // Ends a subscription. No event of it comes after this call, whatever
     // the server answers. That holds also for an event that waits in the
     // event loop after the end of a connection. When the client cannot

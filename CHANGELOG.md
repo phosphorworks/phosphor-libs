@@ -33,6 +33,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `IpcRouter::invoke()` gives the JavaScript value of a QML function back as a native value, such as a `QVariantMap`.
   `IpcRouter::InvokeOutcome` has the new value `Denied`.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: add `IpcReconnectingClient`, a client that connects again after a restart of the server and keeps its
+  subscriptions. A subscribe can hold a `query`, which the router runs in one step with it, so the client misses no
+  change (`IpcClient::subscribeWithQuery()`).
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: `IpcClient::call()` takes a time limit and then fails with the client error `TIMEOUT`.
   `IpcClient::notify()` makes a call without a reply (`"noReply": true` on the wire). `IpcClient::serverPid()` is the
   process ID of the server. `setMaxRequestLineBytes()` of `IpcRouter` and `IpcClient` changes the limit of 1 MiB for a

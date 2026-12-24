@@ -97,6 +97,15 @@ bool exceedsJsonNestingDepth(const QByteArray& line, int maxDepth) noexcept
     return false;
 }
 
+bool argsFit(const QJsonArray& args, QString* problem)
+{
+    if (args.size() <= MaxRequestArgs) {
+        return true;
+    }
+    *problem = QStringLiteral("'args' length %1 exceeds limit of %2").arg(args.size()).arg(MaxRequestArgs);
+    return false;
+}
+
 // Validates a client-built request object and its serialized line without
 // re-parsing the JSON document into a Request and QVariantList.
 bool validateOutboundRequest(const QJsonObject& obj, const QByteArray& line, qint64 id, QString* problem)
@@ -115,9 +124,7 @@ bool validateOutboundRequest(const QJsonObject& obj, const QByteArray& line, qin
             *problem = QStringLiteral("'call' requires a non-empty 'fn'");
             return false;
         }
-        const QJsonArray args = obj.value(QLatin1String(Field::Args)).toArray();
-        if (args.size() > MaxRequestArgs) {
-            *problem = QStringLiteral("'args' length %1 exceeds limit of %2").arg(args.size()).arg(MaxRequestArgs);
+        if (!argsFit(obj.value(QLatin1String(Field::Args)).toArray(), problem)) {
             return false;
         }
     } else if (type == QLatin1String(RequestType::Schema)) {
@@ -133,6 +140,17 @@ bool validateOutboundRequest(const QJsonObject& obj, const QByteArray& line, qin
         if (obj.value(QLatin1String(Field::Signal)).toString().isEmpty()) {
             *problem = QStringLiteral("'subscribe' requires a non-empty 'signal'");
             return false;
+        }
+        const QJsonValue query = obj.value(QLatin1String(Field::Query));
+        if (query.isObject()) {
+            const QJsonObject call = query.toObject();
+            if (call.value(QLatin1String(Field::Fn)).toString().isEmpty()) {
+                *problem = QStringLiteral("a query requires a non-empty 'fn'");
+                return false;
+            }
+            if (!argsFit(call.value(QLatin1String(Field::Args)).toArray(), problem)) {
+                return false;
+            }
         }
     } else if (type == QLatin1String(RequestType::Unsubscribe)) {
         const auto subId = integerId(obj.value(QLatin1String(Field::SubscriptionId)));
@@ -504,6 +522,18 @@ qint64 IpcClient::subscribe(const QString& target, const QString& signalName, Ca
     object.insert(QLatin1String(Field::Target), target);
     object.insert(QLatin1String(Field::Signal), signalName);
     return d->send("subscribe", std::move(object),
+                   Private::Pending{Private::RequestKind::Subscribe, std::move(callback), target, signalName});
+}
+
+qint64 IpcClient::subscribeWithQuery(const QString& target, const QString& signalName, const QString& fn,
+                                     const QJsonArray& args, Callback callback)
+{
+    QJsonObject object = request(RequestType::Subscribe);
+    object.insert(QLatin1String(Field::Target), target);
+    object.insert(QLatin1String(Field::Signal), signalName);
+    object.insert(QLatin1String(Field::Query),
+                  QJsonObject{{QLatin1String(Field::Fn), fn}, {QLatin1String(Field::Args), args}});
+    return d->send("subscribeWithQuery", std::move(object),
                    Private::Pending{Private::RequestKind::Subscribe, std::move(callback), target, signalName});
 }
 

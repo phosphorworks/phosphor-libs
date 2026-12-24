@@ -7,6 +7,8 @@
 #include <PhosphorIpc/phosphoripccore_export.h>
 
 #include <QJsonObject>
+#include <QObject>
+#include <QPointer>
 #include <QString>
 
 namespace PhosphorIpc {
@@ -188,6 +190,10 @@ private:
         qint64 requestId = 0;
         // The client wants no answer.
         bool noReply = false;
+        // The signal that the answer of the call subscribes to, for the
+        // query of a subscribe, and the target object of that signal.
+        QString signalName;
+        QPointer<QObject> signalObject;
         // What the access check saw, on the stack of the router, and
         // whether the target asked and was told that the call is reduced,
         // and nobody was told otherwise since.

@@ -163,6 +163,20 @@ std::optional<Request> parseRequest(const QByteArray& line, QString* parseError,
         }
         return std::nullopt;
     }
+    // The call that the arguments belong to: the request, or the query of a
+    // subscribe.
+    QJsonObject call = obj;
+    if (req.type == QLatin1String(RequestType::Subscribe)) {
+        const QJsonValue query = obj.value(QLatin1String(Field::Query));
+        call = query.toObject();
+        req.fn = call.value(QLatin1String(Field::Fn)).toString();
+        if (!query.isUndefined() && !query.isNull() && req.fn.isEmpty()) {
+            if (parseError) {
+                *parseError = QStringLiteral("'query' must be an object with a non-empty 'fn' if present");
+            }
+            return std::nullopt;
+        }
+    }
     // Unsubscribe requires a non-zero `subscriptionId`. id=0 is the
     // protocol's "absent" sentinel; without this check an unsubscribe
     // with a missing field would parse successfully and reach the
@@ -178,7 +192,7 @@ std::optional<Request> parseRequest(const QByteArray& line, QString* parseError,
     // Args are absent or null (a call without arguments) or an array.
     // Any other value is a malformed request. The cap spares the router
     // the QVariantList of an array that no method could take.
-    const QJsonValue argsValue = obj.value(QLatin1String(Field::Args));
+    const QJsonValue argsValue = call.value(QLatin1String(Field::Args));
     if (argsValue.isArray()) {
         const QJsonArray argsArray = argsValue.toArray();
         if (argsArray.size() > MaxRequestArgs) {

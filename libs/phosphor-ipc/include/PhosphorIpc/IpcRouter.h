@@ -481,11 +481,14 @@ private:
     friend class IpcPendingReply;
 
     // How the client made a call: the id for the answer, and whether it
-    // wants none.
+    // wants none. For the query of a subscribe also the signal that the
+    // answer subscribes to, and the target object that it belongs to.
     struct CallRequest
     {
         qint64 id = 0;
         bool noReply = false;
+        QString signalName = {};
+        QPointer<QObject> object = {};
     };
 
     // A deferred call waiting for its answer: where the answer goes, and
@@ -637,8 +640,23 @@ private:
     // a NO_SUCH_TARGET error under its subscription id.
     void endSubscriptionsTo(const QString& name);
     void dispatch(QLocalSocket* socket, const QByteArray& line);
-    void handleSubscribe(QLocalSocket* socket, qint64 id, const QString& targetName, const QString& signalName);
+    // Runs the call of `req`, or the query of a subscribe, and answers it.
+    void runCall(QLocalSocket* socket, const Request& req, const CallRequest& request);
+    // Sends the result of a call. For the query of a subscribe it adds the
+    // subscription first, and nothing runs between the two. False when the
+    // client gets an error instead.
+    bool sendResult(QLocalSocket* socket, const QString& targetName, const CallRequest& request,
+                    const QJsonValue& result);
+    void handleSubscribe(QLocalSocket* socket, const Request& req);
+    // Why the connection cannot subscribe to the signal under this id, or
+    // nothing.
+    std::optional<CallError> subscriptionError(QLocalSocket* socket, qint64 id, const QString& targetName,
+                                               const QString& signalName);
+    void addSubscription(QLocalSocket* socket, qint64 id, const QString& targetName, const QString& signalName);
     void handleUnsubscribe(QLocalSocket* socket, qint64 id, qint64 subscriptionId);
+    // Ends the subscribe with this id whose query deferred its reply. False
+    // when there is none.
+    bool cancelPendingQuery(QLocalSocket* socket, qint64 subscriptionId);
     // Emit a MALFORMED_REQUEST diagnostic to `socket`, give the
     // bytes a brief window to land in the kernel send buffer, then
     // abort() the connection. Shared by the read-side oversize-line

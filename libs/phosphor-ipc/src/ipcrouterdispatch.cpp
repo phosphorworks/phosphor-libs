@@ -24,37 +24,57 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QThread>
 #include <QVarLengthArray>
 
 #include <charconv>
+#include <optional>
 
 namespace PhosphorIpc {
 
-void IpcRouter::handleSubscribe(QLocalSocket* socket, qint64 id, const QString& targetName, const QString& signalName)
+void IpcRouter::handleSubscribe(QLocalSocket* socket, const Request& req)
 {
-    if (targetName.isEmpty() || signalName.isEmpty()) {
-        socket->write(writeLine(buildError(id, QString::fromUtf8(ErrorCode::MalformedRequest),
-                                           QStringLiteral("subscribe requires non-empty target and signal"))));
+    if (const std::optional<CallError> error = subscriptionError(socket, req.id, req.target, req.signalName)) {
+        socket->write(writeLine(buildError(req.id, error->code, error->message, error->detail)));
         return;
     }
+    // Subscription id == request id; clients use that on subsequent
+    // unsubscribe and to demultiplex inbound events. The router
+    // doesn't enforce uniqueness across all clients, id is scoped
+    // per-socket because the wire identity is (socket, subscriptionId).
+    const CallRequest request{.id = req.id, .signalName = req.signalName, .object = target(req.target)};
+    if (req.fn.isEmpty()) {
+        // Acknowledge the subscription is live so the client knows to
+        // start streaming events.
+        sendResult(socket, req.target, request, QJsonValue::Null);
+        return;
+    }
+    // The subscription starts with the answer of the query, not before it.
+    // A change that the query itself makes is in its result, and an event
+    // ahead of the reply would reach a client that does not know the
+    // subscription yet.
+    runCall(socket, req, request);
+}
+
+std::optional<IpcRouter::CallError> IpcRouter::subscriptionError(QLocalSocket* socket, qint64 id,
+                                                                 const QString& targetName, const QString& signalName)
+{
+    const auto error = [](const char* code, const QString& message) {
+        return CallError{QString::fromUtf8(code), message, {}};
+    };
     const auto targetIt = m_targets.find(targetName);
     QObject* obj = (targetIt != m_targets.end()) ? targetIt.value().object.data() : nullptr;
     if (!obj) {
-        socket->write(writeLine(buildError(id, QString::fromUtf8(ErrorCode::NoSuchTarget),
-                                           QStringLiteral("unknown target '%1'").arg(targetName))));
-        return;
+        return error(ErrorCode::NoSuchTarget, QStringLiteral("unknown target '%1'").arg(targetName));
     }
     // Validate the signal name against the target's cached signal table.
     ensureTargetCache(targetIt.value(), obj);
     if (!hasCachedSignal(targetIt.value(), signalName)) {
-        socket->write(
-            writeLine(buildError(id, QString::fromUtf8(ErrorCode::NoSuchSignal),
-                                 QStringLiteral("target '%1' has no signal '%2'").arg(targetName, signalName))));
-        return;
+        return error(ErrorCode::NoSuchSignal,
+                     QStringLiteral("target '%1' has no signal '%2'").arg(targetName, signalName));
     }
-
     // Per-socket cap on subscriptions. A misbehaving client can't
     // pin amplification factor on broadcastEvent by stacking
     // thousands of subscriptions; reject past the cap with a
@@ -62,12 +82,11 @@ void IpcRouter::handleSubscribe(QLocalSocket* socket, qint64 id, const QString& 
     // request was structurally fine but exceeded a server-side
     // resource limit"; adding a dedicated code would be a wire
     // break in this protocol version).
-    QList<Subscription>& subs = m_subscriptionsBySocket[socket];
+    const QList<Subscription> subs = m_subscriptionsBySocket.value(socket);
     if (subs.size() >= detail::MaxSubscriptionsPerSocket) {
-        socket->write(writeLine(buildError(
-            id, QString::fromUtf8(ErrorCode::MalformedRequest),
-            QStringLiteral("subscription cap of %1 per socket exceeded").arg(detail::MaxSubscriptionsPerSocket))));
-        return;
+        return error(
+            ErrorCode::MalformedRequest,
+            QStringLiteral("subscription cap of %1 per socket exceeded").arg(detail::MaxSubscriptionsPerSocket));
     }
     // Reject duplicate (target, signal) subscriptions on the same
     // socket. Each subscribe call gets a distinct subscriptionId
@@ -79,40 +98,54 @@ void IpcRouter::handleSubscribe(QLocalSocket* socket, qint64 id, const QString& 
     // end only one of them.
     for (const Subscription& existing : subs) {
         if (existing.target == targetName && existing.signalName == signalName) {
-            socket->write(writeLine(
-                buildError(id, QString::fromUtf8(ErrorCode::MalformedRequest),
-                           QStringLiteral("already subscribed to '%1.%2' on this connection (subscriptionId %3)")
-                               .arg(targetName, signalName)
-                               .arg(existing.subscriptionId))));
-            return;
+            return error(ErrorCode::MalformedRequest,
+                         QStringLiteral("already subscribed to '%1.%2' on this connection (subscriptionId %3)")
+                             .arg(targetName, signalName)
+                             .arg(existing.subscriptionId));
         }
         if (existing.subscriptionId == id) {
-            socket->write(writeLine(
-                buildError(id, QString::fromUtf8(ErrorCode::MalformedRequest),
-                           QStringLiteral("subscriptionId %1 is already in use on this connection (by '%2.%3')")
-                               .arg(id)
-                               .arg(existing.target, existing.signalName))));
-            return;
+            return error(ErrorCode::MalformedRequest,
+                         QStringLiteral("subscriptionId %1 is already in use on this connection (by '%2.%3')")
+                             .arg(id)
+                             .arg(existing.target, existing.signalName));
         }
     }
-    // Subscription id == request id; clients use that on subsequent
-    // unsubscribe and to demultiplex inbound events. The router
-    // doesn't enforce uniqueness across all clients, id is scoped
-    // per-socket because the wire identity is (socket, subscriptionId).
-    Subscription sub;
-    sub.subscriptionId = id;
-    sub.target = targetName;
-    sub.signalName = signalName;
-    subs.append(sub);
-    countSubscription(sub);
+    return std::nullopt;
+}
 
-    // Acknowledge the subscription is live so the client knows to
-    // start streaming events.
-    socket->write(writeLine(buildReply(id, QJsonValue::Null)));
+void IpcRouter::addSubscription(QLocalSocket* socket, qint64 id, const QString& targetName, const QString& signalName)
+{
+    const Subscription subscription{id, targetName, signalName};
+    m_subscriptionsBySocket[socket].append(subscription);
+    countSubscription(subscription);
+}
+
+bool IpcRouter::cancelPendingQuery(QLocalSocket* socket, qint64 subscriptionId)
+{
+    const QSet<quint64> tokens = m_pendingTokensByConnection.value(m_connectionBySocket.value(socket).id);
+    for (const quint64 token : tokens) {
+        const auto pending = m_pendingCalls.constFind(token);
+        if (pending == m_pendingCalls.cend() || pending->request.signalName.isEmpty()
+            || pending->request.id != subscriptionId) {
+            continue;
+        }
+        takePendingCall(token);
+        socket->write(writeLine(buildError(subscriptionId, QString::fromUtf8(ErrorCode::Canceled),
+                                           QStringLiteral("the client ended the subscription before its query "
+                                                          "answered"))));
+        return true;
+    }
+    return false;
 }
 
 void IpcRouter::handleUnsubscribe(QLocalSocket* socket, qint64 id, qint64 subscriptionId)
 {
+    // The query of the subscribe can wait for its answer still. Without this
+    // the answer would start a subscription that the client ended.
+    if (cancelPendingQuery(socket, subscriptionId)) {
+        socket->write(writeLine(buildReply(id, QJsonValue::Null)));
+        return;
+    }
     auto it = m_subscriptionsBySocket.find(socket);
     if (it == m_subscriptionsBySocket.end()) {
         socket->write(writeLine(buildError(id, QString::fromUtf8(ErrorCode::NoSuchSubscription),
