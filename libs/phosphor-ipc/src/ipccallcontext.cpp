@@ -52,9 +52,16 @@ void IpcCallContext::warnIfNestedInCall(const char* what) const
 
 void IpcCallContext::sendErrorReply(const QString& message)
 {
+    sendErrorReply(QString(), message);
+}
+
+void IpcCallContext::sendErrorReply(const QString& code, const QString& message, const QJsonObject& detail)
+{
     if (Call* running = call()) {
         running->failed = true;
+        running->code = code;
         running->message = message;
+        running->detail = detail;
         return;
     }
     warnIfNestedInCall("sendErrorReply");

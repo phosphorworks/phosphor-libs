@@ -9,6 +9,7 @@
 
 #include <QJSValue>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QJsonValue>
 #include <QMetaType>
 #include <QQmlEngine>
@@ -81,6 +82,11 @@ void IpcTarget::setTarget(const QString& name)
 void IpcTarget::sendErrorReply(const QString& message)
 {
     IpcCallContext::sendErrorReply(message);
+}
+
+void IpcTarget::sendError(const QString& code, const QString& message, const QVariantMap& detail)
+{
+    IpcCallContext::sendErrorReply(code, message, variantToJson(detail).toObject());
 }
 
 void IpcTarget::classBegin()

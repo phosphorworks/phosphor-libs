@@ -19,6 +19,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   the components `Core`, `Cli` and `Qml`. Add `registerVariantConverter()`, which gives `variantToJson()` the
   conversion of a type of another library.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: a target fails a call with a code, a message and a detail object:
+  `IpcCallContext::sendErrorReply(code, message, detail)`, `IpcPendingReply::fail(code, message, detail)` and
+  `IpcTarget.sendError(code, message, detail)` in QML. `ErrorCode` has the codes that all targets share, and an
+  `INVALID_ARG` error of the router names the argument in its detail.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-paths: add `appDataSubdirFor()` and `appStateDirFor()` (`SuiteDirectories.h`) for cross-app suite data and
   state directory lookups. Both validate the directory name and return an empty string for invalid input.
   ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))

@@ -10,6 +10,7 @@
 #include <QQmlParserStatus>
 #include <QString>
 #include <QVariantList>
+#include <QVariantMap>
 #include <QtCore/qtclasshelpermacros.h>
 #include <QtQml/qqmlregistration.h>
 
@@ -72,6 +73,12 @@ public:
     // return value is dropped. Outside a wire call it does nothing.
     // IpcTarget's own methods are not callable over the wire.
     Q_INVOKABLE void sendErrorReply(const QString& message);
+
+    // sendErrorReply() with a code and a detail object, as the overload of
+    // IpcCallContext does for a C++ target:
+    //     sendError("NO_WINDOW", "no window " + id, { windowId: id })
+    // An empty code sends CALL_FAILED.
+    Q_INVOKABLE void sendError(const QString& code, const QString& message, const QVariantMap& detail = {});
 
     // QQmlParserStatus, register with the router after QML has
     // finished setting up the item (so the `target` property is
