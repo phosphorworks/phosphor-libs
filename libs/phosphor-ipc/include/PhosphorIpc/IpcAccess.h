@@ -2,15 +2,21 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include <QJsonArray>
+#include <QJsonValue>
+#include <QList>
 #include <QString>
 #include <QtTypes>
 
 #include <functional>
 #include <optional>
 
-// The function table of a target (IpcRouter::setFunctionInfo) and the
-// access check that an application gives its router
-// (IpcRouter::setAccessCheck).
+// The tables of a target's functions and events
+// (IpcRouter::setFunctionInfo, IpcRouter::setEventInfo) and the access
+// check that an application gives its router (IpcRouter::setAccessCheck).
+//
+// The schema of the target carries what the tables say
+// (IpcSchemaGenerator.h). A description is one sentence.
 
 namespace PhosphorIpc {
 
@@ -28,17 +34,96 @@ enum class IpcLockClass {
     Allowed,
 };
 
+// What a setter does with its value.
+enum class IpcEffect {
+    // The value goes into the settings, and stays after a restart.
+    Saved,
+    // The value goes away with the program, or before.
+    Temporary,
+};
+
+// One argument of a function or of an event.
+struct IpcArgumentInfo
+{
+    // The name of the parameter in the declaration.
+    QString name;
+    QString description = {};
+    // The type in JSON Schema, where the declaration does not name it: an
+    // untyped parameter of a QML function, or a type of the program.
+    QString type = {};
+    // The value that a client sends when its user gives none. Undefined: the
+    // argument has no default.
+    QJsonValue defaultValue = QJsonValue(QJsonValue::Undefined);
+    // Every value that the argument takes. Empty: any value of its type.
+    // For an argument of the type "array", the values and the range are
+    // those of each entry.
+    QJsonArray allowedValues = {};
+    std::optional<double> minimum = {};
+    std::optional<double> maximum = {};
+    // The unit of a number, such as "ms" or "px".
+    QString unit = {};
+};
+
+// One field of a result that is an object, or a list of objects.
+struct IpcResultField
+{
+    // The name of the member. A dot leads to the member of an inner object,
+    // as in "mode.width".
+    QString name;
+    QString description = {};
+    // The type in JSON Schema: "string", "integer", "number", "boolean",
+    // "array" or "object".
+    QString type = {};
+    QString unit = {};
+    // The answer of a reduced call leaves the field out.
+    bool isPrivate = false;
+};
+
+// The result of a function.
+struct IpcResultInfo
+{
+    QString description = {};
+    // The type in JSON Schema, where the declaration does not name it: a
+    // function that defers its reply returns nothing. A type of the
+    // declaration stays.
+    QString type = {};
+    // For a list, the fields of each entry.
+    QList<IpcResultField> fields = {};
+};
+
+// An error that a function answers with, beside those of the router.
+struct IpcErrorInfo
+{
+    QString code;
+    QString description = {};
+};
+
 // One function of a target, for every overload of its name.
 struct IpcFunctionInfo
 {
     QString name;
     // Empty: the function has no class. An access check refuses such a
     // function while the session is locked.
-    std::optional<IpcLockClass> lockClass;
+    std::optional<IpcLockClass> lockClass = {};
     // How long the answer can take, in milliseconds. A client can wait that
-    // long. The router only keeps the value (IpcRouter::functionInfo), and
-    // the call subcommand of PhosphorIpcCli does not read it. 0: not given.
+    // long. The router does not enforce it: the schema gives it to clients.
+    // The call subcommand of PhosphorIpcCli does not read it. 0: not given.
     int timeoutMs = 0;
+    QString description = {};
+    // In any order: the schema finds each by its name.
+    QList<IpcArgumentInfo> arguments = {};
+    IpcResultInfo result = {};
+    QList<IpcErrorInfo> errors = {};
+    // For a setter.
+    std::optional<IpcEffect> effect = {};
+};
+
+// One event of a target.
+struct IpcEventInfo
+{
+    QString name;
+    QString description = {};
+    QList<IpcArgumentInfo> arguments = {};
 };
 
 // The call that an access check decides about.
@@ -70,8 +155,8 @@ struct IpcAccess
     Kind kind = Kind::Allow;
     // For Deny. An empty code is ACCESS_DENIED, and an empty message gets a
     // text that names the function.
-    QString code;
-    QString message;
+    QString code = {};
+    QString message = {};
 };
 
 // Runs inside the router. It must return at once. It must not throw, run an

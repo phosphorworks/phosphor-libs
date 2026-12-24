@@ -123,6 +123,29 @@ std::optional<QStringList> parameterNames(const QJsonObject& method)
     return names;
 }
 
+// The most parameters of a method whose shorter forms the bridge makes.
+constexpr qsizetype MaxExpandedParams = 64;
+
+// Adds `method` to the overloads, and one more for each number of arguments
+// that a call can have. The schema has a method with default arguments one
+// time, with "optional" at the parameters that a call can leave out. The
+// parameters of the manifest choose one of these forms. Each form is a copy
+// of the parameters, and their number comes from the socket. So a method
+// with more than MaxExpandedParams, which no call can use, stays one form.
+void appendOverloads(QList<QJsonObject>& overloads, QJsonObject method)
+{
+    overloads.append(method);
+    QJsonArray params = method.value(QLatin1StringView("params")).toArray();
+    if (params.size() > MaxExpandedParams) {
+        return;
+    }
+    while (!params.isEmpty() && params.last().toObject().value(QLatin1StringView("optional")).toBool()) {
+        params.removeLast();
+        method.insert(QLatin1StringView("params"), params);
+        overloads.append(method);
+    }
+}
+
 // "(pane, title)", for messages. An unnamed parameter shows as "?". The
 // names come from the socket, so each goes through peerText(), and the
 // list ends with "..." after MaxListedNames.
@@ -224,7 +247,7 @@ Built buildTools(const McpIpcManifest& manifest, const QHash<QString, QJsonObjec
         const QJsonArray methods = schema->value(QLatin1StringView("functions")).toArray();
         for (const QJsonValue method : methods) {
             if (method.toObject().value(QLatin1StringView("name")).toString() == entry.method) {
-                overloads.append(method.toObject());
+                appendOverloads(overloads, method.toObject());
             }
         }
         if (overloads.isEmpty()) {

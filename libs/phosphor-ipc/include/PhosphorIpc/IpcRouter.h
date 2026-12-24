@@ -252,11 +252,26 @@ public:
     // The function table of `target`, sorted by name. Empty without a table.
     [[nodiscard]] QList<IpcFunctionInfo> functionInfo(const QString& target) const;
 
+    // Sets what the schema tells about each event of the target. The rules
+    // of setFunctionInfo() for the name and for `object` apply.
+    void setEventInfo(const QString& target, const QList<IpcEventInfo>& events, const QObject* object = nullptr);
+    // The event table of `target`, sorted by name. Empty without a table.
+    [[nodiscard]] QList<IpcEventInfo> eventInfo(const QString& target) const;
+
     // Every function of the registered targets that has no lock class, as
     // "target.function", sorted. An application's test compares it with an
     // empty list, because an access check refuses such a function while the
     // session is locked.
     [[nodiscard]] QStringList functionsWithoutClass() const;
+
+    // Every function, argument and event of the registered targets that has
+    // no description, sorted: "target.function", "target.function(argument)",
+    // "target.event" and "target.event(argument)". An argument without a
+    // name shows as its position, from 1. An application's test compares it
+    // with an empty list. The signal of a property that has no parameter is
+    // not in the list, because QML makes one for each property. A target
+    // that sends it as an event gives it an entry in the event table.
+    [[nodiscard]] QStringList withoutDescription() const;
 
     // Sets the check that decides whether a call runs. The router asks it
     // for each call of a function that exists, before it converts the
@@ -296,7 +311,8 @@ public:
     [[nodiscard]] QObject* target(const QString& name) const;
 
     // Generate the JSON Schema for one target. Walks the target
-    // QObject's metaobject; see IpcSchemaGenerator.h for the
+    // QObject's metaobject, and adds what the function table and the event
+    // table say; see IpcSchemaGenerator.h for the
     // QMetaType → JSON Schema mapping. For unknown targets, returns
     // the empty-shaped document `{target: "<name>", functions: [],
     // signals: []}` (matches `IpcSchemaGenerator::schemaFor(name,
@@ -336,9 +352,9 @@ public:
     // A target that inherits IpcCallContext runs the method as a wire
     // call, and can fail it with sendErrorReply (CallFailed). The call
     // comes from no connection: IpcCallContext::connectionId() and
-    // connectionPid() are 0. A JavaScript value comes back as the native
-    // value that its registered converter gives, such as a QVariantMap for
-    // an object of an untyped QML function. This includes the entries of a
+    // connectionPid() are 0. A value of a type with a registered converter
+    // (registerVariantConverter) comes back as what the converter gives. A
+    // JavaScript object of an untyped QML function is thus a QVariantMap. This includes the entries of a
     // QVariantList, a QVariantMap and a QVariantHash. A JavaScript value in
     // another container comes back as it is, and its getters then run
     // outside the call, where isReduced() is false.
@@ -513,8 +529,8 @@ private:
     void abandonPendingCall(quint64 token);
     // The decision of the access check about a call. Allow without a check.
     [[nodiscard]] IpcAccess checkAccess(const IpcCallInfo& info) const;
-    // Removes the table that the target `name` gave with its object.
-    void dropTableOfObject(const QString& name);
+    // Removes the tables that the target `name` gave with its object.
+    void dropTablesOfObject(const QString& name);
     // The class of a function in the function tables.
     [[nodiscard]] std::optional<IpcLockClass> lockClassOf(const QString& target, const QString& fn) const;
     // The error of a call that the check refused.
@@ -616,15 +632,24 @@ private:
     quint64 m_socketDevice = 0;
     quint64 m_socketInode = 0;
     QHash<QString, TargetEntry> m_targets;
-    // The function tables by target name, and then by function name. A
-    // table is there with or without a registered target of its name.
-    struct FunctionTable
+    // The function and event tables by target name, and then by the name of
+    // the function or event. A table is there with or without a registered
+    // target of its name.
+    template<typename Info>
+    struct InfoTable
     {
-        QHash<QString, IpcFunctionInfo> functions;
+        QHash<QString, Info> entries;
         // The table goes away with the registered target.
         bool ofObject = false;
     };
-    QHash<QString, FunctionTable> m_functionInfo;
+    template<typename Info>
+    using InfoTables = QHash<QString, InfoTable<Info>>;
+    // setFunctionInfo() and setEventInfo(), which `caller` names.
+    template<typename Info>
+    void setInfo(InfoTables<Info>& tables, const char* caller, const QString& target, const QList<Info>& entries,
+                 const QObject* object);
+    InfoTables<IpcFunctionInfo> m_functionInfo;
+    InfoTables<IpcEventInfo> m_eventInfo;
     IpcAccessCheck m_accessCheck;
     // The warning about a function table without a check came.
     bool m_warnedWithoutCheck = false;

@@ -55,16 +55,30 @@ class PHOSPHORIPC_EXPORT IpcTarget : public QObject, public QQmlParserStatus, pr
     //
     //     functions: [
     //         { name: "status", lockClass: "reduced" },
-    //         { name: "scan", lockClass: "refused", timeoutMs: 10000 },
+    //         { name: "scan", lockClass: "refused", timeoutMs: 10000,
+    //           description: "Looks for stations.",
+    //           params: [{ name: "band", description: "The band.",
+    //                      enum: ["fm", "am"], default: "fm" }],
+    //           returns: { description: "The stations.",
+    //                      fields: [{ name: "title", type: "string",
+    //                                 private: true }] },
+    //           errors: [{ code: "BUSY", description: "It scans." }],
+    //           effect: "temporary" },
     //     ]
     //
     // When C++ gave a table for the name, without an object, that one stays,
     // and the router ignores this property with a warning.
     //
     // `lockClass` is "refused", "reduced" or "allowed". Without it, or with
-    // another value (which warns), the function has no class. `timeoutMs`
-    // is optional.
+    // another value (which warns), the function has no class. Each member
+    // but the name is optional, and has the name that it has in the schema
+    // (IpcSchemaGenerator.h). `effect` is "saved" or "temporary".
+    // A `default` of null or undefined is no default.
     Q_PROPERTY(QVariantList functions READ functions WRITE setFunctions NOTIFY functionsChanged)
+    // The event table of the target (IpcRouter::setEventInfo). An entry has
+    // a `name`, a `description` and `params`, as in `functions`. The rules
+    // of `functions` about a table that C++ gave apply.
+    Q_PROPERTY(QVariantList events READ events WRITE setEvents NOTIFY eventsChanged)
 public:
     explicit IpcTarget(QObject* parent = nullptr);
     ~IpcTarget() override;
@@ -75,6 +89,9 @@ public:
 
     [[nodiscard]] QVariantList functions() const;
     void setFunctions(const QVariantList& functions);
+
+    [[nodiscard]] QVariantList events() const;
+    void setEvents(const QVariantList& events);
 
     // Push an event to every subscriber for (target, signalName).
     // QML plugin authors call this whenever a wire-visible state
@@ -118,15 +135,19 @@ public:
 Q_SIGNALS:
     void targetChanged();
     void functionsChanged();
+    void eventsChanged();
 
 private:
-    // Gives the router the table of `functions`.
+    // Give the router the tables of `functions` and `events`.
     void applyFunctions();
-    // Whether the item gave the router a table.
+    void applyEvents();
+    // Whether the item gave the router each table.
     bool m_gaveFunctions = false;
+    bool m_gaveEvents = false;
 
     QString m_target;
     QVariantList m_functions;
+    QVariantList m_events;
     QPointer<IpcRouter> m_router;
     bool m_registered = false;
 };

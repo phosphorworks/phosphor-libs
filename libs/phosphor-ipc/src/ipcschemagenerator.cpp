@@ -13,6 +13,8 @@
 #include <QMetaType>
 #include <QObject>
 
+#include <algorithm>
+
 namespace PhosphorIpc::IpcSchemaGenerator {
 
 namespace {
@@ -94,7 +96,148 @@ QJsonObject typeToSchema(int metaTypeId)
     }
 }
 
-QJsonObject describeMethod(const QMetaMethod& m)
+// The entry of `table` that has the name, or null.
+template<typename Info>
+const Info* findInfo(const QList<Info>& table, const QString& name)
+{
+    const auto it = std::find_if(table.cbegin(), table.cend(), [&name](const Info& info) {
+        return info.name == name;
+    });
+    return it == table.cend() ? nullptr : &*it;
+}
+
+void insertText(QJsonObject& object, const QString& key, const QString& text)
+{
+    if (!text.isEmpty()) {
+        object.insert(key, text);
+    }
+}
+
+// Adds the type of the table to a fragment whose declaration names none.
+void insertType(QJsonObject& schema, const QString& type)
+{
+    if (!schema.contains(QStringLiteral("type"))) {
+        insertText(schema, QStringLiteral("type"), type);
+    }
+}
+
+// Adds the allowed values and the range of an argument.
+void insertLimits(QJsonObject& schema, const IpcArgumentInfo& info)
+{
+    if (!info.allowedValues.isEmpty()) {
+        schema.insert(QStringLiteral("enum"), info.allowedValues);
+    }
+    if (info.minimum) {
+        schema.insert(QStringLiteral("minimum"), *info.minimum);
+    }
+    if (info.maximum) {
+        schema.insert(QStringLiteral("maximum"), *info.maximum);
+    }
+}
+
+// Adds what the table says about an argument to its fragment.
+void describeArgument(QJsonObject& param, const IpcArgumentInfo& info)
+{
+    insertType(param, info.type);
+    insertText(param, QStringLiteral("description"), info.description);
+    insertText(param, QStringLiteral("unit"), info.unit);
+    if (!info.defaultValue.isUndefined()) {
+        param.insert(QStringLiteral("default"), info.defaultValue);
+    }
+    if (param.value(QStringLiteral("type")) != QLatin1String("array")) {
+        insertLimits(param, info);
+        return;
+    }
+    QJsonObject items = param.value(QStringLiteral("items")).toObject();
+    insertLimits(items, info);
+    if (!items.isEmpty()) {
+        param.insert(QStringLiteral("items"), items);
+    }
+}
+
+QString lockClassName(IpcLockClass lockClass)
+{
+    switch (lockClass) {
+    case IpcLockClass::Refused:
+        return QStringLiteral("refused");
+    case IpcLockClass::Reduced:
+        return QStringLiteral("reduced");
+    case IpcLockClass::Allowed:
+        return QStringLiteral("allowed");
+    }
+    return {};
+}
+
+// Adds what the table says about the result to `returns`.
+void describeResult(QJsonObject& returns, const IpcResultInfo& info)
+{
+    insertType(returns, info.type);
+    insertText(returns, QStringLiteral("description"), info.description);
+    if (info.fields.isEmpty()) {
+        return;
+    }
+    QJsonArray fields;
+    for (const IpcResultField& field : info.fields) {
+        QJsonObject object{{QStringLiteral("name"), field.name}};
+        insertText(object, QStringLiteral("description"), field.description);
+        insertText(object, QStringLiteral("type"), field.type);
+        insertText(object, QStringLiteral("unit"), field.unit);
+        if (field.isPrivate) {
+            object.insert(QStringLiteral("private"), true);
+        }
+        fields.append(object);
+    }
+    returns.insert(QStringLiteral("fields"), fields);
+}
+
+// Adds what the table says about a function, its arguments aside.
+void describeFunction(QJsonObject& entry, const IpcFunctionInfo& info)
+{
+    insertText(entry, QStringLiteral("description"), info.description);
+    if (info.lockClass) {
+        entry.insert(QStringLiteral("lockClass"), lockClassName(*info.lockClass));
+    }
+    if (info.timeoutMs > 0) {
+        entry.insert(QStringLiteral("timeoutMs"), info.timeoutMs);
+    }
+    if (info.effect) {
+        entry.insert(QStringLiteral("effect"),
+                     *info.effect == IpcEffect::Saved ? QStringLiteral("saved") : QStringLiteral("temporary"));
+    }
+    if (!info.errors.isEmpty()) {
+        QJsonArray errors;
+        for (const IpcErrorInfo& error : info.errors) {
+            QJsonObject object{{QStringLiteral("code"), error.code}};
+            insertText(object, QStringLiteral("description"), error.description);
+            errors.append(object);
+        }
+        entry.insert(QStringLiteral("errors"), errors);
+    }
+    // An untyped QML function has an empty "returns", which stays.
+    QJsonObject returns = entry.value(QStringLiteral("returns")).toObject();
+    describeResult(returns, info.result);
+    if (!returns.isEmpty()) {
+        entry.insert(QStringLiteral("returns"), returns);
+    }
+}
+
+// Qt sees a default argument as one more method for each number of
+// arguments (QMetaMethod::Cloned), right after the full one, which is the
+// last in `entries`. Marks the parameters that the clone leaves out.
+void markOptional(QJsonArray& entries, const QMetaMethod& clone)
+{
+    QJsonObject entry = entries.last().toObject();
+    QJsonArray params = entry.value(QStringLiteral("params")).toArray();
+    for (int i = clone.parameterCount(); i < params.size(); ++i) {
+        QJsonObject param = params.at(i).toObject();
+        param.insert(QStringLiteral("optional"), true);
+        params.replace(i, param);
+    }
+    entry.insert(QStringLiteral("params"), params);
+    entries.replace(entries.size() - 1, entry);
+}
+
+QJsonObject describeMethod(const QMetaMethod& m, const QList<IpcArgumentInfo>& arguments)
 {
     QJsonObject entry;
     entry.insert(QStringLiteral("name"), QString::fromUtf8(m.name()));
@@ -104,7 +247,11 @@ QJsonObject describeMethod(const QMetaMethod& m)
     for (int i = 0; i < m.parameterCount(); ++i) {
         QJsonObject p = typeToSchema(m.parameterType(i));
         if (i < paramNames.size() && !paramNames.at(i).isEmpty()) {
-            p.insert(QStringLiteral("name"), QString::fromUtf8(paramNames.at(i)));
+            const QString name = QString::fromUtf8(paramNames.at(i));
+            p.insert(QStringLiteral("name"), name);
+            if (const IpcArgumentInfo* info = findInfo(arguments, name)) {
+                describeArgument(p, *info);
+            }
         }
         params.append(p);
     }
@@ -114,7 +261,8 @@ QJsonObject describeMethod(const QMetaMethod& m)
 
 } // namespace
 
-QJsonObject schemaFor(const QString& targetName, const QObject* object)
+QJsonObject schemaFor(const QString& targetName, const QObject* object, const QList<IpcFunctionInfo>& functionTable,
+                      const QList<IpcEventInfo>& eventTable)
 {
     QJsonObject root;
     root.insert(QStringLiteral("target"), targetName);
@@ -145,8 +293,19 @@ QJsonObject schemaFor(const QString& targetName, const QObject* object)
         if (m.access() != QMetaMethod::Public) {
             continue;
         }
+        const bool isClone = (m.attributes() & QMetaMethod::Cloned) != 0;
+        const QString name = QString::fromUtf8(m.name());
         if (m.methodType() == QMetaMethod::Signal) {
-            signals_.append(describeMethod(m));
+            if (isClone) {
+                markOptional(signals_, m);
+                continue;
+            }
+            const IpcEventInfo* info = findInfo(eventTable, name);
+            QJsonObject entry = describeMethod(m, info ? info->arguments : QList<IpcArgumentInfo>{});
+            if (info) {
+                insertText(entry, QStringLiteral("description"), info->description);
+            }
+            signals_.append(entry);
             continue;
         }
         // Q_INVOKABLE methods + public slots both surface here. A method
@@ -156,7 +315,13 @@ QJsonObject schemaFor(const QString& targetName, const QObject* object)
             if (detail::isHiddenMethod(meta, m)) {
                 continue;
             }
-            QJsonObject entry = describeMethod(m);
+            // The full method of a clone is hidden with it, or neither is.
+            if (isClone) {
+                markOptional(functions, m);
+                continue;
+            }
+            const IpcFunctionInfo* info = findInfo(functionTable, name);
+            QJsonObject entry = describeMethod(m, info ? info->arguments : QList<IpcArgumentInfo>{});
             const int retType = m.returnMetaType().id();
             if (retType == QMetaType::Void) {
                 // Pure void return: omit "returns" entirely.
@@ -172,6 +337,9 @@ QJsonObject schemaFor(const QString& targetName, const QObject* object)
                              customTypeDescription(typeName.isEmpty() ? nullptr : typeName.constData()));
             } else {
                 entry.insert(QStringLiteral("returns"), typeToSchema(retType));
+            }
+            if (info) {
+                describeFunction(entry, *info);
             }
             functions.append(entry);
         }

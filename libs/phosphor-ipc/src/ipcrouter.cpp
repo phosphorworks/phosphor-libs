@@ -23,8 +23,10 @@
 #include <QLocalSocket>
 #include <QMetaMethod>
 #include <QMetaObject>
+#include <QMetaProperty>
 #include <QMetaType>
 #include <QScopeGuard>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QStringView>
@@ -565,7 +567,7 @@ bool IpcRouter::registerTarget(const QString& name, QObject* object)
         // (QPointer clearing is silent by design). Overwrite the slot
         // in place and end the prior object's subscriptions.
         m_targets.erase(existingIt);
-        dropTableOfObject(name);
+        dropTablesOfObject(name);
         endSubscriptionsTo(name);
     }
     TargetEntry entry;
@@ -578,7 +580,7 @@ bool IpcRouter::registerTarget(const QString& name, QObject* object)
         const auto it = m_targets.constFind(name);
         if (it != m_targets.constEnd() && !it.value().object) {
             m_targets.erase(it);
-            dropTableOfObject(name);
+            dropTablesOfObject(name);
             endSubscriptionsTo(name);
             Q_EMIT targetUnregistered(name);
         }
@@ -671,7 +673,7 @@ void IpcRouter::unregisterTarget(const QString& name, QObject* object)
         return;
     }
     m_targets.erase(it);
-    dropTableOfObject(name);
+    dropTablesOfObject(name);
     endSubscriptionsTo(name);
     Q_EMIT targetUnregistered(name);
 }
@@ -702,49 +704,65 @@ void IpcRouter::endSubscriptionsTo(const QString& name)
     }
 }
 
-void IpcRouter::dropTableOfObject(const QString& name)
+void IpcRouter::dropTablesOfObject(const QString& name)
 {
-    const auto table = m_functionInfo.constFind(name);
-    if (table != m_functionInfo.cend() && table->ofObject) {
-        m_functionInfo.erase(table);
-    }
+    const auto drop = [&name](auto& tables) {
+        const auto table = tables.constFind(name);
+        if (table != tables.cend() && table->ofObject) {
+            tables.erase(table);
+        }
+    };
+    drop(m_functionInfo);
+    drop(m_eventInfo);
 }
 
-void IpcRouter::setFunctionInfo(const QString& targetName, const QList<IpcFunctionInfo>& functions,
-                                const QObject* object)
+template<typename Info>
+void IpcRouter::setInfo(InfoTables<Info>& tables, const char* caller, const QString& targetName,
+                        const QList<Info>& entries, const QObject* object)
 {
     Q_ASSERT(thread() == QThread::currentThread());
     if (object) {
         if (target(targetName) != object) {
             return;
         }
-        const auto table = m_functionInfo.constFind(targetName);
-        if (table != m_functionInfo.cend() && !table->ofObject) {
-            if (!functions.isEmpty()) {
+        const auto table = tables.constFind(targetName);
+        if (table != tables.cend() && !table->ofObject) {
+            if (!entries.isEmpty()) {
                 qWarning(
-                    "PhosphorIpc::IpcRouter::setFunctionInfo: ignored the table of the target '%s', because the "
-                    "application gave one for the name",
-                    qPrintable(targetName));
+                    "PhosphorIpc::IpcRouter::%s: ignored the table of the target '%s', because the application gave "
+                    "one for the name",
+                    caller, qPrintable(targetName));
             }
             return;
         }
     }
-    if (functions.isEmpty()) {
-        m_functionInfo.remove(targetName);
+    if (entries.isEmpty()) {
+        tables.remove(targetName);
         return;
     }
-    QHash<QString, IpcFunctionInfo> table;
-    table.reserve(functions.size());
-    for (const IpcFunctionInfo& info : functions) {
+    QHash<QString, Info> table;
+    table.reserve(entries.size());
+    for (const Info& info : entries) {
         if (info.name.isEmpty() || table.contains(info.name)) {
-            qWarning("PhosphorIpc::IpcRouter::setFunctionInfo: ignored %s '%s' of '%s'",
+            qWarning("PhosphorIpc::IpcRouter::%s: ignored %s '%s' of '%s'", caller,
                      info.name.isEmpty() ? "an entry without a name" : "the second entry for", qPrintable(info.name),
                      qPrintable(targetName));
             continue;
         }
         table.insert(info.name, info);
     }
-    m_functionInfo.insert(targetName, FunctionTable{table, object != nullptr});
+    tables.insert(targetName, InfoTable<Info>{table, object != nullptr});
+}
+
+void IpcRouter::setFunctionInfo(const QString& targetName, const QList<IpcFunctionInfo>& functions,
+                                const QObject* object)
+{
+    setInfo(m_functionInfo, "setFunctionInfo", targetName, functions, object);
+}
+
+void IpcRouter::setEventInfo(const QString& targetName, const QList<IpcEventInfo>& events, const QObject* object)
+{
+    setInfo(m_eventInfo, "setEventInfo", targetName, events, object);
 }
 
 std::optional<IpcLockClass> IpcRouter::lockClassOf(const QString& targetName, const QString& fn) const
@@ -753,17 +771,105 @@ std::optional<IpcLockClass> IpcRouter::lockClassOf(const QString& targetName, co
     if (table == m_functionInfo.cend()) {
         return std::nullopt;
     }
-    const auto info = table->functions.constFind(fn);
-    return info == table->functions.cend() ? std::nullopt : info->lockClass;
+    const auto info = table->entries.constFind(fn);
+    return info == table->entries.cend() ? std::nullopt : info->lockClass;
 }
+
+namespace {
+
+// The entries of a table, sorted by name.
+template<typename Info>
+QList<Info> sortedInfo(const QHash<QString, Info>& table)
+{
+    QList<Info> entries = table.values();
+    std::sort(entries.begin(), entries.end(), [](const Info& a, const Info& b) {
+        return a.name < b.name;
+    });
+    return entries;
+}
+
+// The signals without a parameter that tell about a property. QML makes one
+// for each property, and nobody wrote it as an event.
+QSet<QString> propertySignals(const QObject* object)
+{
+    QSet<QString> names;
+    const QMetaObject* const meta = object ? object->metaObject() : nullptr;
+    for (int i = 0; meta && i < meta->propertyCount(); ++i) {
+        const QMetaMethod signal = meta->property(i).notifySignal();
+        if (signal.isValid() && signal.parameterCount() == 0) {
+            names.insert(QString::fromUtf8(signal.name()));
+        }
+    }
+    return names;
+}
+
+// Adds each method of the schema, and each of its arguments, that the table
+// does not describe. The table tells, and not the schema, which describes a
+// parameter of an unknown type by itself.
+template<typename Info>
+void collectWithoutDescription(const QString& target, const QJsonArray& methods, const QHash<QString, Info>& table,
+                               QStringList& names)
+{
+    for (const QJsonValue& value : methods) {
+        const QJsonObject method = value.toObject();
+        const QString name = method.value(QLatin1String("name")).toString();
+        const QString path = target + QLatin1Char('.') + name;
+        const Info info = table.value(name);
+        if (info.description.isEmpty()) {
+            names.append(path);
+        }
+        const QJsonArray params = method.value(QLatin1String("params")).toArray();
+        for (qsizetype i = 0; i < params.size(); ++i) {
+            const QString param = params.at(i).toObject().value(QLatin1String("name")).toString();
+            const bool described =
+                std::any_of(info.arguments.cbegin(), info.arguments.cend(), [&param](const IpcArgumentInfo& argument) {
+                    return argument.name == param && !argument.description.isEmpty();
+                });
+            if (param.isEmpty() || !described) {
+                names.append(QStringLiteral("%1(%2)").arg(path, param.isEmpty() ? QString::number(i + 1) : param));
+            }
+        }
+    }
+}
+
+} // namespace
 
 QList<IpcFunctionInfo> IpcRouter::functionInfo(const QString& targetName) const
 {
-    QList<IpcFunctionInfo> functions = m_functionInfo.value(targetName).functions.values();
-    std::sort(functions.begin(), functions.end(), [](const IpcFunctionInfo& a, const IpcFunctionInfo& b) {
-        return a.name < b.name;
-    });
-    return functions;
+    return sortedInfo(m_functionInfo.value(targetName).entries);
+}
+
+QList<IpcEventInfo> IpcRouter::eventInfo(const QString& targetName) const
+{
+    return sortedInfo(m_eventInfo.value(targetName).entries);
+}
+
+QStringList IpcRouter::withoutDescription() const
+{
+    QStringList names;
+    const QStringList targets = listTargets();
+    for (const QString& name : targets) {
+        const QJsonObject schema = schemaFor(name);
+        collectWithoutDescription(name, schema.value(QLatin1String("functions")).toArray(),
+                                  m_functionInfo.value(name).entries, names);
+        const QHash<QString, IpcEventInfo> events = m_eventInfo.value(name).entries;
+        const QSet<QString> automatic = propertySignals(m_targets.value(name).object.data());
+        QJsonArray signalsToDescribe;
+        const QJsonArray schemaSignals = schema.value(QLatin1String("signals")).toArray();
+        for (const QJsonValue& value : schemaSignals) {
+            const QJsonObject entry = value.toObject();
+            const QString signalName = entry.value(QLatin1String("name")).toString();
+            const bool hasParams = !entry.value(QLatin1String("params")).toArray().isEmpty();
+            if (hasParams || !automatic.contains(signalName) || events.contains(signalName)) {
+                signalsToDescribe.append(value);
+            }
+        }
+        collectWithoutDescription(name, signalsToDescribe, events, names);
+    }
+    names.sort();
+    // The overloads of a function have one entry in the table.
+    names.removeDuplicates();
+    return names;
 }
 
 QStringList IpcRouter::functionsWithoutClass() const
@@ -847,7 +953,8 @@ QJsonObject IpcRouter::schemaFor(const QString& targetName) const
     // unknown targets (see dispatch()); the convenience accessor
     // exposes the same shape callers would see by walking a real
     // registered target.
-    return IpcSchemaGenerator::schemaFor(targetName, target(targetName));
+    return IpcSchemaGenerator::schemaFor(targetName, target(targetName), functionInfo(targetName),
+                                         eventInfo(targetName));
 }
 
 QVariant IpcRouter::invoke(const QString& targetName, const QString& fn, const QVariantList& args,
@@ -1080,8 +1187,11 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
     // a result returns an undefined value, which is null in JSON.
     if (returnValue.isValid()) {
         if (const std::optional<CallError> refusal = refusedAnswer(info, call.toldReduced)) {
-            const QJsonValue result = variantToJson(returnValue);
-            if (!result.isNull() && !result.isUndefined()) {
+            // A direct invoke() can give a container of a C++ type that is
+            // too deep. It is null here, and it does hide something.
+            bool tooDeep = false;
+            const QJsonValue result = detail::variantToJson(returnValue, &tooDeep);
+            if (tooDeep || (!result.isNull() && !result.isUndefined())) {
                 return refuse(*refusal);
             }
         }
@@ -1402,7 +1512,7 @@ void IpcRouter::dispatch(QLocalSocket* socket, const QByteArray& line)
                                                QStringLiteral("unknown target '%1'").arg(req.target))));
             return;
         }
-        socket->write(writeLine(buildReply(req.id, IpcSchemaGenerator::schemaFor(req.target, obj))));
+        socket->write(writeLine(buildReply(req.id, schemaFor(req.target))));
         return;
     }
     if (req.type == QLatin1String(RequestType::Call)) {

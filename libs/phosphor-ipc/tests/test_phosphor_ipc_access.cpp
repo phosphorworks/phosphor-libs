@@ -150,6 +150,15 @@ public:
         Q_UNUSED(isReduced())
         return scripts;
     }
+    // The same, in a type that a direct invoke() does not look into.
+    Q_INVOKABLE QList<QVariantList> nestedWithoutAsking(int levels)
+    {
+        QVariantList inner{QStringLiteral("secret")};
+        for (int i = 0; i < levels; ++i) {
+            inner = QVariantList{QVariant(inner)};
+        }
+        return {inner};
+    }
     Q_INVOKABLE QJsonValue undefinedValue()
     {
         return QJsonValue(QJsonValue::Undefined);
@@ -248,6 +257,7 @@ struct Session
                                            {QStringLiteral("listLaterAsksInLoop"), IpcLockClass::Reduced},
                                            {QStringLiteral("listBuiltElsewhere"), IpcLockClass::Reduced},
                                            {QStringLiteral("undefinedValue"), IpcLockClass::Reduced},
+                                           {QStringLiteral("nestedWithoutAsking"), IpcLockClass::Reduced},
                                            {QStringLiteral("listOfScripts"), IpcLockClass::Reduced},
                                            {QStringLiteral("listThroughRouter"), IpcLockClass::Reduced},
                                            {QStringLiteral("failWithoutAsking"), IpcLockClass::Reduced},
@@ -502,7 +512,7 @@ IpcTarget { target: "windows"; functions: [{ name: "close", lockClass: "allowed"
         RouterFixture fixture;
         QQmlEngine engine;
         IpcEngine::install(&engine, &fixture.router);
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("'open' is not a lockClass")));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("'open' is not a value of lockClass")));
         const std::unique_ptr<QObject> theme = create(engine, R"(import PhosphorIpcTest 1.0
 IpcTarget {
     target: "theme"
@@ -1025,6 +1035,21 @@ IpcTarget {
         QCOMPARE(variantToJson(directList).toArray(), QJsonArray{reduced});
         session.locked = false;
         QVERIFY(writeLine(session.call(QStringLiteral("windows"), list)).contains("secret"));
+    }
+
+    void deepResultOfADirectCallIsRefused()
+    {
+        Session session;
+        QVERIFY(session.start());
+        const QString function = QStringLiteral("nestedWithoutAsking");
+        for (const int levels : {1, MaxVariantNesting}) {
+            session.locked = true;
+            IpcRouter::InvokeOutcome outcome = IpcRouter::InvokeOutcome::Ok;
+            QString message;
+            QVERIFY(!session.fixture.router.invoke(QStringLiteral("windows"), function, {levels}, &outcome, &message)
+                         .isValid());
+            QVERIFY(outcome != IpcRouter::InvokeOutcome::Ok);
+        }
     }
 
     // A script object that holds a list property of a C++ object reads it
