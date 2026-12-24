@@ -303,3 +303,26 @@ target_link_libraries(test_surfaceoutput
 )
 add_dependencies(test_surfaceoutput phosphorwayland-qpa)
 set_tests_properties(test_surfaceoutput PROPERTIES TIMEOUT 60)
+
+# ForeignToplevelManager with windows that are open before it exists, with the Wayland platform of Qt and the QPA plugin
+# of this build against an in-process server. The program sets QT_QPA_PLATFORM itself.
+phosphorwayland_test_server_protocol(wlr-foreign-toplevel-management-unstable-v1)
+add_library(phosphorwayland_test_foreigntoplevel_server STATIC
+    ${_pw_test_gen_dir}/wlr-foreign-toplevel-management-unstable-v1-server-protocol.h
+    ${_pw_test_gen_dir}/wlr-foreign-toplevel-management-unstable-v1-protocol.c
+)
+set_target_properties(phosphorwayland_test_foreigntoplevel_server PROPERTIES UNITY_BUILD OFF AUTOMOC OFF)
+target_include_directories(phosphorwayland_test_foreigntoplevel_server PUBLIC ${_pw_test_gen_dir})
+target_link_libraries(phosphorwayland_test_foreigntoplevel_server PUBLIC Wayland::Server)
+
+phosphorwayland_add_test(test_foreigntoplevel)
+target_compile_definitions(test_foreigntoplevel PRIVATE
+    PHOSPHORWAYLAND_QPA_PLUGIN="$<TARGET_FILE:phosphorwayland-qpa>")
+target_link_libraries(test_foreigntoplevel
+    PRIVATE
+        phosphorwayland_test_foreigntoplevel_server
+        phosphorwayland_test_surfaceoutput_server
+        Wayland::Client
+)
+add_dependencies(test_foreigntoplevel phosphorwayland-qpa)
+set_tests_properties(test_foreigntoplevel PROPERTIES TIMEOUT 60)

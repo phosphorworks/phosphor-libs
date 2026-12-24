@@ -28,9 +28,8 @@ class ForeignToplevel;
  * one ForeignToplevel per window. Suitable for taskbars, window-lists,
  * window switchers, IME candidate lists, etc.
  *
- * Construct one per process — the manager binds the protocol global on
- * the first instance and Wayland keeps a per-binding event stream, so a
- * second binding would receive a duplicate stream of toplevels.
+ * Construct one per process. Each instance has its own object of the
+ * protocol, so a second one receives a duplicate stream of toplevels.
  *
  * Threading: every method MUST be called from the GUI thread.
  *
