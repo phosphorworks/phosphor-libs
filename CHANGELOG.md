@@ -184,6 +184,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-wayland: `ForeignToplevelManager` lists the windows that are open when the program starts. Before, the
+  integration bound `zwlr_foreign_toplevel_manager_v1` when Qt started. The first events came before the manager
+  listened, so a shell that started again did not know the open windows.
+- phosphor-wayland: each `ForeignToplevelManager` has its own object of the protocol. Before, a second manager in a
+  process listed no windows, and the end of one manager stopped the events of the other one.
 - phosphor-wayland: a lock surface and a layer surface request the output of the screen that they were given. Before, Qt
   moved a window without a position to the screen at 0,0. With two monitors, both lock surfaces then requested the same
   output, and the compositor ended the client for `duplicate_output`.
