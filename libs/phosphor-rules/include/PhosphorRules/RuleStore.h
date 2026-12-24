@@ -48,7 +48,7 @@ namespace PhosphorRules {
  * the daemon (a standalone settings app or layout editor) can
  * opt into cross-process auto-reload via @ref RuleStoreWatcher, which
  * watches the file and drives @ref load() on external writes. The store's
- * idempotent @ref load() (it emits only on a real content change) makes that
+ * idempotent @ref load() (it emits no change for unchanged content) makes that
  * watcher's self-write events harmless without any extra bookkeeping here.
  */
 class PHOSPHORRULES_EXPORT RuleStore : public QObject
@@ -116,7 +116,8 @@ public:
     /// in-memory set and emits @ref rulesChanged only when a valid read
     /// differs from the in-memory set. An idempotent re-load of an unchanged
     /// file does not emit (downstream cache flushes would otherwise fire for
-    /// nothing).
+    /// nothing), unless the last emission was @c false: then @c true tells that
+    /// the file has the rules.
     void load();
 
     /// Persist the in-memory set to disk under an advisory file lock. Re-reads
@@ -125,7 +126,8 @@ public:
     /// while preserving unknown top-level JSON fields, and writes atomically
     /// via temp file + rename. Returns false on lock failure, unreadable or
     /// truncated disk state, or I/O failure. Does not emit @ref rulesChanged
-    /// (the in-memory state did not change).
+    /// (the in-memory state did not change). After an emission of @c false, the
+    /// next @ref load() or mutator call with unchanged rules emits the @c true.
     bool save();
 
     // ─── Mutation — every mutator persists then emits rulesChanged ────────
@@ -133,13 +135,23 @@ public:
     // Every mutator keeps the in-memory set and the on-disk file consistent:
     // the in-memory set is updated first, then persisted. A failed `save()`
     // makes the mutator return false — the in-memory set still reflects the
-    // requested change, but the caller knows the file is now stale.
+    // requested change, but the caller knows the file is now stale. Only
+    // commitAllRules() keeps the old set then.
 
-    /// Replace the entire rule list. Invalid rules are dropped. A no-op
-    /// replacement (the incoming list equals the current set) skips the
-    /// persist and the emit and returns true. Returns false only on an I/O
-    /// failure while persisting an actual change.
+    /// Replace the entire rule list. Invalid rules are dropped. Returns false
+    /// when the file was not written. A list that equals the current set
+    /// writes nothing when the last save reached a file that can still be read.
+    /// Else it tries to write again. It emits only the @c true that is still
+    /// missing after an emission of @c false. True means that the change
+    /// is in the file, merged with the changes of other writers as @ref save()
+    /// does it. A rule that another writer removed or changed can thus differ
+    /// until the next @ref load().
     bool setAllRules(const QList<Rule>& rules);
+
+    /// As @ref setAllRules, but all or nothing: it writes the file first. When
+    /// that fails, the rules in memory stay as they were, @ref rulesChanged is
+    /// not emitted, and this returns false.
+    bool commitAllRules(const QList<Rule>& rules);
 
     /// Append a rule. Returns false if the rule is invalid, its id collides
     /// with an existing rule (no persist, no emit), or the persist failed.
@@ -154,17 +166,19 @@ public:
     bool removeRule(const QUuid& id);
 
     /// Set the enabled flag of the rule with @p id. Returns false if no
-    /// such rule exists or the persist failed. A no-op change (already at
-    /// @p enabled) returns true without persisting or emitting.
+    /// such rule exists or the persist failed. An unchanged value acts as an
+    /// unchanged list in @ref setAllRules.
     bool setRuleEnabled(const QUuid& id, bool enabled);
 
     /// Set the priority of the rule with @p id. Returns false if no such
-    /// rule exists or the persist failed. A no-op change returns true
-    /// without persisting/emitting.
+    /// rule exists or the persist failed. An unchanged value acts as an
+    /// unchanged list in @ref setAllRules.
     bool setRulePriority(const QUuid& id, int priority);
 
 Q_SIGNALS:
     /// Emitted whenever the in-memory rule set changes (load or any mutator).
+    /// It is also emitted with @c true when a load or a mutator finds that the
+    /// file now has the rules of an earlier emission with @c false.
     ///
     /// @p persisted reports whether the change was written to disk
     /// successfully. @c true is the normal case (and is always true for a
@@ -175,11 +189,22 @@ Q_SIGNALS:
     void rulesChanged(bool persisted);
 
 private:
+    /// Merge @p rules with the file and write it.
+    bool writeRules(const QList<Rule>& rules);
+    /// The result of a change that changes nothing in memory. It writes the
+    /// rules that an earlier save did not.
+    bool saveUnchanged();
+    void announce(bool persisted);
+
     QString m_filePath;
     RuleSet m_ruleSet;
     QList<Rule> m_baseRules;
     bool m_loadFailed = false;
     bool m_blankFile = false;
+    // The file has the rules in memory.
+    bool m_persisted = true;
+    // The value of the last rulesChanged.
+    bool m_announcedPersisted = true;
 };
 
 } // namespace PhosphorRules
