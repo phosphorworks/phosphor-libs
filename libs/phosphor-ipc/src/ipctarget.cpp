@@ -3,6 +3,7 @@
 
 #include <PhosphorIpc/IpcTarget.h>
 
+#include <PhosphorIpc/IpcAccess.h>
 #include <PhosphorIpc/IpcEngine.h>
 #include <PhosphorIpc/IpcProtocol.h>
 #include <PhosphorIpc/IpcRouter.h>
@@ -11,10 +12,16 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QLatin1String>
+#include <QList>
 #include <QMetaType>
 #include <QQmlEngine>
 #include <QVariant>
+#include <QVariantMap>
 #include <QtGlobal>
+
+#include <optional>
+#include <utility>
 
 namespace PhosphorIpc {
 
@@ -34,6 +41,20 @@ void registerJsValueConverter()
 // library from a program that uses no symbol of it. Such a program calls
 // registerVariantConverter() itself.
 Q_CONSTRUCTOR_FUNCTION(registerJsValueConverter)
+
+std::optional<IpcLockClass> lockClassFromName(const QString& name)
+{
+    if (name == QLatin1String("refused")) {
+        return IpcLockClass::Refused;
+    }
+    if (name == QLatin1String("reduced")) {
+        return IpcLockClass::Reduced;
+    }
+    if (name == QLatin1String("allowed")) {
+        return IpcLockClass::Allowed;
+    }
+    return std::nullopt;
+}
 
 } // namespace
 
@@ -77,6 +98,55 @@ void IpcTarget::setTarget(const QString& name)
     }
     m_target = name;
     Q_EMIT targetChanged();
+}
+
+QVariantList IpcTarget::functions() const
+{
+    return m_functions;
+}
+
+void IpcTarget::setFunctions(const QVariantList& functions)
+{
+    if (m_functions == functions) {
+        return;
+    }
+    m_functions = functions;
+    if (m_registered) {
+        applyFunctions();
+    }
+    Q_EMIT functionsChanged();
+}
+
+void IpcTarget::applyFunctions()
+{
+    if (!m_router || (m_functions.isEmpty() && !m_gaveFunctions)) {
+        return;
+    }
+    m_gaveFunctions = true;
+    QList<IpcFunctionInfo> table;
+    table.reserve(m_functions.size());
+    for (const QVariant& entry : std::as_const(m_functions)) {
+        const QVariantMap map = entry.toMap();
+        IpcFunctionInfo info;
+        info.name = map.value(QStringLiteral("name")).toString();
+        info.timeoutMs = map.value(QStringLiteral("timeoutMs")).toInt();
+        if (const QVariant value = map.value(QStringLiteral("lockClass")); value.isValid()) {
+            info.lockClass = lockClassFromName(value.toString());
+            if (!info.lockClass) {
+                qWarning("PhosphorIpc::IpcTarget '%s': '%s' is not a lockClass (refused, reduced, allowed) of '%s'",
+                         qPrintable(m_target), qPrintable(value.toString()), qPrintable(info.name));
+            }
+        }
+        table.append(info);
+    }
+    // With this object: the router can have given the name to another
+    // target since, and then ignores the table.
+    m_router->setFunctionInfo(m_target, table, this);
+}
+
+bool IpcTarget::isReduced() const
+{
+    return IpcCallContext::isReduced();
 }
 
 void IpcTarget::sendErrorReply(const QString& message)
@@ -152,6 +222,7 @@ void IpcTarget::componentComplete()
         return;
     }
     m_registered = true;
+    applyFunctions();
 }
 
 } // namespace PhosphorIpc

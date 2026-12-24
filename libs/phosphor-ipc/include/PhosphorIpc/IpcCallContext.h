@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include <PhosphorIpc/IpcAccess.h>
 #include <PhosphorIpc/IpcPendingReply.h>
 #include <PhosphorIpc/phosphoripccore_export.h>
 
@@ -77,7 +78,8 @@ protected:
     // call replaces the error. Outside a wire call it does nothing. After deferReply()
     // the error still goes out when the method returns, unless the pending
     // reply has answered the call already, and the pending reply then has
-    // nothing left to answer.
+    // nothing left to answer. While the access check reduces the call, ask
+    // isReduced() first (see there), also after deferReply().
     void sendErrorReply(const QString& message);
 
     // sendErrorReply() with a `code` of the target, for a failure that a
@@ -104,6 +106,42 @@ protected:
     // getsockopt).
     [[nodiscard]] qint64 connectionPid() const;
 
+    // True when the application's access check reduces the running wire call
+    // now (IpcAccess::Kind::Reduce, for example because the session is
+    // locked). A query then leaves out its private fields. An action does
+    // only the part that is allowed, and fails with SESSION_LOCKED for the
+    // rest.
+    //
+    // Each method of the class Reduced asks, also before it sends an error.
+    // The router replaces a result or an error of a reduced call with
+    // SESSION_LOCKED when the target did not ask. Ask one time, after the
+    // last wait of the method, and build the whole answer from that value.
+    // The router cannot see an answer that mixes two of them. It forgets a
+    // true answer in two cases, both while the check does not reduce the
+    // call: when isReduced() tells anyone that a call is not reduced, and
+    // when a direct IpcRouter::invoke returns. If the session locks again,
+    // the client gets SESSION_LOCKED. This reaches the calls that run now,
+    // and the deferred calls of their routers and of the router that was
+    // asked. A job that answers calls of two routers with one result asks
+    // both pending replies when it builds that result.
+    //
+    // A method that defers its reply asks IpcPendingReply::isReduced() when
+    // it answers. A true answer of this function does not count for it, and
+    // the function does not know the call after the method returned.
+    //
+    // Another object that the method calls can ask through its own context,
+    // and so can a slot in a nested event loop. The answer is true when the
+    // check reduces or refuses one of the calls that run now. That does
+    // not count as the question of the call's target. A method that lets
+    // another object build its answer therefore asks too, and gives the
+    // value to that object. The router cannot tell the method from another
+    // function of the same object that asks: one that the method calls, or a
+    // slot that QCoreApplication::processEvents runs.
+    //
+    // False when no wire call runs. An event that a target sends then needs
+    // the lock state from the application.
+    [[nodiscard]] bool isReduced() const;
+
     // Defers the running wire call's reply. The router sends nothing when
     // the method returns, and drops its return value. The call is answered
     // through the returned object (finish or fail) or, if that object goes
@@ -122,6 +160,7 @@ protected:
 
 private:
     friend class IpcRouter;
+    friend class IpcPendingReply;
 
     // One wire call that runs on this thread. A call made from inside
     // another (a nested event loop) keeps the outer one to restore.
@@ -134,6 +173,8 @@ private:
         int loopLevel = 0;
         // The error of sendErrorReply(). An empty code is CALL_FAILED.
         bool failed = false;
+        // The router failed the call, and the text is its own.
+        bool failedByRouter = false;
         QString code;
         QString message;
         QJsonObject detail;
@@ -145,12 +186,24 @@ private:
         quint64 connectionId = 0;
         qint64 connectionPid = 0;
         qint64 requestId = 0;
+        // What the access check saw, on the stack of the router, and
+        // whether the target asked and was told that the call is reduced,
+        // and nobody was told otherwise since.
+        const IpcCallInfo* info = nullptr;
+        bool toldReduced = false;
         // Set by deferReply(). pendingToken is the router's key for the
         // pending reply, 0 when the call came from no connection.
         bool deferred = false;
         quint64 pendingToken = 0;
     };
     static Call*& current();
+    // Something was told that a call is not reduced, or got an answer that
+    // is not. What it builds can become a part of the answer of each running
+    // call, and of each deferred answer of `router` and of their routers. So
+    // this clears "told reduced" for each of them, except for a call that
+    // the check still reduces: then the asker runs for a function that the
+    // check allows.
+    static void forgetReduced(IpcRouter& router);
     [[nodiscard]] Call* call() const;
     // Warns when this object's method runs a wire call further out, at
     // another event loop level: `what` was called from a slot of a nested

@@ -50,6 +50,21 @@ class PHOSPHORIPC_EXPORT IpcTarget : public QObject, public QQmlParserStatus, pr
     // the mark (detail::firstUserMethodIndex in ipcrouterdetail.h).
     Q_CLASSINFO("PhosphorIpc.Wrapper", "true")
     Q_PROPERTY(QString target READ target WRITE setTarget NOTIFY targetChanged)
+    // The function table of the target, as IpcRouter::setFunctionInfo takes
+    // it from a C++ target. Each entry is an object:
+    //
+    //     functions: [
+    //         { name: "status", lockClass: "reduced" },
+    //         { name: "scan", lockClass: "refused", timeoutMs: 10000 },
+    //     ]
+    //
+    // When C++ gave a table for the name, without an object, that one stays,
+    // and the router ignores this property with a warning.
+    //
+    // `lockClass` is "refused", "reduced" or "allowed". Without it, or with
+    // another value (which warns), the function has no class. `timeoutMs`
+    // is optional.
+    Q_PROPERTY(QVariantList functions READ functions WRITE setFunctions NOTIFY functionsChanged)
 public:
     explicit IpcTarget(QObject* parent = nullptr);
     ~IpcTarget() override;
@@ -58,6 +73,9 @@ public:
     [[nodiscard]] QString target() const;
     void setTarget(const QString& name);
 
+    [[nodiscard]] QVariantList functions() const;
+    void setFunctions(const QVariantList& functions);
+
     // Push an event to every subscriber for (target, signalName).
     // QML plugin authors call this whenever a wire-visible state
     // transition happens, explicit per-transition, in contrast
@@ -65,6 +83,11 @@ public:
     // serialized to JSON via the router's variant-to-JSON helper
     // (the same one used for sync call return values), so any
     // QVariantList-shaped payload works.
+    //
+    // The access check does not cover events. Leave private content out of
+    // `args` while the session is locked, and send the state again after the
+    // unlock. Take the lock state from the application: isReduced() is false
+    // outside a call.
     Q_INVOKABLE void emitEvent(const QString& signalName, const QVariantList& args = {});
 
     // Fails the wire call that runs the QML function, as
@@ -80,6 +103,12 @@ public:
     // An empty code sends CALL_FAILED.
     Q_INVOKABLE void sendError(const QString& code, const QString& message, const QVariantMap& detail = {});
 
+    // True when the access check of the application reduces the wire call
+    // that runs the QML function (IpcCallContext::isReduced). A function of
+    // the class "reduced" asks one time, before it builds its answer or sends
+    // an error. Without that question, the client gets SESSION_LOCKED.
+    Q_INVOKABLE bool isReduced() const;
+
     // QQmlParserStatus, register with the router after QML has
     // finished setting up the item (so the `target` property is
     // populated).
@@ -88,9 +117,16 @@ public:
 
 Q_SIGNALS:
     void targetChanged();
+    void functionsChanged();
 
 private:
+    // Gives the router the table of `functions`.
+    void applyFunctions();
+    // Whether the item gave the router a table.
+    bool m_gaveFunctions = false;
+
     QString m_target;
+    QVariantList m_functions;
     QPointer<IpcRouter> m_router;
     bool m_registered = false;
 };

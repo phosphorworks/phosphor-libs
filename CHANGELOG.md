@@ -15,14 +15,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-ipc: add `PhosphorIpc::PhosphorIpcCore`, which holds the router, the client, the wire format and the call
   context without `Qt6::Qml`. `PhosphorIpc::PhosphorIpc` keeps `IpcTarget` and `IpcEngine`, and passes the core on, so
   its users keep their link lines. A program that returns a `QJSValue` from a C++ target, and uses no symbol of
-  `PhosphorIpc`, registers the conversion itself. `PhosphorIpcCli` and phosphor-mcp-ipc link only the core. `find_package(PhosphorIpc)` takes
-  the components `Core`, `Cli` and `Qml`. Add `registerVariantConverter()`, which gives `variantToJson()` the
-  conversion of a type of another library.
+  `PhosphorIpc`, registers the conversion itself. `PhosphorIpcCli` and phosphor-mcp-ipc link only the core.
+  `find_package(PhosphorIpc)` takes the components `Core`, `Cli` and `Qml`. Add `registerVariantConverter()`, which
+  gives `variantToJson()` the conversion of a type of another library.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: a target fails a call with a code, a message and a detail object:
   `IpcCallContext::sendErrorReply(code, message, detail)`, `IpcPendingReply::fail(code, message, detail)` and
   `IpcTarget.sendError(code, message, detail)` in QML. `ErrorCode` has the codes that all targets share, and an
   `INVALID_ARG` error of the router names the argument in its detail.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: add a function table and an access check (`IpcAccess.h`). `IpcRouter::setFunctionInfo()` and
+  `IpcTarget.functions` give each function a lock class and a time limit. `functionInfo()` reads the table, and
+  `functionsWithoutClass()` names the functions without a class. `IpcRouter::setAccessCheck()` takes the check of the
+  application, which allows, reduces or refuses each call. The router asks it before it reads the arguments, and again
+  before the answer goes out. `isReduced()` of the call context, the pending reply and `IpcTarget` tells a target that
+  its call is reduced. A reduced call whose target does not ask gets `SESSION_LOCKED`.
+  `IpcRouter::invoke()` gives the JavaScript value of a QML function back as a native value, such as a `QVariantMap`.
+  `IpcRouter::InvokeOutcome` has the new value `Denied`.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-paths: add `appDataSubdirFor()` and `appStateDirFor()` (`SuiteDirectories.h`) for cross-app suite data and
   state directory lookups. Both validate the directory name and return an empty string for invalid input.
@@ -65,6 +74,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - **Breaking:** phosphor-control: `ModuleMetadata` adds `version`, `appDirectory`, `releaseNotes`, and `issuesUrl`
   fields. This changes the struct layout, so consumers of `PhosphorControl` must rebuild.
   ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))
+- **Breaking:** phosphor-ipc: `IpcRouter`, `IpcTarget`, `IpcCallContext::Call` and `IpcPendingReply` have new
+  members, and the router and the client are now in `libPhosphorIpcCore`. Rebuild each program that uses them.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - **Breaking:** phosphor-audio: remove `CavaSpectrumProvider`, `SpectrumFrameParser`, `SpectrumOptions::inputMethod`,
   and `inputMethodFromSetting()`. `PhosphorAudio` now links `libpipewire-0.3 >= 1.0.0` privately behind a pimpl and
   captures desktop monitor audio natively. Rebuild consumers against `PipeWireSpectrumProvider`.

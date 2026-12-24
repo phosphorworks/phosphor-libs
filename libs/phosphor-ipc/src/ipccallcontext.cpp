@@ -59,6 +59,7 @@ void IpcCallContext::sendErrorReply(const QString& code, const QString& message,
 {
     if (Call* running = call()) {
         running->failed = true;
+        running->failedByRouter = false;
         running->code = code;
         running->message = message;
         running->detail = detail;
@@ -79,6 +80,39 @@ qint64 IpcCallContext::connectionPid() const
     return running ? running->connectionPid : 0;
 }
 
+bool IpcCallContext::isReduced() const
+{
+    bool reduced = false;
+    if (Call* running = call()) {
+        reduced = running->router->isReducedNow(*running->info);
+        running->toldReduced = reduced;
+    } else {
+        // Another object, or a slot of a nested event loop. It works for one
+        // of the running calls, and nothing tells which. "Reduced" does not
+        // go into their records, because their targets did not ask.
+        for (const Call* outer = current(); outer && !reduced; outer = outer->outer) {
+            reduced = outer->router->isReducedNow(*outer->info);
+        }
+    }
+    if (!reduced && current()) {
+        forgetReduced(*current()->router);
+    }
+    return reduced;
+}
+
+void IpcCallContext::forgetReduced(IpcRouter& router)
+{
+    router.forgetReducedPendingCalls();
+    for (Call* running = current(); running; running = running->outer) {
+        if (!running->router->isReducedNow(*running->info)) {
+            running->toldReduced = false;
+        }
+        if (running->router != &router) {
+            running->router->forgetReducedPendingCalls();
+        }
+    }
+}
+
 IpcPendingReply IpcCallContext::deferReply()
 {
     Call* running = call();
@@ -92,12 +126,12 @@ IpcPendingReply IpcCallContext::deferReply()
         qWarning(
             "PhosphorIpc::IpcCallContext::deferReply: the call is deferred already; the second deferral holds "
             "no call");
-        return {};
+        return IpcPendingReply(running->router, *running->info);
     }
     running->deferred = true;
     // A direct IpcRouter::invoke has no client to answer later.
-    if (running->connectionId == 0 || !running->router) {
-        return {};
+    if (running->connectionId == 0) {
+        return IpcPendingReply(running->router, *running->info);
     }
     return running->router->deferCall(*running);
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include <PhosphorIpc/IpcAccess.h>
 #include <PhosphorIpc/IpcCallContext.h>
 #include <PhosphorIpc/phosphoripccore_export.h>
 
@@ -224,6 +225,63 @@ public:
     // {"type":"error","id":<subscriptionId>,"code":"NO_SUCH_TARGET",...}.
     void unregisterTarget(const QString& name, QObject* object = nullptr);
 
+    // Sets the function table of the target `target`: what the router and
+    // its users know about each function beside its signature. It replaces
+    // the whole table, and an empty list removes it. The table belongs to
+    // the name, so it can come before registerTarget(), and it stays after
+    // unregisterTarget(). A second entry for a name is ignored with a
+    // warning. A call that already runs, or waits for its deferred answer,
+    // keeps the class that it started with.
+    //
+    // With `object`, the table belongs to that target: it goes away when the
+    // object is unregistered or destroyed, so a later target of the name
+    // does not get its classes. The call does nothing when `object` is not
+    // the registered target. It also does nothing, with a warning, when the
+    // name has a table without an object: the application set those classes,
+    // and a target cannot loosen them. IpcTarget.functions of a QML target
+    // works so.
+    void setFunctionInfo(const QString& target, const QList<IpcFunctionInfo>& functions,
+                         const QObject* object = nullptr);
+
+    // The function table of `target`, sorted by name. Empty without a table.
+    [[nodiscard]] QList<IpcFunctionInfo> functionInfo(const QString& target) const;
+
+    // Every function of the registered targets that has no lock class, as
+    // "target.function", sorted. An application's test compares it with an
+    // empty list, because an access check refuses such a function while the
+    // session is locked.
+    [[nodiscard]] QStringList functionsWithoutClass() const;
+
+    // Sets the check that decides whether a call runs. The router asks it
+    // for each call of a function that exists, before it converts the
+    // arguments, for C++ and QML targets, and also for a direct invoke().
+    // It asks again when a call answers with a result or an error, now or
+    // deferred, because the session can have been locked since the call
+    // started. A function that locks the session and returns a value
+    // therefore needs a class that the check allows. An answer without a
+    // result has nothing to hide, and goes out unchecked. No target checks the
+    // access itself: see IpcAccess for the decisions, and isReduced() of
+    // IpcCallContext and IpcPendingReply for a reduced call.
+    //
+    // An answer of a reduced call goes out only when its target asked
+    // isReduced() and was last told true, and the router did not forget that
+    // since (see IpcCallContext::isReduced). In all other cases the client
+    // gets SESSION_LOCKED. This includes an error that the target sends
+    // before it asks, because its text and its detail can be private.
+    //
+    // The check does not cover events. A target that sends an event with
+    // private content needs the lock state from the application (see
+    // broadcastEvent and sendEvent).
+    //
+    // The check runs inside router calls. It must return at once. It must
+    // not throw, run an event loop, call the router or delete a target. A
+    // router without a check warns one time when a client calls a function
+    // that has a class. An application with more than one router sets it
+    // on each of them. An empty check, the default, allows each call.
+    void setAccessCheck(IpcAccessCheck check);
+    // Whether a check is set, for the test of an application that needs one.
+    [[nodiscard]] bool hasAccessCheck() const;
+
     [[nodiscard]] QStringList listTargets() const;
 
     // Look up the live QObject backing a target. Returns nullptr if
@@ -259,6 +317,10 @@ public:
         // a direct invoke() there is no client to answer later: the return
         // value is dropped and the pending reply holds no call.
         Deferred,
+        // The access check refused the call. The method did not run, or the
+        // router dropped its answer (see setAccessCheck). The error message
+        // is the check's or the router's.
+        Denied,
     };
 
     // Synchronously invoke target.fn(args). Returns the function's
@@ -268,7 +330,12 @@ public:
     // A target that inherits IpcCallContext runs the method as a wire
     // call, and can fail it with sendErrorReply (CallFailed). The call
     // comes from no connection: IpcCallContext::connectionId() and
-    // connectionPid() are 0.
+    // connectionPid() are 0. A JavaScript value comes back as the native
+    // value that its registered converter gives, such as a QVariantMap for
+    // an object of an untyped QML function. This includes the entries of a
+    // QVariantList, a QVariantMap and a QVariantHash. A JavaScript value in
+    // another container comes back as it is, and its getters then run
+    // outside the call, where isReduced() is false.
     QVariant invoke(const QString& target, const QString& fn, const QVariantList& args,
                     InvokeOutcome* outcome = nullptr, QString* errorMessage = nullptr);
 
@@ -279,6 +346,12 @@ public:
     // wire-visible state transition happens, which is more explicit
     // than auto-introspecting QObject signals. Called off the router's
     // thread it sends nothing (with a warning; debug builds assert).
+    //
+    // The access check does not cover events, so the target keeps private
+    // content out of them. An event belongs to no call: the target takes the
+    // lock state from the application, and not from isReduced(), which is
+    // false outside a call. A target that left something out sends its state
+    // again after the unlock.
     void broadcastEvent(const QString& target, const QString& signalName, const QJsonArray& args);
 
     // Whether a client connection subscribes to (target, signalName) now:
@@ -317,6 +390,12 @@ public:
     // assert). The same output limit applies as for broadcastEvent: a
     // connection more than 16 MiB behind is closed (with a warning) and
     // the call returns false.
+    //
+    // The access check does not cover events, also not the output of a
+    // call. A method asks IpcCallContext::isReduced() before it sends
+    // private content. A deferred job asks IpcPendingReply::isReduced()
+    // before each event, because the session can have been locked since the
+    // last one.
     bool sendEvent(quint64 connectionId, const QString& target, const QString& signalName, const QJsonArray& args);
     // sendEvent(), which also sets `*lineBytes` (when not null) to the
     // size of the line it wrote, its '\n' included: the bytes the client
@@ -370,11 +449,15 @@ private:
     friend class IpcCallContext;
     friend class IpcPendingReply;
 
-    // A deferred call waiting for its answer: where the answer goes.
+    // A deferred call waiting for its answer: where the answer goes, and
+    // what the access check needs to decide about it again.
     struct PendingCall
     {
-        quint64 connectionId = 0;
+        IpcCallInfo info;
         qint64 requestId = 0;
+        // Whether the target asked the pending reply and was told that the
+        // call is reduced, and nobody was told otherwise since.
+        bool toldReduced = false;
     };
 
     // An open connection: its id, and the process ID of the client that
@@ -408,6 +491,28 @@ private:
     // was queued on an open connection.
     bool finishPendingCall(quint64 token, const QJsonValue& result);
     bool failPendingCall(quint64 token, const QString& code, const QString& message, const QJsonObject& detail);
+    // Whether the check reduces or refuses the call now.
+    [[nodiscard]] bool isReducedNow(const IpcCallInfo& info) const;
+    // Notes what isReduced() told the target about the pending call
+    // `token`, when there is one.
+    void noteToldReduced(quint64 token, bool reduced);
+    // Clears "told reduced" of each pending call that is not reduced now.
+    void forgetReducedPendingCalls();
+    // Asks the check before a result or an error of the target goes out. The
+    // error that goes out in place of it: the check refuses the call by now,
+    // or it reduces the call, and the target never asked or was last told
+    // that the call is not reduced.
+    [[nodiscard]] std::optional<CallError> refusedAnswer(const IpcCallInfo& info, bool toldReduced) const;
+    // Answers a call that its target dropped with CALL_ABANDONED.
+    void abandonPendingCall(quint64 token);
+    // The decision of the access check about a call. Allow without a check.
+    [[nodiscard]] IpcAccess checkAccess(const IpcCallInfo& info) const;
+    // Removes the table that the target `name` gave with its object.
+    void dropTableOfObject(const QString& name);
+    // The class of a function in the function tables.
+    [[nodiscard]] std::optional<IpcLockClass> lockClassOf(const QString& target, const QString& fn) const;
+    // The error of a call that the check refused.
+    static CallError deniedError(const IpcCallInfo& info, const IpcAccess& access);
     // Takes the pending call `token` out of the books, or nothing when no
     // call waits under it.
     std::optional<PendingCall> takePendingCall(quint64 token);
@@ -505,6 +610,18 @@ private:
     quint64 m_socketDevice = 0;
     quint64 m_socketInode = 0;
     QHash<QString, TargetEntry> m_targets;
+    // The function tables by target name, and then by function name. A
+    // table is there with or without a registered target of its name.
+    struct FunctionTable
+    {
+        QHash<QString, IpcFunctionInfo> functions;
+        // The table goes away with the registered target.
+        bool ofObject = false;
+    };
+    QHash<QString, FunctionTable> m_functionInfo;
+    IpcAccessCheck m_accessCheck;
+    // The warning about a function table without a check came.
+    bool m_warnedWithoutCheck = false;
     // Per-socket subscription list; lets disconnect cleanup walk one
     // socket's subscriptions without scanning the whole router.
     QHash<QLocalSocket*, QList<Subscription>> m_subscriptionsBySocket;

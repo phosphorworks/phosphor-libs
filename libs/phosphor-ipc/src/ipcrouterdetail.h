@@ -9,6 +9,7 @@
 #include <QMetaMethod>
 #include <QMetaObject>
 #include <QObject>
+#include <QVariant>
 
 #include <cstring>
 
@@ -89,6 +90,11 @@ inline constexpr qint64 MaxBytesToWrite = 16 * 1024 * 1024;
     }
     return QObject::staticMetaObject.methodCount();
 }
+
+// `value` in the form that its registered converter gives it, for a type
+// that has one (registerVariantConverter), also inside a list, a map or a
+// hash. Else `value` as it is.
+[[nodiscard]] QVariant convertRegistered(const QVariant& value);
 
 // True when a class nearer to the object's own class declares a method of
 // the same name as `method`. Such a declaration hides every declaration

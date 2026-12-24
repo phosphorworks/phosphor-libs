@@ -6,6 +6,7 @@
 // surface can `#include <PhosphorIpc/PhosphorIpc.h>`; targeted
 // consumers should include the specific header they need.
 
+#include <PhosphorIpc/IpcAccess.h>
 #include <PhosphorIpc/IpcCallContext.h>
 #include <PhosphorIpc/IpcClient.h>
 #include <PhosphorIpc/IpcEngine.h>

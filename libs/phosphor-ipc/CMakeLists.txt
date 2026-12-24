@@ -80,6 +80,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 set(phosphoripccore_public_HDRS
+    include/PhosphorIpc/IpcAccess.h
     include/PhosphorIpc/IpcCallContext.h
     include/PhosphorIpc/IpcClient.h
     include/PhosphorIpc/IpcPendingReply.h
