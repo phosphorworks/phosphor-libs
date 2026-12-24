@@ -61,6 +61,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `phosphor_gtest_discover_tests()` and `phosphor_check_test_isolation()`. An app names the variables of its own
   sockets with it, and each test gets a path where nothing listens.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-fsloader: add `FileLock` (`FileLock.h`), an RAII POSIX advisory lock on a `<path>.lock` sidecar file with
+  mode `0600`, bounded retry timeout, and inode-checked cleanup.
+  ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))
+- phosphor-rules: add `RuleStore::loadFailed()` and `RuleStore::blankFile()` to report unreadable or truncated rule
+  files.
+  ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))
+- phosphor-config: add `MigrationRunner::hasPendingSteps()` to test whether a document needs migration without running
+  step callbacks.
+  ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))
 - phosphor-paths: add `appDataSubdirFor()` and `appStateDirFor()` (`SuiteDirectories.h`) for cross-app suite data and
   state directory lookups. Both validate the directory name and return an empty string for invalid input.
   ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))
@@ -103,6 +112,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   parameter that a call can leave out. Before, it had one function for each number of arguments. The manifests of
   phosphor-mcp-ipc work as before.
   ([workspace#208](https://github.com/phosphorworks/workspace/issues/208))
+- **Breaking:** phosphor-rules: `RuleStore` adds merge-baseline and load-state members, which changes its object layout.
+  Rebuild consumers of `PhosphorRules`. `RuleStore::save()` now acquires `PhosphorFsLoader::FileLock`, re-reads disk,
+  runs a 3-way merge by rule ID and rule field, and keeps unknown top-level JSON keys.
+  ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))
+- phosphor-config: `PhosphorConfig` now links `PhosphorFsLoader` privately. `JsonBackend` and
+  `MigrationRunner::runOnFile()` now acquire `PhosphorFsLoader::FileLock` around disk flushes and schema migrations
+  to serialize concurrent writers.
+  ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))
 - **Breaking:** phosphor-control: `ModuleMetadata` adds `version`, `appDirectory`, `releaseNotes`, and `issuesUrl`
   fields. This changes the struct layout, so consumers of `PhosphorControl` must rebuild.
   ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))
@@ -148,6 +165,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   object makes that holds a list property of a C++ object. Before, the result had thousands of levels, and no client
   could read it. A result with more than 512 levels (`MaxVariantNesting`) fails its call with `INVOCATION_FAILED`.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-config: `JsonBackend` now keeps the last readable document and sets `loadFailed()` when a reload finds a
+  blank file after prior settings existed. A subsequent flush refuses to overwrite the file while an editor saves in
+  place.
+  ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))
+- phosphor-rules: `RuleStore` now keeps the prior rule set on a missing, blank, or corrupt `rules.json` reload. It
+  refuses saves when disk holds a corrupt file or a blank file over prior rules.
+  ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))
 - phosphor-control: the description of a `SettingsRow` and the caption of an `ExtensionFrame` have the font of the app.
   They take only their size from the small font of the desktop, and are never larger than the normal text.
 - The embedded install (`phosphor_install_embedded`) installs the notices and data of a static library that the app

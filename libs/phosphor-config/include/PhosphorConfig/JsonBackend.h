@@ -96,18 +96,19 @@ private:
 /// @c sync() is called and then committed via @c QSaveFile (temp file +
 /// rename, safe against crashes and power loss).
 ///
-/// A flush (@c sync(), @c commit() or the write at destruction) writes only
-/// the changes of this backend. It reads the file again and lays over it each
-/// value that the document changed, added or removed since the last load or
-/// flush. A key that another process changed in the file since then keeps
-/// that change, unless this backend changed the same key, which then wins.
-/// Objects merge key by key at every depth. A removed group loses only the
-/// keys that this backend knew, so a key that another process added to it
-/// stays. A file that another process migrated to another schema version
-/// (see @c setVersionStamp) is refused. The backend then stays dirty until a
-/// reload (@c reload() or @c reparseConfiguration()), and an edit that is not
-/// written when the backend is destroyed is lost. The flush does not change
-/// the document. To read the changes of the other process, reload.
+/// A flush (@c sync(), @c commit() or the write at destruction) serializes
+/// against concurrent writers through an advisory lock file on the backing
+/// path, reads the file again, and writes only the changes of this backend
+/// over it. Each value that the document changed, added or removed since the
+/// last load or flush is applied. A key that another process changed in the
+/// file since then keeps that change, unless this backend changed the same
+/// key, which then wins. Objects merge key by key at every depth. A removed
+/// group loses only the keys that this backend knew, so a key that another
+/// process added to it stays. A file that another process migrated to another
+/// schema version (see @c setVersionStamp) is refused. The backend then stays
+/// dirty until a reload (@c reload() or @c reparseConfiguration()), and an edit
+/// that is not written when the backend is destroyed is lost. The flush does
+/// not change the document. To read the changes of the other process, reload.
 ///
 /// Group resolution order:
 ///   1. If an @c IGroupPathResolver is installed and returns a path, use it.
@@ -157,21 +158,27 @@ public:
                              const QJsonValue& defaultValue = {}) override;
     bool groupHasKey(const QString& groupName, const QString& key) override;
     /// Reloads the file. The overlay is kept and keeps winning over the
-    /// reloaded values. On an unreadable file the root falls back to the last
-    /// document this backend read or wrote successfully (empty if none), and
-    /// @c loadFailed() turns on until a later reparse reads the file cleanly.
+    /// reloaded values. On an unreadable file, or a blank file after a prior
+    /// load held settings (such as an editor truncating in place before
+    /// writing), the root falls back to the last document this backend read or
+    /// wrote successfully (empty if none), and @c loadFailed() turns on until
+    /// a later reparse reads the file cleanly or the file is deleted.
     void reparseConfiguration() override;
     /// Reloads the file as @c reparseConfiguration does, for a caller that
     /// reports problems itself: nothing is logged, and the reason the file
-    /// could not be read is returned (empty when it could). A clean read ends
-    /// the refusal that an earlier unreadable load or flush set, and takes the
-    /// file's stamp, so the next flush compares against this read.
+    /// could not be read is returned (empty when it could). A blank file also
+    /// returns an empty string while setting @c blankFile() (and @c loadFailed()
+    /// when prior settings existed or a prior load had failed), so callers
+    /// should check @c blankFile() and @c loadFailed() as well. A clean read
+    /// ends the refusal that an earlier unreadable load or flush set, and takes
+    /// the file's stamp, so the next flush compares against this read.
     QString reload();
     bool loadFailed() const override;
-    /// The most recent load found a file of only white space, which reads
-    /// as an empty document. An editor that saves in place empties the file
-    /// before it writes, so a caller can keep its settings rather than take
-    /// that for a file with no settings.
+    /// The most recent load found a file of only white space. When no prior
+    /// settings existed (a fresh `touch` or a document holding only the version
+    /// stamp), it reads as empty and accepts writes. When a prior load held
+    /// settings, the backend keeps @c lastGoodRoot and turns @c loadFailed()
+    /// on so a flush cannot overwrite an editor's in-place save.
     bool blankFile() const;
 
     /// Let writes replace an unreadable file instead of refusing. For a file

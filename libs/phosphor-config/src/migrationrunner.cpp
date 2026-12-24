@@ -5,6 +5,8 @@
 #include <PhosphorConfig/MigrationRunner.h>
 #include <PhosphorConfig/Schema.h>
 
+#include <PhosphorFsLoader/FileLock.h>
+
 #include <QDebug>
 #include <QFile>
 #include <QJsonDocument>
@@ -170,6 +172,17 @@ int MigrationRunner::readVersion(const QJsonObject& root) const
     return v < 1 ? 1 : v;
 }
 
+bool MigrationRunner::hasPendingSteps(const QJsonObject& root) const
+{
+    const int v = readVersion(root);
+    return v < m_schema.version
+        && std::any_of(
+               m_orderedSteps.cbegin(), m_orderedSteps.cend(),
+               [v](const MigrationStep& s) {
+                   return s.fromVersion == v && static_cast<bool>(s.migrate);
+               });
+}
+
 void MigrationRunner::stampVersion(QJsonObject& root) const
 {
     root[m_schema.versionKey] = m_schema.version;
@@ -222,36 +235,78 @@ void MigrationRunner::runInMemory(QJsonObject& root) const
 
 bool MigrationRunner::runOnFile(const QString& jsonPath) const
 {
-    if (!QFile::exists(jsonPath)) {
-        return true; // Fresh install — nothing to migrate.
-    }
+    enum class FileRead {
+        Skip,
+        Ok,
+        Error,
+    };
 
-    QFile f(jsonPath);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        qWarning("PhosphorConfig::MigrationRunner: failed to open %s for migration", qPrintable(jsonPath));
+    const auto readFile = [&](QJsonObject& outRoot) -> FileRead {
+        if (!QFile::exists(jsonPath)) {
+            return FileRead::Skip;
+        }
+        QFile f(jsonPath);
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            qWarning("PhosphorConfig::MigrationRunner: failed to open %s for migration", qPrintable(jsonPath));
+            return FileRead::Error;
+        }
+        const QByteArray bytes = f.readAll();
+        f.close();
+        if (bytes.trimmed().isEmpty()) {
+            // A file holding only white space (a `touch`, or an editor that
+            // emptied it in place) is left untouched here, like a missing file.
+            return FileRead::Skip;
+        }
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(bytes, &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+            qWarning("PhosphorConfig::MigrationRunner: invalid JSON in %s during migration", qPrintable(jsonPath));
+            return FileRead::Error;
+        }
+        outRoot = doc.object();
+        return FileRead::Ok;
+    };
+
+    // Fast path without taking the lock: missing, blank, and already-migrated
+    // files return immediately without creating a sidecar lock file or
+    // invoking any migration callback, keeping read-only directories working
+    // when no migration is needed.
+    QJsonObject probeRoot;
+    switch (readFile(probeRoot)) {
+    case FileRead::Skip:
+        return true;
+    case FileRead::Error:
         return false;
+    case FileRead::Ok:
+        break;
     }
-    const QByteArray bytes = f.readAll();
-    f.close();
-    if (bytes.trimmed().isEmpty()) {
-        // A file holding only white space (a `touch`, or an editor that
-        // emptied it in place) is the same as a missing one: JsonBackend reads
-        // it as an empty document and does not count it as a failed load, so
-        // calling it invalid here would make a caller refuse a start the
-        // backend would accept. Like the missing file, it is left untouched.
+    if (!hasPendingSteps(probeRoot)) {
         return true;
     }
-    QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-        qWarning("PhosphorConfig::MigrationRunner: invalid JSON in %s during migration", qPrintable(jsonPath));
+
+    // Acquire the advisory file lock and re-read from disk so concurrent
+    // writers and migrations serialize cleanly.
+    const auto lock = PhosphorFsLoader::FileLock::acquire(jsonPath);
+    if (!lock.isLocked()) {
+        qWarning("PhosphorConfig::MigrationRunner: failed to acquire lock for %s", qPrintable(jsonPath));
         return false;
     }
 
-    QJsonObject root = doc.object();
+    QJsonObject root;
+    switch (readFile(root)) {
+    case FileRead::Skip:
+        return true;
+    case FileRead::Error:
+        return false;
+    case FileRead::Ok:
+        break;
+    }
+    if (!hasPendingSteps(root)) {
+        return true;
+    }
     const int oldVersion = readVersion(root);
     runInMemory(root);
-    // Use readVersion (which clamps <1 → 1) for parity with the start-of-chain
+    // Use readVersion (which clamps <1 to 1) for parity with the start-of-chain
     // read, so a migration that left the version key cleared is reported as
     // "no advance" instead of accidentally appearing to roll back to 0.
     const int newVersion = readVersion(root);
@@ -264,7 +319,7 @@ bool MigrationRunner::runOnFile(const QString& jsonPath) const
         qWarning("PhosphorConfig::MigrationRunner: failed to write migrated config to %s", qPrintable(jsonPath));
         return false;
     }
-    qInfo("PhosphorConfig::MigrationRunner: schema migration v%d → v%d complete", oldVersion, newVersion);
+    qInfo("PhosphorConfig::MigrationRunner: schema migration v%d -> v%d complete", oldVersion, newVersion);
     return true;
 }
 

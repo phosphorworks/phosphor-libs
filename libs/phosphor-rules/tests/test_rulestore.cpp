@@ -18,12 +18,18 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
 
+#include <atomic>
+#include <thread>
 #include <unistd.h>
+#include <vector>
 
 #include "RuleTestHelpers.h"
 
@@ -305,6 +311,517 @@ private Q_SLOTS:
         // partial-failure semantic.
         QCOMPARE(spy.count(), 1);
         QCOMPARE(spy.takeFirst().at(0).toBool(), false);
+    }
+
+    // ─── Multi-writer 3-way merge by rule ID ──────────────────────────────
+
+    void testMultiWriter_preservesConcurrentAddEditAndDelete()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        Rule r1 = makeRule(QStringLiteral("DP-1"));
+        r1.priority = 10;
+        Rule r2 = makeRule(QStringLiteral("DP-2"));
+        r2.priority = 20;
+        {
+            RuleStore seed(path);
+            QVERIFY(seed.setAllRules({r1, r2}));
+        }
+
+        // Two independent stores (simulating daemon + settings process) both
+        // load the same initial rules.json snapshot.
+        RuleStore writerA(path);
+        RuleStore writerB(path);
+        QCOMPARE(writerA.count(), 2);
+        QCOMPARE(writerB.count(), 2);
+
+        // Writer A updates r1's priority and adds a new rule r3.
+        const Rule r3 = makeRule(QStringLiteral("HDMI-1"));
+        QVERIFY(writerA.setRulePriority(r1.id, 99));
+        QVERIFY(writerA.addRule(r3));
+
+        // Without reloading, Writer B deletes r2 and adds r4.
+        const Rule r4 = makeRule(QStringLiteral("eDP-1"));
+        QVERIFY(writerB.removeRule(r2.id));
+        QVERIFY(writerB.addRule(r4));
+
+        // Reloading from disk must see:
+        // - r1 with Writer A's updated priority (99)
+        // - r2 removed (Writer B's deletion applied)
+        // - r3 preserved (Writer A's addition kept across BOTH of Writer B's saves)
+        // - r4 added (Writer B's addition applied)
+        RuleStore verify(path);
+        QCOMPARE(verify.count(), 3);
+        const auto loadedR1 = verify.ruleSet().ruleById(r1.id);
+        QVERIFY(loadedR1.has_value());
+        QCOMPARE(loadedR1->priority, 99);
+        QVERIFY(!verify.contains(r2.id));
+        QVERIFY(verify.contains(r3.id));
+        QVERIFY(verify.contains(r4.id));
+    }
+
+    void testMultiWriter_disjointRuleUpdatesPreserved()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        Rule r1 = makeRule(QStringLiteral("DP-1"));
+        r1.priority = 10;
+        Rule r2 = makeRule(QStringLiteral("DP-2"));
+        r2.priority = 20;
+        {
+            RuleStore seed(path);
+            QVERIFY(seed.setAllRules({r1, r2}));
+        }
+
+        RuleStore writerA(path);
+        RuleStore writerB(path);
+
+        // Writer A updates r1, and Writer B updates r2 without reloading.
+        QVERIFY(writerA.setRulePriority(r1.id, 111));
+        QVERIFY(writerB.setRulePriority(r2.id, 222));
+
+        RuleStore verify(path);
+        QCOMPARE(verify.count(), 2);
+        QCOMPARE(verify.ruleSet().ruleById(r1.id)->priority, 111);
+        QCOMPARE(verify.ruleSet().ruleById(r2.id)->priority, 222);
+    }
+
+    void testMultiWriter_reorderPreservesConcurrentAddition()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        const Rule r1 = makeRule(QStringLiteral("DP-1"));
+        const Rule r2 = makeRule(QStringLiteral("DP-2"));
+        {
+            RuleStore seed(path);
+            QVERIFY(seed.setAllRules({r1, r2}));
+        }
+
+        RuleStore writerA(path);
+        RuleStore writerB(path);
+
+        // Writer A adds r3 while Writer B reorders [r1, r2] -> [r2, r1].
+        const Rule r3 = makeRule(QStringLiteral("HDMI-1"));
+        QVERIFY(writerA.addRule(r3));
+        QVERIFY(writerB.setAllRules({r2, r1}));
+
+        RuleStore verify(path);
+        QCOMPARE(verify.count(), 3);
+        QCOMPARE(verify.ruleSet().rules().at(0).id, r2.id);
+        QCOMPARE(verify.ruleSet().rules().at(1).id, r1.id);
+        QCOMPARE(verify.ruleSet().rules().at(2).id, r3.id);
+    }
+
+    void testMultiWriter_preservesUnknownTopLevelJsonFields()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        const Rule r1 = makeRule(QStringLiteral("DP-1"));
+        QJsonObject seedObj;
+        seedObj.insert(QStringLiteral("_version"), RuleSet::SchemaVersion);
+        seedObj.insert(QStringLiteral("rules"), QJsonArray{r1.toJson()});
+        seedObj.insert(QStringLiteral("x-user-note"), QStringLiteral("keep me"));
+        seedObj.insert(QStringLiteral("x-meta"), QJsonObject{{QStringLiteral("flag"), true}});
+        writeRaw(dir, QString::fromUtf8(QJsonDocument(seedObj).toJson(QJsonDocument::Indented)));
+
+        RuleStore store(path);
+        QCOMPARE(store.count(), 1);
+        const Rule r2 = makeRule(QStringLiteral("DP-2"));
+        QVERIFY(store.addRule(r2));
+
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject saved = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(saved.value(QStringLiteral("x-user-note")).toString(), QStringLiteral("keep me"));
+        QCOMPARE(saved.value(QStringLiteral("x-meta")).toObject().value(QStringLiteral("flag")).toBool(), true);
+        QCOMPARE(saved.value(QStringLiteral("rules")).toArray().size(), 2);
+    }
+
+    void testMultiWriter_concurrentThreadsPreserveAllRules()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        constexpr int kPerThread = 15;
+        std::atomic<bool> failed{false};
+
+        auto runWriter = [&](const QString& prefix) {
+            for (int i = 0; i < kPerThread; ++i) {
+                RuleStore writer(path);
+                if (writer.loadFailed()) {
+                    failed.store(true);
+                    return;
+                }
+                const Rule r = makeRule(prefix + QString::number(i));
+                if (!writer.addRule(r)) {
+                    failed.store(true);
+                    return;
+                }
+            }
+        };
+
+        std::thread t1(runWriter, QStringLiteral("DP-A-"));
+        std::thread t2(runWriter, QStringLiteral("DP-B-"));
+        t1.join();
+        t2.join();
+
+        QVERIFY(!failed.load());
+        RuleStore verify(path);
+        QVERIFY(!verify.loadFailed());
+        QCOMPARE(verify.count(), kPerThread * 2);
+        QVERIFY(!QFile::exists(path + QStringLiteral(".lock")));
+    }
+
+    // ─── Truncation & corruption guards ───────────────────────────────────
+
+    void testBlankTruncation_preservesPriorRulesAndRefusesSave()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        const Rule r1 = makeRule(QStringLiteral("DP-1"));
+        RuleStore store(path);
+        QVERIFY(store.addRule(r1));
+        QVERIFY(!store.loadFailed());
+        QVERIFY(!store.blankFile());
+
+        QSignalSpy spy(&store, &RuleStore::rulesChanged);
+        QVERIFY(spy.isValid());
+
+        // Editor truncates rules.json to 0 bytes mid-save.
+        writeRaw(dir, QString());
+        store.load();
+        QVERIFY(store.blankFile());
+        QVERIFY(store.loadFailed());
+        QCOMPARE(store.count(), 1);
+        QVERIFY(store.contains(r1.id));
+        QCOMPARE(spy.count(), 0);
+
+        // Saving while truncated must refuse so the mid-save file is untouched.
+        QVERIFY(!store.save());
+        QFile blankCheck(path);
+        QVERIFY(blankCheck.open(QIODevice::ReadOnly));
+        QVERIFY(blankCheck.readAll().isEmpty());
+        blankCheck.close();
+
+        // Valid rewrite clears loadFailed/blankFile and reloads the new rule.
+        const Rule r2 = makeRule(QStringLiteral("HDMI-1"));
+        RuleSet replacement;
+        replacement.setRules({r1, r2});
+        QVERIFY(replacement.saveToFile(path));
+
+        store.load();
+        QVERIFY(!store.blankFile());
+        QVERIFY(!store.loadFailed());
+        QCOMPARE(store.count(), 2);
+        QCOMPARE(spy.count(), 1);
+
+        // Saves succeed again once valid JSON returned.
+        QVERIFY(store.addRule(makeRule(QStringLiteral("eDP-1"))));
+        QCOMPARE(store.count(), 3);
+    }
+
+    void testCorruptJson_preservesPriorRulesAndRefusesSave()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        const Rule r1 = makeRule(QStringLiteral("DP-1"));
+        RuleStore store(path);
+        QVERIFY(store.addRule(r1));
+
+        // File is corrupted on disk without calling load() first.
+        const QString corrupt = QStringLiteral("{ broken user edit");
+        writeRaw(dir, corrupt);
+
+        // Save must detect the corrupt disk file under lock and refuse to overwrite it.
+        const Rule r2 = makeRule(QStringLiteral("DP-2"));
+        QVERIFY(!store.addRule(r2));
+        QVERIFY(store.loadFailed());
+
+        QFile check(path);
+        QVERIFY(check.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(check.readAll()), corrupt);
+        check.close();
+
+        // Reloading the corrupt file keeps the rules and stays in loadFailed.
+        store.load();
+        QVERIFY(store.loadFailed());
+        QVERIFY(store.contains(r1.id));
+
+        // Repairing the file and reloading clears the refusal.
+        RuleSet repaired;
+        repaired.setRules({r1});
+        QVERIFY(repaired.saveToFile(path));
+        store.load();
+        QVERIFY(!store.loadFailed());
+        QCOMPARE(store.count(), 1);
+        QVERIFY(store.addRule(r2));
+        QCOMPARE(store.count(), 2);
+    }
+
+    void testMultiWriter_desktopRenumberAndScreenRename_fieldLevelMerge()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        // Two rules initially targeting DP-1 (desktop 2) and DP-2 (desktop 3).
+        Rule r1 = makeRule(QStringLiteral("DP-1"));
+        r1.name = QStringLiteral("Work rule");
+        r1.enabled = true;
+        r1.priority = 50;
+        r1.match = TestHelpers::contextMatch(QStringLiteral("DP-1"), 2, QString());
+
+        Rule r2 = makeRule(QStringLiteral("DP-2"));
+        r2.name = QStringLiteral("Media rule");
+        r2.enabled = true;
+        r2.priority = 30;
+        r2.match = TestHelpers::contextMatch(QStringLiteral("DP-2"), 3, QString());
+
+        {
+            RuleStore seed(path);
+            QVERIFY(seed.setAllRules({r1, r2}));
+        }
+
+        // Both writers load the same baseline.
+        RuleStore daemon(path);
+        RuleStore settings(path);
+
+        // Daemon renumbers desktops (2 -> 1, 3 -> 2) and renames DP-1 -> DP-1-NEW
+        // across BOTH rules, and adds a third rule.
+        Rule r1Daemon = r1;
+        r1Daemon.match = TestHelpers::contextMatch(QStringLiteral("DP-1-NEW"), 1, QString());
+        Rule r2Daemon = r2;
+        r2Daemon.match = TestHelpers::contextMatch(QStringLiteral("DP-2"), 2, QString());
+        const Rule r3Daemon = makeRule(QStringLiteral("HDMI-1"));
+        QVERIFY(daemon.setAllRules({r1Daemon, r2Daemon, r3Daemon}));
+
+        // Without reloading, Settings updates r1's name, enabled flag, and
+        // priority (same rule ID that daemon renumbered/renamed!) and leaves r2
+        // untouched.
+        Rule r1Settings = r1;
+        r1Settings.name = QStringLiteral("Renamed by settings");
+        r1Settings.enabled = false;
+        r1Settings.priority = 75;
+        QVERIFY(settings.updateRule(r1Settings));
+
+        // Verify disk holds:
+        // - r1 with Settings' name/enabled/priority AND Daemon's renumbered/renamed match!
+        // - r2 with Daemon's renumbered match!
+        // - r3 added by Daemon preserved!
+        RuleStore verify(path);
+        QCOMPARE(verify.count(), 3);
+
+        const auto mergedR1 = verify.ruleSet().ruleById(r1.id);
+        QVERIFY(mergedR1.has_value());
+        QCOMPARE(mergedR1->name, QStringLiteral("Renamed by settings"));
+        QCOMPARE(mergedR1->enabled, false);
+        QCOMPARE(mergedR1->priority, 75);
+        QCOMPARE(mergedR1->match, r1Daemon.match);
+        QCOMPARE(mergedR1->actions, r1.actions);
+
+        const auto mergedR2 = verify.ruleSet().ruleById(r2.id);
+        QVERIFY(mergedR2.has_value());
+        QCOMPARE(mergedR2->match, r2Daemon.match);
+        QCOMPARE(mergedR2->name, QStringLiteral("Media rule"));
+
+        QVERIFY(verify.contains(r3Daemon.id));
+    }
+
+    void testMissingFileOnReload_preservesAlreadyLoadedRules()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        const Rule r1 = makeRule(QStringLiteral("DP-1"));
+        RuleStore store(path);
+        QVERIFY(store.addRule(r1));
+        QCOMPARE(store.count(), 1);
+
+        QSignalSpy spy(&store, &RuleStore::rulesChanged);
+        QVERIFY(spy.isValid());
+
+        // Temporarily remove rules.json and trigger reload: already-loaded
+        // rules must NOT be wiped.
+        QVERIFY(QFile::remove(path));
+        store.load();
+        QCOMPARE(store.count(), 1);
+        QVERIFY(store.contains(r1.id));
+        QCOMPARE(spy.count(), 0);
+
+        // Adding a new rule recreates rules.json cleanly with BOTH rules.
+        const Rule r2 = makeRule(QStringLiteral("DP-2"));
+        QVERIFY(store.addRule(r2));
+        RuleStore verify(path);
+        QCOMPARE(verify.count(), 2);
+        QVERIFY(verify.contains(r1.id));
+        QVERIFY(verify.contains(r2.id));
+    }
+
+    void testSingleWriter_prependPreservesInsertedOrder()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        const Rule r1 = makeRule(QStringLiteral("DP-1"));
+        const Rule r2 = makeRule(QStringLiteral("DP-2"));
+        RuleStore store(path);
+        QVERIFY(store.setAllRules({r1, r2}));
+
+        const Rule rNew = makeRule(QStringLiteral("HDMI-1"));
+        QVERIFY(store.setAllRules({rNew, r1, r2}));
+
+        RuleStore verify(path);
+        QCOMPARE(verify.count(), 3);
+        QCOMPARE(verify.ruleSet().rules().at(0).id, rNew.id);
+        QCOMPARE(verify.ruleSet().rules().at(1).id, r1.id);
+        QCOMPARE(verify.ruleSet().rules().at(2).id, r2.id);
+    }
+
+    void testMultiWriter_concurrentPrependPreservesInsertedOrderAndDiskAddition()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        const Rule r1 = makeRule(QStringLiteral("DP-1"));
+        const Rule r2 = makeRule(QStringLiteral("DP-2"));
+        {
+            RuleStore seed(path);
+            QVERIFY(seed.setAllRules({r1, r2}));
+        }
+
+        RuleStore writerA(path);
+        RuleStore writerB(path);
+
+        // Writer A appends rDisk while Writer B prepends rNew before [r1, r2].
+        const Rule rDisk = makeRule(QStringLiteral("eDP-1"));
+        QVERIFY(writerA.addRule(rDisk));
+
+        const Rule rNew = makeRule(QStringLiteral("HDMI-1"));
+        QVERIFY(writerB.setAllRules({rNew, r1, r2}));
+
+        RuleStore verify(path);
+        QCOMPARE(verify.count(), 4);
+        QCOMPARE(verify.ruleSet().rules().at(0).id, rNew.id);
+        QCOMPARE(verify.ruleSet().rules().at(1).id, r1.id);
+        QCOMPARE(verify.ruleSet().rules().at(2).id, r2.id);
+        QCOMPARE(verify.ruleSet().rules().at(3).id, rDisk.id);
+    }
+
+    void testMultiWriter_mintedIdRemapPreservedAcrossConcurrentEdit()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        Rule r1 = makeRule(QStringLiteral("DP-1"));
+        Rule r2 = makeRule(QStringLiteral("DP-2"));
+        r2.priority = 20;
+        {
+            RuleStore seed(path);
+            QVERIFY(seed.setAllRules({r1, r2}));
+        }
+
+        RuleStore writerA(path);
+        RuleStore writerB(path);
+
+        // Writer A replaces r1 with a newly-minted ID (e.g., screen rename
+        // regenerating deterministic IDs) while Writer B edits r2.
+        const Rule r1Remapped = makeRule(QStringLiteral("DP-1-RENAMED"));
+        QVERIFY(writerA.setAllRules({r1Remapped, r2}));
+
+        QVERIFY(writerB.setRulePriority(r2.id, 88));
+
+        RuleStore verify(path);
+        QCOMPARE(verify.count(), 2);
+        QVERIFY(!verify.contains(r1.id));
+        QVERIFY(verify.contains(r1Remapped.id));
+        QVERIFY(verify.contains(r2.id));
+        QCOMPARE(verify.ruleSet().ruleById(r2.id)->priority, 88);
+    }
+
+    void testCorruptThenDeletedOnReload_clearsLoadFailedAndUnwedgesSaves()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        const Rule r1 = makeRule(QStringLiteral("DP-1"));
+        RuleStore store(path);
+        QVERIFY(store.addRule(r1));
+
+        writeRaw(dir, QStringLiteral("{ broken"));
+        store.load();
+        QVERIFY(store.loadFailed());
+        QCOMPARE(store.count(), 1);
+        QVERIFY(!store.save());
+
+        QSignalSpy spy(&store, &RuleStore::rulesChanged);
+        QVERIFY(spy.isValid());
+
+        // Deleting the corrupt file and reloading clears loadFailed while
+        // keeping the prior rules without emitting rulesChanged.
+        QVERIFY(QFile::remove(path));
+        store.load();
+        QVERIFY(!store.loadFailed());
+        QVERIFY(!store.blankFile());
+        QCOMPARE(store.count(), 1);
+        QCOMPARE(spy.count(), 0);
+
+        const Rule r2 = makeRule(QStringLiteral("DP-2"));
+        QVERIFY(store.addRule(r2));
+
+        RuleStore verify(path);
+        QCOMPARE(verify.count(), 2);
+        QVERIFY(verify.contains(r1.id));
+        QVERIFY(verify.contains(r2.id));
+    }
+
+    void testStartupCorruptThenBlankTruncation_staysLoadFailed()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = storePathIn(dir);
+
+        writeRaw(dir, QStringLiteral("{ corrupt at startup"));
+        RuleStore store(path);
+        QVERIFY(store.loadFailed());
+        QCOMPARE(store.count(), 0);
+
+        // Editor truncates the corrupt file to 0 bytes mid-save: loadFailed
+        // must stay true so a save cannot clobber the editor's write.
+        writeRaw(dir, QString());
+        store.load();
+        QVERIFY(store.blankFile());
+        QVERIFY(store.loadFailed());
+        QVERIFY(!store.save());
+
+        // Writing valid JSON and reloading recovers cleanly.
+        const Rule r1 = makeRule(QStringLiteral("DP-1"));
+        RuleSet valid;
+        valid.setRules({r1});
+        QVERIFY(valid.saveToFile(path));
+
+        store.load();
+        QVERIFY(!store.blankFile());
+        QVERIFY(!store.loadFailed());
+        QCOMPARE(store.count(), 1);
+        QVERIFY(store.contains(r1.id));
     }
 };
 

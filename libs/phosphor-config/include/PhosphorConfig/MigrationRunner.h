@@ -35,22 +35,27 @@ public:
     /// On a bump mismatch the chain aborts and an error is logged.
     void runInMemory(QJsonObject& root) const;
 
-    /// Read the file at @p jsonPath, run the chain, and — if the version
-    /// advanced — atomically write the result back. Returns @c true on
-    /// success, on "nothing to do", or on a fresh install: a file that does
-    /// not exist or holds only white space, which @c JsonBackend reads as an
-    /// empty document. Neither is rewritten. Returns @c false only on open,
-    /// parse or write errors.
+    /// Read the file at @p jsonPath, run the chain, and, if the version
+    /// advanced, atomically write the result back. Returns @c true on
+    /// success, when nothing needs to migrate, or on a fresh install (a file
+    /// that does not exist or holds only white space, which @c JsonBackend
+    /// reads as an empty document). Neither is rewritten. Returns @c false on
+    /// open, parse, lock, or write errors.
     ///
-    /// Not safe against concurrent writers — the read-migrate-write
-    /// sequence has no file lock. Assumes single-process single-user
-    /// desktop-config usage; a second process mutating the file between
-    /// our read and our atomic rename would silently have its edits
-    /// overwritten.
+    /// Probes the file unlocked first so missing, blank, and already-migrated
+    /// files work in read-only directories without creating a lock file. When
+    /// a migration step applies, acquires an advisory file lock on @p jsonPath,
+    /// re-reads the file, runs the chain, and writes atomically so
+    /// concurrent writers cannot lose edits.
     bool runOnFile(const QString& jsonPath) const;
 
     /// Current version persisted in @p root, or 1 if unset / invalid.
     int readVersion(const QJsonObject& root) const;
+
+    /// True when @p root is below @c Schema::version and a non-null migration
+    /// step is registered for its current version. Read-only and invokes no
+    /// migration callbacks.
+    bool hasPendingSteps(const QJsonObject& root) const;
 
     /// Stamp @p root with the schema's current version.
     void stampVersion(QJsonObject& root) const;

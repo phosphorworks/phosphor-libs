@@ -185,6 +185,7 @@ endif()
 set(phosphorfsloader_SRCS
     src/containedfilereader.cpp
     src/directoryloader.cpp
+    src/filelock.cpp
     src/identitychain.cpp
     src/metadatapackscanstrategy.cpp
     src/releasenotes.cpp
@@ -197,6 +198,7 @@ set(phosphorfsloader_public_HDRS
     include/PhosphorFsLoader/ContainedFileReader.h
     include/PhosphorFsLoader/DirectoryLoader.h
     include/PhosphorFsLoader/FileLimits.h
+    include/PhosphorFsLoader/FileLock.h
     include/PhosphorFsLoader/IDirectoryLoaderSink.h
     include/PhosphorFsLoader/IScanStrategy.h
     include/PhosphorFsLoader/JsonEnvelopeValidator.h

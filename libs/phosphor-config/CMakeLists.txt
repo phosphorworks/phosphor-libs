@@ -42,6 +42,10 @@ include(GenerateExportHeader)
 
 find_package(Qt6 ${PHOSPHORCONFIG_QT_MIN} REQUIRED COMPONENTS Core Gui)
 
+if(NOT TARGET PhosphorFsLoader::PhosphorFsLoader)
+    find_package(PhosphorFsLoader 0.1.0 REQUIRED)
+endif()
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # Library
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -109,6 +113,8 @@ target_link_libraries(PhosphorConfig
     PUBLIC
         Qt6::Core
         Qt6::Gui
+    PRIVATE
+        PhosphorFsLoader::PhosphorFsLoader
 )
 
 set_target_properties(PhosphorConfig PROPERTIES

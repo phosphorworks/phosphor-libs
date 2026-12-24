@@ -46,6 +46,7 @@ That loader owns the `WatchedDirectorySet` and the strategy, and gives the funct
 |------|---------|
 | `PhosphorFsLoader::WatchedDirectorySet`           | Base mechanism: watcher, debounce, parent watch, guard against a rescan during a rescan |
 | `PhosphorFsLoader::WatchedFileSet`                | Watches an explicit list of files, some possibly missing, and reports only the files whose fingerprint (inode, size, mtime ns) changed |
+| `PhosphorFsLoader::FileLock`                      | RAII POSIX `flock` advisory lock on a `<path>.lock` sidecar (mode `0600`) that serializes multi-writer atomic saves across processes and threads |
 | `PhosphorFsLoader::IScanStrategy`                 | The policy to enumerate, parse and commit |
 | `PhosphorFsLoader::DirectoryLoader`               | Specialization for flat `*.json` files, driven by a sink |
 | `PhosphorFsLoader::IDirectoryLoaderSink`          | Strategy for one schema: `parseFile()` and `commitBatch()` |
