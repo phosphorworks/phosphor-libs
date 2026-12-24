@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
-#include <PhosphorIpc/phosphoripc_export.h>
+#include <PhosphorIpc/phosphoripccore_export.h>
 
 #include <QByteArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QMetaType>
 #include <QString>
 #include <QVariant>
 #include <QVariantList>
@@ -119,7 +120,7 @@ constexpr auto CallAbandoned = "CALL_ABANDONED";
 // JSON line. A field that the line does not hold keeps its default.
 // parseRequest checks the fields that each known type needs. The caller
 // checks only that `type` is one it knows.
-struct PHOSPHORIPC_EXPORT Request
+struct PHOSPHORIPCCORE_EXPORT Request
 {
     QString type;
     qint64 id = 0;
@@ -148,31 +149,31 @@ struct PHOSPHORIPC_EXPORT Request
 //
 // A subscribe needs no id. A subscription made without one has the id 0,
 // which no unsubscribe can name: it ends with its connection.
-[[nodiscard]] PHOSPHORIPC_EXPORT std::optional<Request> parseRequest(const QByteArray& line, QString* parseError,
-                                                                     qint64* requestId = nullptr);
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT std::optional<Request> parseRequest(const QByteArray& line, QString* parseError,
+                                                                         qint64* requestId = nullptr);
 
 // The integer that a JSON `id` or `subscriptionId` holds. Nothing for a
 // value that is not a number, has a fraction, or is outside the range
 // from -2^53 to 2^53. In that range every JSON reader has the same
 // integer for a number. Outside it a reader that keeps numbers as
 // doubles rounds, and two ids become one.
-[[nodiscard]] PHOSPHORIPC_EXPORT std::optional<qint64> integerId(const QJsonValue& value);
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT std::optional<qint64> integerId(const QJsonValue& value);
 
 // Encoders, build the QJsonObject body for each response variant.
 // The router serializes the object to bytes via writeLine() below.
-[[nodiscard]] PHOSPHORIPC_EXPORT QJsonObject buildReply(qint64 id, const QJsonValue& result);
-[[nodiscard]] PHOSPHORIPC_EXPORT QJsonObject buildEvent(qint64 subscriptionId, const QJsonValue& args);
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT QJsonObject buildReply(qint64 id, const QJsonValue& result);
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT QJsonObject buildEvent(qint64 subscriptionId, const QJsonValue& args);
 // An event addressed to one connection, not to a subscription: named by
 // `target` and `signal` (IpcRouter::sendEvent).
-[[nodiscard]] PHOSPHORIPC_EXPORT QJsonObject buildEvent(const QString& target, const QString& signalName,
-                                                        const QJsonValue& args);
-[[nodiscard]] PHOSPHORIPC_EXPORT QJsonObject buildError(qint64 id, const QString& code, const QString& message,
-                                                        const QJsonObject& detail = {});
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT QJsonObject buildEvent(const QString& target, const QString& signalName,
+                                                            const QJsonValue& args);
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT QJsonObject buildError(qint64 id, const QString& code, const QString& message,
+                                                            const QJsonObject& detail = {});
 
 // Serialize a QJsonObject to a single NDJSON line, compact JSON
 // followed by '\n'. Output is UTF-8 bytes ready to push into a
 // QLocalSocket.
-[[nodiscard]] PHOSPHORIPC_EXPORT QByteArray writeLine(const QJsonObject& obj);
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT QByteArray writeLine(const QJsonObject& obj);
 
 // Convert a QVariant to a JSON value. The router's call-return path and
 // IpcTarget's emitEvent path share it, so the wire JSON has one shape.
@@ -188,7 +189,8 @@ struct PHOSPHORIPC_EXPORT Request
 // | QStringList, QVariantList, a list or set that Qt can iterate | array |
 // | QVariantMap, QVariantHash, a map with string keys | object |
 // | QJsonValue, QJsonObject, QJsonArray, QJsonDocument | themselves |
-// | QJSValue (what an untyped QML function returns) | its JavaScript value |
+// | QJSValue (what an untyped QML function returns) | its JavaScript value, once PhosphorIpc is loaded |
+// | a type of registerVariantConverter() | the converted value |
 // | an invalid QVariant, std::nullptr_t | null |
 // | any other type | string, QVariant::toString() |
 //
@@ -196,6 +198,18 @@ struct PHOSPHORIPC_EXPORT Request
 // a function becomes null. QVariant::toString() is empty for a type without a string form, such
 // as a QObject pointer, a QPointF or a QRegularExpression. An integer
 // above 2^53 loses precision, as every JSON number does.
-[[nodiscard]] PHOSPHORIPC_EXPORT QJsonValue variantToJson(const QVariant& v);
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT QJsonValue variantToJson(const QVariant& v);
+
+// Turns a value of one type into a value that variantToJson knows.
+using VariantConverter = QVariant (*)(const QVariant&);
+
+// Makes variantToJson convert each value of `type` with `converter` first,
+// for a type of a library that this one does not link. PhosphorIpc
+// registers QJSValue this way when it is loaded. A converter that returns a
+// value of the same type has no JSON form for it, and the value goes out as
+// null. `type` is a type that Qt has no built-in id for: variantToJson
+// never asks for a converter of a built-in one. A second converter for a
+// type replaces the first. Thread-safe.
+PHOSPHORIPCCORE_EXPORT void registerVariantConverter(QMetaType type, VariantConverter converter);
 
 } // namespace PhosphorIpc

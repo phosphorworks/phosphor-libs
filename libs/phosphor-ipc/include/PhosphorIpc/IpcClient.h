@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
-#include <PhosphorIpc/phosphoripc_export.h>
+#include <PhosphorIpc/phosphoripccore_export.h>
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -164,7 +164,7 @@ namespace PhosphorIpc {
 //     Never destroy the client from inside one of its callbacks or
 //     signals. deleteLater() is fine there, but not inside an event loop
 //     that such a callback runs.
-class PHOSPHORIPC_EXPORT IpcClient : public QObject
+class PHOSPHORIPCCORE_EXPORT IpcClient : public QObject
 {
     Q_OBJECT
 public:

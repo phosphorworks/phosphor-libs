@@ -5,14 +5,13 @@
 
 phosphor-ipc is a typed JSON channel over a Unix socket for Phosphor applications such as phosphor-shell. With it,
 compositor keybinds, external scripts and other shells start Phosphor actions by verb
-(`examplectl call launcher.toggle`). The existing D-Bus interface does not change.
+(`examplectl call launcher.toggle`).
 
 ## Responsibility
 
 Modern Wayland shells (DMS, Noctalia, Quickshell) ship a typed CLI built on a single socket. Their requests are JSON,
-and a schema describes their targets. `phosphor-ipc` is the Phosphor equivalent. It works **alongside** the existing
-D-Bus adaptors. Service libraries register an IPC target for each callable, and also a D-Bus method where one is
-necessary.
+and a schema describes their targets. `phosphor-ipc` is the Phosphor equivalent. The control, query and event
+interfaces of the suite use it. D-Bus is only for the interfaces of the system and of other programs.
 
 The library owns these parts:
 
@@ -30,9 +29,24 @@ The library owns these parts:
 - **`IpcEngine::install`** is a small bridge. It stores the application's `IpcRouter` on the `QQmlEngine`, so that
   `IpcTarget` instances find it in `componentComplete`.
 
-- **`PhosphorIpcCli`** is the client for the command line, as a second library. It has the subcommands `call`,
+- **`PhosphorIpcCli`** is the client for the command line, as a library of its own. It has the subcommands `call`,
   `list`, `schema` and `subscribe`. Each app has a small program of its own that names its socket, such as
   `examplectl` for an app named `example`. See [Command-line program](#command-line-program).
+
+### CMake targets
+
+| Target | Contents | Links |
+| --- | --- | --- |
+| `PhosphorIpc::PhosphorIpcCore` | The router, the client, the wire format, the schema generator and the call context | `Qt6::Core`, `Qt6::Network` |
+| `PhosphorIpc::PhosphorIpc` | `IpcTarget` and `IpcEngine`. It passes the core on, so it stands for both | The core, `Qt6::Qml` |
+| `PhosphorIpc::PhosphorIpcQml` | The QML module `Phosphor.Ipc`, which registers `IpcTarget` | `PhosphorIpc::PhosphorIpc` |
+| `PhosphorIpc::PhosphorIpcCli` | The client for the command line | The core |
+
+A program without a QML engine links the core. The header `PhosphorIpc/PhosphorIpc.h` includes all headers, so it
+needs `PhosphorIpc::PhosphorIpc`.
+
+`find_package(PhosphorIpc)` finds every target. With `COMPONENTS Core` or `COMPONENTS Cli`, it does not look for
+`Qt6::Qml`. The component `Qml` stands for the two targets that need it.
 
 ### Socket names
 
@@ -618,9 +632,9 @@ apart.
 ## Dependencies
 
 - `QtCore` (always)
-- `QtQml` (for the QML registration of `IpcTarget`, and for the JavaScript values that the serializer turns into
-  JSON)
 - `QtNetwork` (for `QLocalServer` / `QLocalSocket`)
+- `QtQml`, only for `PhosphorIpc::PhosphorIpc` and the QML module (for the QML registration of `IpcTarget`, and for
+  the JavaScript values that the serializer turns into JSON)
 
 The library does not use QtGui, and the static QML module `PhosphorIpcQml` does not need it.
 

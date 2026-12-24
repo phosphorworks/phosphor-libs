@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
-#include <PhosphorIpc/phosphoripc_export.h>
+#include <PhosphorIpc/phosphoripccore_export.h>
 
 #include <QJsonValue>
 #include <QPointer>
@@ -57,7 +57,7 @@ class IpcRouter;
 // answered there (the object is destroyed off the thread too) waits until
 // its connection closes, and holds one of the connection's
 // IpcRouter::MaxPendingCallsPerConnection places meanwhile.
-class PHOSPHORIPC_EXPORT IpcPendingReply
+class PHOSPHORIPCCORE_EXPORT IpcPendingReply
 {
 public:
     // Holds no call. finish() and fail() do nothing and return false.

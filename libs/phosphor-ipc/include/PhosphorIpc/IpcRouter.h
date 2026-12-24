@@ -3,7 +3,7 @@
 #pragma once
 
 #include <PhosphorIpc/IpcCallContext.h>
-#include <PhosphorIpc/phosphoripc_export.h>
+#include <PhosphorIpc/phosphoripccore_export.h>
 
 #include <QByteArray>
 #include <QHash>
@@ -93,7 +93,7 @@ namespace PhosphorIpc {
 //     continues without IPC; failure is non-fatal.
 //   - All wire-level errors are reported back to the client as
 //     {"type":"error",...} responses (see PhosphorIpc::ErrorCode).
-class PHOSPHORIPC_EXPORT IpcRouter : public QObject
+class PHOSPHORIPCCORE_EXPORT IpcRouter : public QObject
 {
     Q_OBJECT
 public:

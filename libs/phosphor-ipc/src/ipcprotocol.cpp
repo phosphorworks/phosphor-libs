@@ -5,15 +5,18 @@
 
 #include <QCborValue>
 #include <QDateTime>
-#include <QJSValue>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QLatin1String>
 #include <QMetaType>
+#include <QReadLocker>
+#include <QReadWriteLock>
 #include <QVariantHash>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QWriteLocker>
 
 #include <cmath>
 
@@ -248,7 +251,39 @@ QJsonObject mapToJson(const QVariantMap& map)
     return obj;
 }
 
+// The converters of registerVariantConverter, by type id. A library
+// registers its own when it is loaded, on any thread.
+class VariantConverters
+{
+public:
+    void insert(int typeId, VariantConverter converter)
+    {
+        const QWriteLocker locker(&m_lock);
+        m_converters.insert(typeId, converter);
+    }
+    VariantConverter find(int typeId) const
+    {
+        const QReadLocker locker(&m_lock);
+        return m_converters.value(typeId, nullptr);
+    }
+
+private:
+    mutable QReadWriteLock m_lock;
+    QHash<int, VariantConverter> m_converters;
+};
+
+VariantConverters& variantConverters()
+{
+    static VariantConverters converters;
+    return converters;
+}
+
 } // namespace
+
+void registerVariantConverter(QMetaType type, VariantConverter converter)
+{
+    variantConverters().insert(type.id(), converter);
+}
 
 QByteArray writeLine(const QJsonObject& obj)
 {
@@ -262,17 +297,16 @@ QJsonValue variantToJson(const QVariant& v)
     if (!v.isValid()) {
         return QJsonValue::Null;
     }
-    // An untyped QML function returns a JavaScript value, and an object or
-    // array from it would otherwise go out as its toString(), "".
-    static const QMetaType jsValueType = QMetaType::fromType<QJSValue>();
-    if (v.metaType() == jsValueType) {
-        const QVariant converted = v.value<QJSValue>().toVariant(QJSValue::ConvertJSObjects);
-        // The conversion gives a function back as it is. JSON has no form
-        // for one, and converting it again would never end.
-        if (converted.metaType() == jsValueType) {
-            return QJsonValue::Null;
+    if (v.typeId() >= QMetaType::User) {
+        if (const VariantConverter converter = variantConverters().find(v.typeId())) {
+            const QVariant converted = converter(v);
+            // JSON has no form for the value, and converting it again
+            // would never end.
+            if (converted.metaType() == v.metaType()) {
+                return QJsonValue::Null;
+            }
+            return variantToJson(converted);
         }
-        return variantToJson(converted);
     }
     const void* raw = v.constData();
     switch (v.typeId()) {
