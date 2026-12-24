@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include <PhosphorIpc/IpcAccess.h>
 #include <PhosphorIpc/phosphoripccore_export.h>
 
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QPointer>
 #include <QString>
+
+#include <optional>
 
 namespace PhosphorIpc {
 
@@ -46,6 +49,24 @@ class IpcRouter;
 // Everything the router writes to one connection goes out in the order it
 // was written: an event sent with IpcRouter::sendEvent before finish() reaches
 // the client before the reply.
+//
+// The application's access check (IpcRouter::setAccessCheck) runs again when
+// the call is answered, because the session can have been locked since the
+// call started. Ask isReduced() right before you build the result:
+//
+//     job.reply.finish(windowList(job.reply.isReduced()));
+//
+// When the check refuses the call by then, the client gets the check's
+// error in place of the answer. When it reduces the call, the answer can
+// hold private fields, unless this object was last told that the call is
+// reduced, and the router did not forget that since (see
+// IpcCallContext::isReduced). The client then gets SESSION_LOCKED in place
+// of a result or an error. That is also so for a target that never asked
+// this object. A true answer of IpcCallContext::isReduced() in the method
+// counts only for an error that the method sends with sendErrorReply().
+//
+// A job that sends events to its caller asks isReduced() before each
+// IpcRouter::sendEvent. The router does not check events.
 //
 // A pending reply for a connection that has closed is still valid: finish()
 // and fail() drop the answer and return false, without a warning. The same
@@ -88,11 +109,24 @@ public:
     // held a call and for a moved-from one.
     [[nodiscard]] quint64 connectionId() const;
 
+    // Whether the access check reduces the call now, as
+    // IpcCallContext::isReduced() tells it inside the method. Ask one time,
+    // after the last wait, and build the whole answer from that value. Runs
+    // the check. True also when the check refuses the call now, after the router
+    // went, and off the router's thread (with a warning). It works for each
+    // object that deferReply() returned inside a call, also when nobody
+    // waits for the answer: a direct IpcRouter::invoke, a closed connection,
+    // a call that is answered. So an action can ask before it acts. False
+    // without a check, for a default-constructed object and for a moved-from
+    // one.
+    [[nodiscard]] bool isReduced() const;
+
     // Sends {"type":"reply","id":<request id>,"result":<result>}. An
     // undefined result goes out as null. Returns true when the reply was
     // queued on an open connection, false when there was nothing to answer
-    // (already answered, no call), when the connection has closed, and off
-    // the router's thread. A client that went away before the router
+    // (already answered, no call), when the connection has closed, when the
+    // access check stopped the result (the client then has its error), and
+    // off the router's thread. A client that went away before the router
     // noticed loses a reply that returned true.
     bool finish(const QJsonValue& result = QJsonValue());
 
@@ -112,7 +146,11 @@ public:
 
 private:
     friend class IpcRouter;
-    IpcPendingReply(IpcRouter* router, quint64 token, quint64 connectionId);
+    friend class IpcCallContext;
+    IpcPendingReply(IpcRouter* router, quint64 token, const IpcCallInfo& info);
+    // For a call that nobody waits for: it holds no call, and isReduced()
+    // works.
+    IpcPendingReply(IpcRouter* router, const IpcCallInfo& info);
 
     // Answers the call with CALL_ABANDONED when this object still holds it.
     void abandon();
@@ -124,6 +162,8 @@ private:
     // The router's key for the call. 0 when this object holds none.
     quint64 m_token = 0;
     quint64 m_connectionId = 0;
+    // The call that the object comes from, for isReduced().
+    std::optional<IpcCallInfo> m_info;
 };
 
 } // namespace PhosphorIpc

@@ -3,6 +3,8 @@
 
 #include <PhosphorIpc/IpcProtocol.h>
 
+#include "ipcrouterdetail.h"
+
 #include <QCborValue>
 #include <QDateTime>
 #include <QHash>
@@ -290,6 +292,33 @@ QByteArray writeLine(const QJsonObject& obj)
     QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
     bytes.append('\n');
     return bytes;
+}
+
+QVariant detail::convertRegistered(const QVariant& value)
+{
+    if (value.typeId() >= QMetaType::User) {
+        if (const VariantConverter converter = variantConverters().find(value.typeId())) {
+            const QVariant converted = converter(value);
+            // As in variantToJson: the value has no other form.
+            return converted.metaType() == value.metaType() ? converted : convertRegistered(converted);
+        }
+    }
+    const auto convertEach = [](auto container) {
+        for (QVariant& entry : container) {
+            entry = convertRegistered(entry);
+        }
+        return QVariant(container);
+    };
+    switch (value.typeId()) {
+    case QMetaType::QVariantList:
+        return convertEach(value.toList());
+    case QMetaType::QVariantMap:
+        return convertEach(value.toMap());
+    case QMetaType::QVariantHash:
+        return convertEach(value.toHash());
+    default:
+        return value;
+    }
 }
 
 QJsonValue variantToJson(const QVariant& v)

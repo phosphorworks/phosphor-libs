@@ -26,6 +26,7 @@
 #include <QMetaType>
 #include <QScopeGuard>
 #include <QString>
+#include <QStringList>
 #include <QStringView>
 #include <QThread>
 #include <QTimer>
@@ -38,7 +39,9 @@
 #include <cmath>
 #include <cstdlib> // mkdtemp
 #include <limits>
+#include <optional>
 #include <system_error>
+#include <utility>
 
 #include <sys/socket.h> // getsockopt, SO_PEERCRED
 #include <sys/stat.h> // chmod, lstat
@@ -550,6 +553,7 @@ bool IpcRouter::registerTarget(const QString& name, QObject* object)
         // (QPointer clearing is silent by design). Overwrite the slot
         // in place and end the prior object's subscriptions.
         m_targets.erase(existingIt);
+        dropTableOfObject(name);
         endSubscriptionsTo(name);
     }
     TargetEntry entry;
@@ -562,6 +566,7 @@ bool IpcRouter::registerTarget(const QString& name, QObject* object)
         const auto it = m_targets.constFind(name);
         if (it != m_targets.constEnd() && !it.value().object) {
             m_targets.erase(it);
+            dropTableOfObject(name);
             endSubscriptionsTo(name);
             Q_EMIT targetUnregistered(name);
         }
@@ -654,6 +659,7 @@ void IpcRouter::unregisterTarget(const QString& name, QObject* object)
         return;
     }
     m_targets.erase(it);
+    dropTableOfObject(name);
     endSubscriptionsTo(name);
     Q_EMIT targetUnregistered(name);
 }
@@ -682,6 +688,118 @@ void IpcRouter::endSubscriptionsTo(const QString& name)
             list.pop_back();
         }
     }
+}
+
+void IpcRouter::dropTableOfObject(const QString& name)
+{
+    const auto table = m_functionInfo.constFind(name);
+    if (table != m_functionInfo.cend() && table->ofObject) {
+        m_functionInfo.erase(table);
+    }
+}
+
+void IpcRouter::setFunctionInfo(const QString& targetName, const QList<IpcFunctionInfo>& functions,
+                                const QObject* object)
+{
+    Q_ASSERT(thread() == QThread::currentThread());
+    if (object) {
+        if (target(targetName) != object) {
+            return;
+        }
+        const auto table = m_functionInfo.constFind(targetName);
+        if (table != m_functionInfo.cend() && !table->ofObject) {
+            if (!functions.isEmpty()) {
+                qWarning(
+                    "PhosphorIpc::IpcRouter::setFunctionInfo: ignored the table of the target '%s', because the "
+                    "application gave one for the name",
+                    qPrintable(targetName));
+            }
+            return;
+        }
+    }
+    if (functions.isEmpty()) {
+        m_functionInfo.remove(targetName);
+        return;
+    }
+    QHash<QString, IpcFunctionInfo> table;
+    table.reserve(functions.size());
+    for (const IpcFunctionInfo& info : functions) {
+        if (info.name.isEmpty() || table.contains(info.name)) {
+            qWarning("PhosphorIpc::IpcRouter::setFunctionInfo: ignored %s '%s' of '%s'",
+                     info.name.isEmpty() ? "an entry without a name" : "the second entry for", qPrintable(info.name),
+                     qPrintable(targetName));
+            continue;
+        }
+        table.insert(info.name, info);
+    }
+    m_functionInfo.insert(targetName, FunctionTable{table, object != nullptr});
+}
+
+std::optional<IpcLockClass> IpcRouter::lockClassOf(const QString& targetName, const QString& fn) const
+{
+    const auto table = m_functionInfo.constFind(targetName);
+    if (table == m_functionInfo.cend()) {
+        return std::nullopt;
+    }
+    const auto info = table->functions.constFind(fn);
+    return info == table->functions.cend() ? std::nullopt : info->lockClass;
+}
+
+QList<IpcFunctionInfo> IpcRouter::functionInfo(const QString& targetName) const
+{
+    QList<IpcFunctionInfo> functions = m_functionInfo.value(targetName).functions.values();
+    std::sort(functions.begin(), functions.end(), [](const IpcFunctionInfo& a, const IpcFunctionInfo& b) {
+        return a.name < b.name;
+    });
+    return functions;
+}
+
+QStringList IpcRouter::functionsWithoutClass() const
+{
+    QStringList names;
+    for (auto it = m_targets.cbegin(); it != m_targets.cend(); ++it) {
+        const QObject* object = it.value().object.data();
+        if (!object) {
+            continue;
+        }
+        TargetEntry entry = it.value();
+        ensureTargetCache(entry, object);
+        for (const CachedMethod& method : std::as_const(entry.methods)) {
+            const QString fn = QString::fromUtf8(method.name);
+            if (!lockClassOf(it.key(), fn)) {
+                names.append(it.key() + QLatin1Char('.') + fn);
+            }
+        }
+    }
+    names.sort();
+    // The overloads of a function have one entry in the table.
+    names.removeDuplicates();
+    return names;
+}
+
+void IpcRouter::setAccessCheck(IpcAccessCheck check)
+{
+    Q_ASSERT(thread() == QThread::currentThread());
+    m_accessCheck = std::move(check);
+}
+
+bool IpcRouter::hasAccessCheck() const
+{
+    return static_cast<bool>(m_accessCheck);
+}
+
+IpcAccess IpcRouter::checkAccess(const IpcCallInfo& info) const
+{
+    return m_accessCheck ? m_accessCheck(info) : IpcAccess{};
+}
+
+IpcRouter::CallError IpcRouter::deniedError(const IpcCallInfo& info, const IpcAccess& access)
+{
+    return CallError{access.code.isEmpty() ? QString::fromUtf8(ErrorCode::AccessDenied) : access.code,
+                     access.message.isEmpty()
+                         ? QStringLiteral("'%1.%2' is not available to this call").arg(info.target, info.function)
+                         : access.message,
+                     {}};
 }
 
 QStringList IpcRouter::listTargets() const
@@ -743,8 +861,23 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
         *error = CallError{QString::fromUtf8(code), message, detail};
         return {};
     };
-    // The error that the method gave its call.
-    const auto failWithCallError = [&](const IpcCallContext::Call& call) -> QVariant {
+    // The error of the access check.
+    const auto refuse = [&](const CallError& refusal) -> QVariant {
+        if (outcome) {
+            *outcome = InvokeOutcome::Denied;
+        }
+        *error = refusal;
+        return {};
+    };
+    // The error that the method gave its call. Its text and its detail are an
+    // answer too, so the check comes first. An error of the router has
+    // nothing to hide.
+    const auto failWithCallError = [&](const IpcCallContext::Call& call, bool toldReduced) -> QVariant {
+        if (!call.failedByRouter) {
+            if (const std::optional<CallError> refusal = refusedAnswer(*call.info, toldReduced)) {
+                return refuse(*refusal);
+            }
+        }
         if (outcome) {
             *outcome = InvokeOutcome::CallFailed;
         }
@@ -765,6 +898,20 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
     if (!method.isValid()) {
         return fail(InvokeOutcome::NoSuchFn, ErrorCode::NoSuchFn,
                     QStringLiteral("target '%1' has no invokable method '%2'").arg(targetName, fn));
+    }
+    // Before anything reads the arguments, so that a refused caller learns
+    // nothing about them.
+    const IpcCallInfo info{targetName, fn, lockClassOf(targetName, fn), connection.id, connection.pid};
+    if (info.lockClass && connection.id != 0 && !m_accessCheck && !m_warnedWithoutCheck) {
+        m_warnedWithoutCheck = true;
+        qWarning(
+            "PhosphorIpc::IpcRouter: a client called '%s.%s', which has a lock class, but the router has no access "
+            "check (setAccessCheck), so each call runs",
+            qPrintable(targetName), qPrintable(fn));
+    }
+    const IpcAccess access = checkAccess(info);
+    if (access.kind == IpcAccess::Kind::Deny) {
+        return refuse(deniedError(info, access));
     }
     if (method.parameterCount() != args.size()) {
         return fail(InvokeOutcome::ArgCountMismatch, ErrorCode::InvalidArg,
@@ -852,10 +999,29 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
     call.connectionId = connection.id;
     call.connectionPid = connection.pid;
     call.requestId = requestId;
-    IpcCallContext::current() = &call;
-    const bool ok =
-        method.invoke(obj, Qt::DirectConnection, ret, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9]);
-    IpcCallContext::current() = call.outer;
+    call.info = &info;
+    bool ok = false;
+    {
+        IpcCallContext::current() = &call;
+        // Also when the method throws: the record goes away with this frame.
+        const auto restore = qScopeGuard([&call] {
+            IpcCallContext::current() = call.outer;
+        });
+        ok = method.invoke(obj, Qt::DirectConnection, ret, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9]);
+        // A JavaScript object runs its getters here, and they can ask
+        // isReduced() too. So they run as a part of the call, before the
+        // check.
+        if (ok && returnValue.isValid() && !call.deferred && !call.failed) {
+            // A direct caller gets the native type of a C++ method.
+            returnValue = connection.id != 0 ? QVariant::fromValue(variantToJson(returnValue))
+                                             : detail::convertRegistered(returnValue);
+        }
+    }
+    // The answer goes to code of this program, which can answer other calls
+    // with it.
+    if (connection.id == 0) {
+        IpcCallContext::forgetReduced(*this);
+    }
     if (!ok) {
         // QMetaMethod::invoke fails before it runs a moc-generated method,
         // so no pending reply exists then. A hand-written qt_metacall may
@@ -875,8 +1041,11 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
         // unless its pending reply answered (or abandoned) the call during
         // the method already. Taking the call out of m_pendingCalls makes
         // a later finish() on the pending reply a no-op.
-        if (call.failed && (call.pendingToken == 0 || takePendingCall(call.pendingToken))) {
-            return failWithCallError(call);
+        if (call.failed) {
+            const std::optional<PendingCall> pending = takePendingCall(call.pendingToken);
+            if (pending || call.pendingToken == 0) {
+                return failWithCallError(call, call.toldReduced || (pending && pending->toldReduced));
+            }
         }
         if (outcome) {
             *outcome = InvokeOutcome::Deferred;
@@ -884,7 +1053,18 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
         return {};
     }
     if (call.failed) {
-        return failWithCallError(call);
+        return failWithCallError(call, call.toldReduced);
+    }
+    // The session can lock in a nested event loop of the method. A call
+    // without a result has nothing to hide. An untyped QML function without
+    // a result returns an undefined value, which is null in JSON.
+    if (returnValue.isValid()) {
+        if (const std::optional<CallError> refusal = refusedAnswer(info, call.toldReduced)) {
+            const QJsonValue result = variantToJson(returnValue);
+            if (!result.isNull() && !result.isUndefined()) {
+                return refuse(*refusal);
+            }
+        }
     }
     if (outcome) {
         *outcome = InvokeOutcome::Ok;
@@ -964,26 +1144,30 @@ void IpcRouter::handleClientReadyRead(QLocalSocket* socket)
         return;
     }
     m_socketsInDispatch.append(socket);
-    readFrames(socket);
-    const qsizetype dispatchIdx = m_socketsInDispatch.indexOf(socket);
-    if (dispatchIdx >= 0) {
-        const qsizetype last = m_socketsInDispatch.size() - 1;
-        if (dispatchIdx != last) {
-            m_socketsInDispatch[dispatchIdx] = m_socketsInDispatch.at(last);
-        }
-        m_socketsInDispatch.pop_back();
-    }
-    if (!m_socketsToDelete.isEmpty()) {
-        const qsizetype delIdx = m_socketsToDelete.indexOf(socket);
-        if (delIdx >= 0) {
-            const qsizetype last = m_socketsToDelete.size() - 1;
-            if (delIdx != last) {
-                m_socketsToDelete[delIdx] = m_socketsToDelete.at(last);
+    // Also when a method throws: a socket that stays in the list is never
+    // read again.
+    const auto leaveDispatch = qScopeGuard([this, socket] {
+        const qsizetype dispatchIdx = m_socketsInDispatch.indexOf(socket);
+        if (dispatchIdx >= 0) {
+            const qsizetype last = m_socketsInDispatch.size() - 1;
+            if (dispatchIdx != last) {
+                m_socketsInDispatch[dispatchIdx] = m_socketsInDispatch.at(last);
             }
-            m_socketsToDelete.pop_back();
-            socket->deleteLater();
+            m_socketsInDispatch.pop_back();
         }
-    }
+        if (!m_socketsToDelete.isEmpty()) {
+            const qsizetype delIdx = m_socketsToDelete.indexOf(socket);
+            if (delIdx >= 0) {
+                const qsizetype last = m_socketsToDelete.size() - 1;
+                if (delIdx != last) {
+                    m_socketsToDelete[delIdx] = m_socketsToDelete.at(last);
+                }
+                m_socketsToDelete.pop_back();
+                socket->deleteLater();
+            }
+        }
+    });
+    readFrames(socket);
 }
 
 void IpcRouter::readFrames(QLocalSocket* socket)
@@ -1255,23 +1439,24 @@ IpcPendingReply IpcRouter::deferCall(IpcCallContext::Call& call)
     // and finds nothing to answer.
     if (!connectedSocket(call.connectionId)) {
         call.pendingToken = ++m_lastPendingToken;
-        return IpcPendingReply(this, call.pendingToken, call.connectionId);
+        return IpcPendingReply(this, call.pendingToken, *call.info);
     }
     QSet<quint64>& tokens = m_pendingTokensByConnection[call.connectionId];
     if (tokens.size() >= MaxPendingCallsPerConnection) {
         // An error the method sent already is the more telling one.
         if (!call.failed) {
             call.failed = true;
+            call.failedByRouter = true;
             call.message = QStringLiteral("too many deferred calls waiting on this connection (cap %1)")
                                .arg(MaxPendingCallsPerConnection);
         }
-        return {};
+        return IpcPendingReply(this, *call.info);
     }
     const quint64 token = ++m_lastPendingToken;
-    m_pendingCalls.insert(token, PendingCall{call.connectionId, call.requestId});
+    m_pendingCalls.insert(token, PendingCall{*call.info, call.requestId});
     tokens.insert(token);
     call.pendingToken = token;
-    return IpcPendingReply(this, token, call.connectionId);
+    return IpcPendingReply(this, token, *call.info);
 }
 
 std::optional<IpcRouter::PendingCall> IpcRouter::takePendingCall(quint64 token)
@@ -1282,7 +1467,7 @@ std::optional<IpcRouter::PendingCall> IpcRouter::takePendingCall(quint64 token)
     }
     const PendingCall pending = it.value();
     m_pendingCalls.erase(it);
-    const auto tokens = m_pendingTokensByConnection.find(pending.connectionId);
+    const auto tokens = m_pendingTokensByConnection.find(pending.info.connectionId);
     if (tokens != m_pendingTokensByConnection.end()) {
         tokens->remove(token);
         if (tokens->isEmpty()) {
@@ -1296,20 +1481,81 @@ bool IpcRouter::finishPendingCall(quint64 token, const QJsonValue& result)
 {
     Q_ASSERT(thread() == QThread::currentThread());
     const std::optional<PendingCall> pending = takePendingCall(token);
-    QLocalSocket* socket = pending ? connectedSocket(pending->connectionId) : nullptr;
+    QLocalSocket* socket = pending ? connectedSocket(pending->info.connectionId) : nullptr;
     if (!socket) {
+        return false;
+    }
+    // As in invokeCall, an answer without a result has nothing to hide.
+    const std::optional<CallError> refusal =
+        result.isNull() || result.isUndefined() ? std::nullopt : refusedAnswer(pending->info, pending->toldReduced);
+    if (refusal) {
+        socket->write(writeLine(buildError(pending->requestId, refusal->code, refusal->message, refusal->detail)));
         return false;
     }
     socket->write(writeLine(buildReply(pending->requestId, result)));
     return true;
 }
 
+bool IpcRouter::isReducedNow(const IpcCallInfo& info) const
+{
+    return checkAccess(info).kind != IpcAccess::Kind::Allow;
+}
+
+void IpcRouter::noteToldReduced(quint64 token, bool reduced)
+{
+    const auto it = m_pendingCalls.find(token);
+    if (it != m_pendingCalls.end()) {
+        it->toldReduced = reduced;
+    }
+}
+
+void IpcRouter::forgetReducedPendingCalls()
+{
+    for (auto it = m_pendingCalls.begin(); it != m_pendingCalls.end(); ++it) {
+        if (it->toldReduced && !isReducedNow(it->info)) {
+            it->toldReduced = false;
+        }
+    }
+}
+
+std::optional<IpcRouter::CallError> IpcRouter::refusedAnswer(const IpcCallInfo& info, bool toldReduced) const
+{
+    const IpcAccess access = checkAccess(info);
+    if (access.kind == IpcAccess::Kind::Deny) {
+        return deniedError(info, access);
+    }
+    // The target did not ask, or it built its answer for a call that was not
+    // reduced then. The answer can hold private fields.
+    if (access.kind == IpcAccess::Kind::Reduce && !toldReduced) {
+        return CallError{QString::fromUtf8(ErrorCode::SessionLocked),
+                         QStringLiteral("the session is locked, and '%1.%2' did not reduce its answer")
+                             .arg(info.target, info.function),
+                         {}};
+    }
+    return std::nullopt;
+}
+
+void IpcRouter::abandonPendingCall(quint64 token)
+{
+    Q_ASSERT(thread() == QThread::currentThread());
+    const std::optional<PendingCall> pending = takePendingCall(token);
+    if (QLocalSocket* socket = pending ? connectedSocket(pending->info.connectionId) : nullptr) {
+        socket->write(writeLine(buildError(pending->requestId, QString::fromUtf8(ErrorCode::CallAbandoned),
+                                           QStringLiteral("the target dropped the call without answering it"))));
+    }
+}
+
 bool IpcRouter::failPendingCall(quint64 token, const QString& code, const QString& message, const QJsonObject& detail)
 {
     Q_ASSERT(thread() == QThread::currentThread());
     const std::optional<PendingCall> pending = takePendingCall(token);
-    QLocalSocket* socket = pending ? connectedSocket(pending->connectionId) : nullptr;
+    QLocalSocket* socket = pending ? connectedSocket(pending->info.connectionId) : nullptr;
     if (!socket) {
+        return false;
+    }
+    // The text and the detail of the target's error are an answer too.
+    if (const std::optional<CallError> refusal = refusedAnswer(pending->info, pending->toldReduced)) {
+        socket->write(writeLine(buildError(pending->requestId, refusal->code, refusal->message, refusal->detail)));
         return false;
     }
     socket->write(writeLine(buildError(pending->requestId, code, message, detail)));

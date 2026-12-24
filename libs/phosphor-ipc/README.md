@@ -93,7 +93,8 @@ compositor exports the path as `PHOSPHOR_SOCKET` to its clients.
 | `PhosphorIpc::IpcEngine` | Bridge between an `IpcRouter` that the application owns and the `IpcTarget` instances in QML. |
 | `PhosphorIpcCli::run` | Runs the command-line client for a `PhosphorIpcCli::Program`: its name, its version and how it finds its socket. `programForApp()` makes the program of an app. |
 | `PhosphorIpc::IpcSchemaGenerator` | Converts a `QMetaObject` to a JSON Schema. The schema response uses it, and the CLI uses it to validate arguments on the client side. |
-| `PhosphorIpc::IpcCallContext` | Mixin for a C++ target. `sendErrorReply(code, message, detail)` fails the running wire call, as `QDBusContext` does for D-Bus. `deferReply()` gives the answer to an `IpcPendingReply` for later. `connectionId()` names the client connection that made the call, and `connectionPid()` names the process that opened it. |
+| `PhosphorIpc::IpcCallContext` | Mixin for a C++ target. `sendErrorReply(code, message, detail)` fails the running wire call, as `QDBusContext` does for D-Bus. `isReduced()` tells whether the access check reduced it. `deferReply()` gives the answer to an `IpcPendingReply` for later. `connectionId()` names the client connection that made the call, and `connectionPid()` names the process that opened it. |
+| `IpcAccess.h` | The function table (`IpcFunctionInfo`, `IpcLockClass`) and the types of the access check (`IpcCallInfo`, `IpcAccess`). See [Functions and access](#functions-and-access). |
 | `PhosphorIpc::IpcClient` | Asynchronous client over one `QLocalSocket`: calls, the target list, schemas and subscriptions. It never blocks the event loop. |
 | `PhosphorIpc::IpcPendingReply` | Move-only handle to a deferred call. `finish(result)` or `fail(...)` answers it one time. If the handle is dropped without an answer, the call fails with `CALL_ABANDONED`. |
 
@@ -221,7 +222,8 @@ In both cases, a method that waits for something defers its reply. It does not w
 holds back the later requests of the method's own connection until the method returns. Thus a method must never wait
 there for another request from the same client.
 
-`IpcRouter::invoke` reports the failure as `InvokeOutcome::CallFailed` with the target's message.
+`IpcRouter::invoke` reports the failure as `InvokeOutcome::CallFailed` with the target's message. It reports
+`InvokeOutcome::Denied` when the access check refuses the call or its answer.
 
 ### Answering later
 
@@ -278,6 +280,81 @@ answer other calls on the same connection.
 | Call ids | A call sent without an id has id 0. `finish` answers it with `"id":0`. `fail` answers it with an error that has no id, as for all requests without an id. |
 
 QML functions have no `deferReply`. A deferred call needs a C++ target.
+
+### Functions and access
+
+A target can give the router a table of its functions. An entry has the name of a function, its lock class and its
+time limit:
+
+```cpp
+router.registerTarget(QStringLiteral("windows"), &windows);
+router.setFunctionInfo(QStringLiteral("windows"), {
+    {.name = QStringLiteral("list"), .lockClass = PhosphorIpc::IpcLockClass::Reduced},
+    {.name = QStringLiteral("close"), .lockClass = PhosphorIpc::IpcLockClass::Refused},
+}, &windows);
+```
+
+```qml
+IpcTarget {
+    target: "radio"
+    functions: [
+        { name: "status", lockClass: "reduced" },
+        { name: "scan", lockClass: "refused", timeoutMs: 10000 }
+    ]
+    ...
+}
+```
+
+| Lock class | While the session is locked |
+| --- | --- |
+| `Refused` | The call fails. |
+| `Reduced` | The function works, but does less. A query leaves out its private fields. An action does only the part that is allowed, and fails with `SESSION_LOCKED` for the rest. |
+| `Allowed` | The function works as before. |
+
+`timeoutMs` is how long the answer can take. The router only keeps it, and `IpcRouter::functionInfo()` gives the table
+back. The `call` subcommand of `PhosphorIpcCli` does not read it.
+
+The router does not know the session. The application gives each of its routers one check, and the check decides about
+each call:
+
+```cpp
+using namespace PhosphorIpc;
+
+router.setAccessCheck([&session](const IpcCallInfo& call) -> IpcAccess {
+    if (!session.isLocked() || call.lockClass == IpcLockClass::Allowed) {
+        return {};
+    }
+    if (call.lockClass == IpcLockClass::Reduced) {
+        return {.kind = IpcAccess::Kind::Reduce};
+    }
+    // Also a function without a class.
+    return {.kind = IpcAccess::Kind::Deny,
+            .code = QString::fromUtf8(ErrorCode::SessionLocked),
+            .message = QStringLiteral("the session is locked")};
+});
+```
+
+| Rule | Behavior |
+| --- | --- |
+| Order | The router asks the check after it finds the function, and before it reads the arguments. It asks for C++ and QML targets, and also for a direct `IpcRouter::invoke`, whose connection ID and process ID are 0. |
+| Reduced call | `IpcCallContext::isReduced()` tells whether the check reduces the call now. The method asks one time, after its last wait, and builds its whole answer from that value. It also asks before it acts or sends an error. A QML function asks `isReduced()` of its `IpcTarget`. |
+| Another object builds the answer | The method asks `isReduced()` itself and gives the value to that object. The object can also ask its own `IpcCallContext`, which tells about the calls that run now. But a true answer does not count for the method, and the client then gets `SESSION_LOCKED`. The router cannot tell the method from another function of the same object that asks. |
+| Answer | The router asks the check again before a result or an error of the target goes out, also for a direct `IpcRouter::invoke`. A call that is refused by then gets the error of the check. When the call is reduced now, the answer goes out only if the target asked `isReduced()` and was last told true. If not, the caller gets `SESSION_LOCKED`. This is also so for an error that the target sends before it asks, because its text and detail can be private. The router forgets a true answer when, while the call is not reduced, `isReduced()` tells anyone so or a direct `IpcRouter::invoke` returns. Thus a full answer that was built during a short unlock does not go out after the next lock. An answer without a result has nothing to hide, and goes out unchecked. |
+| Deferred reply | The target asks `IpcPendingReply::isReduced()` right before it builds its answer or acts. A true answer of `IpcCallContext` does not count for a deferred answer. This also works when nobody waits for the answer. |
+| Function that locks the session | Give it the class `Allowed` when it returns a value. If not, the second check refuses its answer. |
+| Function without a class | `IpcCallInfo::lockClass` is empty. `functionsWithoutClass()` names each such function, so a test of the application finds them. |
+| No check | The router allows each call, and warns one time when a client calls a function that has a class. `hasAccessCheck()` tells a test whether there is a check. |
+| What the check must not do | It must not wait, throw, run an event loop, call the router or delete a target. |
+| Two tables for one name | A table that C++ gives without an object stays. The router ignores the table of a target for that name with a warning, so a QML target cannot loosen the classes of the application. |
+
+The check does not cover events, `list` and `schema`. Thus the target keeps private content out of its events:
+
+- Notification text, clipboard text, file paths and media metadata never go into an event.
+- Another event can have private content only while the session is unlocked, such as the title in an event about a
+  window. The target takes the lock state from the application. `isReduced()` does not help, because it is false
+  outside a call.
+- A deferred job that sends events to its caller asks `IpcPendingReply::isReduced()` before each `sendEvent`.
+- After the unlock, a target that left something out sends its state again.
 
 ### Connections and events to the caller
 
@@ -460,8 +537,10 @@ The router sends these codes: `NO_SUCH_TARGET`, `NO_SUCH_FN`, `NO_SUCH_SIGNAL`, 
 | `CALL_FAILED` | The method ran and failed the call without a code (see [Failing a call](#failing-a-call)). |
 | `CALL_ABANDONED` | The target deferred the reply and then dropped the call without an answer (see [Answering later](#answering-later)). |
 
-A target sends these codes, and `INVALID_ARG`. They are constants in `ErrorCode` (`IpcProtocol.h`). A target can
-define its own code for a case that this table does not have, and its documentation lists the code.
+A target sends these codes, and `INVALID_ARG`. An access check sends `SESSION_LOCKED` and `ACCESS_DENIED`. The
+router sends `SESSION_LOCKED` in place of an answer that a target did not reduce. The codes are constants in
+`ErrorCode` (`IpcProtocol.h`). A target can define its own code for a case that this table does not have, and its
+documentation lists the code.
 
 | Code | Meaning |
 | --- | --- |

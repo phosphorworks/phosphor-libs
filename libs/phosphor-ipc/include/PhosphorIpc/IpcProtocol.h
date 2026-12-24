@@ -101,7 +101,9 @@ constexpr auto Error = "error";
 // sends the second one, with IpcCallContext::sendErrorReply or
 // IpcPendingReply::fail, so that each program names a case with the same
 // code. A target can also define a code of its own for a case that this
-// list does not have. Its documentation then lists the code.
+// list does not have. Its documentation then lists the code. The router
+// also sends SESSION_LOCKED and ACCESS_DENIED for the access check
+// (IpcRouter::setAccessCheck).
 namespace ErrorCode {
 constexpr auto NoSuchTarget = "NO_SUCH_TARGET";
 constexpr auto NoSuchFn = "NO_SUCH_FN";

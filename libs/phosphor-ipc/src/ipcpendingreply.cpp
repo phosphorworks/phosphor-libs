@@ -8,16 +8,24 @@
 
 #include <QThread>
 
+#include <optional>
 #include <utility>
 
 namespace PhosphorIpc {
 
 IpcPendingReply::IpcPendingReply() = default;
 
-IpcPendingReply::IpcPendingReply(IpcRouter* router, quint64 token, quint64 connectionId)
+IpcPendingReply::IpcPendingReply(IpcRouter* router, quint64 token, const IpcCallInfo& info)
     : m_router(router)
     , m_token(token)
-    , m_connectionId(connectionId)
+    , m_connectionId(info.connectionId)
+    , m_info(info)
+{
+}
+
+IpcPendingReply::IpcPendingReply(IpcRouter* router, const IpcCallInfo& info)
+    : m_router(router)
+    , m_info(info)
 {
 }
 
@@ -30,6 +38,7 @@ IpcPendingReply::IpcPendingReply(IpcPendingReply&& other) noexcept
     : m_router(std::move(other.m_router))
     , m_token(std::exchange(other.m_token, 0))
     , m_connectionId(std::exchange(other.m_connectionId, 0))
+    , m_info(std::exchange(other.m_info, std::nullopt))
 {
 }
 
@@ -40,6 +49,7 @@ IpcPendingReply& IpcPendingReply::operator=(IpcPendingReply&& other) noexcept
         m_router = std::move(other.m_router);
         m_token = std::exchange(other.m_token, 0);
         m_connectionId = std::exchange(other.m_connectionId, 0);
+        m_info = std::exchange(other.m_info, std::nullopt);
     }
     return *this;
 }
@@ -52,6 +62,29 @@ bool IpcPendingReply::isValid() const
 quint64 IpcPendingReply::connectionId() const
 {
     return m_connectionId;
+}
+
+bool IpcPendingReply::isReduced() const
+{
+    if (!m_info) {
+        return false;
+    }
+    if (!m_router) {
+        // Nothing is left to ask.
+        return true;
+    }
+    const bool onRouterThread = m_router->thread() == QThread::currentThread();
+    Q_ASSERT(onRouterThread);
+    if (!onRouterThread) {
+        qWarning("PhosphorIpc::IpcPendingReply::isReduced: called off the router's thread; the call counts as reduced");
+        return true;
+    }
+    const bool reduced = m_router->isReducedNow(*m_info);
+    m_router->noteToldReduced(m_token, reduced);
+    if (!reduced) {
+        IpcCallContext::forgetReduced(*m_router);
+    }
+    return reduced;
 }
 
 quint64 IpcPendingReply::takeToken()
@@ -103,8 +136,9 @@ bool IpcPendingReply::fail(const QString& code, const QString& message, const QJ
 
 void IpcPendingReply::abandon()
 {
-    fail(QString::fromUtf8(ErrorCode::CallAbandoned),
-         QStringLiteral("the target dropped the call without answering it"));
+    if (const quint64 token = takeToken(); token != 0) {
+        m_router->abandonPendingCall(token);
+    }
 }
 
 } // namespace PhosphorIpc
