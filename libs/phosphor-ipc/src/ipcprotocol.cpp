@@ -21,6 +21,8 @@
 #include <QWriteLocker>
 
 #include <cmath>
+#include <optional>
+#include <utility>
 
 namespace PhosphorIpc {
 
@@ -233,26 +235,6 @@ QJsonObject buildError(qint64 id, const QString& code, const QString& message, c
 
 namespace {
 
-QJsonArray listToJson(const QVariantList& list)
-{
-    QJsonArray arr;
-    for (const QVariant& item : list) {
-        arr.append(variantToJson(item));
-    }
-    return arr;
-}
-
-QJsonObject mapToJson(const QVariantMap& map)
-{
-    QJsonObject obj;
-    // cbegin/cend, so that the implicitly shared map does not detach on
-    // each event broadcast in the hot path.
-    for (auto it = map.cbegin(); it != map.cend(); ++it) {
-        obj.insert(it.key(), variantToJson(it.value()));
-    }
-    return obj;
-}
-
 // The converters of registerVariantConverter, by type id. A library
 // registers its own when it is loaded, on any thread.
 class VariantConverters
@@ -280,6 +262,139 @@ VariantConverters& variantConverters()
     return converters;
 }
 
+// How deep a conversion is in lists, maps and converters. The first value
+// that is too deep ends the whole conversion, so that a list that contains
+// itself two times does not double the work with each level.
+class Nesting
+{
+public:
+    // Whether the conversion goes on one level down. leave() ends the level.
+    [[nodiscard]] bool enter()
+    {
+        if (m_depth == MaxVariantNesting) {
+            m_tooDeep = true;
+        }
+        if (m_tooDeep) {
+            return false;
+        }
+        ++m_depth;
+        return true;
+    }
+    void leave()
+    {
+        --m_depth;
+    }
+    [[nodiscard]] bool isTooDeep() const
+    {
+        return m_tooDeep;
+    }
+
+private:
+    int m_depth = 0;
+    bool m_tooDeep = false;
+};
+
+QJsonValue toJson(const QVariant& v, Nesting& nesting);
+
+QJsonValue listToJson(const QVariantList& list, Nesting& nesting)
+{
+    if (!nesting.enter()) {
+        return QJsonValue::Null;
+    }
+    QJsonArray array;
+    for (const QVariant& item : list) {
+        array.append(toJson(item, nesting));
+        if (nesting.isTooDeep()) {
+            break;
+        }
+    }
+    nesting.leave();
+    return array;
+}
+
+// `map` is a QVariantMap or a QVariantHash. The iterators are constant, so
+// that the shared map does not detach on each event of the hot path.
+template<typename Map>
+QJsonValue mapToJson(const Map& map, Nesting& nesting)
+{
+    if (!nesting.enter()) {
+        return QJsonValue::Null;
+    }
+    QJsonObject object;
+    for (auto it = map.cbegin(); it != map.cend(); ++it) {
+        object.insert(it.key(), toJson(it.value(), nesting));
+        if (nesting.isTooDeep()) {
+            break;
+        }
+    }
+    nesting.leave();
+    return object;
+}
+
+// The converted form of `value`, or nothing when it holds no value that a
+// converter changes. So a container without one is not copied.
+std::optional<QVariant> toNative(const QVariant& value, Nesting& nesting);
+
+// The same for a QVariantMap or a QVariantHash.
+template<typename Map>
+std::optional<QVariant> mapToNative(const Map& map, Nesting& nesting)
+{
+    std::optional<Map> changed;
+    for (auto it = map.cbegin(); it != map.cend() && !nesting.isTooDeep(); ++it) {
+        if (std::optional<QVariant> entry = toNative(it.value(), nesting)) {
+            if (!changed) {
+                changed = map;
+            }
+            changed->insert(it.key(), *std::move(entry));
+        }
+    }
+    return changed ? std::optional<QVariant>(QVariant(*changed)) : std::nullopt;
+}
+
+std::optional<QVariant> listToNative(const QVariantList& list, Nesting& nesting)
+{
+    std::optional<QVariantList> changed;
+    for (qsizetype i = 0; i < list.size() && !nesting.isTooDeep(); ++i) {
+        if (std::optional<QVariant> entry = toNative(list.at(i), nesting)) {
+            if (!changed) {
+                changed = list;
+            }
+            changed->replace(i, *std::move(entry));
+        }
+    }
+    return changed ? std::optional<QVariant>(QVariant(*changed)) : std::nullopt;
+}
+
+std::optional<QVariant> toNative(const QVariant& value, Nesting& nesting)
+{
+    const int type = value.typeId();
+    const VariantConverter converter = type >= QMetaType::User ? variantConverters().find(type) : nullptr;
+    const bool isContainer =
+        type == QMetaType::QVariantList || type == QMetaType::QVariantMap || type == QMetaType::QVariantHash;
+    if ((!converter && !isContainer) || !nesting.enter()) {
+        return std::nullopt;
+    }
+    std::optional<QVariant> native;
+    if (converter) {
+        const QVariant converted = converter(value);
+        native = converted;
+        // As in toJson: the value has no other form.
+        if (converted.metaType() != value.metaType()) {
+            if (std::optional<QVariant> inner = toNative(converted, nesting)) {
+                native = std::move(inner);
+            }
+        }
+    } else if (type == QMetaType::QVariantList) {
+        native = listToNative(*static_cast<const QVariantList*>(value.constData()), nesting);
+    } else if (type == QMetaType::QVariantMap) {
+        native = mapToNative(*static_cast<const QVariantMap*>(value.constData()), nesting);
+    } else {
+        native = mapToNative(*static_cast<const QVariantHash*>(value.constData()), nesting);
+    }
+    nesting.leave();
+    return native;
+}
+
 } // namespace
 
 void registerVariantConverter(QMetaType type, VariantConverter converter)
@@ -294,34 +409,38 @@ QByteArray writeLine(const QJsonObject& obj)
     return bytes;
 }
 
-QVariant detail::convertRegistered(const QVariant& value)
+QVariant detail::convertRegistered(const QVariant& value, bool* tooDeep)
 {
-    if (value.typeId() >= QMetaType::User) {
-        if (const VariantConverter converter = variantConverters().find(value.typeId())) {
-            const QVariant converted = converter(value);
-            // As in variantToJson: the value has no other form.
-            return converted.metaType() == value.metaType() ? converted : convertRegistered(converted);
-        }
-    }
-    const auto convertEach = [](auto container) {
-        for (QVariant& entry : container) {
-            entry = convertRegistered(entry);
-        }
-        return QVariant(container);
-    };
-    switch (value.typeId()) {
-    case QMetaType::QVariantList:
-        return convertEach(value.toList());
-    case QMetaType::QVariantMap:
-        return convertEach(value.toMap());
-    case QMetaType::QVariantHash:
-        return convertEach(value.toHash());
-    default:
-        return value;
-    }
+    Nesting nesting;
+    const std::optional<QVariant> native = toNative(value, nesting);
+    *tooDeep = nesting.isTooDeep();
+    return *tooDeep ? QVariant() : native.value_or(value);
+}
+
+QJsonValue detail::variantToJson(const QVariant& value, bool* tooDeep)
+{
+    Nesting nesting;
+    const QJsonValue json = toJson(value, nesting);
+    *tooDeep = nesting.isTooDeep();
+    return *tooDeep ? QJsonValue(QJsonValue::Null) : json;
 }
 
 QJsonValue variantToJson(const QVariant& v)
+{
+    bool tooDeep = false;
+    const QJsonValue json = detail::variantToJson(v, &tooDeep);
+    if (tooDeep) {
+        qWarning(
+            "PhosphorIpc::variantToJson: a value of the type %s has more than %d levels or contains itself, and "
+            "becomes null",
+            v.typeName(), MaxVariantNesting);
+    }
+    return json;
+}
+
+namespace {
+
+QJsonValue toJson(const QVariant& v, Nesting& nesting)
 {
     if (!v.isValid()) {
         return QJsonValue::Null;
@@ -334,7 +453,12 @@ QJsonValue variantToJson(const QVariant& v)
             if (converted.metaType() == v.metaType()) {
                 return QJsonValue::Null;
             }
-            return variantToJson(converted);
+            if (!nesting.enter()) {
+                return QJsonValue::Null;
+            }
+            const QJsonValue json = toJson(converted, nesting);
+            nesting.leave();
+            return json;
         }
     }
     const void* raw = v.constData();
@@ -396,24 +520,11 @@ QJsonValue variantToJson(const QVariant& v)
         return arr;
     }
     case QMetaType::QVariantList:
-        return raw ? listToJson(*static_cast<const QVariantList*>(raw)) : listToJson(v.toList());
+        return raw ? listToJson(*static_cast<const QVariantList*>(raw), nesting) : listToJson(v.toList(), nesting);
     case QMetaType::QVariantMap:
-        return raw ? mapToJson(*static_cast<const QVariantMap*>(raw)) : mapToJson(v.toMap());
-    case QMetaType::QVariantHash: {
-        QJsonObject obj;
-        if (raw) {
-            const auto& hash = *static_cast<const QVariantHash*>(raw);
-            for (auto it = hash.cbegin(); it != hash.cend(); ++it) {
-                obj.insert(it.key(), variantToJson(it.value()));
-            }
-            return obj;
-        }
-        const QVariantHash hash = v.toHash();
-        for (auto it = hash.cbegin(); it != hash.cend(); ++it) {
-            obj.insert(it.key(), variantToJson(it.value()));
-        }
-        return obj;
-    }
+        return raw ? mapToJson(*static_cast<const QVariantMap*>(raw), nesting) : mapToJson(v.toMap(), nesting);
+    case QMetaType::QVariantHash:
+        return raw ? mapToJson(*static_cast<const QVariantHash*>(raw), nesting) : mapToJson(v.toHash(), nesting);
     case QMetaType::QJsonValue:
         return raw ? *static_cast<const QJsonValue*>(raw) : v.toJsonValue();
     case QMetaType::QJsonObject:
@@ -447,14 +558,16 @@ QJsonValue variantToJson(const QVariant& v)
     // A container that Qt can iterate, such as QList<int> or
     // QMap<QString, int>. Without this it would go out as "".
     if (v.canConvert<QVariantList>()) {
-        return listToJson(v.toList());
+        return listToJson(v.toList(), nesting);
     }
     if (v.canConvert<QVariantMap>()) {
-        return mapToJson(v.toMap());
+        return mapToJson(v.toMap(), nesting);
     }
     // Another type: the string form, so that the wire gains no JSON shape
     // of its own for each metatype.
     return v.toString();
 }
+
+} // namespace
 
 } // namespace PhosphorIpc

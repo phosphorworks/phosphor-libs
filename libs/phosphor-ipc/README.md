@@ -587,6 +587,7 @@ connection.
 | Consecutive lines that are not requests | 16 | The router closes the connection at line 17. |
 | Values in `args` | 4096 | `MALFORMED_REQUEST` |
 | Arguments of one method | 10 | `INVALID_ARG` |
+| Levels of lists and objects in a result | 512 (`MaxVariantNesting`) | `INVOCATION_FAILED`. A list that contains itself has no end, so it passes the limit too. |
 | A number argument | The range of the parameter's type | `INVALID_ARG` |
 | Subscriptions on one connection | 256 | `MALFORMED_REQUEST` |
 | Subscriptions to one signal of a target on one connection | 1 | `MALFORMED_REQUEST` |

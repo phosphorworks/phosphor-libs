@@ -93,8 +93,11 @@ inline constexpr qint64 MaxBytesToWrite = 16 * 1024 * 1024;
 
 // `value` in the form that its registered converter gives it, for a type
 // that has one (registerVariantConverter), also inside a list, a map or a
-// hash. Else `value` as it is.
-[[nodiscard]] QVariant convertRegistered(const QVariant& value);
+// hash. Else `value` as it is. Sets `*tooDeep`, and gives an invalid value,
+// for a value with more than MaxVariantNesting levels.
+[[nodiscard]] QVariant convertRegistered(const QVariant& value, bool* tooDeep);
+// variantToJson(), which sets `*tooDeep` in place of the warning.
+[[nodiscard]] QJsonValue variantToJson(const QVariant& value, bool* tooDeep);
 
 // True when a class nearer to the object's own class declares a method of
 // the same name as `method`. Such a declaration hides every declaration

@@ -1013,6 +1013,7 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
     call.requestId = requestId;
     call.info = &info;
     bool ok = false;
+    bool resultTooDeep = false;
     {
         IpcCallContext::current() = &call;
         // Also when the method throws: the record goes away with this frame.
@@ -1025,8 +1026,8 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
         // check.
         if (ok && returnValue.isValid() && !call.deferred && !call.failed) {
             // A direct caller gets the native type of a C++ method.
-            returnValue = connection.id != 0 ? QVariant::fromValue(variantToJson(returnValue))
-                                             : detail::convertRegistered(returnValue);
+            returnValue = connection.id != 0 ? QVariant::fromValue(detail::variantToJson(returnValue, &resultTooDeep))
+                                             : detail::convertRegistered(returnValue, &resultTooDeep);
         }
     }
     // The answer goes to code of this program, which can answer other calls
@@ -1066,6 +1067,13 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
     }
     if (call.failed) {
         return failWithCallError(call, call.toldReduced);
+    }
+    if (resultTooDeep) {
+        return fail(InvokeOutcome::InvokeFailed, ErrorCode::InvocationFailed,
+                    QStringLiteral("the result of '%1.%2' has more than %3 levels of lists and objects, or contains "
+                                   "itself")
+                        .arg(targetName, fn)
+                        .arg(MaxVariantNesting));
     }
     // The session can lock in a nested event loop of the method. A call
     // without a result has nothing to hide. An untyped QML function without

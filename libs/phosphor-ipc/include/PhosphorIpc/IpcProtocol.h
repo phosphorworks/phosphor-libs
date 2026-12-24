@@ -243,18 +243,32 @@ struct PHOSPHORIPCCORE_EXPORT Request
 // a function becomes null. QVariant::toString() is empty for a type without a string form, such
 // as a QObject pointer, a QPointF or a QRegularExpression. An integer
 // above 2^53 loses precision, as every JSON number does.
+//
+// A value with more than MaxVariantNesting levels of lists and maps becomes
+// null, with a warning. So does a list that contains itself, which a
+// script object makes that holds a list property of a C++ object. IpcRouter
+// fails such a call.
 [[nodiscard]] PHOSPHORIPCCORE_EXPORT QJsonValue variantToJson(const QVariant& v);
+
+// The most levels of lists and maps in a value of variantToJson. A reader
+// that uses Qt takes 1024 levels in a line. A value of a registered
+// converter counts as one more level. The levels inside a QJsonValue do not
+// count: such a value cannot contain itself.
+inline constexpr int MaxVariantNesting = 512;
 
 // Turns a value of one type into a value that variantToJson knows.
 using VariantConverter = QVariant (*)(const QVariant&);
 
 // Makes variantToJson convert each value of `type` with `converter` first,
 // for a type of a library that this one does not link. PhosphorIpc
-// registers QJSValue this way when it is loaded. A converter that returns a
-// value of the same type has no JSON form for it, and the value goes out as
-// null. `type` is a type that Qt has no built-in id for: variantToJson
-// never asks for a converter of a built-in one. A second converter for a
-// type replaces the first. Thread-safe.
+// registers QJSValue this way when it is loaded. The converter runs for each
+// value of the type, also inside a list or a map, and also for a result of a
+// direct IpcRouter::invoke. Its result is converted again, so two converters
+// must not convert into each other. Such a value passes MaxVariantNesting.
+// A converter that returns a value of the same type has no JSON form for
+// it, and the value goes out as null. `type` is a type that Qt has no
+// built-in id for: variantToJson never asks for a converter of a built-in
+// one. A second converter for a type replaces the first. Thread-safe.
 PHOSPHORIPCCORE_EXPORT void registerVariantConverter(QMetaType type, VariantConverter converter);
 
 } // namespace PhosphorIpc
