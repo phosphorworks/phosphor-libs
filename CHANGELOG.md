@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-rules: add `RuleStore::commitAllRules()`. It writes the file first, and keeps the old rules in memory when
+  the write fails.
+  ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))
 - phosphor-ipc: `PhosphorIpcCli` takes `TARGET FUNCTION VALUE...` as a short form of `call`, values without names, and
   `--string NAME=VALUE`. `runCommand()` and `Program::disabledCommands` can switch a subcommand off.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
@@ -185,6 +188,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   moved a window without a position to the screen at 0,0. With two monitors, both lock surfaces then requested the same
   output, and the compositor ended the client for `duplicate_output`.
 - phosphor-wayland: the lock surface of an output that goes away gets no second surface on another output.
+- phosphor-rules: `RuleStore::setAllRules()`, `setRuleEnabled()` and `setRulePriority()` no longer answer true for rules
+  that an earlier refused save did not write. They try to write them again. `rulesChanged(true)` tells when the file
+  gets them.
+  ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))
 - phosphor-ipc: `variantToJson()` keeps each digit of an integer in the range of `qint64`, and `PhosphorIpcCli` prints
   it. Both rounded an integer above 2^53. An unsigned value above that range becomes the nearest double.
   `PhosphorIpcCli` refuses a larger value for an argument of the type `integer`.

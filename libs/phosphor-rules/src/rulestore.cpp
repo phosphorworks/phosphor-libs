@@ -361,6 +361,7 @@ void RuleStore::load()
             // subsequent saves.
             m_loadFailed = false;
             m_blankFile = false;
+            m_persisted = false;
             qCWarning(lcRule) << "RuleStore:" << m_filePath << "is missing, keeping the prior in-memory rule set"
                               << "(count:" << m_ruleSet.count() << ")";
             return;
@@ -376,6 +377,7 @@ void RuleStore::load()
         // read failure. Preserve the in-memory set and block destructive saves
         // until a subsequent load reads a valid file.
         m_loadFailed = true;
+        m_persisted = false;
         qCCritical(lcRule) << "RuleStore: failed to load" << m_filePath
                            << ", keeping the prior in-memory rule set (count:" << m_ruleSet.count()
                            << ", revision:" << m_ruleSet.revision() << ") and refusing writes until repaired.";
@@ -386,6 +388,7 @@ void RuleStore::load()
             // after a prior load failure: keep the prior rules and refuse
             // destructive saves until the file holds valid JSON again.
             m_loadFailed = true;
+            m_persisted = false;
             qCWarning(lcRule) << "RuleStore:" << m_filePath
                               << "is empty, keeping the prior rule set (count:" << m_ruleSet.count()
                               << ") and refusing writes until valid JSON returns.";
@@ -403,8 +406,13 @@ void RuleStore::load()
         break;
     }
 
+    m_persisted = true;
     if (candidate == m_ruleSet) {
-        // Idempotent re-load — content unchanged, do not emit.
+        // An idempotent re-load does not emit, unless the last emission said
+        // that the file does not have these rules.
+        if (!m_announcedPersisted) {
+            announce(true);
+        }
         return;
     }
     // Apply the loaded list through the live `setRules` so the store's
@@ -417,10 +425,40 @@ void RuleStore::load()
     m_ruleSet.setRules(candidate.rules());
     // Load reflects the on-disk state — the in-memory set is by definition
     // already "persisted" from this side, so the flag is unconditionally true.
-    Q_EMIT rulesChanged(/*persisted=*/true);
+    announce(true);
+}
+
+void RuleStore::announce(bool persisted)
+{
+    m_announcedPersisted = persisted;
+    Q_EMIT rulesChanged(persisted);
 }
 
 bool RuleStore::save()
+{
+    m_persisted = writeRules(m_ruleSet.rules());
+    return m_persisted;
+}
+
+bool RuleStore::saveUnchanged()
+{
+    if (m_persisted) {
+        // The file can be broken, empty or gone since the last load or save.
+        QJsonObject root;
+        RuleSet stored;
+        const DiskRead read = readRulesDocument(m_filePath, root, stored);
+        m_persisted = read == DiskRead::Ok || (read != DiskRead::Unreadable && m_ruleSet.isEmpty());
+    }
+    if (!m_persisted && !save()) {
+        return false;
+    }
+    if (!m_announcedPersisted) {
+        announce(true);
+    }
+    return true;
+}
+
+bool RuleStore::writeRules(const QList<Rule>& rules)
 {
     if (m_filePath.isEmpty()) {
         return false;
@@ -444,19 +482,20 @@ bool RuleStore::save()
     const DiskRead read = readRulesDocument(m_filePath, diskRoot, diskSet);
     if (read == DiskRead::Unreadable) {
         m_loadFailed = true;
+        m_persisted = false;
         m_blankFile = false;
         qCWarning(lcRule) << "RuleStore: refusing to overwrite unreadable" << m_filePath;
         return false;
     }
     if (read == DiskRead::Blank && !m_baseRules.isEmpty()) {
         m_loadFailed = true;
+        m_persisted = false;
         m_blankFile = true;
         qCWarning(lcRule) << "RuleStore: refusing to overwrite truncated" << m_filePath;
         return false;
     }
 
-    const QList<Rule> merged =
-        (read == DiskRead::Ok) ? mergeRules(m_baseRules, m_ruleSet.rules(), diskSet.rules()) : m_ruleSet.rules();
+    const QList<Rule> merged = (read == DiskRead::Ok) ? mergeRules(m_baseRules, rules, diskSet.rules()) : rules;
 
     // Preserve any unknown top-level JSON fields from disk while rewriting the
     // canonical `_version` and `rules` entries.
@@ -473,9 +512,10 @@ bool RuleStore::save()
         return false;
     }
 
-    // Advance the merge baseline to this store's own in-memory snapshot so
-    // subsequent saves before a reload still preserve concurrent disk entries.
-    m_baseRules = m_ruleSet.rules();
+    // Advance the merge baseline to the rules of this store, without the ones
+    // that the merge took from the file, so subsequent saves before a reload
+    // still preserve concurrent disk entries.
+    m_baseRules = rules;
     m_blankFile = false;
     qCDebug(lcRule) << "RuleStore: saved" << merged.size() << "rules to" << m_filePath;
     return true;
@@ -490,7 +530,8 @@ bool RuleStore::setAllRules(const QList<Rule>& rules)
     RuleSet candidate;
     candidate.setRules(rules);
     if (candidate == m_ruleSet) {
-        return true;
+        // The same rules can come again after a refused save.
+        return saveUnchanged();
     }
     // Mutate the live store in place rather than move-assigning the candidate.
     // A move-assignment would reset `m_ruleSet.revision()` to the candidate's
@@ -504,8 +545,25 @@ bool RuleStore::setAllRules(const QList<Rule>& rules)
     // the existing instance bumps its own revision past the prior peak.
     m_ruleSet.setRules(candidate.rules());
     const bool persisted = save();
-    Q_EMIT rulesChanged(persisted);
+    announce(persisted);
     return persisted;
+}
+
+bool RuleStore::commitAllRules(const QList<Rule>& rules)
+{
+    RuleSet candidate;
+    candidate.setRules(rules);
+    if (candidate == m_ruleSet) {
+        return saveUnchanged();
+    }
+    if (!writeRules(candidate.rules())) {
+        return false;
+    }
+    m_persisted = true;
+    // Not a move-assignment, as in setAllRules().
+    m_ruleSet.setRules(candidate.rules());
+    announce(true);
+    return true;
 }
 
 bool RuleStore::addRule(const Rule& rule)
@@ -514,7 +572,7 @@ bool RuleStore::addRule(const Rule& rule)
         return false;
     }
     const bool persisted = save();
-    Q_EMIT rulesChanged(persisted);
+    announce(persisted);
     return persisted;
 }
 
@@ -524,7 +582,7 @@ bool RuleStore::updateRule(const Rule& rule)
         return false;
     }
     const bool persisted = save();
-    Q_EMIT rulesChanged(persisted);
+    announce(persisted);
     return persisted;
 }
 
@@ -534,7 +592,7 @@ bool RuleStore::removeRule(const QUuid& id)
         return false;
     }
     const bool persisted = save();
-    Q_EMIT rulesChanged(persisted);
+    announce(persisted);
     return persisted;
 }
 
@@ -545,8 +603,7 @@ bool RuleStore::setRuleEnabled(const QUuid& id, bool enabled)
         return false;
     }
     if (existing->enabled == enabled) {
-        // No-op — do not persist or emit on an unchanged value.
-        return true;
+        return saveUnchanged();
     }
     Rule updated = *existing;
     updated.enabled = enabled;
@@ -554,7 +611,7 @@ bool RuleStore::setRuleEnabled(const QUuid& id, bool enabled)
         return false;
     }
     const bool persisted = save();
-    Q_EMIT rulesChanged(persisted);
+    announce(persisted);
     return persisted;
 }
 
@@ -565,7 +622,7 @@ bool RuleStore::setRulePriority(const QUuid& id, int priority)
         return false;
     }
     if (existing->priority == priority) {
-        return true;
+        return saveUnchanged();
     }
     Rule updated = *existing;
     updated.priority = priority;
@@ -573,7 +630,7 @@ bool RuleStore::setRulePriority(const QUuid& id, int priority)
         return false;
     }
     const bool persisted = save();
-    Q_EMIT rulesChanged(persisted);
+    announce(persisted);
     return persisted;
 }
 

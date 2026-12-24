@@ -313,6 +313,183 @@ private Q_SLOTS:
         QCOMPARE(spy.takeFirst().at(0).toBool(), false);
     }
 
+    /// The same rules again after a refused save must not answer that they are
+    /// saved.
+    void refusedSave_theSameRulesAgain()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const Rule first = makeRule(QStringLiteral("DP-1"));
+        const Rule second = makeRule(QStringLiteral("DP-2"));
+        RuleStore store(storePathIn(dir));
+        QVERIFY(store.addRule(first));
+        QSignalSpy spy(&store, &RuleStore::rulesChanged);
+
+        const QString corrupt = QStringLiteral("{ broken user edit");
+        writeRaw(dir, corrupt);
+        QVERIFY(!store.setAllRules({first, second}));
+        QVERIFY(!store.setAllRules({first, second}));
+        QVERIFY(!store.setRuleEnabled(second.id, second.enabled));
+        QVERIFY(!store.setRulePriority(second.id, second.priority));
+        // Only the change of the rules in memory.
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.at(0).at(0).toBool(), false);
+        QFile check(storePathIn(dir));
+        QVERIFY(check.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(check.readAll()), corrupt);
+        check.close();
+
+        // Without the broken file, the same rules are written.
+        QVERIFY(check.remove());
+        store.load();
+        QVERIFY(store.setAllRules({first, second}));
+        QCOMPARE(spy.count(), 2);
+        QCOMPARE(spy.at(1).at(0).toBool(), true);
+        QCOMPARE(RuleStore(storePathIn(dir)).count(), 2);
+        QVERIFY(store.setAllRules({first, second}));
+        QCOMPARE(spy.count(), 2);
+    }
+
+    void brokenFile_theSameRulesAgain_data()
+    {
+        QTest::addColumn<QString>("content");
+        QTest::addColumn<bool>("load");
+        for (const bool load : {true, false}) {
+            const char* const when = load ? "loaded" : "not loaded";
+            QTest::addRow("broken, %s", when) << QStringLiteral("{ broken user edit") << load;
+            QTest::addRow("blank, %s", when) << QStringLiteral(" ") << load;
+            QTest::addRow("missing, %s", when) << QString() << load;
+        }
+    }
+
+    /// The file changes after a good save, and then the same rules come again.
+    void brokenFile_theSameRulesAgain()
+    {
+        QFETCH(QString, content);
+        QFETCH(bool, load);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const Rule first = makeRule(QStringLiteral("DP-1"));
+        RuleStore store(storePathIn(dir));
+        QVERIFY(store.addRule(first));
+        if (content.isEmpty()) {
+            QVERIFY(QFile::remove(storePathIn(dir)));
+        } else {
+            writeRaw(dir, content);
+        }
+        if (load) {
+            store.load();
+        }
+        // A missing file is written again, and a broken one is not.
+        QCOMPARE(store.setAllRules({first}), content.isEmpty());
+        QCOMPARE(RuleStore(storePathIn(dir)).count(), content.isEmpty() ? 1 : 0);
+    }
+
+    /// An empty store needs no file.
+    void noRules_noFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        RuleStore store(storePathIn(dir));
+        QVERIFY(store.setAllRules({}));
+        QVERIFY(!QFile::exists(storePathIn(dir)));
+    }
+
+    /// save() does not emit, so the next call with the same rules says that
+    /// the file has them.
+    void refusedSave_thenADirectSave()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const Rule first = makeRule(QStringLiteral("DP-1"));
+        const Rule second = makeRule(QStringLiteral("DP-2"));
+        RuleStore store(storePathIn(dir));
+        QVERIFY(store.addRule(first));
+        writeRaw(dir, QStringLiteral("{ broken user edit"));
+        QVERIFY(!store.addRule(second));
+        QVERIFY(QFile::remove(storePathIn(dir)));
+        store.load();
+        QSignalSpy spy(&store, &RuleStore::rulesChanged);
+        QVERIFY(store.save());
+        QCOMPARE(spy.count(), 0);
+        QVERIFY(store.setAllRules({first, second}));
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.at(0).at(0).toBool(), true);
+    }
+
+    /// A commit that finds an empty file changes nothing either.
+    void commitAllRules_blankFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const Rule first = makeRule(QStringLiteral("DP-1"));
+        RuleStore store(storePathIn(dir));
+        QVERIFY(store.addRule(first));
+        writeRaw(dir, QStringLiteral(" "));
+        QVERIFY(!store.commitAllRules({makeRule(QStringLiteral("DP-2"))}));
+        QCOMPARE(store.ruleSet().rules(), QList<Rule>{first});
+        QVERIFY(!store.setAllRules({first}));
+    }
+
+    /// The user puts the refused rules into the file by hand.
+    void refusedSave_theFileGetsTheRules()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const Rule first = makeRule(QStringLiteral("DP-1"));
+        const Rule second = makeRule(QStringLiteral("DP-2"));
+        RuleStore store(storePathIn(dir));
+        QVERIFY(store.addRule(first));
+        writeRaw(dir, QStringLiteral("{ broken user edit"));
+        QVERIFY(!store.addRule(second));
+        QSignalSpy spy(&store, &RuleStore::rulesChanged);
+        QVERIFY(store.ruleSet().saveToFile(storePathIn(dir)));
+        store.load();
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.at(0).at(0).toBool(), true);
+        store.load();
+        QCOMPARE(spy.count(), 1);
+    }
+
+    void commitAllRules_allOrNothing()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const Rule first = makeRule(QStringLiteral("DP-1"));
+        const Rule second = makeRule(QStringLiteral("DP-2"));
+        RuleStore store(storePathIn(dir));
+        QVERIFY(store.addRule(first));
+        QSignalSpy spy(&store, &RuleStore::rulesChanged);
+        const quint64 revision = store.ruleSet().revision();
+
+        writeRaw(dir, QStringLiteral("{ broken user edit"));
+        QVERIFY(!store.commitAllRules({second}));
+        QCOMPARE(store.ruleSet().rules(), QList<Rule>{first});
+        QCOMPARE(store.ruleSet().revision(), revision);
+        QCOMPARE(spy.count(), 0);
+        // The file does not have the old rules either.
+        QVERIFY(!store.setAllRules({first}));
+
+        // Another writer adds a rule. The commit keeps it in the file.
+        const Rule other = makeRule(QStringLiteral("DP-3"));
+        RuleSet repaired;
+        repaired.setRules({first});
+        QVERIFY(repaired.saveToFile(storePathIn(dir)));
+        store.load();
+        repaired.setRules({first, other});
+        QVERIFY(repaired.saveToFile(storePathIn(dir)));
+        QVERIFY(store.commitAllRules({second}));
+        QCOMPARE(store.ruleSet().rules(), QList<Rule>{second});
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.at(0).at(0).toBool(), true);
+        const RuleStore stored(storePathIn(dir));
+        QCOMPARE(stored.count(), 2);
+        QVERIFY(stored.contains(second.id));
+        QVERIFY(stored.contains(other.id));
+        QVERIFY(store.commitAllRules({second}));
+        QCOMPARE(spy.count(), 1);
+    }
+
     // ─── Multi-writer 3-way merge by rule ID ──────────────────────────────
 
     void testMultiWriter_preservesConcurrentAddEditAndDelete()

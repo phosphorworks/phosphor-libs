@@ -35,9 +35,10 @@ class RuleStore;
  *     a direct watch when it materializes.
  *
  * Self-writes need no special handling: @ref RuleStore::load() is
- * idempotent — it re-reads the file but only emits @c rulesChanged when the
- * content actually differs — so a watcher event from the store's own
- * @c save() reloads to identical content and emits nothing.
+ * idempotent. It re-reads the file and emits @c rulesChanged when the content
+ * differs, so a watcher event from the store's own @c save() reloads to
+ * identical content. It then emits only the @c true that is still missing after
+ * an emission of @c false.
  *
  * Opt-in by construction — a consumer creates this only when it wants the
  * behavior, so the base @ref RuleStore carries no watcher overhead and a
