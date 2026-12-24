@@ -237,6 +237,8 @@ class ForeignToplevelManager::Private
 {
 public:
     ForeignToplevelManager* owner = nullptr;
+    // The own object of this manager. Null before the bind and after `finished`.
+    struct zwlr_foreign_toplevel_manager_v1* proxy = nullptr;
     bool stopped = false;
     // Dense storage indexed by handle for O(1) CoW toplevels() snapshots and
     // O(1) swap-and-pop removal on close.
@@ -335,28 +337,16 @@ public:
         Q_EMIT self->owner->toplevelAdded(tl);
     }
 
-    static void handleFinished(void* data, struct zwlr_foreign_toplevel_manager_v1*)
+    static void handleFinished(void* data, struct zwlr_foreign_toplevel_manager_v1* proxy)
     {
-        // `finished` is the protocol's destructor event — libwayland
-        // will reclaim the proxy after this handler returns. Notify
-        // the integration so its destructor doesn't try to stop() a
-        // proxy that's about to be freed (CVE-class UAF if the
-        // integration's dtor runs after this handler but before
-        // wl_display teardown). The clear is idempotent — safe even
-        // if the integration is already torn down.
-        if (auto* integration = LayerShellIntegration::instance()) {
-            integration->clearForeignToplevelManager();
+        // The last event of the object. The protocol has no destroy request, so the client frees the proxy here, also
+        // when its manager is gone.
+        if (data) {
+            auto* self = static_cast<Private*>(data);
+            self->proxy = nullptr;
+            self->stopped = true;
         }
-        // Same dangling-listener guard as handleToplevel: if the manager's
-        // Private has already been destroyed, `data` was set to nullptr
-        // and there's nothing left to mark stopped. The proxy itself is
-        // owned by LayerShellIntegration and will be reclaimed by the
-        // wl_display teardown.
-        if (!data) {
-            return;
-        }
-        auto* self = static_cast<Private*>(data);
-        self->stopped = true;
+        zwlr_foreign_toplevel_manager_v1_destroy(proxy);
     }
 };
 
@@ -484,8 +474,8 @@ ForeignToplevelManager::ForeignToplevelManager(QObject* parent)
                                      << "auto-fit panel surfaces won't see toplevel events";
         return;
     }
-    auto* manager = integration->foreignToplevelManager();
-    if (!manager) {
+    d->proxy = integration->bindForeignToplevelManager();
+    if (!d->proxy) {
         qCDebug(lcForeignToplevel) << "Compositor doesn't advertise zwlr_foreign_toplevel_manager_v1 — "
                                       "ForeignToplevelManager will be inert";
         return;
@@ -495,33 +485,21 @@ ForeignToplevelManager::ForeignToplevelManager(QObject* parent)
         .toplevel = Private::handleToplevel,
         .finished = Private::handleFinished,
     };
-    zwlr_foreign_toplevel_manager_v1_add_listener(manager, &listener, d.get());
+    zwlr_foreign_toplevel_manager_v1_add_listener(d->proxy, &listener, d.get());
 }
 
 ForeignToplevelManager::~ForeignToplevelManager()
 {
-    // Don't call stop() here — the protocol's manager object is owned by
-    // LayerShellIntegration, not us. If we call stop() the compositor will
-    // tear down the global, breaking subsequent ForeignToplevelManager
-    // instances. The integration's destructor stops the manager instead.
-
-    // Sever the listener's data pointer FIRST. The static handlers
-    // (handleToplevel / handleFinished) read `data` and our null-checks
-    // there bail out cleanly, so any event that arrives between now and
-    // the proxy's eventual reclamation by wl_display teardown can't
-    // dereference our about-to-be-freed Private. Without this, the
-    // `finished` event the integration's stop() solicits could land on
-    // dangling memory if it arrives after we go away.
-    //
-    // Use the raw-proxy accessor that bypasses the
-    // availability gate: when the compositor has already removed the
-    // global, `foreignToplevelManager()` returns nullptr and the
-    // listener-data nulling would be skipped — leaving the dangling
-    // pointer for any in-flight event to dereference.
-    if (auto* integration = LayerShellIntegration::instance()) {
-        if (auto* manager = integration->rawForeignToplevelManagerProxy()) {
-            wl_proxy_set_user_data(reinterpret_cast<wl_proxy*>(manager), nullptr);
+    // `stop` ends the object of this manager only, and not the global. The compositor answers with `finished`, where
+    // the static handler frees the proxy. The handlers read the user data, and with none they touch no Private.
+    // Without an integration the connection is gone, and a request would use the freed display.
+    const bool connected = LayerShellIntegration::instance() != nullptr;
+    if (d->proxy && connected) {
+        wl_proxy_set_user_data(reinterpret_cast<wl_proxy*>(d->proxy), nullptr);
+        if (!d->stopped) {
+            zwlr_foreign_toplevel_manager_v1_stop(d->proxy);
         }
+        d->proxy = nullptr;
     }
 
     // Destroy the per-toplevel handles synchronously. Use `delete` (not
@@ -555,8 +533,10 @@ ForeignToplevelManager::~ForeignToplevelManager()
             // and our handlers can null-check rather than dereference
             // a freed Private. Each handle's `add_listener` was set to
             // tl->d (a raw Private*) in handleToplevel.
-            wl_proxy_set_user_data(reinterpret_cast<wl_proxy*>(tl->d->handle), nullptr);
-            zwlr_foreign_toplevel_handle_v1_destroy(tl->d->handle);
+            if (connected) {
+                wl_proxy_set_user_data(reinterpret_cast<wl_proxy*>(tl->d->handle), nullptr);
+                zwlr_foreign_toplevel_handle_v1_destroy(tl->d->handle);
+            }
             tl->d->handle = nullptr;
         }
         delete tl;
@@ -566,7 +546,7 @@ ForeignToplevelManager::~ForeignToplevelManager()
 bool ForeignToplevelManager::isSupported()
 {
     auto* integration = LayerShellIntegration::instance();
-    return integration && integration->foreignToplevelManager();
+    return integration && integration->foreignToplevelManagerAvailable();
 }
 
 QList<ForeignToplevel*> ForeignToplevelManager::toplevels() const
@@ -580,13 +560,8 @@ void ForeignToplevelManager::stop()
         return;
     }
     d->stopped = true;
-    auto* integration = LayerShellIntegration::instance();
-    if (!integration) {
-        return;
-    }
-    auto* manager = integration->foreignToplevelManager();
-    if (manager) {
-        zwlr_foreign_toplevel_manager_v1_stop(manager);
+    if (d->proxy && LayerShellIntegration::instance()) {
+        zwlr_foreign_toplevel_manager_v1_stop(d->proxy);
     }
 }
 
@@ -602,7 +577,8 @@ ForeignToplevel::ForeignToplevel(std::unique_ptr<Private> p)
 
 ForeignToplevel::~ForeignToplevel()
 {
-    if (d->handle) {
+    // As in ~ForeignToplevelManager: no request after the connection is gone.
+    if (d->handle && LayerShellIntegration::instance()) {
         wl_proxy_set_user_data(reinterpret_cast<wl_proxy*>(d->handle), nullptr);
         zwlr_foreign_toplevel_handle_v1_destroy(d->handle);
         d->handle = nullptr;

@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-wayland: `ForeignToplevelManager` lists the windows that are open when the program starts. Before, the
+  integration bound `zwlr_foreign_toplevel_manager_v1` when Qt started. The first events came before the manager
+  listened, so a shell that started again did not know the open windows.
+- phosphor-wayland: each `ForeignToplevelManager` has its own object of the protocol. Before, a second manager in a
+  process listed no windows, and the end of one manager stopped the events of the other one.
 - phosphor-screens: `DBusScreenAdaptor` no longer handles a screen that changes or goes away after the adaptor is gone.
   It wrote to freed memory then, and a program could crash at its exit.
 - phosphor-screens: `DBusScreenAdaptor` no longer announces a screen again that came, got virtual screens and went away
