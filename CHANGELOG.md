@@ -33,6 +33,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `IpcRouter::invoke()` gives the JavaScript value of a QML function back as a native value, such as a `QVariantMap`.
   `IpcRouter::InvokeOutcome` has the new value `Denied`.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: add `IpcRouter::displaySocketPathForApp()`, which reads the variable of the socket
+  (`$PHOSPHOR_PLACEMENT_SOCKET` for `phosphor-placement`) before it uses the path of the display.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-config: a host descriptor can have a `SocketRole`, the app name of its phosphor-ipc socket, in place of a
+  `BusName` or beside it (`HostDescriptor::socketRole`).
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- `cmake/PhosphorTestIsolation.cmake`: add the parameter `SOCKET_VARIABLES` to `phosphor_apply_test_isolation()`,
+  `phosphor_apply_command_test_isolation()`, `phosphor_apply_directory_test_isolation()`,
+  `phosphor_gtest_discover_tests()` and `phosphor_check_test_isolation()`. An app names the variables of its own
+  sockets with it, and each test gets a path where nothing listens.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-paths: add `appDataSubdirFor()` and `appStateDirFor()` (`SuiteDirectories.h`) for cross-app suite data and
   state directory lookups. Both validate the directory name and return an empty string for invalid input.
   ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))
@@ -91,6 +102,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   the Vulkan drivers and explicit layers of the system data. A test that reads other data names its folders with
   `phosphor_add_test_data_dirs()`, or with `DATA_DIRS` of `phosphor_gtest_discover_tests()`. A test that sets
   `XDG_DATA_DIRS` in its `ENVIRONMENT` or `ENVIRONMENT_MODIFICATION` now stops the configure.
+- **Breaking:** phosphor-config: `HostDescriptor` has the new member `socketRole`. This changes the struct layout, so
+  a program that uses it must be rebuilt.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- **Breaking:** `PhosphorTestIsolation.cmake` also sets `PHOSPHOR_PLACEMENT_SOCKET` to a path in the XDG sandbox of
+  each test, so that no test reaches the placement interface of the running session.
+  `phosphor_check_test_isolation()` stops the configure when a test has no such variable, so a tree with a test
+  environment of its own must set it.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - **Breaking:** `PhosphorTestIsolation.cmake` sets `PHOSPHOR_APPEARANCE_SOCKET` to a path in the XDG sandbox of
   each test, where nothing listens. A test that loads the design tokens of phosphor-components then never follows
   the colors of the desktop shell that runs on the machine. `phosphor_check_test_isolation()` stops the configure

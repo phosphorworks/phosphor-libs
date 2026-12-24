@@ -69,6 +69,7 @@ An app with one instance on each Wayland display names its socket after the disp
 |---|---|
 | `IpcRouter::displayName(display, runtime)` | `wayland-1` |
 | `IpcRouter::displaySocketPath(app)` | `$XDG_RUNTIME_DIR/phosphor-wayland-1.sock` |
+| `IpcRouter::displaySocketPathForApp(app)` | `$PHOSPHOR_SOCKET` when it is set and not empty, else the path above |
 
 `displayName()` gives the display part of `<app>-<display>.sock`, with one rule for every app. A display in the
 runtime directory loses that directory, and then a leading `/`. Each byte that is not an ASCII letter, a digit, `-`, `_` or `.` becomes `_`. An
@@ -77,8 +78,14 @@ when the path is longer than 107 bytes, the limit of a socket address on Linux.
 
 The name `phosphor-appearance` belongs to the appearance of the desktop shell. A shell serves the read-only target
 `appearance` on `socketPathForApp("phosphor-appearance")`, and each app that follows the colors of the desktop reads
-it there. `PhosphorTestIsolation.cmake` points `PHOSPHOR_APPEARANCE_SOCKET` at a path with no listener, so that no
-test follows the shell of the developer's machine.
+it there.
+
+The name `phosphor-placement` belongs to the program that places the windows. It serves
+`displaySocketPathForApp("phosphor-placement")`.
+
+`PhosphorTestIsolation.cmake` points `PHOSPHOR_APPEARANCE_SOCKET` and `PHOSPHOR_PLACEMENT_SOCKET` at paths with no
+listener, so that no test reaches a program of the running session. An app gives the variables of its own sockets
+with `SOCKET_VARIABLES`.
 
 The name `phosphor` belongs to the Phosphor compositor. Its socket is `displaySocketPath("phosphor")`, and the
 compositor exports the path as `PHOSPHOR_SOCKET` to its clients.

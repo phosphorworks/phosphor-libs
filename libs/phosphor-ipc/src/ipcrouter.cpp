@@ -252,6 +252,12 @@ bool isAppName(const QString& name)
     });
 }
 
+// The socket that the environment names for the valid app name `appName`.
+QString socketFromEnvironment(const QString& appName)
+{
+    return qEnvironmentVariable(IpcRouter::socketEnvironmentVariable(appName).toLatin1().constData());
+}
+
 // Listens on `path` with a socket file of mode 0600, without the umask:
 // the umask is one for the whole process, and every file that another
 // thread made while it was changed would get it. The socket is bound in
@@ -402,15 +408,21 @@ QString IpcRouter::displaySocketPath(const QString& appName)
 
 QString IpcRouter::socketPathForApp(const QString& appName)
 {
-    const QString variable = socketEnvironmentVariable(appName);
-    if (variable.isEmpty()) {
-        return {};
+    if (!isAppName(appName)) {
+        // With the warning about the name.
+        return defaultSocketPath(appName);
     }
-    const QString fromEnvironment = qEnvironmentVariable(variable.toLatin1().constData());
-    if (!fromEnvironment.isEmpty()) {
-        return fromEnvironment;
+    const QString fromEnvironment = socketFromEnvironment(appName);
+    return fromEnvironment.isEmpty() ? defaultSocketPath(appName) : fromEnvironment;
+}
+
+QString IpcRouter::displaySocketPathForApp(const QString& appName)
+{
+    if (!isAppName(appName)) {
+        return displaySocketPath(appName);
     }
-    return defaultSocketPath(appName);
+    const QString fromEnvironment = socketFromEnvironment(appName);
+    return fromEnvironment.isEmpty() ? displaySocketPath(appName) : fromEnvironment;
 }
 
 bool IpcRouter::start(const QString& socketPath)

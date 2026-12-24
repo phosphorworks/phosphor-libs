@@ -21,7 +21,7 @@ namespace PhosphorConfig {
 /// One host of a settings API, as the static descriptor its package installs
 /// in `<datadir>/phosphor-works/<api>-hosts/` describes it:
 ///
-///     { "Id": "example", "Name": "Example", "BusName": "org.phosphor_works.Placement",
+///     { "Id": "example", "Name": "Example", "SocketRole": "phosphor-placement",
 ///       "Backend": "json", "ConfigPath": "$XDG_CONFIG_HOME/phosphor-works/example/config.json",
 ///       "Desktops": ["KDE"] }
 ///
@@ -36,10 +36,14 @@ struct PHOSPHORCONFIG_EXPORT HostDescriptor
     QString id;
     /// A product name, shown untranslated where a user chooses between hosts.
     QString name;
-    /// The bus name the host owns while it runs. HostDirectory::resolve()
-    /// takes the pid of one owner, so the hosts of one API are expected to
-    /// share this name. Nothing checks that they do.
+    /// The bus name the host owns while it runs, or empty. A descriptor has
+    /// this name, a socketRole or both. HostDirectory::resolve() takes the
+    /// pid of one running host, so the hosts of one API are expected to share
+    /// each of the two. Nothing checks that they do.
     QString busName;
+    /// The app name of the phosphor-ipc socket the host serves while it runs
+    /// (`phosphor-placement`), or empty. Matches `[a-z][a-z0-9-]*`.
+    QString socketRole;
     /// The PhosphorConfig backend the file uses. Only `json` is known.
     QString backend;
     /// The file: `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`, `$XDG_STATE_HOME` or
@@ -91,7 +95,8 @@ struct PHOSPHORCONFIG_EXPORT HostResolution
     /// when a host was chosen, and also when no descriptor matches the
     /// session's desktops, where host is nullopt with nothing to offer.
     QList<HostDescriptor> candidates;
-    /// Some process owns the API's bus name. That process is known to be
+    /// Some process owns the API's bus name or serves its socket (`owns the
+    /// name` below stands for both). That process is known to be
     /// the resolved host only when the record that chose the host was written
     /// by it, which is the one case where the owner is sure to be the process
     /// to ask to reload after a write. Under every other rule the owner can
@@ -150,8 +155,8 @@ public:
 
     /// Choose a host. The first of these that applies decides:
     ///   1. the running host's own record: the record was written by the
-    ///      process that owns the bus name now (@p busOwnerPid, 0 when the
-    ///      name has no owner). It wins whatever the desktop.
+    ///      process that owns the name now (@p hostPid, 0 when the name has
+    ///      no owner). It wins whatever the desktop.
     ///   2. a user's choice: a record with pid 0 whose host serves this
     ///      session, whether or not anything owns the name
     ///   3. a host's record: a record with any other pid, when nothing owns
@@ -167,24 +172,28 @@ public:
     /// and it matches nothing when @p currentDesktops is empty.
     /// A record naming a host with no descriptor is ignored. So is a host's
     /// record while another process owns the name.
-    /// Pid equality is the only link between the record and the bus owner:
+    /// The caller finds @p hostPid: the owner of HostDescriptor::busName, or
+    /// the process at the other end of the socket of
+    /// HostDescriptor::socketRole. "The name" stands for both here.
+    ///
+    /// Pid equality is the only link between the record and the running host:
     /// nothing else ties the process that owns the name to the host the
     /// record names.
     ///
     /// The two pids are counted in different places. The record holds the
-    /// writer's own pid (its getpid()), while @p busOwnerPid is what the bus
-    /// reports (`GetConnectionUnixProcessID`), which the bus takes from the
-    /// kernel's peer credentials and so counts in the bus's own pid
+    /// writer's own pid (its getpid()), while @p hostPid comes from the
+    /// kernel's peer credentials of a socket. For a bus name, the bus reads
+    /// them (`GetConnectionUnixProcessID`) and counts in its own pid
     /// namespace. For a host in another pid namespace (a container, or a
     /// Flatpak sandbox, whose bus traffic also passes through a proxy
     /// process) the two never agree. Rule 1 then never applies, the running
     /// host's own record is read as one written by another process and
     /// ignored, and the choice falls to rule 4. This is a limit of the pid
     /// link, not something resolve() corrects.
-    /// @p busOwnerPid is the owner of one bus name, so the descriptors of
-    /// one API are expected to share HostDescriptor::busName.
+    /// @p hostPid is one process, so the descriptors of one API are expected
+    /// to share HostDescriptor::busName and HostDescriptor::socketRole.
     [[nodiscard]] static HostResolution resolve(const QList<HostDescriptor>& descriptors,
-                                                const std::optional<HostRecord>& record, qint64 busOwnerPid,
+                                                const std::optional<HostRecord>& record, qint64 hostPid,
                                                 const QStringList& currentDesktops);
 
     /// `XDG_CURRENT_DESKTOP`, split on `:`.

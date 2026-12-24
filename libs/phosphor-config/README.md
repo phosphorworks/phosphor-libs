@@ -156,8 +156,9 @@ settings belong to one host on KWin and to another on a different compositor. A 
 whether the host runs or not:
 
 - The package of each host installs a descriptor. This is a `*.json` file in
-  `<datadir>/phosphor-works/<api>-hosts/`. It holds the id, name, bus name, backend, config path and the desktops
-  that the host serves. The config path starts with `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`, `$XDG_STATE_HOME` or
+  `<datadir>/phosphor-works/<api>-hosts/`. It holds the id, name, socket role, bus name, backend, config path and the
+  desktops that the host serves. A descriptor has a socket role (the app name of a phosphor-ipc socket, such as
+  `phosphor-placement`), a bus name or both. The config path starts with `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`, `$XDG_STATE_HOME` or
   `$HOME`. `HostDirectory::descriptors()` reads the descriptors. A per-user descriptor overrides a system one with
   the same id. The key of a descriptor is the `Id` in the file. The library does not compare the file name with it.
 - A host calls `writeRecord(id, configPath, pid)` when it starts. The record is at
@@ -168,12 +169,14 @@ whether the host runs or not:
   offers such a descriptor, so only a record reaches that host.
 - When a record chose the host, the file is the record's path as the host wrote it. That path is stale if the host
   moved its file after that. In all other cases, the file is the resolved path of the descriptor.
-- `running` says only that some process owns the bus name. That process is known to be the chosen host only under
+- `resolve()` takes the process ID of the running host from its caller. For a socket role, this is the process at the
+  other end of the socket. For a bus name, it is the owner of the name. The text below says "owns the name" for both.
+- `running` says only that some process owns the name. That process is known to be the chosen host only under
   the running host's own record.
 
 | Order | Rule |
 |-------|------|
-| 1 | The running host's own record. The process that wrote it owns the bus name now. This rule wins on every desktop. |
+| 1 | The running host's own record. The process that wrote it owns the name now. This rule wins on every desktop. |
 | 2 | A choice of the user. This is a record with pid 0 whose host serves this session. It applies whether a process owns the name or not. |
 | 3 | A host's record. This is a record with any other pid, when no process owns the name and its host serves this session. |
 | 4 | The one descriptor that matches `XDG_CURRENT_DESKTOP`. If more than one matches, `resolve()` lists them. The module can then ask the user and record the answer with pid 0. If none matches, there is no host and nothing to offer. |

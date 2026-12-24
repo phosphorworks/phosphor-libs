@@ -36,8 +36,9 @@ endif()
 run_step("build the isolated project" ${CMAKE_COMMAND} --build "${build}")
 run_step("run the tests" ${CMAKE_COMMAND} -E env --unset=HOME --unset=XDG_CONFIG_HOME --unset=XDG_DATA_DIRS
     "${PHOSPHOR_CTEST}" --test-dir "${build}" --output-on-failure --no-tests=error)
-# Two cases, each of them twice (two targets), and two plain tests: six tests.
-if(NOT step_output MATCHES "100% tests passed[^\n]* out of 6")
+# Two cases, each of them twice (two targets), two plain tests, and the test of
+# the directory sweep/: seven tests.
+if(NOT step_output MATCHES "100% tests passed[^\n]* out of 7")
     message(FATAL_ERROR "The discovered tests did not all run:\n${step_output}")
 endif()
 # The default TIMEOUT, and the TIMEOUT of the caller, which the default does not replace.
@@ -92,17 +93,17 @@ if(result EQUAL 0 OR NOT output MATCHES "not from phosphor_gtest_discover_tests"
 endif()
 message(STATUS "the check stops a plain gtest_discover_tests(): done")
 
-# 3. With a test whose sandbox is made by hand, without the appearance socket:
-#    the check stops the configure. Such a test would follow the desktop shell
-#    of the machine.
+# 3. With a test whose sandbox is made by hand, without the socket of the
+#    placement interface: the check stops the configure. Such a test could
+#    change the windows of the running session.
 set(build "${PHOSPHOR_WORK_DIR}/byhand")
 execute_process(COMMAND ${CMAKE_COMMAND} -S "${PHOSPHOR_CONSUMER_DIR}" -B "${build}" ${configure_args}
                         -DSANDBOX_BY_HAND=ON
                 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
-if(result EQUAL 0 OR NOT output MATCHES "by_hand \\(no appearance socket of its own")
+if(result EQUAL 0 OR NOT output MATCHES "by_hand \\(no PHOSPHOR_PLACEMENT_SOCKET, EXAMPLE_HOST_SOCKET: ")
     message(FATAL_ERROR "The configure with a sandbox made by hand did not fail on the check:\n${output}")
 endif()
-message(STATUS "the check stops a test with no appearance socket: done")
+message(STATUS "the check stops a test with no socket of its own: done")
 
 # 4. The configure stops on each misuse of XDG_DATA_DIRS: in the ENVIRONMENT or
 #    the ENVIRONMENT_MODIFICATION of a test, in the ENVIRONMENT of discovered
@@ -120,6 +121,9 @@ foreach(bad_case IN ITEMS ${launcher_case}
         "modification|fake_command \\(XDG_DATA_DIRS not from the isolation"
         "gtest_environment|sets XDG_DATA_DIRS in ENVIRONMENT"
         "relative|is not an absolute path"
+        "socket|fake_no_socket \\(no EXAMPLE_HOST_SOCKET: "
+        "gtest_socket|fake_gtest_bad_phosphor_isolation.cmake \\(no EXAMPLE_HOST_SOCKET: "
+        "socket_name|'example-host' is not the variable of a socket"
         "swept|The test 'fake_plain' sets XDG_DATA_DIRS in its ENVIRONMENT"
         "unisolated|fake_unisolated \\(no XDG sandbox\\)")
     string(REPLACE "|" ";" bad_case "${bad_case}")
