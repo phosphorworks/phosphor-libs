@@ -15,6 +15,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-ipc: `PhosphorIpcCli` takes `TARGET FUNCTION VALUE...` as a short form of `call`, values without names, and
   `--string NAME=VALUE`. `runCommand()` and `Program::disabledCommands` can switch a subcommand off.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: `PhosphorIpcCli` takes `--compact`, `--field PATH` and `--quiet` for the output. `subscribe` takes
+  several events and `TARGET.*`, and the options `--count`, `--timeout`, `--initial` and `--reconnect`. The new
+  subcommand `batch` reads one call from each line of its input. `IpcEventInfo::query` (`query` in QML and in the
+  schema) names the function that returns the state of an event, which `--initial` prints.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: add `PhosphorIpc::PhosphorIpcCore`, which holds the router, the client, the wire format and the call
   context without `Qt6::Qml`. `PhosphorIpc::PhosphorIpc` keeps `IpcTarget` and `IpcEngine`, and passes the core on, so
   its users keep their link lines. A program that returns a `QJSValue` from a C++ target, and uses no symbol of
@@ -116,6 +121,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   their types. `call` and `subscribe` split the name at the last dot. A call waits for the `timeoutMs` of the function.
   `Program` and `runCommand()` have a new member and parameter, so rebuild the programs that use them.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- **Breaking:** phosphor-ipc: a line of `subscribe` has the members `target`, `event` and `args`, in place of the frame
+  of the protocol. `subscribe` ends with exit code 1 when the server ends the subscription.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: the schema of a target has a C++ method with default arguments one time, with `"optional": true` at each
   parameter that a call can leave out. Before, it had one function for each number of arguments. The manifests of
   phosphor-mcp-ipc work as before.
@@ -179,6 +187,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: `PhosphorIpcCli` escapes the control characters 0x7F to 0x9F, and each text of the server goes through
   the filter of the terminal. ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: `PhosphorIpcCli` exits with 1 when it cannot write a result, for example to a full disk. It exited
+  with 0. ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: `variantToJson()` and a direct `IpcRouter::invoke()` end for a list that contains itself, which a script
   object makes that holds a list property of a C++ object. Before, the result had thousands of levels, and no client
   could read it. A result with more than 512 levels (`MaxVariantNesting`) fails its call with `INVOCATION_FAILED`.

@@ -15,9 +15,8 @@
 
 namespace PhosphorIpcCli {
 
-int runSchema(const QStringList& args, const QString& socketPath)
+int runSchema(const QStringList& args, const QString& socketPath, const Output& output)
 {
-    QTextStream out(stdout);
     QTextStream err(stderr);
     const QString command = QStringLiteral("schema");
     if (args.size() != 1) {
@@ -51,8 +50,7 @@ int runSchema(const QStringList& args, const QString& socketPath)
         err << programName() << " schema: protocol error: server returned non-object result\n";
         return ExitError;
     }
-    out << jsonForTerminal(QJsonDocument(resultValue.toObject()), QJsonDocument::Indented);
-    return ExitSuccess;
+    return printResult(resultValue, output, command);
 }
 
 } // namespace PhosphorIpcCli

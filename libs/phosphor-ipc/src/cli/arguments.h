@@ -32,6 +32,16 @@ struct CallWords
 // Nothing for words that are wrong, and `*error` tells why.
 [[nodiscard]] std::optional<CallWords> parseCallWords(const QStringList& words, QString* error);
 
+// Seconds from 0 to a day, fractions allowed, as milliseconds. 0 is no limit.
+// Nothing for another word, and `*error` tells why.
+[[nodiscard]] std::optional<int> parseTimeout(const QString& word, QString* error);
+
+// Splits a line of a batch into words, as a shell does: '...' keeps each
+// character, "..." keeps all but a \ before a " or a \, and a \ outside of them
+// keeps the next character. There are no variables and no patterns. Nothing
+// for a quote that does not end, and `*error` tells why.
+[[nodiscard]] std::optional<QStringList> splitLine(const QString& line, QString* error);
+
 // A call that the schema of the target allows.
 struct PlannedCall
 {

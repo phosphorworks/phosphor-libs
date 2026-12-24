@@ -304,6 +304,7 @@ QJsonObject schemaFor(const QString& targetName, const QObject* object, const QL
             QJsonObject entry = describeMethod(m, info ? info->arguments : QList<IpcArgumentInfo>{});
             if (info) {
                 insertText(entry, QStringLiteral("description"), info->description);
+                insertText(entry, QStringLiteral("query"), info->query);
             }
             signals_.append(entry);
             continue;

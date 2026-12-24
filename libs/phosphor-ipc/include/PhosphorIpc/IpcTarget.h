@@ -76,7 +76,8 @@ class PHOSPHORIPC_EXPORT IpcTarget : public QObject, public QQmlParserStatus, pr
     // A `default` of null or undefined is no default.
     Q_PROPERTY(QVariantList functions READ functions WRITE setFunctions NOTIFY functionsChanged)
     // The event table of the target (IpcRouter::setEventInfo). An entry has
-    // a `name`, a `description` and `params`, as in `functions`. The rules
+    // a `name`, a `description` and `params`, as in `functions`, and a
+    // `query`, the name of the function that returns the state. The rules
     // of `functions` about a table that C++ gave apply.
     Q_PROPERTY(QVariantList events READ events WRITE setEvents NOTIFY eventsChanged)
 public:

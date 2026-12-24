@@ -123,6 +123,9 @@ target_compile_definitions(test_phosphor_ipc_cli
 )
 add_dependencies(test_phosphor_ipc_cli phosphor_ipc_cli_fixture)
 target_link_libraries(test_phosphor_ipc_cli PRIVATE PhosphorIpc::PhosphorIpcCli)
+# More than 100 runs of the fixture, which a sanitizer makes slow, and about
+# 40 seconds of time limits.
+set_tests_properties(test_phosphor_ipc_cli PROPERTIES TIMEOUT 240)
 
 phosphoripc_add_test(test_phosphor_ipc_benchmark)
 set_property(TEST test_phosphor_ipc_benchmark APPEND PROPERTY LABELS "bench")

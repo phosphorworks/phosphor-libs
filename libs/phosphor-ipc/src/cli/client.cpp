@@ -11,6 +11,8 @@
 #include <QDeadlineTimer>
 #include <QEventLoop>
 #include <QJsonDocument>
+#include <QJsonValue>
+#include <QLatin1String>
 #include <QThread>
 #include <QTimer>
 
@@ -70,22 +72,10 @@ std::optional<QJsonObject> Client::request(const QJsonObject& req, int timeoutMs
         return std::nullopt;
     }
 
-    // Discard any leftover bytes from a previous request(). A live
-    // Client instance is expected to be either consumed by exactly
-    // one request() + one takePendingBytes() handoff, or by a chain
-    // of request()s with no streaming consumer. Either way, bytes
-    // that survived an earlier exchange aren't meaningful to the
-    // new one: they'd either match a stale id (replay) or be a
-    // residual event from a subscription that was never drained.
-    // Drop them rather than scan them against the new expectedId.
+    // What an earlier request left does not answer this one.
     m_readBuffer.clear();
 
-    // Extract the request id once so we can correlate the matching
-    // response. Frames that don't match are kept in m_readBuffer
-    // for takePendingBytes to hand off to the streaming-subscribe
-    // loop, so that events broadcast in the same readyRead burst as
-    // the subscribe ack aren't silently dropped.
-    const qint64 expectedId = static_cast<qint64>(req.value(QLatin1String(PhosphorIpc::Field::Id)).toDouble(0));
+    const qint64 expectedId = req.value(QLatin1String(PhosphorIpc::Field::Id)).toInteger();
 
     // QLocalSocket::waitForReadyRead on Linux doesn't reliably pump
     // the peer's accept / write loop. Use an explicit QEventLoop
@@ -96,82 +86,27 @@ std::optional<QJsonObject> Client::request(const QJsonObject& req, int timeoutMs
     timeout.setSingleShot(true);
     QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
 
-    // Scan complete lines without consuming them eagerly. The line we
-    // match for expectedId, everything before it (kept events and
-    // unrelated orphan error frames) and malformed lines get dropped from
-    // the buffer. Event frames after the matched line stay in m_readBuffer
-    // for takePendingBytes to surface to the streaming-subscribe loop.
-    // Event frames before it go to `onEvent` when one is set, and are
-    // dropped there. `cursor` survives across drains: the lines before it
-    // are kept events, already looked at, and a call whose target streams
-    // events to its caller would otherwise re-parse every one of them on
-    // each readyRead.
-    int cursor = 0;
     auto drain = [&]() {
         m_readBuffer.append(m_socket.readAll());
-        while (true) {
-            const int nl = m_readBuffer.indexOf('\n', cursor);
-            if (nl < 0) {
-                return;
-            }
-            QByteArray line = m_readBuffer.mid(cursor, nl - cursor);
-            const int lineEnd = nl + 1;
-            while (!line.isEmpty() && line.endsWith('\r')) {
-                line.chop(1);
-            }
-            if (line.isEmpty()) {
-                cursor = lineEnd;
-                continue;
-            }
-            QJsonParseError err{};
-            const QJsonDocument doc = QJsonDocument::fromJson(line, &err);
-            if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-                // Malformed mid-stream frame. Drop just that line
-                // from the buffer and keep scanning.
-                m_readBuffer.remove(cursor, lineEnd - cursor);
-                continue;
-            }
-            const QJsonObject obj = doc.object();
-            const QString frameType = obj.value(QLatin1String(PhosphorIpc::Field::Type)).toString();
-            // Event frames (and any other ResponseType::Event-shaped
-            // payload) carry subscriptionId, or target and signal for an
-            // event sent to this connection alone, never id. With an
-            // onEvent consumer they go to it now. Without one they stay in
-            // m_readBuffer, the cursor moving past them, until a match
-            // drops them with everything before it.
-            if (frameType == QLatin1String(PhosphorIpc::ResponseType::Event)) {
+        qsizetype lineStart = 0;
+        for (qsizetype end = 0; !matched && (end = m_readBuffer.indexOf('\n', lineStart)) >= 0; lineStart = end + 1) {
+            // A malformed line, or an empty one, gives an empty object.
+            const QJsonObject frame = QJsonDocument::fromJson(m_readBuffer.sliced(lineStart, end - lineStart)).object();
+            if (frame.value(QLatin1String(PhosphorIpc::Field::Type)).toString()
+                == QLatin1String(PhosphorIpc::ResponseType::Event)) {
                 if (onEvent) {
-                    m_readBuffer.remove(cursor, lineEnd - cursor);
-                    onEvent(obj);
-                } else {
-                    cursor = lineEnd;
+                    onEvent(frame);
                 }
                 continue;
             }
-            // Non-event frames must carry an id to be correlated.
-            // An absent id on a reply / error is an uncorrelated
-            // server-side parse error (buildError(0,...) shape) and
-            // is dropped rather than handed to the subscribe loop.
-            if (!obj.contains(QLatin1String(PhosphorIpc::Field::Id))) {
-                m_readBuffer.remove(cursor, lineEnd - cursor);
-                continue;
-            }
-            const qint64 respId = static_cast<qint64>(obj.value(QLatin1String(PhosphorIpc::Field::Id)).toDouble(0));
-            if (respId == expectedId) {
-                matched = obj;
-                // Consume everything up to and including the matched
-                // line. Anything after it (events that piggy-backed
-                // onto the same readyRead burst) stays in
-                // m_readBuffer for takePendingBytes to surface.
-                m_readBuffer.remove(0, lineEnd);
-                cursor = 0;
+            // An error without an id answers no request.
+            const QJsonValue id = frame.value(QLatin1String(PhosphorIpc::Field::Id));
+            if (id.isDouble() && id.toInteger() == expectedId) {
+                matched = frame;
                 loop.quit();
-                return;
             }
-            // Reply with a non-matching id: drop it. We don't have
-            // a use for stale replies and they shouldn't pile up.
-            m_readBuffer.remove(cursor, lineEnd - cursor);
         }
+        m_readBuffer.remove(0, lineStart);
     };
 
     auto onReadyRead = QObject::connect(&m_socket, &QLocalSocket::readyRead, &loop, drain);
@@ -222,16 +157,9 @@ Client::Failure Client::failure() const
     return m_failure;
 }
 
-QLocalSocket* Client::socket()
+bool Client::isConnected() const
 {
-    return &m_socket;
-}
-
-QByteArray Client::takePendingBytes()
-{
-    QByteArray pending;
-    pending.swap(m_readBuffer);
-    return pending;
+    return m_socket.state() == QLocalSocket::ConnectedState;
 }
 
 } // namespace PhosphorIpcCli

@@ -13,11 +13,9 @@
 
 namespace PhosphorIpcCli {
 
-// QLocalSocket wrapper that speaks the phosphor-ipc wire protocol (NDJSON,
-// line-framed). Synchronous: connect one time, then send one request after
-// another, each with a wait for its response.
-// Streaming subscribe lives on a longer-lived API path; see
-// SubscribeClient in subcommand_subscribe.cpp.
+// Speaks the phosphor-ipc wire protocol over a QLocalSocket. Synchronous:
+// connect one time, then send one request after another, each with a wait for
+// its response. subscribe uses IpcClient, which has no waits.
 //
 // The program (Program::defaultSocket, or --socket) gives the socket path.
 //
@@ -36,21 +34,11 @@ public:
     // half-open connection.
     [[nodiscard]] bool connectTo(const QString& socketPath, int timeoutMs = 2000);
 
-    // Send a request, await a single response line with a matching
-    // `id`. Frames whose id doesn't match (e.g. a stray event from
-    // an unrelated subscription on the same connection) are NOT
-    // discarded; they stay in the internal read buffer so the
-    // streaming-subscribe path can recover them via takePendingBytes.
-    // Without that handoff a server that broadcasts an event in the
-    // same readyRead burst as the subscribe ack would silently drop
-    // that first event. Returns the parsed response object, or
-    // std::nullopt on read timeout / disconnect / parse error.
-    // errorMessage populated on failure. A timeoutMs of 0 waits for the
-    // response without a deadline (a deferred call answers when its work
-    // ends). With `onEvent` set, event frames that arrive before the
-    // response go to it as they come, and are not kept for
-    // takePendingBytes; those that arrive with the response, after it,
-    // are kept either way.
+    // Sends a request, and waits for the response with the same `id`. A
+    // response to an earlier request is dropped, and so is an event, unless
+    // `onEvent` takes it. Returns the response, or std::nullopt on a timeout
+    // or the end of the connection, with errorMessage. A timeoutMs of 0 waits
+    // without a deadline (a deferred call answers when its work ends).
     [[nodiscard]] std::optional<QJsonObject> request(const QJsonObject& req, int timeoutMs = 2000,
                                                      const std::function<void(const QJsonObject&)>& onEvent = {});
 
@@ -66,18 +54,8 @@ public:
     };
     [[nodiscard]] Failure failure() const;
 
-    // Expose the underlying socket for the streaming-subscribe
-    // path; ownership stays with Client.
-    [[nodiscard]] QLocalSocket* socket();
-
-    // Return any leftover read-buffer bytes that arrived AFTER the
-    // matching response for the most recent request() but before
-    // request() returned. The subscribe loop prepends these to its
-    // own buffer so events that piggy-backed onto the subscribe
-    // ack's readyRead are recovered cleanly. Clears the internal
-    // buffer as a side effect, call exactly once at the seam
-    // between request() and the streaming reader.
-    [[nodiscard]] QByteArray takePendingBytes();
+    // As this program last saw it. The server can be gone since then.
+    [[nodiscard]] bool isConnected() const;
 
 private:
     QLocalSocket m_socket;

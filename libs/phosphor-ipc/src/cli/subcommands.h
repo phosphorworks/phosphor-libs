@@ -3,9 +3,11 @@
 #pragma once
 
 #include "client.h"
+#include "output.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLatin1StringView>
 #include <QString>
 #include <QStringList>
 
@@ -38,6 +40,11 @@ inline constexpr int ExitTimeout = 4;
 // errorMessage and bailing out rather than treating the dangling
 // `--socket` as a positional argument.
 [[nodiscard]] QString stripSocketFlag(QStringList& args, QString* errorMessage = nullptr);
+
+// The same for `<name> VALUE`, `<name>=VALUE` and `<shortName> VALUE` when it
+// is set. The last value counts. `valueName` names it in the errors.
+[[nodiscard]] QString stripOption(QStringList& args, QLatin1StringView name, QLatin1StringView shortName,
+                                  QLatin1StringView valueName, QString* errorMessage);
 
 // The name of the running program, for messages: the one that runCommand()
 // got, else the application name (Program::name).
@@ -74,6 +81,7 @@ void setProgramName(const QString& name);
 // the functions make it safe.
 [[nodiscard]] int failUsage(const QString& command, const QString& message);
 [[nodiscard]] int failClient(const QString& command, const Client& client);
+[[nodiscard]] int failWith(const QString& command, const QString& message, int code);
 // For an error frame of the server: code, message and detail.
 int printServerError(const QString& command, const QJsonObject& error);
 
@@ -85,15 +93,37 @@ int printServerError(const QString& command, const QJsonObject& error);
 [[nodiscard]] bool splitDotted(const QString& word, QString* target, QString* name);
 
 // Subcommand entry points. Each takes the words after the subcommand,
-// without --socket, and the resolved socket path. Returns the process exit
-// code, one of those above.
-[[nodiscard]] int runCall(const QStringList& args, const QString& socketPath);
-[[nodiscard]] int runList(const QStringList& args, const QString& socketPath);
-[[nodiscard]] int runSchema(const QStringList& args, const QString& socketPath);
-[[nodiscard]] int runSubscribe(const QStringList& args, const QString& socketPath);
-// Calls target.fn, with the words after it. runCall() and the short form
-// `<program> TARGET FUNCTION` use it.
-[[nodiscard]] int callFunction(const QString& target, const QString& fn, const QStringList& words,
-                               const QString& socketPath);
+// without --socket and the output options, and the resolved socket path.
+// Returns the process exit code, one of those above.
+[[nodiscard]] int runCall(const QStringList& args, const QString& socketPath, const Output& output);
+[[nodiscard]] int runList(const QStringList& args, const QString& socketPath, const Output& output);
+[[nodiscard]] int runSchema(const QStringList& args, const QString& socketPath, const Output& output);
+[[nodiscard]] int runSubscribe(const QStringList& args, const QString& socketPath, const Output& output);
+[[nodiscard]] int runBatch(const QStringList& args, const QString& socketPath, const Output& output);
+
+// Makes calls, one after another, on one connection. It connects for the
+// first one, and again after the connection ended. runCall(), runBatch() and
+// the short form `<program> TARGET FUNCTION` use it.
+class Caller
+{
+public:
+    explicit Caller(const QString& socketPath);
+
+    // Calls target.fn with the words after it, and prints the result.
+    // Returns the exit code. The messages start with `command`.
+    [[nodiscard]] int call(const QString& command, const QString& target, const QString& fn, const QStringList& words,
+                           const Output& output);
+    // Whether a call went out. It can have run.
+    [[nodiscard]] bool hasSentCall() const;
+
+private:
+    [[nodiscard]] QJsonObject nextRequest(QLatin1StringView type, const QString& target);
+
+    const QString m_socketPath;
+    Client m_client;
+    // The client drops a late answer to an earlier request by its id.
+    int m_lastId = 0;
+    bool m_hasSentCall = false;
+};
 
 } // namespace PhosphorIpcCli

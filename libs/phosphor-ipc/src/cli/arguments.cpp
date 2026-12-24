@@ -30,21 +30,6 @@ bool isNumber(const QString& word)
     return ok && std::isfinite(number);
 }
 
-// Seconds, fractions allowed, as milliseconds. 0 means no limit.
-std::optional<int> parseTimeoutMs(const QString& word)
-{
-    bool ok = false;
-    const double seconds = word.toDouble(&ok);
-    if (!ok || !std::isfinite(seconds) || seconds < 0 || seconds > MaxTimeoutSeconds) {
-        return std::nullopt;
-    }
-    if (seconds == 0) {
-        return 0;
-    }
-    // A positive value never rounds down to "no limit".
-    return std::max(1, static_cast<int>(std::lround(seconds * 1000)));
-}
-
 // The word as one JSON value, or nothing.
 std::optional<QJsonValue> jsonValue(const QString& word)
 {
@@ -204,6 +189,65 @@ std::optional<QJsonArray> argumentsFor(const CallWords& words, const QJsonArray&
 
 } // namespace
 
+std::optional<int> parseTimeout(const QString& word, QString* error)
+{
+    bool ok = false;
+    const double seconds = word.toDouble(&ok);
+    if (!ok || !std::isfinite(seconds) || seconds < 0 || seconds > MaxTimeoutSeconds) {
+        *error = QStringLiteral("--timeout expects seconds from 0 to %1 (0 waits without a limit), got '%2'")
+                     .arg(MaxTimeoutSeconds)
+                     .arg(word);
+        return std::nullopt;
+    }
+    if (seconds == 0) {
+        return 0;
+    }
+    // A positive value never rounds down to "no limit".
+    return std::max(1, static_cast<int>(std::lround(seconds * 1000)));
+}
+
+std::optional<QStringList> splitLine(const QString& line, QString* error)
+{
+    QStringList words;
+    QString word;
+    // Also for '' and "", which are an empty word.
+    bool inWord = false;
+    QChar quote;
+    for (qsizetype i = 0; i < line.size(); ++i) {
+        const QChar c = line.at(i);
+        const bool hasNext = i + 1 < line.size();
+        const QChar next = hasNext ? line.at(i + 1) : QChar();
+        if (quote.isNull() && c.isSpace()) {
+            if (inWord) {
+                words.append(std::exchange(word, {}));
+                inWord = false;
+            }
+            continue;
+        }
+        inWord = true;
+        const bool escapes =
+            quote.isNull() || (quote == QLatin1Char('"') && (next == QLatin1Char('"') || next == QLatin1Char('\\')));
+        if (!quote.isNull() && c == quote) {
+            quote = QChar();
+        } else if (quote.isNull() && (c == QLatin1Char('\'') || c == QLatin1Char('"'))) {
+            quote = c;
+        } else if (c == QLatin1Char('\\') && hasNext && escapes) {
+            word.append(next);
+            ++i;
+        } else {
+            word.append(c);
+        }
+    }
+    if (!quote.isNull()) {
+        *error = QStringLiteral("a %1 has no end").arg(quote);
+        return std::nullopt;
+    }
+    if (inWord) {
+        words.append(word);
+    }
+    return words;
+}
+
 std::optional<CallWords> parseCallWords(const QStringList& words, QString* error)
 {
     CallWords call;
@@ -235,11 +279,8 @@ std::optional<CallWords> parseCallWords(const QStringList& words, QString* error
         }
         const QString value = equals < 0 ? words.at(++i) : word.mid(equals + 1);
         if (isTimeout) {
-            call.timeoutMs = parseTimeoutMs(value);
+            call.timeoutMs = parseTimeout(value, error);
             if (!call.timeoutMs) {
-                *error = QStringLiteral("--timeout expects seconds from 0 to %1 (0 waits without a limit), got '%2'")
-                             .arg(MaxTimeoutSeconds)
-                             .arg(value);
                 return std::nullopt;
             }
             continue;
