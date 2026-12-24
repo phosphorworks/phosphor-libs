@@ -14,6 +14,7 @@
 #include <QtTypes>
 
 #include <cstring>
+#include <functional>
 
 class QLocalSocket;
 
@@ -26,7 +27,7 @@ class QLocalSocket;
 // deferred-call cap, which targets document, is public in IpcRouter.h).
 // The clients (ipcclient.cpp, ipcreconnectingclient.cpp,
 // singleinstancesocket.cpp and cli/client.cpp of PhosphorIpcCli) take the
-// socket helpers from here.
+// socket helpers from here, and so does ipcdescriptorchannel.cpp.
 // Not installed; consumers see only the public IpcRouter API.
 namespace PhosphorIpc::detail {
 
@@ -74,6 +75,23 @@ struct PeerCredentials
 };
 // Exported for the command-line client, which has a socket of its own.
 [[nodiscard]] PHOSPHORIPCCORE_EXPORT PeerCredentials peerCredentials(const QLocalSocket& socket);
+[[nodiscard]] PeerCredentials peerCredentials(int descriptor);
+
+// A socket file that this process made. The device and the inode tell it from
+// a file that took the path later.
+struct SocketFile
+{
+    QByteArray path = {};
+    quint64 device = 0;
+    quint64 inode = 0;
+};
+// Makes a socket file of mode 0600 at `path`, without the umask. `listen`
+// listens on the path that it gets, or sets `*error` and returns false. After
+// a false of this function the caller closes the socket.
+[[nodiscard]] bool listenPrivately(const QString& path, const std::function<bool(const QString&)>& listen,
+                                   SocketFile* file, QString* error);
+// Removes the file, unless another one took the path, and forgets it.
+void removeSocketFile(SocketFile& file);
 
 // A socket that connects waits for a place in the queue of the server, which
 // is full (EAGAIN). QLocalSocket then tries again without a pause, because the

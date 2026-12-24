@@ -8,6 +8,7 @@
 #include "ipctesthelpers.h"
 
 #include <PhosphorIpc/IpcClient.h>
+#include <PhosphorIpc/IpcDescriptorChannel.h>
 #include <PhosphorIpc/IpcReconnectingClient.h>
 #include <PhosphorIpc/SingleInstanceSocket.h>
 #include <PhosphorIpcCli/PhosphorIpcCli.h>
@@ -23,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <array>
 #include <memory>
 
 #include <sys/syscall.h>
@@ -115,6 +117,30 @@ private Q_SLOTS:
         QCOMPARE(ready.size(), 0);
         isOtherUser = false;
         QTRY_COMPARE(ready.size(), 1);
+    }
+
+    // In both directions.
+    void descriptorsStay()
+    {
+        const QString path = QDir(m_dir->path()).filePath(QStringLiteral("fd.sock"));
+        const std::array<int, 1> input{STDIN_FILENO};
+        IpcDescriptorServer server;
+        QVERIFY(server.listen(path));
+        IpcDescriptorClient client(path);
+        isOtherUser = true;
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("the server runs as another user")));
+        QVERIFY(client.send(input).isEmpty());
+        isOtherUser = false;
+        // The first connection carries nothing, and this one carries a message
+        // that the server refuses.
+        const QString token = client.send(input);
+        QVERIFY(!token.isEmpty());
+        isOtherUser = true;
+        const QRegularExpression refused(QStringLiteral("refused a client that runs as another user"));
+        // One warning for both.
+        QTest::ignoreMessage(QtWarningMsg, refused);
+        QTest::failOnWarning(refused);
+        QVERIFY(server.take(token, ::getpid()).empty());
     }
 
     void laterStartSendsNothing()
