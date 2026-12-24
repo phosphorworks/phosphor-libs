@@ -63,10 +63,10 @@ if(NOT TARGET PhosphorIdentity::PhosphorIdentity)
     find_package(PhosphorIdentity CONFIG REQUIRED)
 endif()
 
-# PhosphorFsLoader provides WatchedDirectorySet, which backs the opt-in
-# RuleStoreWatcher. PRIVATE — the watcher's public header forward-declares
-# the fsloader type and never includes it, so consumers don't inherit the dep.
-# Core-only (no Gui), preserving this library's Core-only contract.
+# PhosphorFsLoader provides WatchedDirectorySet (for RuleStoreWatcher) and
+# FileLock (for RuleStore multi-writer saves). PRIVATE: no public header
+# includes a PhosphorFsLoader header. Core-only (no Gui), preserving this
+# library's Core-only contract.
 if(NOT TARGET PhosphorFsLoader::PhosphorFsLoader)
     find_package(PhosphorFsLoader 0.1.0 REQUIRED)
 endif()
@@ -157,8 +157,8 @@ target_link_libraries(PhosphorRules
         # WindowId::appIdMatches backs the AppIdMatches operator; PRIVATE
         # because no public PhosphorRules header surfaces the type.
         PhosphorIdentity::PhosphorIdentity
-        # WatchedDirectorySet backs RuleStoreWatcher; PRIVATE because the
-        # watcher's header forward-declares the type and the .cpp owns the dep.
+        # WatchedDirectorySet backs RuleStoreWatcher and FileLock backs
+        # RuleStore::save(). PRIVATE because no public header includes it.
         PhosphorFsLoader::PhosphorFsLoader
 )
 

@@ -5,14 +5,20 @@
 #include <PhosphorConfig/JsonBackend.h>
 #include <PhosphorConfig/Schema.h>
 
+#include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <atomic>
 #include <memory>
 #include <optional>
+#include <thread>
+#include <unistd.h>
+#include <vector>
 
 namespace PhosphorConfig::tests {
 
@@ -560,10 +566,11 @@ private Q_SLOTS:
         QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":2},"K":{"k":2}})"));
     }
 
-    /// A file that another process emptied, as an editor that saves in place
-    /// does before it writes, does not remove the keys that the backend did
-    /// not change.
-    void commit_overABlankFileKeepsTheDocument()
+    /// A file that another process emptied after prior settings existed, as an
+    /// editor that saves in place does before it writes, refuses the flush so
+    /// the in-place save is not clobbered. With setOverwriteUnreadable(true),
+    /// the flush writes and preserves unchanged keys from lastGoodRoot.
+    void commit_overABlankFileRefusesWhenPriorSettingsExist()
     {
         QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":1}})")));
         JsonBackend b(m_path);
@@ -572,6 +579,14 @@ private Q_SLOTS:
             auto g = b.group(QStringLiteral("G"));
             g->writeInt(QStringLiteral("a"), 2);
         }
+        QVERIFY(!b.commit());
+        QVERIFY(b.loadFailed());
+        QVERIFY(b.blankFile());
+        QVERIFY(b.isDirty());
+        QCOMPARE(readFile(m_path), QByteArray("\n"));
+
+        // Machine-written files opting into setOverwriteUnreadable still flush.
+        b.setOverwriteUnreadable(true);
         QVERIFY(b.commit());
         QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":2,"b":1}})"));
     }
@@ -1314,6 +1329,358 @@ private Q_SLOTS:
             QVERIFY(!g->hasKey(QStringLiteral("b")));
         }
         QCOMPARE(b.jsonRootSnapshot(), object(R"({"G": {"a": 3}})"));
+    }
+
+    // ─── Truncation guard, unknown-key preservation, concurrent writers ───
+
+    /// Truncating a previously non-empty config file to 0 bytes or whitespace
+    /// (such as an editor saving in place) keeps lastGoodRoot, flags blankFile
+    /// and loadFailed, refuses destructive flushes, and recovers cleanly once
+    /// valid JSON returns.
+    void reload_blankAfterNonEmpty_keepsLastGoodAndRefusesFlush()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"k":"saved","n":42}})")));
+        JsonBackend b(m_path);
+        QVERIFY(!b.loadFailed());
+        QVERIFY(!b.blankFile());
+
+        // Editor truncates the file to 0 bytes mid-save.
+        QVERIFY(writeFile(m_path, QByteArray()));
+        b.reparseConfiguration();
+        QVERIFY(b.blankFile());
+        QVERIFY(b.loadFailed());
+        QCOMPARE(b.jsonRootSnapshot(), object(R"({"G":{"k":"saved","n":42}})"));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            QCOMPARE(g->readString(QStringLiteral("k")), QStringLiteral("saved"));
+            QCOMPARE(g->readInt(QStringLiteral("n")), 42);
+            // Attempting to write while the file is truncated must not clobber disk.
+            g->writeString(QStringLiteral("k"), QStringLiteral("clobber"));
+        }
+        QVERIFY(!b.sync());
+        QVERIFY(!b.commit());
+        QCOMPARE(readFile(m_path), QByteArray());
+
+        // If the editor's next intermediate write is half-written JSON,
+        // lastGoodRoot must still be intact (not wiped to {}).
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G": )")));
+        const QString parseErr = b.reload();
+        QVERIFY(parseErr.contains(QStringLiteral("does not parse")));
+        QVERIFY(!b.blankFile());
+        QVERIFY(b.loadFailed());
+        QCOMPARE(b.jsonRootSnapshot(), object(R"({"G":{"k":"saved","n":42}})"));
+
+        // Valid rewrite clears blankFile and loadFailed and re-enables writes.
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"k":"updated","n":99}})")));
+        QCOMPARE(b.reload(), QString());
+        QVERIFY(!b.blankFile());
+        QVERIFY(!b.loadFailed());
+        QCOMPARE(b.jsonRootSnapshot(), object(R"({"G":{"k":"updated","n":99}})"));
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("n"), 100);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"k":"updated","n":100}})"));
+
+        // Deliberate delete still resets to empty and accepts writes.
+        QVERIFY(QFile::remove(m_path));
+        QCOMPARE(b.reload(), QString());
+        QVERIFY(!b.blankFile());
+        QVERIFY(!b.loadFailed());
+        QCOMPARE(b.jsonRootSnapshot(), QJsonObject());
+    }
+
+    /// A file that held only the version stamp held no settings. Truncating it
+    /// to whitespace reads as empty and keeps writes allowed.
+    void reload_blankAfterVersionOnly_readsAsEmpty()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"_version":3})")));
+        JsonBackend b(m_path);
+        b.setVersionStamp(QStringLiteral("_version"), 3);
+        QVERIFY(!b.loadFailed());
+
+        QVERIFY(writeFile(m_path, QByteArray("\n")));
+        QCOMPARE(b.reload(), QString());
+        QVERIFY(b.blankFile());
+        QVERIFY(!b.loadFailed());
+        QCOMPARE(b.jsonRootSnapshot(), QJsonObject());
+
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("a"), 7);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":7},"_version":3})"));
+    }
+
+    /// Unknown user keys (top-level scalars, top-level objects, and nested
+    /// objects inside known groups) survive JsonBackend 3-way merges whether
+    /// present at load or added externally before commit.
+    void commit_preservesUnknownUserKeysAtEveryDepth()
+    {
+        QVERIFY(writeFile(
+            m_path,
+            QByteArray(
+                R"({"G":{"known":1,"nestedUnknown":{"x":10,"y":"keep"}},"UserTop":"hello","Custom":{"a":[1,2]}})")));
+        JsonBackend b(m_path);
+
+        // External edit adds more unknown top-level and nested keys before commit.
+        QVERIFY(writeFile(
+            m_path,
+            QByteArray(
+                R"({"G":{"known":1,"nestedUnknown":{"x":10,"y":"keep"},"extraNested":{"z":true}},"UserTop":"hello","Custom":{"a":[1,2]},"AddedTop":{"flag":1}})")));
+
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("known"), 2);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(
+            QJsonDocument::fromJson(readFile(m_path)).object(),
+            object(
+                R"({"G":{"known":2,"nestedUnknown":{"x":10,"y":"keep"},"extraNested":{"z":true}},"UserTop":"hello","Custom":{"a":[1,2]},"AddedTop":{"flag":1}})"));
+    }
+
+    /// Two independent JsonBackend instances racing from separate threads on
+    /// disjoint keys preserve every edit from both writers without corruption.
+    void concurrentWriters_disjointKeysPreserveBothEdits()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"Shared":{"base":0}})")));
+
+        constexpr int kIterations = 25;
+        std::atomic<bool> failed{false};
+
+        auto runWriter = [&](const QString& groupName, const QString& prefix) {
+            for (int i = 0; i < kIterations; ++i) {
+                JsonBackend writer(m_path);
+                if (writer.loadFailed()) {
+                    failed.store(true);
+                    return;
+                }
+                {
+                    auto g = writer.group(groupName);
+                    g->writeInt(prefix + QString::number(i), i);
+                }
+                if (!writer.commit()) {
+                    failed.store(true);
+                    return;
+                }
+            }
+        };
+
+        std::thread writerA(runWriter, QStringLiteral("WriterA"), QStringLiteral("a"));
+        std::thread writerB(runWriter, QStringLiteral("WriterB"), QStringLiteral("b"));
+        writerA.join();
+        writerB.join();
+
+        QVERIFY(!failed.load());
+        const QByteArray raw = readFile(m_path);
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(raw, &err);
+        QCOMPARE(err.error, QJsonParseError::NoError);
+        QVERIFY(doc.isObject());
+
+        const QJsonObject root = doc.object();
+        QCOMPARE(root.value(QStringLiteral("Shared")).toObject().value(QStringLiteral("base")).toInt(), 0);
+        const QJsonObject objA = root.value(QStringLiteral("WriterA")).toObject();
+        const QJsonObject objB = root.value(QStringLiteral("WriterB")).toObject();
+        for (int i = 0; i < kIterations; ++i) {
+            QCOMPARE(objA.value(QStringLiteral("a") + QString::number(i)).toInt(-1), i);
+            QCOMPARE(objB.value(QStringLiteral("b") + QString::number(i)).toInt(-1), i);
+        }
+        QVERIFY(!QFile::exists(m_path + QStringLiteral(".lock")));
+    }
+
+    /// A file that was unreadable at startup and is then truncated to 0 bytes
+    /// by an editor stays loadFailed() and refuses flushes while reload()
+    /// returns an empty problem string and sets blankFile().
+    void reload_blankAfterStartupCorrupt_staysLoadFailed()
+    {
+        QVERIFY(writeFile(m_path, QByteArray("{broken")));
+        JsonBackend b(m_path);
+        QVERIFY(b.loadFailed());
+        QVERIFY(!b.blankFile());
+
+        QVERIFY(writeFile(m_path, QByteArray()));
+        QCOMPARE(b.reload(), QString());
+        QVERIFY(b.blankFile());
+        QVERIFY(b.loadFailed());
+
+        {
+            auto g = b.group(QStringLiteral("G"));
+            g->writeInt(QStringLiteral("k"), 1);
+        }
+        QVERIFY(!b.commit());
+        QCOMPARE(readFile(m_path), QByteArray());
+
+        // Writing valid JSON and reloading ends the refusal.
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"k":2}})")));
+        QCOMPARE(b.reload(), QString());
+        QVERIFY(!b.blankFile());
+        QVERIFY(!b.loadFailed());
+        QCOMPARE(b.jsonRootSnapshot(), object(R"({"G":{"k":2}})"));
+    }
+
+    /// When another process migrates the file between this backend's load and
+    /// applyMigration(), applyMigration() adopts the migrated document and
+    /// version stamp so a subsequent commit() succeeds cleanly.
+    void applyMigration_concurrentMigrationAdoptsStateForSubsequentCommit()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"Old":{"a":1},"_version":1})")));
+        JsonBackend b(m_path);
+        b.setVersionStamp(QStringLiteral("_version"), 2);
+
+        // Another process migrates the file on disk to v2 before b calls applyMigration.
+        QVERIFY(writeFile(m_path, QByteArray(R"({"New":{"a":1,"fromPeer":7},"_version":2})")));
+
+        Schema schema;
+        schema.version = 2;
+        schema.migrations = {
+            {1,
+             [](QJsonObject& root) {
+                 root.insert(QStringLiteral("New"), root.take(QStringLiteral("Old")));
+                 root.insert(QStringLiteral("_version"), 2);
+             }},
+        };
+
+        QVERIFY(b.applyMigration(schema));
+        QVERIFY(!b.isDirty());
+        QCOMPARE(b.jsonRootSnapshot(), object(R"({"New":{"a":1,"fromPeer":7},"_version":2})"));
+
+        // Subsequent commit writes cleanly against v2 without schema mismatch.
+        {
+            auto g = b.group(QStringLiteral("New"));
+            g->writeInt(QStringLiteral("a"), 2);
+        }
+        QVERIFY(b.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(),
+                 object(R"({"New":{"a":2,"fromPeer":7},"_version":2})"));
+    }
+
+    /// A no-op migration on an already-migrated file in a read-only directory
+    /// succeeds without creating a sidecar lock file.
+    void applyMigration_noOpInReadOnlyDir_succeedsWithoutLock()
+    {
+        if (::geteuid() == 0) {
+            QSKIP("read-only directory test requires a non-root uid");
+        }
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1},"_version":2})")));
+        JsonBackend b(m_path);
+
+        QVERIFY(QFile::setPermissions(m_tmp->path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        const QString probePath = m_tmp->filePath(QStringLiteral(".write-probe"));
+        QFile probe(probePath);
+        if (probe.open(QIODevice::WriteOnly)) {
+            probe.close();
+            QFile::remove(probePath);
+            QFile::setPermissions(m_tmp->path(),
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+            QSKIP("filesystem ignores read-only directory permissions");
+        }
+
+        Schema schema;
+        schema.version = 2;
+        schema.migrations = {
+            {1,
+             [](QJsonObject& root) {
+                 root.insert(QStringLiteral("_version"), 2);
+             }},
+        };
+
+        const bool ok = b.applyMigration(schema);
+        QVERIFY(QFile::setPermissions(m_tmp->path(),
+                                      QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        QVERIFY(ok);
+        QVERIFY(!QFile::exists(m_path + QStringLiteral(".lock")));
+    }
+
+    /// Unknown top-level and nested user keys survive applyMigration() intact,
+    /// and applyMigration() refuses to overwrite a mid-save blank file when
+    /// prior settings existed.
+    void applyMigration_preservesUnknownKeysAndRefusesBlankFile()
+    {
+        QVERIFY(writeFile(
+            m_path,
+            QByteArray(
+                R"({"G":{"known":1,"nestedUnknown":{"x":9}},"UserTop":"keep","Custom":{"arr":[1,2]},"_version":1})")));
+        JsonBackend b(m_path);
+
+        Schema schema;
+        schema.version = 2;
+        schema.migrations = {
+            {1,
+             [](QJsonObject& root) {
+                 QJsonObject g = root.value(QStringLiteral("G")).toObject();
+                 g.insert(QStringLiteral("migrated"), true);
+                 root.insert(QStringLiteral("G"), g);
+                 root.insert(QStringLiteral("_version"), 2);
+             }},
+        };
+
+        QVERIFY(b.applyMigration(schema));
+        QCOMPARE(
+            QJsonDocument::fromJson(readFile(m_path)).object(),
+            object(
+                R"({"G":{"known":1,"migrated":true,"nestedUnknown":{"x":9}},"UserTop":"keep","Custom":{"arr":[1,2]},"_version":2})"));
+
+        // Truncate disk to blank before a v2 -> v3 migration: must refuse.
+        QVERIFY(writeFile(m_path, QByteArray()));
+        Schema schemaV3;
+        schemaV3.version = 3;
+        schemaV3.migrations = {
+            {2,
+             [](QJsonObject& root) {
+                 root.insert(QStringLiteral("_version"), 3);
+             }},
+        };
+        QVERIFY(!b.applyMigration(schemaV3));
+        QVERIFY(b.loadFailed());
+        QVERIFY(b.blankFile());
+        QCOMPARE(readFile(m_path), QByteArray());
+    }
+
+    /// applyMigration() runs each pending migration step callback exactly once
+    /// (inside the advisory lock, never once on the unlocked probe and again
+    /// under the lock), and a stalled step that mutates without bumping the
+    /// version never overwrites the backend's in-memory root.
+    void applyMigration_executesStepExactlyOnceAndDoesNotAdoptStalledStep()
+    {
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"v":10},"_version":1})")));
+        JsonBackend b(m_path);
+
+        int invocations = 0;
+        Schema schema;
+        schema.version = 2;
+        schema.migrations = {
+            {1,
+             [&invocations](QJsonObject& root) {
+                 ++invocations;
+                 QJsonObject g = root.value(QStringLiteral("G")).toObject();
+                 g.insert(QStringLiteral("v"), g.value(QStringLiteral("v")).toInt() + 1);
+                 root.insert(QStringLiteral("G"), g);
+                 root.insert(QStringLiteral("_version"), 2);
+             }},
+        };
+
+        QVERIFY(b.applyMigration(schema));
+        QCOMPARE(invocations, 1);
+        QCOMPARE(b.jsonRootSnapshot(), object(R"({"G":{"v":11},"_version":2})"));
+
+        // A stalled step that mutates snapshot without bumping _version must
+        // not overwrite d->root.
+        Schema stalled;
+        stalled.version = 3;
+        stalled.migrations = {
+            {2,
+             [](QJsonObject& root) {
+                 root.insert(QStringLiteral("corrupted"), true);
+             }},
+        };
+        QTest::ignoreMessage(QtCriticalMsg, QRegularExpression(QStringLiteral("did not bump '_version' to 3")));
+        QVERIFY(b.applyMigration(stalled));
+        QVERIFY(!b.jsonRootSnapshot().contains(QStringLiteral("corrupted")));
+        QCOMPARE(b.jsonRootSnapshot(), object(R"({"G":{"v":11},"_version":2})"));
     }
 
 private:

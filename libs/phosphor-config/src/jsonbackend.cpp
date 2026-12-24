@@ -6,6 +6,8 @@
 #include <PhosphorConfig/MigrationRunner.h>
 #include <PhosphorConfig/Schema.h>
 
+#include <PhosphorFsLoader/FileLock.h>
+
 #include <QColor>
 #include <QDebug>
 #include <QDir>
@@ -26,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace PhosphorConfig {
@@ -427,6 +430,20 @@ DiskRead readDocument(const QString& path, QJsonObject& out, const char* consequ
     }
     out = doc.object();
     return DiskRead::Ok;
+}
+
+/// True when @p root holds settings beyond an empty document or a bare
+/// schema version stamp. Used to tell an editor's mid-save truncation apart
+/// from a file that never held settings.
+bool hasPriorSettings(const QJsonObject& root, const QString& versionStampKey)
+{
+    if (root.isEmpty()) {
+        return false;
+    }
+    if (!versionStampKey.isEmpty() && root.size() == 1 && root.contains(versionStampKey)) {
+        return false;
+    }
+    return true;
 }
 
 /// The file as it should be after this process's changes: @p theirs, which
@@ -1199,8 +1216,29 @@ void JsonBackend::loadFromDisk(QString* problem)
         d->root = d->lastGoodRoot;
         d->loadFailed = true;
         break;
+    case DiskRead::Blank: {
+        // An editor that saves in place truncates the file before writing.
+        // If a prior load held real settings (anything beyond an empty object
+        // or a bare version stamp), or if a prior load already failed (such as
+        // a corrupt file at startup), keep lastGoodRoot and loadFailed so a
+        // subsequent flush refuses to overwrite the mid-save file. A fresh
+        // empty file with no prior settings starts empty and accepts writes.
+        const bool hadPriorSettings = hasPriorSettings(d->lastGoodRoot, d->versionStampKey);
+        if (hadPriorSettings || d->loadFailed) {
+            if (!problem) {
+                qWarning("PhosphorConfig::JsonBackend: %s is empty, keeping the last readable state",
+                         qPrintable(d->filePath));
+            }
+            d->root = d->lastGoodRoot;
+            d->loadFailed = true;
+        } else {
+            d->root = QJsonObject();
+            d->lastGoodRoot = QJsonObject();
+            d->loadFailed = false;
+        }
+        break;
+    }
     case DiskRead::Ok:
-    case DiskRead::Blank:
         d->root = std::move(doc);
         d->lastGoodRoot = d->root;
         d->loadFailed = false;
@@ -1406,6 +1444,15 @@ bool JsonBackend::flushNow()
         return false;
     }
 
+    // Serialize the entire read -> 3-way merge -> atomic write critical section
+    // with an advisory file lock so concurrent writers never lose each other's
+    // edits in the window between reading the disk file and committing QSaveFile.
+    const auto lock = PhosphorFsLoader::FileLock::acquire(d->filePath);
+    if (!lock.isLocked()) {
+        qWarning("PhosphorConfig::JsonBackend: failed to acquire lock for %s", qPrintable(d->filePath));
+        return false;
+    }
+
     // Another process can have written the file since this backend last read
     // or wrote it, so the flush reads it again and writes only this
     // process's changes over it (see mergeChanges). A whole-document write
@@ -1419,7 +1466,15 @@ bool JsonBackend::flushNow()
         readDocument(d->filePath, theirs, "not overwriting it", d->overwriteUnreadable ? &unreadable : nullptr);
     if (read == DiskRead::Unreadable && !d->overwriteUnreadable) {
         d->loadFailed = true;
-        qWarning("PhosphorConfig::JsonBackend: refusing to write %s — it could not be read", qPrintable(d->filePath));
+        d->blank = false;
+        qWarning("PhosphorConfig::JsonBackend: refusing to write %s because it could not be read",
+                 qPrintable(d->filePath));
+        return false;
+    }
+    if (read == DiskRead::Blank && !d->overwriteUnreadable && hasPriorSettings(d->lastGoodRoot, d->versionStampKey)) {
+        d->loadFailed = true;
+        d->blank = true;
+        qWarning("PhosphorConfig::JsonBackend: refusing to write %s because it is empty", qPrintable(d->filePath));
         return false;
     }
 
@@ -1865,30 +1920,65 @@ bool JsonBackend::applyMigration(const Schema& schema)
     // never leaves the backend's live root half-transformed. On success the
     // whole snapshot goes into place. On failure the live state keeps the
     // pre-migration shape.
-    QJsonObject snapshot = d->root;
-    if (!d->dirty && !d->loadFailed) {
-        QJsonObject current;
-        switch (readDocument(d->filePath, current, "not migrating it")) {
-        case DiskRead::Unreadable:
-            if (!d->overwriteUnreadable) {
-                d->loadFailed = true;
+    auto readSnapshotForMigration = [&]() -> std::optional<QJsonObject> {
+        QJsonObject snap = d->root;
+        if (!d->dirty && !d->loadFailed) {
+            QJsonObject current;
+            switch (readDocument(d->filePath, current, "not migrating it")) {
+            case DiskRead::Unreadable:
+                if (!d->overwriteUnreadable) {
+                    d->loadFailed = true;
+                    d->blank = false;
+                    return std::nullopt;
+                }
+                break;
+            case DiskRead::Missing:
+            case DiskRead::Ok:
+                snap = current;
+                break;
+            case DiskRead::Blank:
+                if (!d->overwriteUnreadable && hasPriorSettings(d->lastGoodRoot, d->versionStampKey)) {
+                    d->loadFailed = true;
+                    d->blank = true;
+                    qWarning("PhosphorConfig::JsonBackend::applyMigration: refusing to migrate %s because it is empty",
+                             qPrintable(d->filePath));
+                    return std::nullopt;
+                }
+                break;
+            }
+        }
+        return snap;
+    };
+
+    // Fast path without taking the lock: if no migration step is pending,
+    // return true without creating a sidecar lock file or invoking any
+    // migration callback (which keeps read-only directories working when no
+    // migration is needed).
+    MigrationRunner runner(schema);
+    auto probe = readSnapshotForMigration();
+    if (!probe) {
+        return false;
+    }
+    if (!runner.hasPendingSteps(*probe)) {
+        // No step applies (already at target). If another process migrated the
+        // file since this backend loaded it and there are no unsaved edits,
+        // adopt the migrated document so subsequent commits match disk's
+        // version stamp. When the versions already agree, leave the document
+        // untouched.
+        const int probeVersion = runner.readVersion(*probe);
+        if (!d->dirty && !d->loadFailed && runner.readVersion(d->root) != probeVersion) {
+            if (d->activeGroupCount != 0) {
+                qWarning(
+                    "PhosphorConfig::JsonBackend::applyMigration: not adopting migrated %s because %d group "
+                    "view(s) are open",
+                    qPrintable(d->filePath), d->activeGroupCount);
                 return false;
             }
-            break;
-        case DiskRead::Missing:
-        case DiskRead::Ok:
-            snapshot = current;
-            break;
-        case DiskRead::Blank:
-            break;
+            replaceRoot(std::move(*probe));
+            clearDirty();
+            d->lastGoodRoot = d->root;
+            d->base = d->root;
         }
-    }
-    const int before = snapshot.value(schema.versionKey).toInt(1);
-    MigrationRunner runner(schema);
-    runner.runInMemory(snapshot);
-    const int after = snapshot.value(schema.versionKey).toInt(before);
-    if (after == before) {
-        // No step applied (already at target) — nothing to commit.
         return true;
     }
     // The swap below cannot run under a live group view, so nothing is
@@ -1897,6 +1987,37 @@ bool JsonBackend::applyMigration(const Schema& schema)
         qWarning("PhosphorConfig::JsonBackend::applyMigration: not migrating %s because %d group view(s) are open",
                  qPrintable(d->filePath), d->activeGroupCount);
         return false;
+    }
+
+    // Serialize the read, migrate, and atomic write against concurrent writers
+    // and re-check under the lock in case another process migrated first.
+    const auto lock = PhosphorFsLoader::FileLock::acquire(d->filePath);
+    if (!lock.isLocked()) {
+        qWarning("PhosphorConfig::JsonBackend::applyMigration: failed to acquire lock for %s", qPrintable(d->filePath));
+        return false;
+    }
+    auto lockedSnapshot = readSnapshotForMigration();
+    if (!lockedSnapshot) {
+        return false;
+    }
+    QJsonObject snapshot = std::move(*lockedSnapshot);
+    const int before = runner.readVersion(snapshot);
+    if (runner.hasPendingSteps(snapshot)) {
+        runner.runInMemory(snapshot);
+    }
+    const int after = runner.readVersion(snapshot);
+    if (after == before) {
+        // Either another process migrated while we waited for the lock, or a
+        // step stalled without bumping the version. Adopt snapshot only when
+        // disk's pre-run version advanced past d->root so a partial stalled
+        // mutation cannot overwrite d->root.
+        if (!d->dirty && before != runner.readVersion(d->root)) {
+            replaceRoot(std::move(snapshot));
+            clearDirty();
+            d->lastGoodRoot = d->root;
+            d->base = d->root;
+        }
+        return true;
     }
     // Atomic disk rewrite. If this fails, the backend and the file stay as
     // they were, and the chain runs again from the next Store built over a

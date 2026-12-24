@@ -5,6 +5,7 @@
 #include <PhosphorConfig/MigrationRunner.h>
 #include <PhosphorConfig/Schema.h>
 
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -274,6 +275,35 @@ private Q_SLOTS:
         MigrationRunner(schema).runInMemory(root);
 
         QCOMPARE(root.value(QStringLiteral("_version")).toInt(), 2);
+    }
+
+    void runOnFile_executesMigrationStepExactlyOnce()
+    {
+        QJsonObject original;
+        original[QStringLiteral("_version")] = 1;
+        original[QStringLiteral("value")] = 10;
+        QVERIFY(JsonBackend::writeJsonAtomically(m_path, original));
+
+        int invocations = 0;
+        Schema schema;
+        schema.version = 2;
+        schema.migrations = {
+            {1,
+             [&invocations](QJsonObject& root) {
+                 ++invocations;
+                 root[QStringLiteral("value")] = root.value(QStringLiteral("value")).toInt() + 1;
+                 root[QStringLiteral("_version")] = 2;
+             }},
+        };
+
+        QVERIFY(MigrationRunner(schema).runOnFile(m_path));
+        QCOMPARE(invocations, 1);
+
+        QFile f(m_path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject result = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(result.value(QStringLiteral("_version")).toInt(), 2);
+        QCOMPARE(result.value(QStringLiteral("value")).toInt(), 11);
     }
 
 private:

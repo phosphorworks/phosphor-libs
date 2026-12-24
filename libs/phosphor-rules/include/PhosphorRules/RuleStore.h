@@ -29,13 +29,20 @@ namespace PhosphorRules {
  *
  * Loader robustness follows the @ref RuleSet contract: a missing file
  * yields an empty set (a fresh install or a config that never had any rules),
- * malformed individual rules are dropped with a logged diagnostic, and every
- * save canonicalizes (temp-file + atomic rename).
+ * malformed individual rules are dropped with a logged diagnostic, and an
+ * unreadable or mid-save truncated file preserves the prior in-memory set and
+ * refuses destructive saves until a clean reload.
  *
- * This class lives in the LGPL @c phosphor-rules library so that both the
- * LGPL @c phosphor-zones registry and the GPL daemon can own/borrow it without
- * a GPL→LGPL dependency inversion. It is a plain @c QObject (Qt6::Core only) —
- * it never derives a config location itself; the caller passes the path.
+ * Every save serializes through an advisory file lock, re-reads the current
+ * on-disk file, performs a 3-way merge by rule ID against the snapshot from
+ * the last load or save (preserving rules added or edited by concurrent
+ * writers as well as unknown top-level JSON fields), and writes atomically
+ * via @c QSaveFile.
+ *
+ * This class lives in the LGPL @c phosphor-rules library so that both lower-
+ * level registries and daemons can own or borrow it without a license
+ * dependency inversion. It is a plain @c QObject (Qt6::Core only) — it never
+ * derives a config location itself; the caller passes the path.
  *
  * Separate-process consumers that own their own store and have no D-Bus path to
  * the daemon (a standalone settings app or layout editor) can
@@ -82,17 +89,42 @@ public:
         return m_ruleSet.ruleById(id).has_value();
     }
 
+    /// True when the most recent load or save encountered an unreadable file
+    /// (open error, size cap, parse error, wrong version) or a blank file over
+    /// a previously non-empty rule set. While true, @ref save() refuses to
+    /// overwrite disk until a subsequent @ref load() reads a valid file (or
+    /// observes a missing file).
+    bool loadFailed() const
+    {
+        return m_loadFailed;
+    }
+
+    /// True when the most recent @ref load() observed an empty or
+    /// whitespace-only file.
+    bool blankFile() const
+    {
+        return m_blankFile;
+    }
+
     // ─── Persistence ──────────────────────────────────────────────────────
 
-    /// (Re)load from disk. A missing file is not an error — the store ends
-    /// up empty. Replaces the in-memory set and emits @ref rulesChanged only
-    /// when the loaded content actually differs from the in-memory set; an
-    /// idempotent re-load of an unchanged file does not emit (downstream
-    /// cache flushes would otherwise fire for nothing).
+    /// (Re)load from disk. A missing file on an empty store is not an error,
+    /// and the store starts empty. An unreadable file, or a missing or blank
+    /// file after the store already held rules, preserves the prior in-memory
+    /// set and does not emit @ref rulesChanged. Unreadable and blank files
+    /// also set @ref loadFailed() so saves cannot overwrite them. Replaces the
+    /// in-memory set and emits @ref rulesChanged only when a valid read
+    /// differs from the in-memory set. An idempotent re-load of an unchanged
+    /// file does not emit (downstream cache flushes would otherwise fire for
+    /// nothing).
     void load();
 
-    /// Persist the in-memory set to disk (atomic temp-write + rename).
-    /// Returns false on an I/O failure. Does not emit @ref rulesChanged
+    /// Persist the in-memory set to disk under an advisory file lock. Re-reads
+    /// the latest file, merges changes by rule ID (and by rule field when both
+    /// sides modified the same rule) against the last loaded or saved snapshot
+    /// while preserving unknown top-level JSON fields, and writes atomically
+    /// via temp file + rename. Returns false on lock failure, unreadable or
+    /// truncated disk state, or I/O failure. Does not emit @ref rulesChanged
     /// (the in-memory state did not change).
     bool save();
 
@@ -145,6 +177,9 @@ Q_SIGNALS:
 private:
     QString m_filePath;
     RuleSet m_ruleSet;
+    QList<Rule> m_baseRules;
+    bool m_loadFailed = false;
+    bool m_blankFile = false;
 };
 
 } // namespace PhosphorRules

@@ -3,13 +3,300 @@
 
 #include <PhosphorRules/RuleStore.h>
 
+#include <PhosphorFsLoader/FileLock.h>
+
 #include "rulelogging.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QSet>
 
 namespace PhosphorRules {
+
+namespace {
+
+constexpr QLatin1StringView kKeyVersion{"_version"};
+constexpr QLatin1StringView kKeyRules{"rules"};
+
+/// Matches RuleSet::loadFromFile's upper bound so corrupt or hostile files are
+/// rejected before reading into memory.
+constexpr qint64 kMaxFileBytes = 8 * 1024 * 1024;
+
+enum class DiskRead {
+    Missing,
+    Ok,
+    Blank,
+    Unreadable,
+};
+
+DiskRead readRulesDocument(const QString& path, QJsonObject& outRoot, RuleSet& outSet)
+{
+    QFile file(path);
+    if (!file.exists()) {
+        return DiskRead::Missing;
+    }
+    if (!file.open(QIODevice::ReadOnly)) {
+        qCWarning(lcRule) << "RuleStore: cannot open" << path << file.errorString();
+        return DiskRead::Unreadable;
+    }
+    if (file.size() > kMaxFileBytes) {
+        qCWarning(lcRule) << "RuleStore: file exceeds the" << kMaxFileBytes << "byte cap, refusing to load:" << path
+                          << "size:" << file.size();
+        return DiskRead::Unreadable;
+    }
+    const QByteArray bytes = file.readAll();
+    file.close();
+
+    if (bytes.trimmed().isEmpty()) {
+        return DiskRead::Blank;
+    }
+
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        qCWarning(lcRule) << "RuleStore: malformed JSON in" << path << err.errorString();
+        return DiskRead::Unreadable;
+    }
+
+    const QJsonObject rootObj = doc.object();
+    auto parsed = RuleSet::fromJson(rootObj);
+    if (!parsed) {
+        return DiskRead::Unreadable;
+    }
+
+    outRoot = rootObj;
+    outSet = std::move(*parsed);
+    return DiskRead::Ok;
+}
+
+bool writeRulesAtomically(const QString& path, const QJsonObject& root)
+{
+    const QDir dir = QFileInfo(path).absoluteDir();
+    if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
+        qCWarning(lcRule) << "RuleStore: failed to create directory" << dir.absolutePath();
+        return false;
+    }
+
+    QFile::Permissions originalPerms;
+    bool restorePerms = false;
+    if (QFile::exists(path)) {
+        originalPerms = QFile::permissions(path);
+        restorePerms = (originalPerms != QFile::Permissions{});
+    }
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        qCWarning(lcRule) << "RuleStore: cannot open file for writing:" << path << file.errorString();
+        return false;
+    }
+
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (file.write(payload) != payload.size()) {
+        qCWarning(lcRule) << "RuleStore: write failed:" << path << file.errorString();
+        file.cancelWriting();
+        return false;
+    }
+    if (!file.commit()) {
+        qCWarning(lcRule) << "RuleStore: commit failed:" << path << file.errorString();
+        return false;
+    }
+
+    if (restorePerms && !QFile::setPermissions(path, originalPerms)) {
+        qCWarning(lcRule) << "RuleStore: failed to restore permissions on" << path;
+    }
+    return true;
+}
+
+/// Field-level 3-way merge when both @p ours and @p theirs modified the same
+/// rule ID relative to @p base. Each field keeps @p ours when @p ours changed
+/// it from @p base (ours wins on same-field conflict), and preserves @p theirs
+/// otherwise (such as a concurrent desktop renumber or screen rename in match
+/// or actions while another writer edited name, enabled, or priority).
+Rule mergeRuleFields(const Rule& base, const Rule& ours, const Rule& theirs)
+{
+    Rule merged = theirs;
+    merged.id = ours.id;
+    if (ours.name != base.name) {
+        merged.name = ours.name;
+    }
+    if (ours.enabled != base.enabled) {
+        merged.enabled = ours.enabled;
+    }
+    if (ours.priority != base.priority) {
+        merged.priority = ours.priority;
+    }
+    if (ours.match != base.match) {
+        merged.match = ours.match;
+    }
+    if (ours.actions != base.actions) {
+        merged.actions = ours.actions;
+    }
+    if (ours.managed != base.managed) {
+        merged.managed = ours.managed;
+    }
+    return merged;
+}
+
+/// 3-way merge by rule ID (and by rule field on same-ID edits) between @p base
+/// (rules as of last load/save), @p ours (local rules in this store), and
+/// @p theirs (current rules on disk).
+///
+/// Semantics:
+///   - Rules added by @p theirs (not in @p base, not in @p ours) are kept.
+///   - Rules modified only by @p theirs keep @p theirs.
+///   - Rules deleted by @p theirs and untouched by @p ours stay deleted.
+///   - Rules modified only by @p ours take @p ours.
+///   - Rules modified by both @p ours and @p theirs merge field by field, with
+///     @p ours winning only on fields changed by both sides.
+///   - A deletion in @p ours removes an ID only when that ID existed in @p base.
+///
+/// Ordering:
+///   - If @p ours reordered common rules relative to @p base, preserve @p ours'
+///     order first and append rules added by @p theirs in @p theirs' order.
+///   - Otherwise preserve @p theirs' order (keeping any external reorder and
+///     the relative positions of external additions) and append rules added or
+///     revived by @p ours in @p ours' order.
+QList<Rule> mergeRules(const QList<Rule>& base, const QList<Rule>& ours, const QList<Rule>& theirs)
+{
+    if (theirs == base) {
+        return ours;
+    }
+
+    QHash<QUuid, int> baseIndex;
+    baseIndex.reserve(base.size());
+    for (int i = 0; i < base.size(); ++i) {
+        baseIndex.insert(base.at(i).id, i);
+    }
+
+    QHash<QUuid, int> oursIndex;
+    oursIndex.reserve(ours.size());
+    for (int i = 0; i < ours.size(); ++i) {
+        oursIndex.insert(ours.at(i).id, i);
+    }
+
+    QHash<QUuid, int> theirsIndex;
+    theirsIndex.reserve(theirs.size());
+    for (int i = 0; i < theirs.size(); ++i) {
+        theirsIndex.insert(theirs.at(i).id, i);
+    }
+
+    QHash<QUuid, Rule> resolved;
+    resolved.reserve(ours.size() + theirs.size());
+
+    for (const Rule& ourRule : ours) {
+        const auto baseIt = baseIndex.constFind(ourRule.id);
+        const auto theirsIt = theirsIndex.constFind(ourRule.id);
+        if (baseIt == baseIndex.constEnd()) {
+            // Added by ours (ours wins if theirs also added the same ID).
+            resolved.insert(ourRule.id, ourRule);
+            continue;
+        }
+        const Rule& baseRule = base.at(*baseIt);
+        const bool oursModified = (ourRule != baseRule);
+        if (!oursModified) {
+            // Untouched by ours: keep theirs if present, respect delete if absent.
+            if (theirsIt != theirsIndex.constEnd()) {
+                resolved.insert(ourRule.id, theirs.at(*theirsIt));
+            }
+            continue;
+        }
+        if (theirsIt == theirsIndex.constEnd()) {
+            // Modified by ours while deleted by theirs: keep our edited rule.
+            resolved.insert(ourRule.id, ourRule);
+            continue;
+        }
+        const Rule& theirRule = theirs.at(*theirsIt);
+        if (theirRule == baseRule) {
+            // Modified only by ours.
+            resolved.insert(ourRule.id, ourRule);
+        } else {
+            // Modified by both sides: merge field by field.
+            resolved.insert(ourRule.id, mergeRuleFields(baseRule, ourRule, theirRule));
+        }
+    }
+
+    for (const Rule& theirRule : theirs) {
+        if (!baseIndex.contains(theirRule.id) && !oursIndex.contains(theirRule.id)) {
+            // Added by theirs -> preserve.
+            resolved.insert(theirRule.id, theirRule);
+        }
+        // If present in base and absent from ours: deleted by ours -> stay deleted.
+    }
+
+    // Detect whether either side explicitly reordered surviving common rules,
+    // or whether ours inserted a newly added rule before a surviving common rule.
+    QList<QUuid> baseOursCommon;
+    baseOursCommon.reserve(base.size());
+    QList<QUuid> baseTheirsCommon;
+    baseTheirsCommon.reserve(base.size());
+    for (const Rule& r : base) {
+        if (oursIndex.contains(r.id)) {
+            baseOursCommon.append(r.id);
+        }
+        if (theirsIndex.contains(r.id)) {
+            baseTheirsCommon.append(r.id);
+        }
+    }
+    QList<QUuid> oursCommon;
+    oursCommon.reserve(ours.size());
+    bool seenNewInOurs = false;
+    bool oursInsertedNonTrailing = false;
+    for (const Rule& r : ours) {
+        if (baseIndex.contains(r.id)) {
+            oursCommon.append(r.id);
+            if (seenNewInOurs && resolved.contains(r.id)) {
+                oursInsertedNonTrailing = true;
+            }
+        } else if (resolved.contains(r.id)) {
+            seenNewInOurs = true;
+        }
+    }
+    QList<QUuid> theirsCommon;
+    theirsCommon.reserve(theirs.size());
+    for (const Rule& r : theirs) {
+        if (baseIndex.contains(r.id)) {
+            theirsCommon.append(r.id);
+        }
+    }
+    const bool oursReordered = (oursCommon != baseOursCommon);
+    const bool theirsReordered = (theirsCommon != baseTheirsCommon);
+
+    QList<Rule> merged;
+    merged.reserve(resolved.size());
+    QSet<QUuid> emitted;
+    emitted.reserve(resolved.size());
+
+    auto appendFrom = [&](const QList<Rule>& orderSource) {
+        for (const Rule& r : orderSource) {
+            if (emitted.contains(r.id)) {
+                continue;
+            }
+            const auto it = resolved.constFind(r.id);
+            if (it != resolved.constEnd()) {
+                merged.append(*it);
+                emitted.insert(r.id);
+            }
+        }
+    };
+
+    if (oursReordered || (!theirsReordered && oursInsertedNonTrailing)) {
+        appendFrom(ours);
+        appendFrom(theirs);
+    } else {
+        appendFrom(theirs);
+        appendFrom(ours);
+    }
+
+    return merged;
+}
+
+} // namespace
 
 RuleStore::RuleStore(const QString& filePath, QObject* parent)
     : QObject(parent)
@@ -40,9 +327,9 @@ RuleStore::RuleStore(const QString& filePath, QObject* parent)
                           << "is relative — load() / save() will resolve against the process CWD"
                           << "which may change at runtime. Pass an absolute path.";
     }
-    // QSaveFile (inside RuleSet::saveToFile) needs the parent directory
-    // to exist. The path is fixed for the store's lifetime, so create the
-    // directory once here rather than on every mutating save().
+    // QSaveFile needs the parent directory to exist. The path is fixed for the
+    // store's lifetime, so create the directory once here rather than on every
+    // mutating save().
     const QString parentDir = QFileInfo(m_filePath).absolutePath();
     if (!QDir().mkpath(parentDir)) {
         // Not fatal — load() still works for an existing file and a later
@@ -55,36 +342,65 @@ RuleStore::RuleStore(const QString& filePath, QObject* parent)
 
 void RuleStore::load()
 {
-    // Compute the candidate set up front so every code path can compare it
-    // against the current in-memory set before deciding to emit. Only emit
-    // when the loaded content actually differs from what we already hold —
-    // an idempotent re-load must not fire `rulesChanged` and trigger
-    // downstream cache flushes for nothing.
+    if (m_filePath.isEmpty()) {
+        return;
+    }
+
+    QJsonObject rawRoot;
+    RuleSet loaded;
+    const DiskRead read = readRulesDocument(m_filePath, rawRoot, loaded);
+    m_blankFile = (read == DiskRead::Blank);
+
     RuleSet candidate;
-    if (!QFile::exists(m_filePath)) {
-        // A missing store is the fresh-install / never-had-rules case — not
-        // an error. The candidate stays empty.
-        qCInfo(lcRule) << "RuleStore: no" << m_filePath << "— starting with an empty rule set";
-    } else {
-        auto loaded = RuleSet::loadFromFile(m_filePath);
-        if (!loaded) {
-            // Malformed file / version mismatch / size-cap rejection /
-            // transient read failure. PRESERVE the in-memory set rather
-            // than falling back to empty — a settings-app reload that
-            // races the daemon mid-write would otherwise blank a live
-            // rule list on a transient read race. The user can re-author
-            // rules from the settings UI if the on-disk corruption is
-            // permanent; in either case the in-memory view stays usable
-            // until either save() rewrites the file or the loader
-            // succeeds on a subsequent retry.
-            qCCritical(lcRule) << "RuleStore: failed to load" << m_filePath
-                               << "— keeping the prior in-memory rule set (count:" << m_ruleSet.count()
-                               << ", revision:" << m_ruleSet.revision()
-                               << "). Save / load may resync on the next mutation.";
+    switch (read) {
+    case DiskRead::Missing:
+        if (!m_ruleSet.isEmpty() || !m_baseRules.isEmpty()) {
+            // A temporarily missing file on reload (for example a non-atomic
+            // replace window) must not wipe an already-loaded rule set. Clear
+            // any prior loadFailed flag so deleting a corrupt file un-wedges
+            // subsequent saves.
+            m_loadFailed = false;
+            m_blankFile = false;
+            qCWarning(lcRule) << "RuleStore:" << m_filePath << "is missing, keeping the prior in-memory rule set"
+                              << "(count:" << m_ruleSet.count() << ")";
             return;
         }
-        candidate = std::move(*loaded);
+        // A missing file on an empty store is a fresh install, not an error.
+        // The candidate stays empty.
+        m_loadFailed = false;
+        m_baseRules.clear();
+        qCInfo(lcRule) << "RuleStore: no" << m_filePath << ", starting with an empty rule set";
+        break;
+    case DiskRead::Unreadable:
+        // Malformed file, version mismatch, size-cap rejection, or transient
+        // read failure. Preserve the in-memory set and block destructive saves
+        // until a subsequent load reads a valid file.
+        m_loadFailed = true;
+        qCCritical(lcRule) << "RuleStore: failed to load" << m_filePath
+                           << ", keeping the prior in-memory rule set (count:" << m_ruleSet.count()
+                           << ", revision:" << m_ruleSet.revision() << ") and refusing writes until repaired.";
+        return;
+    case DiskRead::Blank:
+        if (!m_ruleSet.isEmpty() || !m_baseRules.isEmpty() || m_loadFailed) {
+            // Editor in-place truncation over a previously populated store or
+            // after a prior load failure: keep the prior rules and refuse
+            // destructive saves until the file holds valid JSON again.
+            m_loadFailed = true;
+            qCWarning(lcRule) << "RuleStore:" << m_filePath
+                              << "is empty, keeping the prior rule set (count:" << m_ruleSet.count()
+                              << ") and refusing writes until valid JSON returns.";
+            return;
+        }
+        m_loadFailed = false;
+        m_baseRules.clear();
+        qCInfo(lcRule) << "RuleStore: blank" << m_filePath << "with no prior rules, starting empty";
+        break;
+    case DiskRead::Ok:
+        m_loadFailed = false;
+        candidate = std::move(loaded);
+        m_baseRules = candidate.rules();
         qCInfo(lcRule) << "RuleStore: loaded" << candidate.count() << "rules from" << m_filePath;
+        break;
     }
 
     if (candidate == m_ruleSet) {
@@ -106,13 +422,62 @@ void RuleStore::load()
 
 bool RuleStore::save()
 {
-    // The parent directory is created once in the constructor — the path is
-    // fixed for the store's lifetime.
-    if (!m_ruleSet.saveToFile(m_filePath)) {
+    if (m_filePath.isEmpty()) {
+        return false;
+    }
+    if (m_loadFailed) {
+        qCWarning(lcRule) << "RuleStore: refusing to overwrite" << m_filePath
+                          << "because the last load found an unreadable or truncated file";
+        return false;
+    }
+
+    // Serialize read -> 3-way ID merge -> atomic write across concurrent
+    // writers using the shared advisory file lock.
+    const auto lock = PhosphorFsLoader::FileLock::acquire(m_filePath);
+    if (!lock.isLocked()) {
+        qCWarning(lcRule) << "RuleStore: failed to acquire lock for" << m_filePath;
+        return false;
+    }
+
+    QJsonObject diskRoot;
+    RuleSet diskSet;
+    const DiskRead read = readRulesDocument(m_filePath, diskRoot, diskSet);
+    if (read == DiskRead::Unreadable) {
+        m_loadFailed = true;
+        m_blankFile = false;
+        qCWarning(lcRule) << "RuleStore: refusing to overwrite unreadable" << m_filePath;
+        return false;
+    }
+    if (read == DiskRead::Blank && !m_baseRules.isEmpty()) {
+        m_loadFailed = true;
+        m_blankFile = true;
+        qCWarning(lcRule) << "RuleStore: refusing to overwrite truncated" << m_filePath;
+        return false;
+    }
+
+    const QList<Rule> merged =
+        (read == DiskRead::Ok) ? mergeRules(m_baseRules, m_ruleSet.rules(), diskSet.rules()) : m_ruleSet.rules();
+
+    // Preserve any unknown top-level JSON fields from disk while rewriting the
+    // canonical `_version` and `rules` entries.
+    QJsonObject outRoot = (read == DiskRead::Ok) ? diskRoot : QJsonObject{};
+    QJsonArray rulesArray;
+    for (const Rule& rule : merged) {
+        rulesArray.append(rule.toJson());
+    }
+    outRoot.insert(kKeyVersion, RuleSet::SchemaVersion);
+    outRoot.insert(kKeyRules, rulesArray);
+
+    if (!writeRulesAtomically(m_filePath, outRoot)) {
         qCWarning(lcRule) << "RuleStore: failed to save" << m_filePath;
         return false;
     }
-    qCDebug(lcRule) << "RuleStore: saved" << m_ruleSet.count() << "rules to" << m_filePath;
+
+    // Advance the merge baseline to this store's own in-memory snapshot so
+    // subsequent saves before a reload still preserve concurrent disk entries.
+    m_baseRules = m_ruleSet.rules();
+    m_blankFile = false;
+    qCDebug(lcRule) << "RuleStore: saved" << merged.size() << "rules to" << m_filePath;
     return true;
 }
 

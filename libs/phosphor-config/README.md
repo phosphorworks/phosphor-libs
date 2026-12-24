@@ -112,9 +112,10 @@ value that is equal to the overlay value still goes into the file.
 
 ## Files that other processes write
 
-A flush of `JsonBackend` (`sync()`, `commit()` or the write at destruction) writes only the changes of the backend. It
-reads the file again and lays over it each value that the backend changed, added or removed since its last load or
-flush. Thus a flush keeps a key that another process changed in the meantime, unless the backend changed the same key.
+A flush of `JsonBackend` (`sync()`, `commit()` or the write at destruction) acquires `PhosphorFsLoader::FileLock` on
+`<path>.lock` before reading, merging and rewriting the file. It writes only the changes of the backend. It reads the
+file again and lays over it each value that the backend changed, added or removed since its last load or flush. Thus a
+flush keeps a key that another process changed in the meantime, unless the backend changed the same key.
 
 | Value | Merge |
 | --- | --- |
@@ -123,7 +124,8 @@ flush. Thus a flush keeps a key that another process changed in the meantime, un
 | Schema version (`setVersionStamp()`) | A file that another process migrated to another version is refused. The backend stays dirty until a reload. |
 
 The flush does not change the in-memory document. To read the change of the other process, reload. `applyMigration()`
-reads the file again before it migrates, when the backend has no unsaved edit.
+and `MigrationRunner::runOnFile()` also serialize migrations under the same advisory file lock when a migration step
+applies.
 
 ## Unreadable files
 
@@ -141,9 +143,11 @@ A later `reparseConfiguration()` or `reload()` that reads the file cleanly clear
 reload for a caller that reports problems itself. It logs nothing and returns the reason that the file was not
 readable.
 
-A file that holds only white space reads as an empty document, the same as a missing file. `blankFile()` tells such
-a file from a file that holds `{}`. This matters because an editor that saves in place empties the file before it
-writes.
+A file that holds only white space reads as an empty document when no prior settings existed and no prior load failed.
+`blankFile()` tells such a file from a file that holds `{}`. When a file becomes blank after prior settings existed or
+after a failed load, the backend keeps its last readable document. It also sets `blankFile()` and `loadFailed()`, and
+refuses flushes and migrations until a clean reload. This protects an editor that empties the file before writing in
+place. `reload()` returns an empty string for a blank file, so callers check `blankFile()` and `loadFailed()` as well.
 
 A caller that reloads immediately constructs the backend with `JsonBackend::Load::Deferred`. The backend then reads
 and reports the file one time. Until that first reload, the backend is empty and refuses writes. For a
@@ -213,4 +217,5 @@ const auto chosen = PhosphorConfig::HostDirectory::resolve(descriptors, hosts.re
 
 ## Dependencies
 
-- `QtCore`, `QtGui`. There are no Phosphor dependencies. This is a leaf library.
+- `QtCore`, `QtGui` (PUBLIC)
+- `PhosphorFsLoader` (PRIVATE, for `PhosphorFsLoader::FileLock`)
