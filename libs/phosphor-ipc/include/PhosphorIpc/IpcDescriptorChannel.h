@@ -39,6 +39,10 @@ namespace PhosphorIpc {
 //     send() directly before the call. Take several tokens of one call in the
 //     order of send(). A QVariantMap or a QJsonObject sorts by its keys, so
 //     pass the tokens in a list.
+//   - Call send() only while the IpcClient is connected. In the server
+//     program, call listen() after the IpcRouter listens and has its targets.
+//   - About 64 messages fit in a burst. A program with more to send, such as an
+//     overview with many windows, sends the rest again when send() fails.
 //   - No function of the two classes waits for the other program. The server
 //     closes the descriptors that nobody takes, and the close of some types
 //     can take time, for example of a TCP socket with SO_LINGER. This holds
