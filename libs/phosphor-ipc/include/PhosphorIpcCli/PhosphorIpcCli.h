@@ -22,8 +22,8 @@
 //   subscribe <target>.<signal>
 //
 // The first form calls a function too. A subcommand wins over a target with
-// the same name, so no target has the name of one. "help" and "completion"
-// are reserved for later subcommands. The schema of the target gives the
+// the same name, so no target has the name of one. "batch", "help" and
+// "completion" are reserved for later subcommands. The schema of the target gives the
 // names and the types of the arguments.
 //
 // --socket PATH (or -s PATH), before or after the subcommand, overrides the

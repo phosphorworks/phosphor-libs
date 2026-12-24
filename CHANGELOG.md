@@ -169,6 +169,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-ipc: `variantToJson()` keeps each digit of an integer in the range of `qint64`, and `PhosphorIpcCli` prints
+  it. Both rounded an integer above 2^53. An unsigned value above that range becomes the nearest double.
+  `PhosphorIpcCli` refuses a whole number that does not fit.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: `PhosphorIpcCli` escapes the control characters 0x7F to 0x9F, and each text of the server goes through
   the filter of the terminal. ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: `variantToJson()` and a direct `IpcRouter::invoke()` end for a list that contains itself, which a script

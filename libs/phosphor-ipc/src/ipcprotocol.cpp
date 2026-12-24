@@ -21,6 +21,7 @@
 #include <QWriteLocker>
 
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -488,6 +489,13 @@ QJsonValue variantToJson(const QVariant& v)
 
 namespace {
 
+// QJsonValue holds a qint64 exactly, and nothing larger but as a double.
+QJsonValue unsignedToJson(qulonglong number)
+{
+    return number <= qulonglong(std::numeric_limits<qint64>::max()) ? QJsonValue(static_cast<qint64>(number))
+                                                                    : QJsonValue(static_cast<double>(number));
+}
+
 QJsonValue toJson(const QVariant& v, Nesting& nesting)
 {
     if (!v.isValid()) {
@@ -519,20 +527,20 @@ QJsonValue toJson(const QVariant& v, Nesting& nesting)
     case QMetaType::Int:
         return static_cast<double>(raw ? *static_cast<const int*>(raw) : v.toInt());
     case QMetaType::LongLong:
-        return static_cast<double>(raw ? *static_cast<const qlonglong*>(raw) : v.toLongLong());
+        return QJsonValue(raw ? *static_cast<const qlonglong*>(raw) : v.toLongLong());
     case QMetaType::Short:
     case QMetaType::Long:
     case QMetaType::SChar:
     case QMetaType::Char:
-        return static_cast<double>(v.toLongLong());
+        return QJsonValue(v.toLongLong());
     case QMetaType::UInt:
         return static_cast<double>(raw ? *static_cast<const uint*>(raw) : v.toUInt());
     case QMetaType::ULongLong:
-        return static_cast<double>(raw ? *static_cast<const qulonglong*>(raw) : v.toULongLong());
+        return unsignedToJson(raw ? *static_cast<const qulonglong*>(raw) : v.toULongLong());
     case QMetaType::UShort:
     case QMetaType::ULong:
     case QMetaType::UChar:
-        return static_cast<double>(v.toULongLong());
+        return unsignedToJson(v.toULongLong());
     case QMetaType::Double:
         return raw ? *static_cast<const double*>(raw) : v.toDouble();
     case QMetaType::Float:

@@ -259,8 +259,12 @@ struct PHOSPHORIPCCORE_EXPORT Request
 //
 // A JavaScript object becomes an object, an array becomes an array, and
 // a function becomes null. QVariant::toString() is empty for a type without a string form, such
-// as a QObject pointer, a QPointF or a QRegularExpression. An integer
-// above 2^53 loses precision, as every JSON number does.
+// as a QObject pointer, a QPointF or a QRegularExpression.
+//
+// An integer in the range of qint64 keeps each digit on the wire, but a
+// reader that keeps numbers as doubles, such as JavaScript, rounds one above
+// 2^53. An unsigned value above the largest qint64 becomes the nearest double.
+// Return a string where a reader needs each digit of one.
 //
 // A value with more than MaxVariantNesting levels of lists and maps becomes
 // null, with a warning. So does a list that contains itself, which a

@@ -68,9 +68,32 @@ std::optional<QJsonValue> typedValue(const QString& word, const QString& type, Q
         const qint64 integer = word.toLongLong(&isInteger);
         value = isInteger ? QJsonValue(integer) : QJsonValue(word.toDouble());
     }
+    // A double changes digits that do not fit in a qint64. The word tells, not
+    // the value: the parser of Qt gives the integer -2^63 for a number that is
+    // a little lower.
+    const QString digits =
+        word.startsWith(QLatin1Char('-')) || word.startsWith(QLatin1Char('+')) ? word.sliced(1) : word;
+    const bool isDigits = !digits.isEmpty() && std::all_of(digits.cbegin(), digits.cend(), [](QChar c) {
+        return c >= QLatin1Char('0') && c <= QLatin1Char('9');
+    });
+    bool fits = false;
+    static_cast<void>(word.toLongLong(&fits));
+    const bool isTooLarge = isDigits && !fits;
     if (type == QLatin1String("integer")) {
-        *expected = QStringLiteral("a whole number");
-        return value && value->isDouble() && value->toDouble() == std::floor(value->toDouble()) ? value : std::nullopt;
+        if (!value || !value->isDouble() || value->toDouble() != std::floor(value->toDouble())) {
+            *expected = QStringLiteral("a whole number");
+            return std::nullopt;
+        }
+        if (isTooLarge) {
+            *expected = QStringLiteral("a whole number from -2^63 to 2^63 - 1");
+            return std::nullopt;
+        }
+        // Such as 1e3 or 5.0. Each double below 2^53 is exact.
+        if (!isDigits && std::fabs(value->toDouble()) >= 9007199254740992.0) {
+            *expected = QStringLiteral("a whole number, with only digits from 2^53 on");
+            return std::nullopt;
+        }
+        return value;
     }
     if (type == QLatin1String("number")) {
         *expected = QStringLiteral("a number");
@@ -89,6 +112,10 @@ std::optional<QJsonValue> typedValue(const QString& word, const QString& type, Q
         return value && value->isObject() ? value : std::nullopt;
     }
     // The schema does not know the type: JSON where it is JSON, else text.
+    if (value && isTooLarge) {
+        *expected = QStringLiteral("a whole number from -2^63 to 2^63 - 1, or text with --string");
+        return std::nullopt;
+    }
     return value ? value : std::optional<QJsonValue>(word);
 }
 

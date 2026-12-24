@@ -117,6 +117,14 @@ public:
     {
         return 1234567.5;
     }
+    Q_INVOKABLE qint64 whole()
+    {
+        return 9007199254740993;
+    }
+    Q_INVOKABLE quint64 huge()
+    {
+        return 18446744073709551615U;
+    }
     Q_INVOKABLE bool isOn()
     {
         return false;
@@ -383,6 +391,9 @@ private Q_SLOTS:
         good("tool any --string value=3", R"(["3"])");
         good("tool scale DP-1 .5", R"(["DP-1",0.5,false])");
         good("tool volume +5", "[5]");
+        // A number is a double, so it can be larger.
+        good("tool scale DP-1 9223372036854775808", R"(["DP-1",9223372036854776000,false])");
+        good("tool any --string value=9223372036854775808", R"(["9223372036854775808"])");
         good("tool remove 3", "[3]");
         good("tool focus 3", "[3]");
         good("tool focus DP-1 3", R"(["DP-1",3])");
@@ -396,6 +407,11 @@ private Q_SLOTS:
         bad("tool volume 1 2", "too many values, expects at most 1 (delta)");
         bad("tool isOn 1", "takes no arguments");
         bad("tool volume 1.5", "argument 'delta' must be a whole number, got '1.5'");
+        bad("tool exact 9223372036854775808", "'number' must be a whole number from -2^63 to 2^63 - 1");
+        bad("tool any -9223372036854775809", "'value' must be a whole number from -2^63 to 2^63 - 1");
+        bad("tool exact -9223372036854775809", "'number' must be a whole number from -2^63 to 2^63 - 1");
+        bad("tool exact 1e19", "'number' must be a whole number, with only digits from 2^53 on");
+        bad("tool exact 9007199254740993.0", "'number' must be a whole number, with only digits from 2^53 on");
         bad("tool volume abc", "must be a whole number, got 'abc'");
         bad("tool scale DP-1 x", "must be a number, got 'x'");
         bad("tool scale DP-1 1 yes", "must be true or false, got 'yes'");
@@ -458,6 +474,11 @@ private Q_SLOTS:
         QCOMPARE(run("tool precise").out, QStringLiteral("1234567.5\n"));
         QCOMPARE(run("tool exact 9007199254740993").out, QStringLiteral("9007199254740993\n"));
         QCOMPARE(run("tool exact +9007199254740993").out, QStringLiteral("9007199254740993\n"));
+
+        // The router and the program keep each digit that fits in a qint64.
+        QCOMPARE(run("tool whole").out, QStringLiteral("9007199254740993\n"));
+        QCOMPARE(run("tool huge").out, QStringLiteral("18446744073709552000\n"));
+        QCOMPARE(run("tool exact -9223372036854775808").out, QStringLiteral("-9223372036854775808\n"));
 
         // No text of the server reaches the terminal with a control character.
         QCOMPARE(run("tool text").out, QStringLiteral("a\\x9b2Jb\\x7f\n"));
@@ -534,7 +555,7 @@ private Q_SLOTS:
         // The subcommand wins, and takes no arguments.
         QCOMPARE(runCli(words("list isOn"), fixture.sockPath, fixture.dir.path()).exitCode, 2);
         QCOMPARE(runCli(words("call list.isOn"), fixture.sockPath, fixture.dir.path()).exitCode, 0);
-        for (const char* const reserved : {"help", "completion"}) {
+        for (const char* const reserved : {"batch", "help", "completion"}) {
             QCOMPARE(PhosphorIpcCli::runCommand(QStringLiteral("host ctl"), QString::fromLatin1(reserved),
                                                 {QStringLiteral("isOn")}, fixture.sockPath),
                      2);

@@ -8,6 +8,7 @@
 
 #include <PhosphorIpc/IpcProtocol.h>
 
+#include <QCborValue>
 #include <QDeadlineTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -59,6 +60,9 @@ void printResult(const QJsonValue& result)
         // void return, print nothing.
     } else if (result.isBool()) {
         out << (result.toBool() ? QStringLiteral("true") : QStringLiteral("false")) << "\n";
+    } else if (const QCborValue number = QCborValue::fromJsonValue(result); number.isInteger()) {
+        // A double would round one above 2^53.
+        out << number.toInteger() << "\n";
     } else if (result.isDouble()) {
         // Avoid trailing .0 on integer-valued doubles. Guard against
         // out-of-range doubles before casting to qint64: a result
