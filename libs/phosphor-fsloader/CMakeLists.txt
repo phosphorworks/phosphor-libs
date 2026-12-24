@@ -3,7 +3,7 @@
 #
 # PhosphorFsLoader — filesystem-backed loader scaffolding with live reload.
 #
-# A tiny Qt6/C++20 library providing a reusable scaffold for "scan a set
+# A tiny Qt6/C++23 library providing a reusable scaffold for "scan a set
 # of directories, register entries with a consumer-supplied registry,
 # watch for changes, and rescan on edit". The scaffolding (watcher,
 # debounce, parent-watch promotion, file-watch re-arming, rescan-during-
@@ -25,9 +25,10 @@
 #
 # Depends on Qt6::Core only. No Gui / Qml / DBus coupling.
 
-# 3.18 floor: the pinned-jsoncons acquisition below unpacks with
-# file(ARCHIVE_EXTRACT), introduced in CMake 3.18.
-cmake_minimum_required(VERSION 3.18)
+# 3.20 floor: C++23 (`cxx_std_23` / `CMAKE_CXX_STANDARD 23`, introduced in
+# CMake 3.20). The pinned-jsoncons acquisition below also uses
+# file(ARCHIVE_EXTRACT) (>= 3.18).
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORFSLOADER_VERSION "0.1.0")
 
@@ -45,7 +46,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorFsLoader VERSION ${PHOSPHORFSLOADER_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -259,7 +260,7 @@ target_include_directories(PhosphorFsLoader
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorFsLoader PUBLIC cxx_std_20)
+target_compile_features(PhosphorFsLoader PUBLIC cxx_std_23)
 
 # jsoncons' headers are a PRIVATE implementation detail of schemavalidator.cpp.
 # SYSTEM keeps the project's -Wall/-Wextra/-Wpedantic from flagging the

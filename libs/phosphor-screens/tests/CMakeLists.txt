@@ -36,11 +36,11 @@ function(ps_add_test _name)
     add_executable(${_name} ${_sources})
     # Explicit per-target properties rather than relying on directory/
     # parent-project inheritance: (1) AUTOMOC because each test has its
-    # own Q_OBJECT class that needs MOC generation, (2) cxx_std_20 so a
+    # own Q_OBJECT class that needs MOC generation, (2) cxx_std_23 so a
     # future CMake preset scoping CXX_STANDARD differently doesn't
     # quietly downgrade the tests to 17.
     set_target_properties(${_name} PROPERTIES AUTOMOC ON)
-    target_compile_features(${_name} PRIVATE cxx_std_20)
+    target_compile_features(${_name} PRIVATE cxx_std_23)
     target_include_directories(${_name}
         PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     )

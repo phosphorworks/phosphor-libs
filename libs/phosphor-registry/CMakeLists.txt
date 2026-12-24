@@ -8,7 +8,7 @@
 #
 # Phase 1.3 deliverable per docs/phosphor-shell-design/04-implementation-plan.md.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORREGISTRY_VERSION "0.1.0")
 
@@ -25,11 +25,11 @@ else()
 endif()
 if(NOT PROJECT_VERSION)
     project(PhosphorRegistry VERSION ${PHOSPHORREGISTRY_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
-    # GNU extensions (-std=gnu++20) would let non-portable code creep
+    # GNU extensions (-std=gnu++23) would let non-portable code creep
     # into LGPL public headers consumed by plugin authors compiling
-    # with stricter toolchains. Stay strictly ISO C++20.
+    # with stricter toolchains. Stay strictly ISO C++23.
     set(CMAKE_CXX_EXTENSIONS OFF)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -145,7 +145,7 @@ target_include_directories(PhosphorRegistry
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorRegistry PUBLIC cxx_std_20)
+target_compile_features(PhosphorRegistry PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorRegistry
     PUBLIC

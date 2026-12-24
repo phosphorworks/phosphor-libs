@@ -31,9 +31,9 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorMcp VERSION ${PHOSPHORMCP_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
-    # Stay strictly ISO C++20, no GNU extensions in LGPL public headers.
+    # Stay strictly ISO C++23, no GNU extensions in LGPL public headers.
     set(CMAKE_CXX_EXTENSIONS OFF)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -124,7 +124,7 @@ add_library(PhosphorMcpSchemaChecker OBJECT
     src/mcpschemareport.cpp
     src/mcpschemavalue.cpp
 )
-target_compile_features(PhosphorMcpSchemaChecker PUBLIC cxx_std_20)
+target_compile_features(PhosphorMcpSchemaChecker PUBLIC cxx_std_23)
 target_include_directories(PhosphorMcpSchemaChecker PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>)
 target_link_libraries(PhosphorMcpSchemaChecker PUBLIC Qt6::Core)
 set_target_properties(PhosphorMcpSchemaChecker PROPERTIES
@@ -176,7 +176,7 @@ target_include_directories(PhosphorMcp
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorMcp PUBLIC cxx_std_20)
+target_compile_features(PhosphorMcp PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorMcp
     PUBLIC

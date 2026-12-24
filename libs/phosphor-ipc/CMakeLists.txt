@@ -13,7 +13,7 @@
 #   PhosphorIpc      The QML type for the targets (IpcTarget) and IpcEngine.
 #                    It passes PhosphorIpcCore on, so it stands for both.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORIPC_VERSION "0.6.0")
 
@@ -38,9 +38,9 @@ set(PHOSPHOR_IPC_PROTOCOL_VERSION 1)
 
 if(NOT PROJECT_VERSION)
     project(PhosphorIpc VERSION ${PHOSPHORIPC_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
-    # Stay strictly ISO C++20, no GNU extensions in LGPL public headers.
+    # Stay strictly ISO C++23, no GNU extensions in LGPL public headers.
     set(CMAKE_CXX_EXTENSIONS OFF)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -153,7 +153,7 @@ foreach(_target IN ITEMS PhosphorIpcCore PhosphorIpc)
             $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
             $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
     )
-    target_compile_features(${_target} PUBLIC cxx_std_20)
+    target_compile_features(${_target} PUBLIC cxx_std_23)
     set_target_properties(${_target} PROPERTIES
         VERSION ${PHOSPHORIPC_VERSION}
         SOVERSION 0
@@ -226,7 +226,7 @@ target_include_directories(PhosphorIpcCli
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorIpcCli PUBLIC cxx_std_20)
+target_compile_features(PhosphorIpcCli PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorIpcCli
     PUBLIC
@@ -301,7 +301,7 @@ target_link_libraries(PhosphorIpcQml
         Qt6::Qml
 )
 
-target_compile_features(PhosphorIpcQml PUBLIC cxx_std_20)
+target_compile_features(PhosphorIpcQml PUBLIC cxx_std_23)
 
 set_target_properties(PhosphorIpcQml PROPERTIES
     UNITY_BUILD OFF

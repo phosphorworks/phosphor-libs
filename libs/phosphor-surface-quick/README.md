@@ -65,4 +65,4 @@ Both modules register `SurfaceShaderItem` of the library as a foreign type, so t
 - [`phosphor-rendering`](../phosphor-rendering/README.md) and [`phosphor-surface`](../phosphor-surface/README.md)
   (PUBLIC)
 - [`phosphor-shaders`](../phosphor-shaders/README.md) (PRIVATE)
-- CMake 3.19 or later
+- CMake 3.20 or later

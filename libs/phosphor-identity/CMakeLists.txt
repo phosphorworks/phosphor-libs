@@ -43,7 +43,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorIdentity VERSION ${PHOSPHORIDENTITY_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
 endif()
 
@@ -86,7 +86,7 @@ target_include_directories(PhosphorIdentity
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorIdentity INTERFACE cxx_std_20)
+target_compile_features(PhosphorIdentity INTERFACE cxx_std_23)
 
 target_link_libraries(PhosphorIdentity
     INTERFACE

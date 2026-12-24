@@ -11,13 +11,13 @@
 # Linux and FreeBSD only: sealed memfds, SCM_RIGHTS and MSG_NOSIGNAL have no
 # portable stand-in.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORCHANNEL_VERSION "0.2.0")
 
 if(NOT PROJECT_VERSION)
     project(PhosphorChannel VERSION ${PHOSPHORCHANNEL_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
 endif()
 
@@ -73,7 +73,7 @@ target_include_directories(PhosphorChannel
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorChannel PUBLIC cxx_std_20)
+target_compile_features(PhosphorChannel PUBLIC cxx_std_23)
 
 # pthread_sigmask, which keeps a write to a closed pipe from raising SIGPIPE.
 find_package(Threads REQUIRED)

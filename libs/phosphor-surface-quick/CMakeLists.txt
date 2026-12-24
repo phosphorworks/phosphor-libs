@@ -21,16 +21,17 @@
 # tier depending on this library rather than on an app tier is what keeps the
 # layer graph acyclic.
 
-# 3.19 floor: this file uses cmake_language(DEFER CALL ...) for the plugin
-# rpath. A lower floor would fail mid-configure with an unknown-command error
-# instead of a clear minimum-version message.
-cmake_minimum_required(VERSION 3.19)
+# 3.20 floor: C++23 (`cxx_std_23` / `CMAKE_CXX_STANDARD 23`) and
+# cmake_language(DEFER CALL ...) for the plugin rpath (>= 3.19). A lower floor
+# would fail mid-configure with an unknown feature or command error instead of a
+# clear minimum-version message.
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORSURFACEQUICK_VERSION "0.1.0")
 
 if(NOT PROJECT_VERSION)
     project(PhosphorSurfaceQuick VERSION ${PHOSPHORSURFACEQUICK_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -132,7 +133,7 @@ target_include_directories(PhosphorSurfaceQuick
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorSurfaceQuick PUBLIC cxx_std_20)
+target_compile_features(PhosphorSurfaceQuick PUBLIC cxx_std_23)
 
 # Qt6::Qml and Qt6::Quick are PUBLIC because the public header derives from a
 # Qt Quick item, whose API names QtQml types. PhosphorRendering and PhosphorSurface are PUBLIC
@@ -201,7 +202,7 @@ target_include_directories(PhosphorSurfaceQuickQml
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/qml>
 )
 
-target_compile_features(PhosphorSurfaceQuickQml PUBLIC cxx_std_20)
+target_compile_features(PhosphorSurfaceQuickQml PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorSurfaceQuickQml
     PUBLIC

@@ -15,7 +15,7 @@
 #                              ::Types + Qt6::DBus. Linked by adaptors and the
 #                              daemon/effect entry points.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORPROTOCOL_VERSION "0.1.0")
 
@@ -33,7 +33,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorProtocol VERSION ${PHOSPHORPROTOCOL_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -112,7 +112,7 @@ target_include_directories(PhosphorProtocolTypes
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorProtocolTypes PUBLIC cxx_std_20)
+target_compile_features(PhosphorProtocolTypes PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorProtocolTypes
     PUBLIC
@@ -165,7 +165,7 @@ target_include_directories(PhosphorProtocol
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorProtocol PUBLIC cxx_std_20)
+target_compile_features(PhosphorProtocol PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorProtocol
     PUBLIC

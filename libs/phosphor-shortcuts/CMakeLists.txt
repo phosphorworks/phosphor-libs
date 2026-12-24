@@ -8,7 +8,7 @@
 # point for a future standalone Phosphor WM grabber. Built standalone or as a
 # subdirectory of Phosphor.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 # PhosphorShortcuts's own version — used for SOVERSION. When split to a
 # standalone repo, this becomes the project() version.
@@ -28,7 +28,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorShortcuts VERSION ${PHOSPHORSHORTCUTS_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -120,7 +120,7 @@ target_include_directories(PhosphorShortcuts
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_compile_features(PhosphorShortcuts PUBLIC cxx_std_20)
+target_compile_features(PhosphorShortcuts PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorShortcuts
     PUBLIC

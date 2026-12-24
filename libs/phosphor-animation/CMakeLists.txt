@@ -3,7 +3,7 @@
 #
 # PhosphorAnimation — unified animation library for Phosphor-based shells.
 #
-# A Qt6/C++20 library providing the building blocks for shell/compositor
+# A Qt6/C++23 library providing the building blocks for shell/compositor
 # animation systems:
 #
 #   * Polymorphic Curve base with concrete Easing (cubic-bezier + elastic
@@ -23,7 +23,7 @@
 #   * SurfaceAnimator: ISurfaceAnimator bridging phosphor-layer surfaces
 #     to the motion runtime.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORANIMATION_VERSION "0.2.0")
 
@@ -42,7 +42,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorAnimation VERSION ${PHOSPHORANIMATION_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -292,7 +292,7 @@ target_compile_definitions(PhosphorAnimationCore PRIVATE
     "PHOSPHORANIMATION_INSTALL_DATADIR=\"${CMAKE_INSTALL_FULL_DATADIR}/phosphor-animation\""
 )
 
-target_compile_features(PhosphorAnimationCore PUBLIC cxx_std_20)
+target_compile_features(PhosphorAnimationCore PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorAnimationCore
     PUBLIC
@@ -342,7 +342,7 @@ target_include_directories(PhosphorAnimationShaders
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorAnimationShaders PUBLIC cxx_std_20)
+target_compile_features(PhosphorAnimationShaders PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorAnimationShaders
     PUBLIC
@@ -385,7 +385,7 @@ target_include_directories(PhosphorAnimation
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorAnimation PUBLIC cxx_std_20)
+target_compile_features(PhosphorAnimation PUBLIC cxx_std_23)
 
 # Qt6::GuiPrivate is PRIVATE: contract_pins.cpp includes ShaderNodeRhi.h, which
 # includes <rhi/qrhi.h>, and Qt ships the rhi/ headers only as private headers.
@@ -455,7 +455,7 @@ target_include_directories(PhosphorAnimationQml
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/PhosphorAnimation>
 )
 
-target_compile_features(PhosphorAnimationQml PUBLIC cxx_std_20)
+target_compile_features(PhosphorAnimationQml PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorAnimationQml
     PUBLIC

@@ -18,7 +18,7 @@ The library provides a low-latency audio spectrum feed for shader effects and QM
 |------|---------|
 | `PhosphorAudio::IAudioSpectrumProvider` | Provider contract: `start`, `stop`, `options()`/`setOptions()` (the full `SpectrumOptions` parameter set), and `spectrum()` snapshot. |
 | `PhosphorAudio::PipeWireSpectrumProvider` | Captures the default desktop sink monitor or an explicit `inputSource` target via `libpipewire` on a thread loop and emits `[0.0, 1.0]` bars. |
-| `PhosphorAudio::SpectrumAnalyzer` | QObject-free C++20 radix-2 FFT and logarithmic frequency-band analyzer with preallocated flat arrays and zero steady-state heap allocations. |
+| `PhosphorAudio::SpectrumAnalyzer` | QObject-free C++23 radix-2 FFT and logarithmic frequency-band analyzer with preallocated flat arrays and zero steady-state heap allocations. |
 | `PhosphorAudio::AudioRingBuffer` | Lock-free single-producer single-consumer ring buffer for interleaved stereo `float` PCM frames with cache-line-aligned atomic indices. |
 | `PhosphorAudio::SpectrumOptions` | Analysis and smoothing parameters. `AudioDefaults.h` defines the defaults and limits. |
 

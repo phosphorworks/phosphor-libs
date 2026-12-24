@@ -24,7 +24,7 @@ endif()
 function(phosphorwayland_add_test _name)
     add_executable(${_name} ${_name}.cpp)
     set_target_properties(${_name} PROPERTIES AUTOMOC ON)
-    target_compile_features(${_name} PRIVATE cxx_std_20)
+    target_compile_features(${_name} PRIVATE cxx_std_23)
     target_link_libraries(${_name}
         PRIVATE
             Qt6::Test
@@ -137,7 +137,7 @@ add_executable(test_captureconnection
     ../src/extimagecopycapture.cpp
 )
 set_target_properties(test_captureconnection PROPERTIES AUTOMOC ON UNITY_BUILD OFF)
-target_compile_features(test_captureconnection PRIVATE cxx_std_20)
+target_compile_features(test_captureconnection PRIVATE cxx_std_23)
 target_compile_definitions(test_captureconnection PRIVATE PHOSPHORWAYLAND_STATIC_DEFINE)
 target_include_directories(test_captureconnection PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../include
@@ -190,7 +190,7 @@ add_executable(test_backgroundeffectbinding
     ${_pw_test_gen_dir}/ext-background-effect-v1-protocol.c
 )
 set_target_properties(test_backgroundeffectbinding PROPERTIES AUTOMOC ON UNITY_BUILD OFF)
-target_compile_features(test_backgroundeffectbinding PRIVATE cxx_std_20)
+target_compile_features(test_backgroundeffectbinding PRIVATE cxx_std_23)
 target_include_directories(test_backgroundeffectbinding PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${_ps_gen_dir}
@@ -242,7 +242,7 @@ add_executable(test_sessionlockwindow
     ${_pw_session_lock_proto_c}
 )
 set_target_properties(test_sessionlockwindow PROPERTIES AUTOMOC ON)
-target_compile_features(test_sessionlockwindow PRIVATE cxx_std_20)
+target_compile_features(test_sessionlockwindow PRIVATE cxx_std_23)
 target_include_directories(test_sessionlockwindow PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../include
     ${CMAKE_CURRENT_SOURCE_DIR}/../src

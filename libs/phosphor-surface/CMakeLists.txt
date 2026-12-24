@@ -3,7 +3,7 @@
 #
 # PhosphorSurface — surface-shader subsystem for Phosphor-based shells.
 #
-# A Qt6/C++20 library providing the third sibling shader category
+# A Qt6/C++23 library providing the third sibling shader category
 # alongside phosphor-animation's animation/transition shaders and
 # phosphor-shaders' overlay/zone-background shaders:
 #
@@ -32,7 +32,7 @@
 # buffer-chain composition itself lives in the consumers (kwin-effect /
 # daemon), not this library.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 # 0.2.0: SurfaceThemeColors grew windowAccent, and SurfaceWindowStateResolve,
 # chainSquareWhenMaximized and SurfaceShaderEffect::findParameter joined the
@@ -55,7 +55,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorSurface VERSION ${PHOSPHORSURFACE_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -165,7 +165,7 @@ target_include_directories(PhosphorSurface
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorSurface PUBLIC cxx_std_20)
+target_compile_features(PhosphorSurface PUBLIC cxx_std_23)
 
 # PhosphorRegistry / PhosphorFsLoader / PhosphorShaders are PUBLIC because
 # SurfaceShaderRegistry's public header exposes Registry<SurfacePack>,

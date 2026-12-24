@@ -3,7 +3,7 @@
 #
 # PhosphorAudio — native PipeWire audio spectrum provider for Phosphor shells.
 #
-# A Qt6/C++20 library providing audio spectrum data to shell components
+# A Qt6/C++23 library providing audio spectrum data to shell components
 # (overlays, desktop effects, panel widgets, lock screen animations, etc.)
 # via a backend-agnostic interface:
 #
@@ -18,7 +18,7 @@
 # Public API links Qt6::Core only. libpipewire-0.3 links PRIVATE behind a pimpl
 # so consumers do not depend on PipeWire headers transitively.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORAUDIO_VERSION "0.1.0")
 
@@ -36,7 +36,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorAudio VERSION ${PHOSPHORAUDIO_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -109,7 +109,7 @@ target_include_directories(PhosphorAudio
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorAudio PUBLIC cxx_std_20)
+target_compile_features(PhosphorAudio PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorAudio
     PUBLIC
