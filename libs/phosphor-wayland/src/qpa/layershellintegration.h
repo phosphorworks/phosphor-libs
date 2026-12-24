@@ -123,30 +123,15 @@ public:
         return m_toplevelDragManagerAvailable ? m_toplevelDragManager : nullptr;
     }
 
-    struct zwlr_foreign_toplevel_manager_v1* foreignToplevelManager() const
+    /// True while the compositor advertises zwlr_foreign_toplevel_manager_v1, bound or not.
+    bool foreignToplevelManagerAvailable() const
     {
-        return m_foreignToplevelManagerAvailable ? m_foreignToplevelManager : nullptr;
+        return m_foreignToplevelManagerAvailable;
     }
-    /// Raw proxy accessor that bypasses the availability gate. Used
-    /// by ~ForeignToplevelManager to null its listener user_data even
-    /// when the global has already been removed — without this path,
-    /// the manager's destructor can't reach the proxy and a delayed
-    /// `finished` / `toplevel` event would dereference the freed
-    /// Private*. Returns nullptr only when the proxy itself was never
-    /// bound or has already been cleared by a previous destruction.
-    struct zwlr_foreign_toplevel_manager_v1* rawForeignToplevelManagerProxy() const
-    {
-        return m_foreignToplevelManager;
-    }
-    /// Mirror null-out: ~ForeignToplevelManager calls this after
-    /// nulling its listener data so a subsequent stop() in the
-    /// integration's destructor doesn't redo work on an effectively-
-    /// torn-down proxy. Idempotent.
-    void clearForeignToplevelManager()
-    {
-        m_foreignToplevelManager = nullptr;
-        m_foreignToplevelManagerAvailable = false;
-    }
+    /// A new manager object, which the caller owns. The compositor sends each open window right after the bind, and
+    /// libwayland discards the events of a proxy without a listener. So the caller must add its listener before the
+    /// next dispatch. Returns nullptr when the compositor does not advertise the global.
+    struct zwlr_foreign_toplevel_manager_v1* bindForeignToplevelManager();
     /// Negotiated version (1-3). Callers gate version-specific features:
     ///   v2: set_fullscreen / unset_fullscreen
     ///   v3: parent event
@@ -250,7 +235,6 @@ private:
     uint32_t m_toplevelDragManagerId = 0;
     bool m_toplevelDragManagerAvailable = false;
 
-    struct zwlr_foreign_toplevel_manager_v1* m_foreignToplevelManager = nullptr;
     uint32_t m_foreignToplevelManagerId = 0;
     uint32_t m_foreignToplevelManagerVersion = 0;
     bool m_foreignToplevelManagerAvailable = false;

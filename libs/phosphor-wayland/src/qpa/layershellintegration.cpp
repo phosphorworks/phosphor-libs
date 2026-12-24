@@ -36,25 +36,6 @@ LayerShellIntegration::LayerShellIntegration() = default;
 
 LayerShellIntegration::~LayerShellIntegration()
 {
-    if (m_foreignToplevelManager) {
-        // wlr-foreign-toplevel-management has no destroy request — the
-        // protocol's lifecycle is: client sends stop() → compositor
-        // responds with `finished` (a destructor event) → libwayland frees
-        // the proxy. Calling wl_proxy_destroy ourselves between stop()
-        // and the eventual `finished` is a use-after-free on whichever
-        // side dispatches first. We send stop() and let the proxy be
-        // reclaimed by libwayland's destructor handling for the
-        // `finished` event; the wl_display teardown that runs
-        // immediately after this destructor wipes everything anyway.
-        //
-        // `handleFinished` may have already called
-        // clearForeignToplevelManager() — in that case
-        // m_foreignToplevelManager is nullptr and we'd skip this
-        // block entirely (the outer `if` checks it). If we're here,
-        // `finished` hasn't fired yet, so the stop() is safe.
-        zwlr_foreign_toplevel_manager_v1_stop(m_foreignToplevelManager);
-        m_foreignToplevelManager = nullptr;
-    }
     if (m_idleInhibitManager) {
         zwp_idle_inhibit_manager_v1_destroy(m_idleInhibitManager);
     }
@@ -291,23 +272,19 @@ void LayerShellIntegration::registryHandler(void* data, struct wl_registry* regi
         self->m_toplevelDragManagerAvailable = true;
         qCDebug(lcLayerShellIntegration).nospace() << "Bound xdg_toplevel_drag_manager_v1 v" << bindVersion;
     } else if (strcmp(interface, zwlr_foreign_toplevel_manager_v1_interface.name) == 0) {
-        if (self->m_foreignToplevelManager && self->m_foreignToplevelManagerAvailable)
+        if (self->m_foreignToplevelManagerAvailable)
             return;
-        self->m_foreignToplevelManager = nullptr;
-        // Maximum protocol version we bind:
+        // Only note the global here. bindForeignToplevelManager() binds it for each manager, which then has its
+        // listener. Maximum protocol version we bind:
         //   v1: base (title/app_id/state/output_enter/output_leave/done events;
         //       set_maximized/unset_maximized/set_minimized/unset_minimized/
         //       activate/close/set_rectangle requests)
         //   v2: set_fullscreen / unset_fullscreen
         //   v3: parent event
         static constexpr uint32_t kMaxVersion = 3;
-        uint32_t bindVersion = qMin(version, kMaxVersion);
-        self->m_foreignToplevelManager = static_cast<struct zwlr_foreign_toplevel_manager_v1*>(
-            wl_registry_bind(registry, id, &zwlr_foreign_toplevel_manager_v1_interface, bindVersion));
         self->m_foreignToplevelManagerId = id;
-        self->m_foreignToplevelManagerVersion = bindVersion;
+        self->m_foreignToplevelManagerVersion = qMin(version, kMaxVersion);
         self->m_foreignToplevelManagerAvailable = true;
-        qCDebug(lcLayerShellIntegration).nospace() << "Bound zwlr_foreign_toplevel_manager_v1 v" << bindVersion;
     } else if (strcmp(interface, zwlr_data_control_manager_v1_interface.name) == 0) {
         if (self->m_dataControlManager && self->m_dataControlManagerAvailable)
             return;
@@ -414,6 +391,18 @@ void LayerShellIntegration::registryRemoveHandler(void* data, struct wl_registry
         // from issuing protocol requests on dead objects in the interim.
         self->fireGlobalRemovedCallbacks();
     }
+}
+
+struct zwlr_foreign_toplevel_manager_v1* LayerShellIntegration::bindForeignToplevelManager()
+{
+    if (!m_foreignToplevelManagerAvailable) {
+        return nullptr;
+    }
+    qCDebug(lcLayerShellIntegration).nospace()
+        << "Bound zwlr_foreign_toplevel_manager_v1 v" << m_foreignToplevelManagerVersion;
+    return static_cast<struct zwlr_foreign_toplevel_manager_v1*>(
+        wl_registry_bind(m_registry, m_foreignToplevelManagerId, &zwlr_foreign_toplevel_manager_v1_interface,
+                         m_foreignToplevelManagerVersion));
 }
 
 void LayerShellIntegration::fireGlobalRemovedCallbacks()
