@@ -90,6 +90,21 @@ bool checkDataDirs(const std::string& name, const std::string& expected)
     return true;
 }
 
+// The variable names the file beside the config directory of the sandbox, and
+// the file does not exist.
+bool checkSocket(const char* variable, const char* file)
+{
+    const char* socket = std::getenv(variable);
+    const std::string config = std::getenv("XDG_CONFIG_HOME");
+    const std::string expected = config.substr(0, config.size() - std::strlen("config")) + file;
+    struct stat info{};
+    if (!socket || expected != socket || stat(socket, &info) == 0) {
+        std::fprintf(stderr, "%s is %s, not the absent %s\n", variable, socket ? socket : "unset", expected.c_str());
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -127,16 +142,12 @@ int main(int argc, char** argv)
         || !checkDirectory("XDG_CACHE_HOME", filter + "/cache") || !checkDataDirs(filter, dataDir)) {
         return 1;
     }
-    // No test follows the desktop shell of the machine: the socket is a path
-    // of the sandbox, where nothing listens.
-    const char* socket = std::getenv("PHOSPHOR_APPEARANCE_SOCKET");
-    const char* sandbox = std::getenv("XDG_CONFIG_HOME");
-    const std::string expected =
-        std::string(sandbox).substr(0, std::strlen(sandbox) - std::strlen("config")) + "phosphor-appearance.sock";
-    struct stat info{};
-    if (!socket || expected != socket || stat(socket, &info) == 0) {
-        std::fprintf(stderr, "PHOSPHOR_APPEARANCE_SOCKET is %s, not the absent %s\n", socket ? socket : "unset",
-                     expected.c_str());
+    // No test reaches a program of the running session: each socket is a path
+    // of the sandbox, where nothing listens. The third is from
+    // SOCKET_VARIABLES.
+    if (!checkSocket("PHOSPHOR_APPEARANCE_SOCKET", "phosphor-appearance.sock")
+        || !checkSocket("PHOSPHOR_PLACEMENT_SOCKET", "phosphor-placement.sock")
+        || !checkSocket("EXAMPLE_HOST_SOCKET", "example-host.sock")) {
         return 1;
     }
     std::printf("[       OK ] %s\n", filter.c_str());

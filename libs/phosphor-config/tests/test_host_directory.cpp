@@ -123,6 +123,26 @@ private Q_SLOTS:
         QVERIFY2(parsed, qPrintable(error));
         QCOMPARE(parsed->desktops, QStringList{QStringLiteral("KDE")});
         QCOMPARE(parsed->resolvedConfigPath(), m_root->filePath(QStringLiteral("config/sample/config.json")));
+        QCOMPARE(parsed->busName, QStringLiteral("org.phosphor_works.Placement"));
+        QCOMPARE(parsed->socketRole, QString());
+    }
+
+    void parsesASocketRole()
+    {
+        QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "sample", "Name": "Sample",
+            "SocketRole": "phosphor-placement", "Backend": "json", "ConfigPath": "$HOME/x.json" })")
+                               .object();
+        QString error;
+        std::optional<HostDescriptor> parsed = HostDescriptor::parse(json, &error);
+        QVERIFY2(parsed, qPrintable(error));
+        QCOMPARE(parsed->socketRole, QStringLiteral("phosphor-placement"));
+        QCOMPARE(parsed->busName, QString());
+
+        json.insert(QStringLiteral("BusName"), QStringLiteral("org.phosphor_works.Placement"));
+        parsed = HostDescriptor::parse(json, &error);
+        QVERIFY2(parsed, qPrintable(error));
+        QCOMPARE(parsed->socketRole, QStringLiteral("phosphor-placement"));
+        QCOMPARE(parsed->busName, QStringLiteral("org.phosphor_works.Placement"));
     }
 
     void resolvesEveryVariable_data()
@@ -160,6 +180,16 @@ private Q_SLOTS:
         QTest::newRow("no bus name") << QByteArray(R"({ "Id": "a", "Name": "N", "Backend": "json",
             "ConfigPath": "$HOME/x.json" })")
                                      << QStringLiteral("\"BusName\"");
+        const QByteArray noName = R"({ "Id": "a", "Name": "N", "Backend": "json", "ConfigPath": "$HOME/x.json", )";
+        QTest::newRow("empty bus name beside a socket role")
+            << (noName + R"("SocketRole": "a", "BusName": "" })") << QStringLiteral("\"BusName\"");
+        QTest::newRow("empty socket role") << (noName + R"("SocketRole": "" })") << QStringLiteral("\"SocketRole\"");
+        QTest::newRow("socket role with a path")
+            << (noName + R"("SocketRole": "../a" })") << QStringLiteral("\"SocketRole\"");
+        QTest::newRow("socket role with a trailing newline")
+            << (noName + R"("SocketRole": "a\n" })") << QStringLiteral("\"SocketRole\"");
+        QTest::newRow("socket role of a wrong type beside a bus name")
+            << (noName + R"("SocketRole": 1, "BusName": "b" })") << QStringLiteral("\"SocketRole\"");
         QTest::newRow("unknown backend") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
             "Backend": "ini", "ConfigPath": "$HOME/x.json" })")
                                          << QStringLiteral("ini is not a known backend");

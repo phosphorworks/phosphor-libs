@@ -18,7 +18,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QList>
 #include <QObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QString>
 #include <QStringList>
@@ -29,6 +31,7 @@
 #include <QtEnvironmentVariables>
 
 #include <limits>
+#include <utility>
 
 using namespace PhosphorIpc;
 
@@ -328,6 +331,7 @@ private Q_SLOTS:
     void appName_rejectsUnsafeNames();
     void displayName_followsTheSuiteRule();
     void displaySocketPath_namesTheDisplay();
+    void displaySocketPathForApp_readsTheVariable();
 };
 
 void TestPhosphorIpcRouter::register_addsAndEmits()
@@ -1167,6 +1171,43 @@ void TestPhosphorIpcRouter::displaySocketPath_namesTheDisplay()
     QCOMPARE(noDisplay, QStringLiteral("/run/user/1000/phosphor-wayland-0.sock"));
     QCOMPARE(relative, QString());
     QCOMPARE(tooLong, QString());
+}
+
+void TestPhosphorIpcRouter::displaySocketPathForApp_readsTheVariable()
+{
+    struct Variable
+    {
+        const char* name;
+        bool wasSet;
+        QByteArray before;
+    };
+    QList<Variable> variables;
+    for (const char* name : {"XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "PHOSPHOR_PLACEMENT_SOCKET"}) {
+        variables.append({name, qEnvironmentVariableIsSet(name), qgetenv(name)});
+    }
+    const auto restore = qScopeGuard([&variables] {
+        for (const Variable& variable : std::as_const(variables)) {
+            if (variable.wasSet) {
+                qputenv(variable.name, variable.before);
+            } else {
+                qunsetenv(variable.name);
+            }
+        }
+    });
+    const QString app = QStringLiteral("phosphor-placement");
+    const QString byDisplay = QStringLiteral("/run/user/1000/phosphor-placement-wayland-1.sock");
+    qputenv("XDG_RUNTIME_DIR", QByteArrayLiteral("/run/user/1000"));
+    qputenv("WAYLAND_DISPLAY", QByteArrayLiteral("wayland-1"));
+    qputenv("PHOSPHOR_PLACEMENT_SOCKET", QByteArrayLiteral("/tmp/other.sock"));
+    QCOMPARE(IpcRouter::displaySocketPathForApp(app), QStringLiteral("/tmp/other.sock"));
+    // An empty variable is as good as none.
+    qputenv("PHOSPHOR_PLACEMENT_SOCKET", QByteArray());
+    QCOMPARE(IpcRouter::displaySocketPathForApp(app), byDisplay);
+    qunsetenv("PHOSPHOR_PLACEMENT_SOCKET");
+    QCOMPARE(IpcRouter::displaySocketPathForApp(app), byDisplay);
+
+    QTest::ignoreMessage(QtWarningMsg, "PhosphorIpc::IpcRouter: 'Not An App' is not an app name");
+    QCOMPARE(IpcRouter::displaySocketPathForApp(QStringLiteral("Not An App")), QString());
 }
 
 QTEST_GUILESS_MAIN(TestPhosphorIpcRouter)

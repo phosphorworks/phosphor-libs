@@ -146,6 +146,12 @@ public:
     // Linux).
     [[nodiscard]] static QString displaySocketPath(const QString& appName);
 
+    // The value of socketEnvironmentVariable(appName) when it is set and
+    // not empty, else displaySocketPath(appName). A program and its clients
+    // use this one, so that a test or a nested session gives them a socket
+    // of its own.
+    [[nodiscard]] static QString displaySocketPathForApp(const QString& appName);
+
     // Bind the listening socket at `socketPath`. There is no default
     // path: an app gives its own, usually socketPathForApp(). An empty
     // path makes start() fail. Give an absolute path: a name that does

@@ -6,7 +6,7 @@
 # phosphor_check_test_isolation() on a project of their own (consumer/).
 # RunIsolationTest.cmake configures and builds it, runs its tests, and checks
 # that the configure fails when a target uses a plain gtest_discover_tests(),
-# when a test has an environment of its own without an appearance socket, and
+# when a test has an environment of its own without a socket variable, and
 # when a test misuses XDG_DATA_DIRS.
 include("${PHOSPHOR_LIBS_CMAKE_DIR}/PhosphorTestIsolation.cmake")
 

@@ -107,7 +107,7 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
   settings, `BUILD_TESTING` (default `OFF`), `QT_NO_CAST_FROM_ASCII` and clang-format. As a subproject the app's
   settings are in force. The Qt lookups and `cmake/PhosphorDependencies.cmake` run in both cases.
 - `PHOSPHOR_LIBS_CMAKE_DIR` names this tree's `cmake/`, so consumers reach the helpers by name: `PhosphorTestIsolation`
-  (private D-Bus, XDG folders, `XDG_DATA_DIRS`, HOME and appearance socket per test, also for each GoogleTest case
+  (private D-Bus, XDG folders, `XDG_DATA_DIRS`, HOME and socket variables per test, also for each GoogleTest case
   through `phosphor_gtest_discover_tests()`) and `PhosphorTestPch` (one PCH for all test targets,
   `phosphor_share_test_pch()`). A test names the folders of the data that it reads with
   `phosphor_add_test_data_dirs()`. Tests here include the isolation module by the relative path `../../../cmake/`,

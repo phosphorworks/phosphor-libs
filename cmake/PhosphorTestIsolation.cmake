@@ -40,14 +40,22 @@
 #     the test mode shares the developer's real ~/.qttest, and two such tests
 #     that run at the same time can delete each other's files.
 #
-#   * The appearance socket: a test that loads the design tokens follows the
+#   * The sockets of the running session. Each program of the suite serves a
+#     socket of phosphor-ipc in the real XDG_RUNTIME_DIR, and a test must not
+#     reach one. For each known socket, a variable names a path in the XDG
+#     sandbox, where nothing listens. A test that needs a program sets the
+#     variable itself, to a short path: the path in the sandbox can be longer
+#     than a socket address allows. An app adds the variables of its own
+#     sockets with SOCKET_VARIABLES.
+#
+#     PHOSPHOR_APPEARANCE_SOCKET: a test that loads the design tokens follows the
 #     colors of the desktop shell of the developer. That shell serves the
 #     socket `phosphor-appearance` of phosphor-ipc in the real
 #     XDG_RUNTIME_DIR, so the colors of the test depend on the wallpaper of
-#     the machine. PHOSPHOR_APPEARANCE_SOCKET names a path in the XDG
-#     sandbox, where no shell listens. A test that needs a shell sets the
-#     variable itself, to a short path: the path in the sandbox can be longer
-#     than a socket address allows.
+#     the machine.
+#
+#     PHOSPHOR_PLACEMENT_SOCKET: a test that uses the placement interface
+#     would change the windows of the developer.
 #
 # They are cheap and none has a downside for a test that needs none, so
 # they are applied unconditionally rather than per-target. `dbus-run-session`
@@ -257,9 +265,32 @@ function(_phosphor_set_test_launcher _target)
     endif()
 endfunction()
 
-# The XDG sandbox (test-xdg/<xdg-key>) with the appearance socket of the test,
-# the HOME (test-home/<test>) and the default timeout of the registered test
-# <test>.
+# The socket variables that every test gets.
+set(_phosphor_test_socket_variables PHOSPHOR_APPEARANCE_SOCKET PHOSPHOR_PLACEMENT_SOCKET CACHE INTERNAL "")
+
+# Sets <out> to a list of <variable>=<path> for the socket variables of the
+# suite and those of ARGN. The path is in <directory>, with the name of the
+# socket: EXAMPLE_HOST_SOCKET gives <directory>/example-host.sock.
+function(_phosphor_test_sockets _directory _out)
+    set(_variables ${_phosphor_test_socket_variables} ${ARGN})
+    list(REMOVE_DUPLICATES _variables)
+    set(_sockets "")
+    foreach(_variable IN LISTS _variables)
+        if(NOT _variable MATCHES "^[A-Z][A-Z0-9_]*_SOCKET$")
+            message(FATAL_ERROR "SOCKET_VARIABLES: '${_variable}' is not the variable of a socket, such as "
+                                "EXAMPLE_SOCKET")
+        endif()
+        string(REGEX REPLACE "_SOCKET$" "" _name "${_variable}")
+        string(TOLOWER "${_name}" _name)
+        string(REPLACE "_" "-" _name "${_name}")
+        list(APPEND _sockets "${_variable}=${_directory}/${_name}.sock")
+    endforeach()
+    set(${_out} "${_sockets}" PARENT_SCOPE)
+endfunction()
+
+# The XDG sandbox (test-xdg/<xdg-key>) with the sockets of the test, the HOME
+# (test-home/<test>) and the default timeout of the registered test <test>.
+# ARGN: more socket variables.
 function(_phosphor_isolate_test_environment _test_name _xdg_key)
     # Per-key subdirectories, so a test that leaves state behind cannot
     # affect the next one and a parallel ctest run cannot interleave writes.
@@ -276,12 +307,13 @@ function(_phosphor_isolate_test_environment _test_name _xdg_key)
     # first version of this helper ended up setting four variables that never
     # reached a single test. `phosphor_append_test_environment` below exists so
     # a caller cannot get that wrong.
+    _phosphor_test_sockets("${_xdg}" _sockets ${ARGN})
     set_property(TEST ${_test_name} APPEND PROPERTY ENVIRONMENT
         "XDG_CONFIG_HOME=${_xdg}/config"
         "XDG_DATA_HOME=${_xdg}/data"
         "XDG_STATE_HOME=${_xdg}/state"
         "XDG_CACHE_HOME=${_xdg}/cache"
-        "PHOSPHOR_APPEARANCE_SOCKET=${_xdg}/phosphor-appearance.sock")
+        ${_sockets})
     # phosphor_add_test_data_dirs() reads the sandbox from PHOSPHOR_TEST_XDG.
     set_property(TEST ${_test_name} PROPERTY PHOSPHOR_TEST_XDG "${_xdg}")
     _phosphor_set_test_data_dirs(${_test_name})
@@ -310,7 +342,12 @@ endfunction()
 
 # Apply the standard test isolation to an already-registered test.
 #
-#   phosphor_apply_test_isolation(<target> [<test-name>])
+#   phosphor_apply_test_isolation(<target> [<test-name>] [SOCKET_VARIABLES <variable>...])
+#
+# SOCKET_VARIABLES names the variables of more sockets that the test must not
+# reach (EXAMPLE_SOCKET for the app `example`, as
+# IpcRouter::socketEnvironmentVariable() of phosphor-ipc gives it). Each gets a
+# path in the sandbox, where nothing listens.
 #
 # Call AFTER add_test(). <test-name> defaults to <target>, which is the case for
 # almost every caller; pass it explicitly when a tree registers its test under a
@@ -321,34 +358,37 @@ function(phosphor_apply_test_isolation _target)
     if(NOT TARGET ${_target})
         message(FATAL_ERROR "phosphor_apply_test_isolation: '${_target}' is not a target")
     endif()
+    cmake_parse_arguments(_pati "" "" "SOCKET_VARIABLES" ${ARGN})
     set(_test_name "${_target}")
-    if(ARGC GREATER 1)
-        set(_test_name "${ARGV1}")
+    if(_pati_UNPARSED_ARGUMENTS)
+        list(GET _pati_UNPARSED_ARGUMENTS 0 _test_name)
     endif()
 
     _phosphor_set_test_launcher(${_target})
     # The XDG sandbox is keyed on the target, the HOME on the test.
-    _phosphor_isolate_test_environment(${_test_name} ${_target})
+    _phosphor_isolate_test_environment(${_test_name} ${_target} ${_pati_SOCKET_VARIABLES})
 endfunction()
 
-# Apply the XDG sandbox, the appearance socket, the HOME and the default timeout
+# Apply the XDG sandbox, the sockets, the HOME and the default timeout
 # to registered tests whose command is not a target by name: a script, a shell command, or a
 # program given as $<TARGET_FILE:...>. Such a test gets no TEST_LAUNCHER,
 # because CTest uses that property only for a command that names a target.
 #
-#   phosphor_apply_command_test_isolation(<test>...)
+#   phosphor_apply_command_test_isolation(<test>... [SOCKET_VARIABLES <variable>...])
 #
 # Call AFTER add_test(), in the directory of the test. The XDG sandbox is
 # keyed on the test name.
 function(phosphor_apply_command_test_isolation)
-    foreach(_pacti_test IN LISTS ARGN)
-        _phosphor_isolate_test_environment(${_pacti_test} ${_pacti_test})
+    cmake_parse_arguments(_pacti "" "" "SOCKET_VARIABLES" ${ARGN})
+    foreach(_pacti_test IN LISTS _pacti_UNPARSED_ARGUMENTS)
+        _phosphor_isolate_test_environment(${_pacti_test} ${_pacti_test} ${_pacti_SOCKET_VARIABLES})
     endforeach()
 endfunction()
 
 # gtest_discover_tests() with the test isolation for each test that it finds.
 #
 #   phosphor_gtest_discover_tests(<target> [DATA_DIRS <dir>...]
+#                                 [SOCKET_VARIABLES <variable>...]
 #                                 [<gtest_discover_tests() option>...])
 #
 # The other options go to gtest_discover_tests() unchanged. The discovered tests
@@ -356,8 +396,9 @@ endfunction()
 # them. This function sets the private-bus TEST_LAUNCHER of <target> before the
 # discovery, which then runs each test through it. It also adds a CTest include
 # file after the one of the discovery. That file gives each discovered test its
-# own XDG sandbox (test-xdg/<test>) with an appearance socket in it,
-# XDG_DATA_DIRS and HOME (test-home/<test>), and creates them. DATA_DIRS gives
+# own XDG sandbox (test-xdg/<test>) with the sockets in it (SOCKET_VARIABLES
+# as in phosphor_apply_test_isolation()), XDG_DATA_DIRS and HOME
+# (test-home/<test>), and creates them. DATA_DIRS gives
 # the absolute folders of data that each test reads, which come before the
 # system data folders of the sandbox in XDG_DATA_DIRS. The cases of one target
 # run as separate processes at the same time, so they do not share a sandbox.
@@ -381,23 +422,26 @@ function(phosphor_gtest_discover_tests _target)
     set(_pgdt_one_value TEST_PREFIX TEST_SUFFIX TEST_FILTER WORKING_DIRECTORY TEST_LIST DISCOVERY_TIMEOUT
                         XML_OUTPUT_DIR DISCOVERY_MODE)
     set(_pgdt_multi_value EXTRA_ARGS DISCOVERY_EXTRA_ARGS PROPERTIES)
-    # DATA_DIRS is not an option of gtest_discover_tests(), so it does not go there.
+    # DATA_DIRS and SOCKET_VARIABLES are not options of gtest_discover_tests(),
+    # so they do not go there.
+    set(_pgdt_own_value DATA_DIRS SOCKET_VARIABLES)
     set(_pgdt_args "")
-    set(_pgdt_in_data_dirs FALSE)
+    set(_pgdt_in_own_value FALSE)
     foreach(_pgdt_arg IN LISTS ARGN)
-        if(_pgdt_arg STREQUAL "DATA_DIRS")
-            set(_pgdt_in_data_dirs TRUE)
+        if(_pgdt_arg IN_LIST _pgdt_own_value)
+            set(_pgdt_in_own_value TRUE)
             continue()
         endif()
         if(_pgdt_arg IN_LIST _pgdt_options OR _pgdt_arg IN_LIST _pgdt_one_value
            OR _pgdt_arg IN_LIST _pgdt_multi_value)
-            set(_pgdt_in_data_dirs FALSE)
+            set(_pgdt_in_own_value FALSE)
         endif()
-        if(NOT _pgdt_in_data_dirs)
+        if(NOT _pgdt_in_own_value)
             list(APPEND _pgdt_args "${_pgdt_arg}")
         endif()
     endforeach()
-    cmake_parse_arguments(_pgdt "${_pgdt_options}" "${_pgdt_one_value}" "${_pgdt_multi_value};DATA_DIRS" ${ARGN})
+    cmake_parse_arguments(_pgdt "${_pgdt_options}" "${_pgdt_one_value}" "${_pgdt_multi_value};${_pgdt_own_value}"
+                          ${ARGN})
     set(_pgdt_list_var "${_target}_TESTS")
     if(_pgdt_TEST_LIST)
         set(_pgdt_list_var "${_pgdt_TEST_LIST}")
@@ -438,6 +482,10 @@ function(phosphor_gtest_discover_tests _target)
     list(TRANSFORM _pgdt_make_dirs APPEND "\"")
     list(JOIN _pgdt_make_dirs " " _pgdt_make_dirs)
 
+    # The sockets, as changes of ENVIRONMENT_MODIFICATION.
+    _phosphor_test_sockets("\${_phosphor_xdg}" _pgdt_sockets ${_pgdt_SOCKET_VARIABLES})
+    list(TRANSFORM _pgdt_sockets REPLACE "^([A-Z0-9_]+)=" "\\1=set:")
+
     get_property(_pgdt_link_code GLOBAL PROPERTY _PHOSPHOR_TEST_LINK_CODE)
     set(_pgdt_include "${CMAKE_CURRENT_BINARY_DIR}/${_target}_phosphor_isolation.cmake")
     file(WRITE "${_pgdt_include}"
@@ -448,12 +496,13 @@ foreach(_phosphor_test IN LISTS ${_pgdt_list_var})
   file(MAKE_DIRECTORY \"\${_phosphor_xdg}/config\" \"\${_phosphor_xdg}/data\" \"\${_phosphor_xdg}/state\"
                       \"\${_phosphor_xdg}/cache\" ${_pgdt_make_dirs} \"\${_phosphor_home}\")
 ${_pgdt_link_code}  set_tests_properties(\"\${_phosphor_test}\" PROPERTIES${_pgdt_timeout_property} ENVIRONMENT_MODIFICATION
-    \"XDG_CONFIG_HOME=set:\${_phosphor_xdg}/config;XDG_DATA_HOME=set:\${_phosphor_xdg}/data;XDG_STATE_HOME=set:\${_phosphor_xdg}/state;XDG_CACHE_HOME=set:\${_phosphor_xdg}/cache;PHOSPHOR_APPEARANCE_SOCKET=set:\${_phosphor_xdg}/phosphor-appearance.sock;XDG_DATA_DIRS=set:${_pgdt_data_dirs};HOME=set:\${_phosphor_home}\")
+    \"XDG_CONFIG_HOME=set:\${_phosphor_xdg}/config;XDG_DATA_HOME=set:\${_phosphor_xdg}/data;XDG_STATE_HOME=set:\${_phosphor_xdg}/state;XDG_CACHE_HOME=set:\${_phosphor_xdg}/cache;${_pgdt_sockets};XDG_DATA_DIRS=set:${_pgdt_data_dirs};HOME=set:\${_phosphor_home}\")
 endforeach()
 ")
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${_pgdt_include}")
     # phosphor_check_test_isolation() accepts these include files only.
     set_property(GLOBAL APPEND PROPERTY _PHOSPHOR_ISOLATED_TEST_INCLUDE_FILES ${_pgdt_after} "${_pgdt_include}")
+    set_property(GLOBAL PROPERTY "_PHOSPHOR_TEST_SOCKETS_${_pgdt_include}" "${_pgdt_SOCKET_VARIABLES}")
 endfunction()
 
 # Give a test the folders of the data that it reads.
@@ -501,15 +550,20 @@ endfunction()
 # phosphor-shell/tests. The two copies of a part that must not drift had
 # already begun to diverge, so it lives here once instead.
 #
+#   phosphor_apply_directory_test_isolation([SOCKET_VARIABLES <variable>...])
+#
+# SOCKET_VARIABLES is as in phosphor_apply_test_isolation(), for every test.
+#
 # Call it LAST in a tests CMakeLists: it reads the directory's TESTS property,
 # so a test registered after the call is not covered.
 function(phosphor_apply_directory_test_isolation)
+    cmake_parse_arguments(_pdti "" "" "SOCKET_VARIABLES" ${ARGN})
     get_property(_pdti_tests DIRECTORY . PROPERTY TESTS)
     foreach(_pdti_test IN LISTS _pdti_tests)
         # These directories register with NAME == target; the guard keeps a
         # future non-target entry from breaking the configure.
         if(TARGET ${_pdti_test})
-            phosphor_apply_test_isolation(${_pdti_test})
+            phosphor_apply_test_isolation(${_pdti_test} SOCKET_VARIABLES ${_pdti_SOCKET_VARIABLES})
             # APPEND, never PROPERTIES ENVIRONMENT: a plain set would replace
             # the sandbox the helper just installed.
             phosphor_append_test_environment(${_pdti_test} "QT_QPA_PLATFORM=offscreen")
@@ -519,9 +573,9 @@ endfunction()
 
 # Stop the configure when a test of this project runs without the isolation.
 #
-#   phosphor_check_test_isolation([NO_LAUNCHER] [EXCLUDE <test>...])
+#   phosphor_check_test_isolation([NO_LAUNCHER] [EXCLUDE <test>...] [SOCKET_VARIABLES <variable>...])
 #
-# Every test needs the XDG sandbox, the appearance socket, the XDG_DATA_DIRS
+# Every test needs the XDG sandbox, the sockets of the isolation, the XDG_DATA_DIRS
 # of the isolation (with the folders of phosphor_add_test_data_dirs()) and a
 # HOME of its own in its ENVIRONMENT. No ENVIRONMENT_MODIFICATION may change its
 # XDG_DATA_DIRS. A test whose name is a target also needs the private-bus
@@ -529,8 +583,9 @@ endfunction()
 # drops that rule for a project whose tests start the buses that they need and
 # use phosphor_apply_command_test_isolation(). EXCLUDE names the tests that are
 # not Qt programs, such as a Python script or a check that a tool of another
-# project runs. ECM's appstreamtest, which only validates a metadata file, is
-# always excluded. The function walks every directory of the project, but not
+# project runs. SOCKET_VARIABLES names more sockets that every test needs, as
+# the other functions take them. ECM's appstreamtest, which only validates a
+# metadata file, is always excluded. The function walks every directory of the project, but not
 # the trees of the dependencies under .cache/, so a tests folder that
 # forgets the isolation, or a SET of ENVIRONMENT that replaces it, fails here.
 # A CTest include file adds tests only when CTest runs, so the configure cannot
@@ -538,7 +593,7 @@ endfunction()
 # phosphor_gtest_discover_tests(): a plain gtest_discover_tests() fails here.
 # Call it last in the root CMakeLists.txt, after every test is registered.
 function(phosphor_check_test_isolation)
-    cmake_parse_arguments(_pcti "NO_LAUNCHER" "" "EXCLUDE" ${ARGN})
+    cmake_parse_arguments(_pcti "NO_LAUNCHER" "" "EXCLUDE;SOCKET_VARIABLES" ${ARGN})
     list(APPEND _pcti_EXCLUDE appstreamtest)
     get_property(_pcti_isolated_includes GLOBAL PROPERTY _PHOSPHOR_ISOLATED_TEST_INCLUDE_FILES)
     set(_pcti_dirs "${PROJECT_SOURCE_DIR}")
@@ -557,6 +612,20 @@ function(phosphor_check_test_isolation)
         foreach(_pcti_include IN LISTS _pcti_includes)
             if(NOT _pcti_include IN_LIST _pcti_isolated_includes)
                 list(APPEND _pcti_bad "the tests of ${_pcti_include} (not from phosphor_gtest_discover_tests())")
+                continue()
+            endif()
+            # phosphor_gtest_discover_tests() gives a second include file, the
+            # discovery of CMake, which has no sockets of its own.
+            get_property(_pcti_has_sockets GLOBAL PROPERTY "_PHOSPHOR_TEST_SOCKETS_${_pcti_include}" SET)
+            if(_pcti_has_sockets)
+                get_property(_pcti_missing GLOBAL PROPERTY "_PHOSPHOR_TEST_SOCKETS_${_pcti_include}")
+                set(_pcti_given ${_phosphor_test_socket_variables} ${_pcti_missing})
+                set(_pcti_missing ${_pcti_SOCKET_VARIABLES})
+                list(REMOVE_ITEM _pcti_missing ${_pcti_given})
+                if(_pcti_missing)
+                    list(JOIN _pcti_missing ", " _pcti_missing)
+                    list(APPEND _pcti_bad "the tests of ${_pcti_include} (no ${_pcti_missing}: they can reach a program of the session)")
+                endif()
             endif()
         endforeach()
         get_property(_pcti_tests DIRECTORY "${_pcti_dir}" PROPERTY TESTS)
@@ -573,8 +642,15 @@ function(phosphor_check_test_isolation)
                 list(APPEND _pcti_bad "${_pcti_test} (no HOME of its own)")
                 continue()
             endif()
-            if(NOT _pcti_env MATCHES "(^|;)PHOSPHOR_APPEARANCE_SOCKET=")
-                list(APPEND _pcti_bad "${_pcti_test} (no appearance socket of its own: it follows the desktop shell)")
+            set(_pcti_missing "")
+            foreach(_pcti_variable IN LISTS _phosphor_test_socket_variables _pcti_SOCKET_VARIABLES)
+                if(NOT _pcti_env MATCHES "(^|;)${_pcti_variable}=")
+                    list(APPEND _pcti_missing "${_pcti_variable}")
+                endif()
+            endforeach()
+            if(_pcti_missing)
+                list(JOIN _pcti_missing ", " _pcti_missing)
+                list(APPEND _pcti_bad "${_pcti_test} (no ${_pcti_missing}: it can reach a program of the session)")
                 continue()
             endif()
             # The last XDG_DATA_DIRS of ENVIRONMENT is the one that the test
