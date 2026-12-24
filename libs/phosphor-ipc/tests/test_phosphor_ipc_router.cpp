@@ -13,6 +13,8 @@
 
 #include <QByteArray>
 #include <QChar>
+#include <QDir>
+#include <QFileInfo>
 #include <QFloat16>
 #include <QHash>
 #include <QJsonArray>
@@ -20,10 +22,12 @@
 #include <QJsonValue>
 #include <QList>
 #include <QObject>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QString>
 #include <QStringList>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QVariant>
 #include <QVariantList>
@@ -327,6 +331,7 @@ private Q_SLOTS:
     void schemaFor_charTypesAreIntegers();
     void defaultSocketPath_isInTheRuntimeDirectory();
     void start_needsAPath();
+    void start_refusesALongPath();
     void socketPathForApp_takesTheVariableFirst();
     void appName_rejectsUnsafeNames();
     void displayName_followsTheSuiteRule();
@@ -1067,6 +1072,16 @@ void TestPhosphorIpcRouter::start_needsAPath()
     QTest::ignoreMessage(QtWarningMsg, "PhosphorIpc::IpcRouter::start: no socket path");
     QVERIFY(!router.start(QString()));
     QCOMPARE(router.socketPath(), QString());
+}
+
+void TestPhosphorIpcRouter::start_refusesALongPath()
+{
+    const QTemporaryDir dir;
+    IpcRouter router;
+    const QString path = QDir(dir.path()).filePath(QString(120, QLatin1Char('a')));
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("listen\\(\\) failed")));
+    QVERIFY(!router.start(path));
+    QVERIFY(!QFileInfo::exists(path));
 }
 
 void TestPhosphorIpcRouter::socketPathForApp_takesTheVariableFirst()

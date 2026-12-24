@@ -9,6 +9,7 @@
 #include <PhosphorIpc/IpcAccess.h>
 #include <PhosphorIpc/IpcCallContext.h>
 #include <PhosphorIpc/IpcClient.h>
+#include <PhosphorIpc/IpcDescriptorChannel.h>
 #include <PhosphorIpc/IpcEngine.h>
 #include <PhosphorIpc/IpcPendingReply.h>
 #include <PhosphorIpc/IpcProtocol.h>
@@ -17,3 +18,4 @@
 #include <PhosphorIpc/IpcSchemaGenerator.h>
 #include <PhosphorIpc/IpcTarget.h>
 #include <PhosphorIpc/SingleInstanceSocket.h>
+#include <PhosphorIpc/UniqueFd.h>

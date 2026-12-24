@@ -40,6 +40,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib> // mkdtemp
+#include <functional>
 #include <limits>
 #include <optional>
 #include <system_error>
@@ -219,52 +220,6 @@ QString socketFromEnvironment(const QString& appName)
     return qEnvironmentVariable(IpcRouter::socketEnvironmentVariable(appName).toLatin1().constData());
 }
 
-// Listens on `path` with a socket file of mode 0600, without the umask:
-// the umask is one for the whole process, and every file that another
-// thread made while it was changed would get it. The socket is bound in
-// a new directory beside `path`, which mkdtemp() makes 0700, so nobody
-// else can reach it while it has the umask's mode. It is made 0600 there
-// and then linked to `path`, which keeps its inode. link() never replaces
-// a file, so a live listener keeps its path, and only a stale socket
-// (isStaleSocket) is removed for this one. On success `*bound` describes
-// the socket file, so that stop() removes it and nothing that took the
-// path since.
-bool listenPrivately(QLocalServer& server, const QString& path, struct stat* bound, QString* error)
-{
-    const QByteArray target = QFile::encodeName(path);
-    QByteArray directory = QFile::encodeName(QFileInfo(path).absolutePath()) + "/.ipc-XXXXXX";
-    if (!::mkdtemp(directory.data())) {
-        *error = errnoMessage(errno);
-        return false;
-    }
-    const QByteArray privateSocket = directory + "/s";
-    // Linked or not, the private name and its directory go.
-    const auto removePrivate = qScopeGuard([&directory, &privateSocket] {
-        ::unlink(privateSocket.constData());
-        ::rmdir(directory.constData());
-    });
-    if (!server.listen(QFile::decodeName(privateSocket))) {
-        *error = server.errorString();
-        return false;
-    }
-    int failure = 0;
-    if (::chmod(privateSocket.constData(), 0600) != 0 || ::lstat(privateSocket.constData(), bound) != 0) {
-        failure = errno;
-    } else if (::link(privateSocket.constData(), target.constData()) != 0) {
-        failure = errno;
-        if (failure == EEXIST && isStaleSocket(path)) {
-            ::unlink(target.constData());
-            failure = ::link(privateSocket.constData(), target.constData()) == 0 ? 0 : errno;
-        }
-    }
-    if (failure != 0) {
-        server.close();
-        *error = failure == EEXIST ? QStringLiteral("the path is in use") : errnoMessage(failure);
-        return false;
-    }
-    return true;
-}
-
 // The id of a new client connection. One counter for the process, so that
 // an id is never reused, not even by another router (which may live on
 // another thread, hence the atomic). 0 is never handed out: it means "no
@@ -291,6 +246,66 @@ IpcRouter::~IpcRouter()
     announceClosedConnections();
 }
 
+// Listens on `path` with a socket file of mode 0600, without the umask:
+// the umask is one for the whole process, and every file that another
+// thread made while it was changed would get it. The socket is bound in
+// a new directory beside `path`, which mkdtemp() makes 0700, so nobody
+// else can reach it while it has the umask's mode. It is made 0600 there
+// and then linked to `path`, which keeps its inode. link() never replaces
+// a file, so a live listener keeps its path, and only a stale socket
+// (isStaleSocket) is removed for this one.
+bool detail::listenPrivately(const QString& path, const std::function<bool(const QString&)>& listen, SocketFile* file,
+                             QString* error)
+{
+    const QByteArray target = QFile::encodeName(path);
+    // link() takes a longer path, which no client can connect to.
+    if (static_cast<size_t>(target.size()) >= sizeof(sockaddr_un::sun_path)) {
+        *error = errnoMessage(ENAMETOOLONG);
+        return false;
+    }
+    QByteArray directory = QFile::encodeName(QFileInfo(path).absolutePath()) + "/.ipc-XXXXXX";
+    if (!::mkdtemp(directory.data())) {
+        *error = errnoMessage(errno);
+        return false;
+    }
+    const QByteArray privateSocket = directory + "/s";
+    // Linked or not, the private name and its directory go.
+    const auto removePrivate = qScopeGuard([&directory, &privateSocket] {
+        ::unlink(privateSocket.constData());
+        ::rmdir(directory.constData());
+    });
+    if (!listen(QFile::decodeName(privateSocket))) {
+        return false;
+    }
+    struct stat bound{};
+    int failure = 0;
+    if (::chmod(privateSocket.constData(), 0600) != 0 || ::lstat(privateSocket.constData(), &bound) != 0) {
+        failure = errno;
+    } else if (::link(privateSocket.constData(), target.constData()) != 0) {
+        failure = errno;
+        if (failure == EEXIST && isStaleSocket(path)) {
+            ::unlink(target.constData());
+            failure = ::link(privateSocket.constData(), target.constData()) == 0 ? 0 : errno;
+        }
+    }
+    if (failure != 0) {
+        *error = failure == EEXIST ? QStringLiteral("the path is in use") : errnoMessage(failure);
+        return false;
+    }
+    *file = {target, static_cast<quint64>(bound.st_dev), static_cast<quint64>(bound.st_ino)};
+    return true;
+}
+
+void detail::removeSocketFile(SocketFile& file)
+{
+    struct stat info{};
+    if (!file.path.isEmpty() && ::lstat(file.path.constData(), &info) == 0
+        && static_cast<quint64>(info.st_dev) == file.device && static_cast<quint64>(info.st_ino) == file.inode) {
+        ::unlink(file.path.constData());
+    }
+    file = {};
+}
+
 QString detail::socketFilePath(const QString& name)
 {
     if (name.startsWith(QLatin1Char('/'))) {
@@ -303,20 +318,24 @@ QString detail::socketFilePath(const QString& name)
 // another struct, and there the socket mode is the only check.
 detail::PeerCredentials detail::peerCredentials(const QLocalSocket& socket)
 {
+    return peerCredentials(static_cast<int>(socket.socketDescriptor()));
+}
+
+detail::PeerCredentials detail::peerCredentials(int descriptor)
+{
 #if defined(__linux__) && defined(SO_PEERCRED)
-    const qintptr fd = socket.socketDescriptor();
-    if (fd < 0) {
+    if (descriptor < 0) {
         return {};
     }
     struct ucred credentials{};
     socklen_t length = sizeof(credentials);
-    if (::getsockopt(static_cast<int>(fd), SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0
+    if (::getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0
         || length != sizeof(credentials)) {
         return {};
     }
     return {credentials.pid, credentials.uid != ::geteuid()};
 #else
-    Q_UNUSED(socket)
+    Q_UNUSED(descriptor)
     return {};
 #endif
 }
@@ -436,17 +455,24 @@ bool IpcRouter::start(const QString& socketPath)
     // a runtime directory such as /tmp.
     m_server = std::make_unique<QLocalServer>(this);
     const QString file = detail::socketFilePath(resolved);
-    struct stat bound{};
+    detail::SocketFile bound;
     QString error;
-    if (!listenPrivately(*m_server, file, &bound, &error)) {
+    const auto listen = [this, &error](const QString& path) {
+        if (m_server->listen(path)) {
+            return true;
+        }
+        error = m_server->errorString();
+        return false;
+    };
+    if (!detail::listenPrivately(file, listen, &bound, &error)) {
         qWarning("PhosphorIpc::IpcRouter::start: listen() failed for '%s': %s", qPrintable(resolved),
                  qPrintable(error));
         m_server.reset();
         return false;
     }
-    m_socketFile = QFile::encodeName(file);
-    m_socketDevice = static_cast<quint64>(bound.st_dev);
-    m_socketInode = static_cast<quint64>(bound.st_ino);
+    m_socketFile = bound.path;
+    m_socketDevice = bound.device;
+    m_socketInode = bound.inode;
     m_socketPath = resolved;
     QObject::connect(m_server.get(), &QLocalServer::newConnection, this, &IpcRouter::handleNewConnection);
     return true;
@@ -494,11 +520,8 @@ void IpcRouter::stop(StopMode mode, int flushTimeoutMs)
         // QLocalServer removes the name it listened on, the private one,
         // which is gone already. The public name goes here, unless another
         // file took the path meanwhile.
-        struct stat info{};
-        if (::lstat(m_socketFile.constData(), &info) == 0 && static_cast<quint64>(info.st_dev) == m_socketDevice
-            && static_cast<quint64>(info.st_ino) == m_socketInode) {
-            ::unlink(m_socketFile.constData());
-        }
+        detail::SocketFile bound{m_socketFile, m_socketDevice, m_socketInode};
+        detail::removeSocketFile(bound);
         m_socketFile.clear();
     }
     m_socketPath.clear();

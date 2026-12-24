@@ -41,6 +41,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `IpcRouter::invoke()` gives the JavaScript value of a QML function back as a native value, such as a `QVariantMap`.
   `IpcRouter::InvokeOutcome` has the new value `Denied`.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: add `IpcDescriptorServer` and `IpcDescriptorClient`, which pass file descriptors beside the calls. The
+  client gets a random token for its descriptors, and only a call from the same process can take them with it.
+  `UniqueFd` owns one descriptor.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: add `SingleInstanceSocket`, which makes one process the only instance of a program with a lock that the
   process holds until it exits. A later start gives the instance its arguments and its activation token.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
@@ -182,6 +186,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `PhosphorIpcCli` refuses a larger value for an argument of the type `integer`.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: on Linux, `IpcClient` and `PhosphorIpcCli` send nothing to a server that runs as another user.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: `IpcRouter::start()` fails for a path that is too long for a socket. With a long file name, it could
+  succeed on a path that no client can connect to.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: a client that waits for a server with a full queue no longer uses a whole processor core.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))

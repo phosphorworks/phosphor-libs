@@ -83,12 +83,14 @@ set(phosphoripccore_public_HDRS
     include/PhosphorIpc/IpcAccess.h
     include/PhosphorIpc/IpcCallContext.h
     include/PhosphorIpc/IpcClient.h
+    include/PhosphorIpc/IpcDescriptorChannel.h
     include/PhosphorIpc/IpcPendingReply.h
     include/PhosphorIpc/IpcReconnectingClient.h
     include/PhosphorIpc/IpcRouter.h
     include/PhosphorIpc/IpcProtocol.h
     include/PhosphorIpc/IpcSchemaGenerator.h
     include/PhosphorIpc/SingleInstanceSocket.h
+    include/PhosphorIpc/UniqueFd.h
 )
 
 # The headers that need PhosphorIpc. PhosphorIpc.h includes all of them.
@@ -102,6 +104,7 @@ add_library(PhosphorIpcCore SHARED
     ${phosphoripccore_public_HDRS}
     src/ipccallcontext.cpp
     src/ipcclient.cpp
+    src/ipcdescriptorchannel.cpp
     src/ipcpendingreply.cpp
     src/ipcprotocol.cpp
     src/ipcreconnectingclient.cpp

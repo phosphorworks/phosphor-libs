@@ -37,7 +37,7 @@ The library owns these parts:
 
 | Target | Contents | Links |
 | --- | --- | --- |
-| `PhosphorIpc::PhosphorIpcCore` | The router, the client, the wire format, the schema generator and the call context | `Qt6::Core`, `Qt6::Network` |
+| `PhosphorIpc::PhosphorIpcCore` | The router, the client, the wire format, the schema generator, the call context and the descriptor channel | `Qt6::Core`, `Qt6::Network` |
 | `PhosphorIpc::PhosphorIpc` | `IpcTarget` and `IpcEngine`. It passes the core on, so it stands for both | The core, `Qt6::Qml` |
 | `PhosphorIpc::PhosphorIpcQml` | The QML module `Phosphor.Ipc`, which registers `IpcTarget` | `PhosphorIpc::PhosphorIpc` |
 | `PhosphorIpc::PhosphorIpcCli` | The client for the command line | The core |
@@ -103,6 +103,8 @@ compositor exports the path as `PHOSPHOR_SOCKET` to its clients.
 | `PhosphorIpc::IpcCallContext` | Mixin for a C++ target. `sendErrorReply(code, message, detail)` fails the running wire call, as `QDBusContext` does for D-Bus. `isReduced()` tells whether the access check reduced it. `deferReply()` gives the answer to an `IpcPendingReply` for later. `connectionId()` names the client connection that made the call, and `connectionPid()` names the process that opened it. |
 | `IpcAccess.h` | The function table (`IpcFunctionInfo`, `IpcLockClass`), the event table (`IpcEventInfo`) and the types of the access check (`IpcCallInfo`, `IpcAccess`). See [Functions and access](#functions-and-access). |
 | `PhosphorIpc::SingleInstanceSocket` | Makes one process the only instance of a program, and gives it the arguments of each later start. See [One instance of a program](#one-instance-of-a-program). |
+| `PhosphorIpc::IpcDescriptorServer`, `PhosphorIpc::IpcDescriptorClient` | Pass file descriptors beside the calls. See [File descriptors](#file-descriptors). |
+| `PhosphorIpc::UniqueFd` | Owns one file descriptor, and closes it at its end. |
 | `PhosphorIpc::IpcReconnectingClient` | An `IpcClient` that connects again after a restart of the server, and subscribes again. |
 | `PhosphorIpc::IpcClient` | Asynchronous client over one `QLocalSocket`: calls, the target list, schemas and subscriptions. It never blocks the event loop. |
 | `PhosphorIpc::IpcPendingReply` | Move-only handle to a deferred call. `finish(result)` or `fail(...)` answers it one time. If the handle is dropped without an answer, the call fails with `CALL_ABANDONED`. |
@@ -927,6 +929,55 @@ QObject::connect(&instance, &SingleInstanceSocket::activated, &window, [&](const
 - Connect to `activated` before anything runs an event loop. A start without a receiver is lost.
 - Give this socket a name of its own, and start the program's `IpcRouter` after `acquire()` gave `Primary`. Two routers
   that start at the same time on one stale socket can take the path from each other, and the lock prevents that.
+
+## File descriptors
+
+A line of JSON cannot carry a file descriptor, such as a DMA-BUF or a memory file with pixels.
+`IpcDescriptorServer` and `IpcDescriptorClient` pass them over a second socket, whose path the application gives. The
+client sends its descriptors and gets a token of 128 random bits. It puts the token into a normal call:
+
+```cpp
+// The client
+PhosphorIpc::IpcDescriptorClient descriptors(descriptorSocketPath);
+const int descriptor = memory.get();
+const QString token = descriptors.send({&descriptor, 1});
+if (!token.isEmpty()) {
+    ipc.call(QStringLiteral("overlay"), QStringLiteral("setImage"), {token, width, height}, onReply);
+}
+
+// The target, with the same socket path in m_descriptors.listen()
+void Overlay::setImage(const QString& token, int width, int height)
+{
+    const std::vector<PhosphorIpc::UniqueFd> images = m_descriptors.take(token, connectionPid());
+    if (images.size() != 1) {
+        sendErrorReply(QStringLiteral("NO_IMAGE"), QStringLiteral("the descriptor did not come"));
+        return;
+    }
+    // Check the type and the size of the descriptor before its use.
+}
+```
+
+- `take()` reads the socket itself. So it does not matter which of the two sockets the event loop reads first.
+- `take()` gives the descriptors one time, and only for a call from the process that sent them.
+- A message has 1 to 4 descriptors, and 16 clients of one process can have a connection. The limit counts for each
+  process, and there is none over all processes. It stops an accident, not a hostile program of the same user.
+- About 64 messages of a client can wait. When the socket is full of messages that no call took, `send()` fails until
+  their time ends. The server closes a connection with 128 messages, which only another client can reach.
+- Make the calls in the order of `send()`, and call `take()` before the function returns. `take()` closes the older
+  messages of the same `IpcDescriptorClient`, because their calls are over. Such a call failed before its `take()`,
+  for example with `SESSION_LOCKED`. A wrong token closes nothing.
+- Call `send()` directly before the call, and take several tokens of one call in the order of `send()`. A
+  `QVariantMap` or a JSON object sorts by its keys, so pass the tokens in a list.
+- The messages wait in the socket, also after the end of the client. The server closes a message that no call takes in
+  2 to 4 seconds, and writes a warning.
+- `send()` returns an empty token when there is no server or when its socket is full. It writes each problem to the log
+  one time until the next success. The server writes a problem at most one time in 10 seconds.
+- No function waits for the other program. But the close of a descriptor that nobody took can take time for some types,
+  such as a TCP socket with `SO_LINGER`.
+- Both ends refuse a program of another user. The channel needs Linux, because only Linux gives the process of a
+  connection.
+- Each program that can call the router can also send descriptors. The other program can change or shrink a memory file
+  later, unless the file has the seals against it (`F_SEAL_SHRINK`, `F_SEAL_WRITE`).
 
 ## Arbitration and lifecycle
 
