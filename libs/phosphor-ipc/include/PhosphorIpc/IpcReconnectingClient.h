@@ -33,6 +33,12 @@ namespace PhosphorIpc {
 //     subscription by the server (a target that went away and came back).
 //     It also comes after a new subscribe(). Events can be missing before
 //     it, so read the state again there.
+//   - A server that takes the connection and answers no subscribe for 5
+//     seconds hangs. The client closes that connection, with
+//     disconnected(), and tries again. A client without a subscription
+//     asks nothing, so only its calls tell of such a server. The time of
+//     an event loop that a callback or a slot runs does not count, and
+//     neither does the time in which a long queue of requests moves.
 //   - A subscription that the server refuses holds back ready(). The client
 //     asks again, from 250 ms to 5 s apart, and warns one time.
 //   - disconnected() comes one time after each ready(), when the connection
@@ -44,7 +50,9 @@ namespace PhosphorIpc {
 //     the event loop. The client never keeps it for later: an old write must
 //     not run after a restart.
 //
-// The rules of IpcClient for callbacks, threads and destruction apply.
+// The rules of IpcClient for callbacks, threads and destruction apply. So a
+// slot of a signal, or a callback, never destroys the client. It uses
+// deleteLater().
 class PHOSPHORIPCCORE_EXPORT IpcReconnectingClient : public QObject
 {
     Q_OBJECT

@@ -7,6 +7,8 @@
 #include <PhosphorIpc/IpcProtocol.h>
 #include <PhosphorIpc/IpcRouter.h>
 
+#include "ipcrouterdetail.h"
+
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDeadlineTimer>
@@ -190,8 +192,10 @@ bool SingleInstanceSocket::activate(const QStringList& arguments, const QString&
     const QDeadlineTimer deadline(ActivateTimeoutMs);
     QLocalSocket socket;
     for (;;) {
+        // It connects at once, fails, or waits for a full queue
+        // (detail::FullQueueRetryMs).
         socket.connectToServer(d->path);
-        if (socket.waitForConnected(static_cast<int>(deadline.remainingTime()))) {
+        if (socket.state() == QLocalSocket::ConnectedState) {
             break;
         }
         socket.abort();
@@ -199,6 +203,10 @@ bool SingleInstanceSocket::activate(const QStringList& arguments, const QString&
             return false;
         }
         QThread::msleep(RetryMs);
+    }
+    if (detail::peerCredentials(socket).otherUser) {
+        qWarning("PhosphorIpc::SingleInstanceSocket: the server at '%s' runs as another user", qPrintable(d->path));
+        return false;
     }
     const QJsonObject call{
         {QLatin1String(Field::Type), QLatin1String(RequestType::Call)},

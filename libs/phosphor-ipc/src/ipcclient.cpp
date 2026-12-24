@@ -243,7 +243,18 @@ struct IpcClient::Private
 
     explicit Private(IpcClient* client)
         : q(client)
+        , connectTimer(client)
+        , retryTimer(client)
     {
+        connectTimer.setSingleShot(true);
+        connect(&connectTimer, &QTimer::timeout, client, [this] {
+            onConnectTimeout();
+        });
+        retryTimer.setSingleShot(true);
+        retryTimer.setInterval(detail::FullQueueRetryMs);
+        connect(&retryTimer, &QTimer::timeout, client, [this] {
+            tryToConnect();
+        });
     }
 
     qint64 send(const char* function, QJsonObject request, Pending pending);
@@ -252,9 +263,11 @@ struct IpcClient::Private
     void startTimer(qint64 id, Pending& waiting);
     static void endTimer(Pending& waiting);
     void onTimeout(qint64 id, int milliseconds);
+    // Connects, and tries again while the queue of the server is full.
+    void tryToConnect();
     void onConnected();
     void onSocketError();
-    void onConnectTimeout(quint64 serial, int milliseconds);
+    void onConnectTimeout();
     // Handles the lines that came.
     void readLines();
     void readLinesLater();
@@ -319,6 +332,8 @@ struct IpcClient::Private
     int connectTimeoutMs = DefaultConnectTimeoutMs;
     // Requests made while the client connects.
     QByteArray unsent;
+    // Of all requests that went into the write queue.
+    qint64 acceptedBytes = 0;
     // What came from the server and is not handled yet. The next line
     // starts at `lineStart`, and no newline is before `scanned`.
     QByteArray input;
@@ -327,6 +342,11 @@ struct IpcClient::Private
     // A loop of readLines() is on the stack. A callback of it that runs an
     // event loop makes the socket report more data or its end meanwhile.
     bool reading = false;
+    // The time limit of the connection, and the wait for a place in the queue
+    // of the server. Children of q, so that they move to another thread with
+    // it. Both run only while the client connects.
+    QTimer connectTimer;
+    QTimer retryTimer;
     // Sockets of connections that ended while `reading` was set. A
     // deleteLater() inside an event loop that a callback runs would free
     // the socket under its own signal, which is on the stack below.
@@ -419,7 +439,7 @@ bool IpcClient::connectToServer(const QString& path)
     }
     d->path = path;
     d->state = State::Connecting;
-    const quint64 serial = ++d->connection;
+    ++d->connection;
     d->serverError.clear();
     QLocalSocket* const socket = new QLocalSocket(this);
     d->socket = socket;
@@ -427,9 +447,6 @@ bool IpcClient::connectToServer(const QString& path)
     // buffer full, Qt reads no further until the client has read, so a
     // callback that runs an event loop holds back the server, not memory.
     socket->setReadBufferSize(d->maxReplyLineBytes + 1);
-    connect(socket, &QLocalSocket::connected, this, [this] {
-        d->onConnected();
-    });
     connect(socket, &QLocalSocket::readyRead, this, [this] {
         d->readLines();
     });
@@ -439,17 +456,11 @@ bool IpcClient::connectToServer(const QString& path)
     connect(socket, &QLocalSocket::errorOccurred, this, [this] {
         d->onSocketError();
     });
-    // Qt gives up a connection that the server does not accept without a
-    // signal, and stays in the connecting state.
+    // For a server whose queue stays full.
     if (d->connectTimeoutMs > 0) {
-        const int milliseconds = d->connectTimeoutMs;
-        QTimer::singleShot(milliseconds, this, [this, serial, milliseconds] {
-            d->onConnectTimeout(serial, milliseconds);
-        });
+        d->connectTimer.start(d->connectTimeoutMs);
     }
-    // May report the connection, or its failure, before it returns. The
-    // handlers send nothing to the caller synchronously.
-    socket->connectToServer(path);
+    d->tryToConnect();
     return true;
 }
 
@@ -463,6 +474,21 @@ void IpcClient::close()
         return;
     }
     d->endConnection(QStringLiteral("the client closed the connection"));
+}
+
+bool IpcClient::isHandlingLine() const
+{
+    return d->reading;
+}
+
+qint64 IpcClient::queuedBytes() const
+{
+    return d->unsent.size() + (d->state == State::Connected ? d->socket->bytesToWrite() : 0);
+}
+
+qint64 IpcClient::writtenBytes() const
+{
+    return d->acceptedBytes - queuedBytes();
 }
 
 IpcClient::State IpcClient::state() const
@@ -611,7 +637,7 @@ qint64 IpcClient::Private::send(const char* function, QJsonObject request, Pendi
              QStringLiteral("the client is not connected to a server"));
         return id;
     }
-    const qint64 queued = unsent.size() + (state == State::Connected ? socket->bytesToWrite() : 0);
+    const qint64 queued = q->queuedBytes();
     if (queued + line.size() > maxPendingWriteBytes) {
         fail(std::move(waiting.callback), ClientErrorCode::WriteQueueFull,
              QStringLiteral("the client holds %1 bytes of requests that it has not written yet, and the cap is %2")
@@ -625,6 +651,7 @@ qint64 IpcClient::Private::send(const char* function, QJsonObject request, Pendi
         startTimer(id, waiting);
         pending.insert(id, std::move(waiting));
     }
+    acceptedBytes += line.size();
     if (state == State::Connected) {
         socket->write(line);
     } else {
@@ -687,9 +714,39 @@ void IpcClient::Private::fail(Callback callback, const char* code, const QString
         Qt::QueuedConnection);
 }
 
+void IpcClient::Private::tryToConnect()
+{
+    QLocalSocket* const attempt = socket;
+    // Connects at once, or reports its failure before it returns. The handler
+    // sends nothing to the caller synchronously.
+    attempt->connectToServer(path);
+    if (socket != attempt) {
+        return;
+    }
+    if (attempt->state() == QLocalSocket::ConnectedState) {
+        // Not from connected(): Qt still has the descriptor in two places
+        // while it sends that signal, and an abort() would close it twice.
+        onConnected();
+        return;
+    }
+    // The queue of the server is full (detail::FullQueueRetryMs).
+    {
+        const QSignalBlocker blocker(attempt);
+        attempt->abort();
+    }
+    retryTimer.start();
+}
+
 void IpcClient::Private::onConnected()
 {
+    // The socket can be in a directory where another user can put one. What
+    // waits, such as an activation token, is not for that user.
+    if (detail::peerCredentials(*socket).otherUser) {
+        endConnection(QStringLiteral("cannot connect to %1: the server runs as another user").arg(path), Rest::Drop);
+        return;
+    }
     state = State::Connected;
+    connectTimer.stop();
     if (!unsent.isEmpty()) {
         socket->write(std::exchange(unsent, {}));
     }
@@ -720,14 +777,11 @@ void IpcClient::Private::onSocketError()
     endConnection(socket->errorString());
 }
 
-void IpcClient::Private::onConnectTimeout(quint64 serial, int milliseconds)
+void IpcClient::Private::onConnectTimeout()
 {
-    if (connection != serial || state != State::Connecting) {
-        return;
-    }
     // One arg() call: a path can hold "%2".
     endConnection(QStringLiteral("cannot connect to %1: the server did not accept the connection within %2 ms")
-                      .arg(path, QString::number(milliseconds)));
+                      .arg(path, QString::number(connectTimer.interval())));
 }
 
 void IpcClient::Private::readLines()
@@ -1000,6 +1054,8 @@ void IpcClient::Private::endConnection(const QString& reason, Rest rest)
     }
     QLocalSocket* const ended = std::exchange(socket, nullptr);
     ended->disconnect(q);
+    connectTimer.stop();
+    retryTimer.stop();
     if (rest == Rest::Drop) {
         input.clear();
         lineStart = 0;

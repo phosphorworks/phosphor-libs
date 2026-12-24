@@ -401,6 +401,7 @@ router.setAccessCheck([&session](const IpcCallInfo& call) -> IpcAccess {
 | Order | The router asks the check after it finds the function, and before it reads the arguments. It asks for C++ and QML targets, and also for a direct `IpcRouter::invoke`, whose connection ID and process ID are 0. |
 | Reduced call | `IpcCallContext::isReduced()` tells whether the check reduces the call now. The method asks one time, after its last wait, and builds its whole answer from that value. It also asks before it acts or sends an error. A QML function asks `isReduced()` of its `IpcTarget`. |
 | Another object builds the answer | The method asks `isReduced()` itself and gives the value to that object. The object can also ask its own `IpcCallContext`, which tells about the calls that run now. But a true answer does not count for the method, and the client then gets `SESSION_LOCKED`. The router cannot tell the method from another function of the same object that asks. |
+| Tables | `list` and `schema` need no check, so the tables hold only fixed texts and values, never private state. |
 | Answer | The router asks the check again before a result or an error of the target goes out, also for a direct `IpcRouter::invoke`. A call that is refused by then gets the error of the check. When the call is reduced now, the answer goes out only if the target asked `isReduced()` and was last told true. If not, the caller gets `SESSION_LOCKED`. This is also so for an error that the target sends before it asks, because its text and detail can be private. The router forgets a true answer when, while the call is not reduced, `isReduced()` tells anyone so or a direct `IpcRouter::invoke` returns. Thus a full answer that was built during a short unlock does not go out after the next lock. An answer without a result has nothing to hide, and goes out unchecked. |
 | Deferred reply | The target asks `IpcPendingReply::isReduced()` right before it builds its answer or acts. A true answer of `IpcCallContext` does not count for a deferred answer. This also works when nobody waits for the answer. |
 | Function that locks the session | Give it the class `Allowed` when it returns a value. If not, the second check refuses its answer. |
@@ -533,10 +534,11 @@ The program reads the schema of the target before it calls the function:
 | Values | A `VALUE` is the next argument of the function. `--arg NAME=VALUE` names the argument. An unknown, missing or doubled argument is a usage error. |
 | Missing arguments | The last arguments stay away if they are `optional`, and the server uses its own defaults. Another argument gets its `default` in the schema. Thus both defaults must be equal. |
 | Overloads | The first one that takes the arguments. The router selects by the number of arguments alone, so a later overload with the same number is a usage error. |
+| Large numbers | An argument of the type `integer` outside the range of `qint64` is a usage error. Where the schema has no type, a value of only digits outside that range is one too. From 2^53 on, an `integer` argument takes only digits, not `1e16`. An argument of the type `number` takes the nearest double. So does a larger number inside a JSON array or object. |
 | Types | The schema gives the type, so the name `3` stays text. Where the schema has no type, a value that is JSON goes as JSON. `--string NAME=VALUE` always sends text. |
 | Words with `-` | A number is never an option. After `--`, no word is an option. |
 | Dotted names | `call` and `subscribe` split at the last dot, so the name of a target can have dots. |
-| Names of subcommands | A subcommand wins over a target with the same name. `help` and `completion` are reserved. |
+| Names of subcommands | A subcommand wins over a target with the same name. `batch`, `help` and `completion` are reserved. |
 | Text of the server | Control characters come out as an escape, so that they cannot change the terminal. |
 
 | Exit code | Meaning |
@@ -758,6 +760,7 @@ apart.
 - `connectToServer(path)` takes an absolute path. `IpcRouter::socketPathForApp()` gives the path of an app's
   router (see [Socket names](#socket-names)). A name without a leading `/` is a file in the temporary directory, as `QLocalSocket` takes it.
 - `connectToServer` returns `false` while a connection is open or in progress.
+- On Linux, a server that runs as another user is a failed connection. The client sends it nothing.
 - `connected()` and `closed(reason)` come from the event loop. A connection that fails immediately (no socket at the
   path) leaves the client unconnected when `connectToServer` returns.
 - `serverPid()` is the process ID of the server, from the kernel.
@@ -800,6 +803,9 @@ client.start();
   `start()`, when the connection fails before the first `ready()`.
 - The client watches the directory of the socket, and connects when the socket appears. A timer from 250 ms to 5 s is
   the backup.
+- When the server answers no subscribe for 5 seconds, the client closes the connection and tries again. A client without
+  a subscription asks nothing, so only the time limit of its calls tells of such a server.
+- Never destroy the client in a slot of its signals. Use `deleteLater()`.
 - A subscription that the server refuses holds back `ready()`. The client writes one warning and asks again.
 - A call without a connection fails at once with `NOT_CONNECTED`. The client never keeps it for the next connection.
   The time limit of a call is 5 seconds by default.
@@ -844,7 +850,12 @@ if (result == SingleInstanceSocket::Result::Secondary) {
 if (result != SingleInstanceSocket::Result::Primary) {
     return 1;
 }
-QObject::connect(&instance, &SingleInstanceSocket::activated, &window, &Window::open);
+QObject::connect(&instance, &SingleInstanceSocket::activated, &window, [&](const QStringList& arguments) {
+    // No access check runs before this.
+    if (!session.isLocked()) {
+        window.open(arguments);
+    }
+});
 ```
 
 - The instance holds a lock (`flock`) on `<socket>.lock`. Two programs that start together never both get it, also when
@@ -855,6 +866,9 @@ QObject::connect(&instance, &SingleInstanceSocket::activated, &window, &Window::
   process holds the lock already.
 - `activate()` returns `false` when the instance does not confirm the start in 2 seconds. An instance whose event loop
   does not run can still get the start later.
+- The access check of a router does not cover `activated`. A slot that must not act while the session is locked checks
+  the lock itself.
+- On Linux, `activate()` gives nothing to a server that runs as another user, and returns `false`.
 - Connect to `activated` before anything runs an event loop. A start without a receiver is lost.
 - Give this socket a name of its own, and start the program's `IpcRouter` after `acquire()` gave `Primary`. Two routers
   that start at the same time on one stale socket can take the path from each other, and the lock prevents that.

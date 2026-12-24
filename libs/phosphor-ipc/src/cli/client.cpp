@@ -5,9 +5,13 @@
 
 #include <PhosphorIpc/IpcProtocol.h>
 
+#include "../ipcrouterdetail.h"
+
 #include <QByteArray>
+#include <QDeadlineTimer>
 #include <QEventLoop>
 #include <QJsonDocument>
+#include <QThread>
 #include <QTimer>
 
 namespace PhosphorIpcCli {
@@ -30,9 +34,28 @@ bool Client::connectTo(const QString& socketPath, int timeoutMs)
     if (m_socket.state() != QLocalSocket::UnconnectedState) {
         m_socket.abort();
     }
-    m_socket.connectToServer(socketPath);
-    if (!m_socket.waitForConnected(timeoutMs)) {
+    const QDeadlineTimer deadline(timeoutMs);
+    for (;;) {
+        // It connects at once, fails, or waits for a full queue
+        // (detail::FullQueueRetryMs).
+        m_socket.connectToServer(socketPath);
+        if (m_socket.state() != QLocalSocket::ConnectingState) {
+            break;
+        }
+        m_socket.abort();
+        if (deadline.hasExpired()) {
+            m_errorMessage = QStringLiteral("connect to '%1' failed: the server accepts no connection").arg(socketPath);
+            return false;
+        }
+        QThread::msleep(PhosphorIpc::detail::FullQueueRetryMs);
+    }
+    if (m_socket.state() != QLocalSocket::ConnectedState) {
         m_errorMessage = QStringLiteral("connect to '%1' failed: %2").arg(socketPath, m_socket.errorString());
+        return false;
+    }
+    if (PhosphorIpc::detail::peerCredentials(m_socket).otherUser) {
+        m_socket.abort();
+        m_errorMessage = QStringLiteral("connect to '%1' failed: the server runs as another user").arg(socketPath);
         return false;
     }
     return true;

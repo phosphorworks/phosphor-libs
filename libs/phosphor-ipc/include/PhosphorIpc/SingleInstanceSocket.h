@@ -69,16 +69,18 @@ public:
     // Tells the instance about this start. `activationToken` is the token of
     // xdg-activation, or empty. True when the instance has both. It waits
     // up to 2 seconds, as the instance can still be at its start. False
-    // tells only that the instance did not confirm it: the instance can be
-    // at its end, or its event loop does not run. In the second case it can
-    // still get the start later. Only acquire() with a time tells whether it
-    // is gone. A request over 1 MiB is refused too.
+    // tells only that the instance did not confirm it. The instance can be at
+    // its end, or run as another user. Or its event loop does not run, and it
+    // can still get the start later. Only acquire() with a time tells whether
+    // it is gone. A request over 1 MiB is refused too.
     [[nodiscard]] bool activate(const QStringList& arguments, const QString& activationToken);
 
 Q_SIGNALS:
     // Another process called activate(). Only in the instance, and from the
     // event loop. Connect to it before anything runs an event loop after
-    // acquire(): a start without a receiver is lost.
+    // acquire(): a start without a receiver is lost. No access check runs
+    // before it (IpcRouter::setAccessCheck). A slot that must not act while
+    // the session is locked checks the lock itself.
     void activated(const QStringList& arguments, const QString& activationToken);
 
 private:
