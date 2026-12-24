@@ -34,7 +34,10 @@ constexpr auto ConnectionClosed = "CONNECTION_CLOSED";
 // The request would have put more than maxPendingWriteBytes() in the
 // queue of bytes that the client has not written to the socket yet.
 constexpr auto WriteQueueFull = "WRITE_QUEUE_FULL";
-// The request line is longer than MaxRequestLineBytes, the most that the
+// The answer did not come in the time of the call. The call can have run,
+// or can still run. An answer that comes later is dropped.
+constexpr auto Timeout = "TIMEOUT";
+// The request line is longer than maxRequestLineBytes(), the most that the
 // router reads. The client did not send it.
 constexpr auto RequestTooLarge = "REQUEST_TOO_LARGE";
 // The router would refuse the request, so the client did not send it: an
@@ -112,8 +115,14 @@ namespace PhosphorIpc {
 //   - A callback is copied, and the client holds it until it runs. The
 //     client does not know the objects that a callback names: guard an
 //     object that can go away first (a QPointer).
-//   - The client has no timeout for an answer. A deferred call can wait
-//     for as long as its target takes. close() ends every wait.
+//   - A call has a time limit only when its caller gives one. It then
+//     fails with TIMEOUT, and a late answer is dropped. An answer that
+//     came, but that the client has not handled by then, is late too, for
+//     example behind many others. Without a limit a
+//     deferred call can wait for as long as its target takes. close() ends
+//     every wait.
+//   - notify() makes a call that has no answer. Nothing tells the caller
+//     whether it ran.
 //
 // Callbacks that run an event loop
 //   - This rule is for the callback of an answer of the server, and for a
@@ -122,6 +131,8 @@ namespace PhosphorIpc {
 //     client handles no further line of the server. Every later answer
 //     and event waits until it returns. A loop that waits for one of them
 //     never ends.
+//   - The time limit of a call does not wait. Its TIMEOUT comes inside such
+//     a loop, also when the answer waits behind the callback.
 //   - The end of the connection does not wait. When the connection ends
 //     inside such a loop, these come inside that loop: the answers and
 //     events that the client had received, the failures of the requests
@@ -200,10 +211,16 @@ public:
     // newline. A longer one ends the connection, so a server that never
     // ends a line cannot grow the client's memory without bound. From 1
     // to the largest qint64 less 1, and a value outside becomes the
-    // nearest of the two. The cap on a request line is not a setting. It
-    // is the router's, MaxRequestLineBytes.
+    // nearest of the two.
     void setMaxReplyLineBytes(qint64 bytes);
     [[nodiscard]] qint64 maxReplyLineBytes() const;
+
+    // The longest request line that the client sends, its newline
+    // included. At least 1, and MaxRequestLineBytes by default. The router
+    // closes a connection that sends a longer line than it reads, so give
+    // both sides the same limit (IpcRouter::setMaxRequestLineBytes).
+    void setMaxRequestLineBytes(qint64 bytes);
+    [[nodiscard]] qint64 maxRequestLineBytes() const;
 
     // How long connectToServer() waits for the connection, in
     // milliseconds. An attempt that takes longer ends as a failed one. 0
@@ -237,6 +254,10 @@ public:
     // this client was given it, where IpcRouter::socketPath() is the path
     // that a router listens on.
     [[nodiscard]] QString serverPath() const;
+    // The process ID of the server, from the kernel (SO_PEERCRED): the
+    // process that started to listen on the socket. 0 while the client is
+    // not connected, and where the platform does not tell it.
+    [[nodiscard]] qint64 serverPid() const;
 
     // The callback of each request can be empty when the answer does not
     // matter.
@@ -246,6 +267,15 @@ public:
     // is not finite (NaN, an infinity) is null on the wire, in arguments
     // and in results.
     qint64 call(const QString& target, const QString& fn, const QJsonArray& args, Callback callback = {});
+    // The same with a time limit in milliseconds, from now on, the time for
+    // the connection included. The callback gets TIMEOUT when no answer
+    // came by then. The call is not taken back: it can still run. 0 or
+    // less: no limit.
+    qint64 call(const QString& target, const QString& fn, const QJsonArray& args, Callback callback, int timeoutMs);
+    // A call that has no answer, for a caller that does not need one. It
+    // passes the same checks of the router as call(). A call that the
+    // client cannot send, or that fails, is lost without a word.
+    void notify(const QString& target, const QString& fn, const QJsonArray& args);
     // The names of the router's targets, as an array of strings.
     qint64 list(Callback callback);
     // The schema of one target (IpcSchemaGenerator.h).

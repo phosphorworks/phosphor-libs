@@ -632,11 +632,23 @@ that id. The error for a line that it could not read has no id.
 A subscribe needs no id. A subscription without one has the id 0, which no unsubscribe can name. It ends with its
 connection.
 
+### Calls without a reply
+
+A call with `"noReply": true` gets no reply and no error. The router checks it and runs it as each other call, also when
+the method defers its reply. An absent `id` alone still gets a reply. A line that the router cannot read as a request
+gets its `MALFORMED_REQUEST` also with this member. `IpcClient::notify()` sends such a call.
+
+### Bytes
+
+JSON has no type for bytes, and `variantToJson()` reads a `QByteArray` as UTF-8 text. A method that returns bytes
+returns `bytesToJson(bytes)`, which is a base64 string. `bytesFromJson(value)` gives the bytes back, and gives nothing
+for a value that is not base64 with its padding.
+
 ### Limits
 
 | Limit | Value | Past the limit |
 | --- | --- | --- |
-| Length of one request line | 1 MiB (1,048,576 bytes) | The router closes the connection. |
+| Length of one request line | 1 MiB (1,048,576 bytes), or `IpcRouter::setMaxRequestLineBytes()` | The router closes the connection. |
 | Consecutive lines that are not requests | 16 | The router closes the connection at line 17. |
 | Values in `args` | 4096 | `MALFORMED_REQUEST` |
 | Arguments of one method | 10 | `INVALID_ARG` |
@@ -678,17 +690,18 @@ The comment of the class in `IpcClient.h` is the full contract. The parts below 
 
 ### Requests
 
-`call`, `list`, `schema`, `subscribe` and `unsubscribe` each make one request.
+`call`, `notify`, `list`, `schema`, `subscribe` and `unsubscribe` each make one request.
 
 | Subject | Rule |
 | --- | --- |
-| Ids | Each request gets its own id, and the function returns it. A request from another thread gets no id and returns 0. Ids only grow, also from one connection to the next. Thus a request never takes the id of a live subscription. The id of `subscribe` is the id of the subscription. |
+| Ids | Each request gets its own id, and the function returns it. `notify` returns nothing. A request from another thread gets no id and returns 0. Ids only grow, also from one connection to the next. Thus a request never takes the id of a live subscription. The id of `subscribe` is the id of the subscription. |
 | Order | Any number of requests can be in flight. The answers can come in any order, because a deferred call answers after later calls. |
 | Callbacks | Each callback runs one time, from the event loop. It never runs inside the function that made the request. A callback can be empty. |
 | A request while the client connects | The request waits, and the client sends it when the connection is made. It fails with `CONNECTION_CLOSED` when the connection is not made. |
 | A request that the server would refuse | The client does not send it. It fails with `INVALID_REQUEST` or `REQUEST_TOO_LARGE`. |
-| Time | The client has no timeout for an answer. A deferred call can take as long as its work. The caller decides how long to wait, and `close()` ends each wait. |
-| A callback that runs an event loop | While that loop runs, the client handles no further line of the server. A loop that waits for another answer of the same client never ends. The end of the connection does not wait. Its failures and `closed()` come inside that loop. |
+| Time | `call` takes a time limit as its last argument. Without an answer in that time, the call fails with `TIMEOUT`, and the client drops a late answer. The call can still run. Without a limit, a deferred call can take as long as its work, and `close()` ends each wait. |
+| A call without an answer | `notify(target, function, args)` has no callback. Nothing tells the caller whether the call ran. |
+| A callback that runs an event loop | While that loop runs, the client handles no further line of the server. A loop that waits for another answer of the same client never ends. The time limit of a call does not wait, and its `TIMEOUT` comes inside that loop. The end of the connection does not wait. Its failures and `closed()` come inside that loop. |
 
 `IpcReply` holds the result, or an error with its code, message and detail. The code is the server's (`ErrorCode`, or
 the code that a target gave) or one of the client's. The client's codes never travel on the wire. A
@@ -699,8 +712,9 @@ apart.
 | --- | --- |
 | `NOT_CONNECTED` | The client had no connection and was not making one. |
 | `CONNECTION_CLOSED` | The connection ended before the answer came. The request can have reached the server and run. |
+| `TIMEOUT` | The answer did not come in the time limit of the call. The call can have run, or can still run. |
 | `WRITE_QUEUE_FULL` | The request does not fit in the queue of bytes that the client has not written yet. |
-| `REQUEST_TOO_LARGE` | The request line is longer than 1 MiB, the most that the server reads. |
+| `REQUEST_TOO_LARGE` | The request line is longer than the most that the server reads: 1 MiB, or `setMaxRequestLineBytes()`. |
 | `INVALID_REQUEST` | The request has an empty target, method or signal name, more than 4096 arguments, or arguments nested deeper than a JSON line holds. Or it is an `unsubscribe` with the id 0 or an id outside -2^53 to 2^53. Also a request from another thread. |
 | `MALFORMED_REPLY` | The server sent an error that has no code. |
 
@@ -711,6 +725,7 @@ apart.
 - `connectToServer` returns `false` while a connection is open or in progress.
 - `connected()` and `closed(reason)` come from the event loop. A connection that fails immediately (no socket at the
   path) leaves the client unconnected when `connectToServer` returns.
+- `serverPid()` is the process ID of the server, from the kernel.
 - A connection that is not made within the connect timeout ends as a failed connection.
 - A line of the server that is not a JSON object ends the connection. So does a line with an id that is not an
   integer. The client drops the lines that came after such a line. The client ignores an object of a type that it
@@ -736,6 +751,7 @@ apart.
 | Setting | Default | Past the limit |
 | --- | --- | --- |
 | `setMaxPendingWriteBytes` | 16 MiB | The request fails with `WRITE_QUEUE_FULL`. A server that stops reading cannot grow the client's memory. The least value is 1 byte. |
+| `setMaxRequestLineBytes` | 1 MiB | The request fails with `REQUEST_TOO_LARGE`. Give the router the same limit. |
 | `setMaxReplyLineBytes` | 64 MiB | The client ends the connection. A server that never ends a line cannot grow the client's memory. The value is from 1 byte to the largest `qint64` less 1. |
 | `setConnectTimeout` | 5000 ms | The connection attempt fails. A value of 0 or less waits without a limit. |
 

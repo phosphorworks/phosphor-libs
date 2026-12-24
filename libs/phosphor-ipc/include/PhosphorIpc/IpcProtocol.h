@@ -35,10 +35,11 @@ namespace PhosphorIpc {
 
 constexpr int ProtocolVersion = 1;
 
-// The longest request line that the router reads, its newline included.
-// The router closes a connection that sends a longer one, which fails
-// every request of that connection, so a client refuses such a request
-// before it sends it. IpcClient does.
+// The longest request line that the router reads, its newline included,
+// unless IpcRouter::setMaxRequestLineBytes() changes it. The router closes
+// a connection that sends a longer one, which fails every request of that
+// connection, so a client refuses such a request before it sends it.
+// IpcClient does (IpcClient::setMaxRequestLineBytes).
 inline constexpr qint64 MaxRequestLineBytes = 1024 * 1024;
 
 // The most arguments of a call. A method with more parameters cannot be
@@ -65,6 +66,7 @@ constexpr auto Id = "id";
 constexpr auto Target = "target";
 constexpr auto Fn = "fn";
 constexpr auto Args = "args";
+constexpr auto NoReply = "noReply";
 constexpr auto Signal = "signal";
 constexpr auto SubscriptionId = "subscriptionId";
 constexpr auto Result = "result";
@@ -176,6 +178,8 @@ struct PHOSPHORIPCCORE_EXPORT Request
     QString signalName;
     qint64 subscriptionId = 0;
     QVariantList args;
+    // A call that gets no reply and no error.
+    bool noReply = false;
 };
 
 // Parse one NDJSON line into a Request. Returns std::nullopt and
@@ -184,9 +188,11 @@ struct PHOSPHORIPCCORE_EXPORT Request
 // for call/schema/subscribe, `fn` for call, `signal` for subscribe,
 // non-zero `subscriptionId` for unsubscribe), an `id` or
 // `subscriptionId` that integerId() refuses, or an `args` value that is
-// not an array of at most MaxRequestArgs entries. An `id`, a
+// not an array of at most MaxRequestArgs entries, or a `noReply` of a call
+// that is not a boolean. An `id`, a
 // `subscriptionId` or `args` that is absent or null takes its default.
-// Callers are expected to reply with a MALFORMED_REQUEST error.
+// Callers are expected to reply with a MALFORMED_REQUEST error, also when
+// the line holds `noReply`: it is no call that they can read.
 //
 // `requestId`, when given, gets the id of the line, also when a later
 // check refuses the request, so that the error can name the request it
@@ -219,6 +225,13 @@ struct PHOSPHORIPCCORE_EXPORT Request
 // followed by '\n'. Output is UTF-8 bytes ready to push into a
 // QLocalSocket.
 [[nodiscard]] PHOSPHORIPCCORE_EXPORT QByteArray writeLine(const QJsonObject& obj);
+
+// Bytes as a string for the wire (base64), and back. variantToJson() reads a
+// QByteArray as UTF-8 text, so a method that returns bytes returns
+// bytesToJson() of them. bytesFromJson() gives nothing for a value that is
+// not a string, or is not base64 with its padding.
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT QString bytesToJson(const QByteArray& bytes);
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT std::optional<QByteArray> bytesFromJson(const QJsonValue& value);
 
 // Convert a QVariant to a JSON value. The router's call-return path and
 // IpcTarget's emitEvent path share it, so the wire JSON has one shape.

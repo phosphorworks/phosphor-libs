@@ -186,6 +186,8 @@ private:
         quint64 connectionId = 0;
         qint64 connectionPid = 0;
         qint64 requestId = 0;
+        // The client wants no answer.
+        bool noReply = false;
         // What the access check saw, on the stack of the router, and
         // whether the target asked and was told that the call is reduced,
         // and nobody was told otherwise since.

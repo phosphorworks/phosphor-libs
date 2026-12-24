@@ -4,6 +4,7 @@
 
 #include <PhosphorIpc/IpcAccess.h>
 #include <PhosphorIpc/IpcCallContext.h>
+#include <PhosphorIpc/IpcProtocol.h>
 #include <PhosphorIpc/phosphoripccore_export.h>
 
 #include <QByteArray>
@@ -207,6 +208,14 @@ public:
     // connection. 0 (the default) and below: no limit.
     void setMaxConnections(int max);
     [[nodiscard]] int maxConnections() const;
+    // The longest request line that the router reads, its newline included.
+    // At least 1, and MaxRequestLineBytes (1 MiB) by default. It holds for
+    // the open connections too. A client that sends a longer line loses its
+    // connection, so give the clients the same limit
+    // (IpcClient::setMaxRequestLineBytes). Each connection can take that
+    // much memory.
+    void setMaxRequestLineBytes(qint64 bytes);
+    [[nodiscard]] qint64 maxRequestLineBytes() const;
     // The client connections open now: accepted, and not closed yet.
     [[nodiscard]] int connectionCount() const;
 
@@ -471,12 +480,20 @@ private:
     friend class IpcCallContext;
     friend class IpcPendingReply;
 
+    // How the client made a call: the id for the answer, and whether it
+    // wants none.
+    struct CallRequest
+    {
+        qint64 id = 0;
+        bool noReply = false;
+    };
+
     // A deferred call waiting for its answer: where the answer goes, and
     // what the access check needs to decide about it again.
     struct PendingCall
     {
         IpcCallInfo info;
-        qint64 requestId = 0;
+        CallRequest request;
         // Whether the target asked the pending reply and was told that the
         // call is reduced, and nobody was told otherwise since.
         bool toldReduced = false;
@@ -498,11 +515,12 @@ private:
         QJsonObject detail;
     };
 
-    // invoke() for a call from `connection` (an id of 0: none) with
-    // request id `requestId`, as the wire dispatcher makes it. Sets
+    // invoke() for the call `request` from `connection` (an id of 0:
+    // none), as the wire dispatcher makes it. Sets
     // `*error` for each outcome but Ok and Deferred.
     QVariant invokeCall(const QString& target, const QString& fn, const QVariantList& args,
-                        const Connection& connection, qint64 requestId, InvokeOutcome* outcome, CallError* error);
+                        const Connection& connection, const CallRequest& request, InvokeOutcome* outcome,
+                        CallError* error);
     // Registers the running call's pending reply. Called by
     // IpcCallContext::deferReply for a call from a connection. Past
     // MaxPendingCallsPerConnection it fails the call instead and returns a
@@ -540,6 +558,9 @@ private:
     std::optional<PendingCall> takePendingCall(quint64 token);
     // The open connection with this id, or nullptr.
     [[nodiscard]] QLocalSocket* connectedSocket(quint64 connectionId) const;
+    // The same for the answer of a pending call. nullptr for a call that
+    // wants no answer.
+    [[nodiscard]] QLocalSocket* socketForAnswer(const PendingCall& pending) const;
     // Book a closed connection for connectionClosed, which the event loop
     // (or the destructor) sends in announceClosedConnections.
     void connectionGone(quint64 connectionId);
@@ -602,6 +623,8 @@ private:
     // deletes the socket afterwards when it closed meanwhile.
     void handleClientReadyRead(QLocalSocket* socket);
     void readFrames(QLocalSocket* socket);
+    // Handles what `socket` holds, from the event loop.
+    void readLater(QLocalSocket* socket);
     void handleClientDisconnected(QLocalSocket* socket);
     // Deletes a closed socket from the event loop, once no dispatch on
     // it is on the stack.
@@ -675,6 +698,7 @@ private:
     QHash<quint64, QPointer<QLocalSocket>> m_socketByConnectionId;
     // setMaxConnections; 0: no limit.
     int m_maxConnections = 0;
+    qint64 m_maxRequestLineBytes = MaxRequestLineBytes;
     // Deferred calls that wait for their answer, by pending-reply token,
     // and the tokens of each connection's calls. A connection's entries go
     // when it closes.
