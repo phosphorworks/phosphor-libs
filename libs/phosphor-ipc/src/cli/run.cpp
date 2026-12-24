@@ -73,7 +73,8 @@ const QStringList& commands()
 // Subcommands to come. No target has their names.
 bool isReserved(const QString& command)
 {
-    return command == QLatin1String("help") || command == QLatin1String("completion");
+    return command == QLatin1String("batch") || command == QLatin1String("help")
+        || command == QLatin1String("completion");
 }
 
 // Runs a subcommand, or the call `command` FUNCTION. Nothing for a word that
