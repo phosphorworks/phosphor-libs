@@ -9,6 +9,7 @@
 #include <QMetaMethod>
 #include <QMetaObject>
 #include <QObject>
+#include <QString>
 #include <QVariant>
 #include <QtTypes>
 
@@ -23,7 +24,8 @@ class QLocalSocket;
 // only), and the router's per-connection resource caps, kept together
 // so the limits a client can run into are listed in one place (the
 // deferred-call cap, which targets document, is public in IpcRouter.h).
-// ipcclient.cpp takes peerCredentials() from here.
+// ipcclient.cpp and ipcreconnectingclient.cpp take the socket helpers from
+// here.
 // Not installed; consumers see only the public IpcRouter API.
 namespace PhosphorIpc::detail {
 
@@ -70,6 +72,10 @@ struct PeerCredentials
     bool otherUser = false;
 };
 [[nodiscard]] PeerCredentials peerCredentials(const QLocalSocket& socket);
+
+// Where QLocalServer and QLocalSocket put the socket of `name`: a path as it
+// is, and any other name in the temporary directory.
+[[nodiscard]] QString socketFilePath(const QString& name);
 
 // First method index that counts as user-declared on `object`.
 // For a plain QObject-derived target the floor is QObject's own

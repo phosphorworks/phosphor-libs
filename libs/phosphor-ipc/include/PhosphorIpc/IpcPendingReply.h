@@ -132,6 +132,8 @@ public:
     // access check stopped the result (the client then has its error), and
     // off the router's thread. A client that went away before the router
     // noticed loses a reply that returned true.
+    // Also false for the query of a subscribe when the router refuses the
+    // subscription, or when the client ended it meanwhile.
     bool finish(const QJsonValue& result = QJsonValue());
 
     // Sends {"type":"error","id":<request id>,"code":"CALL_FAILED",

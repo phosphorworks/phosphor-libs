@@ -12,6 +12,7 @@
 #include <PhosphorIpc/IpcEngine.h>
 #include <PhosphorIpc/IpcPendingReply.h>
 #include <PhosphorIpc/IpcProtocol.h>
+#include <PhosphorIpc/IpcReconnectingClient.h>
 #include <PhosphorIpc/IpcRouter.h>
 #include <PhosphorIpc/IpcSchemaGenerator.h>
 #include <PhosphorIpc/IpcTarget.h>

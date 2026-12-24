@@ -67,6 +67,7 @@ constexpr auto Target = "target";
 constexpr auto Fn = "fn";
 constexpr auto Args = "args";
 constexpr auto NoReply = "noReply";
+constexpr auto Query = "query";
 constexpr auto Signal = "signal";
 constexpr auto SubscriptionId = "subscriptionId";
 constexpr auto Result = "result";
@@ -105,7 +106,8 @@ constexpr auto Error = "error";
 // code. A target can also define a code of its own for a case that this
 // list does not have. Its documentation then lists the code. The router
 // also sends SESSION_LOCKED and ACCESS_DENIED for the access check
-// (IpcRouter::setAccessCheck).
+// (IpcRouter::setAccessCheck), and CANCELED for a subscribe with a query
+// that an unsubscribe ends before the answer.
 namespace ErrorCode {
 constexpr auto NoSuchTarget = "NO_SUCH_TARGET";
 constexpr auto NoSuchFn = "NO_SUCH_FN";
@@ -147,7 +149,7 @@ constexpr auto NotConfirmed = "NOT_CONFIRMED";
 constexpr auto Unavailable = "UNAVAILABLE";
 // The object exists, but cannot do this.
 constexpr auto NotSupported = "NOT_SUPPORTED";
-// The user or an app stopped the action.
+// The user, an app or the client itself stopped the action.
 constexpr auto Canceled = "CANCELED";
 // The file was not written.
 constexpr auto WriteFailed = "WRITE_FAILED";
@@ -172,6 +174,8 @@ struct PHOSPHORIPCCORE_EXPORT Request
     QString type;
     qint64 id = 0;
     QString target;
+    // The function of a call, or of the `query` of a subscribe. Empty for a
+    // subscribe without a query. `args` belongs to it.
     QString fn;
     // Spelled `signalName`, not `signal`, to stay clear of the Qt keyword
     // `signals` and of signal() from <csignal>.
@@ -189,7 +193,8 @@ struct PHOSPHORIPCCORE_EXPORT Request
 // non-zero `subscriptionId` for unsubscribe), an `id` or
 // `subscriptionId` that integerId() refuses, or an `args` value that is
 // not an array of at most MaxRequestArgs entries, or a `noReply` of a call
-// that is not a boolean. An `id`, a
+// that is not a boolean, or a `query` of a subscribe that is not an object
+// with a non-empty `fn` and valid `args`. An `id`, a
 // `subscriptionId` or `args` that is absent or null takes its default.
 // Callers are expected to reply with a MALFORMED_REQUEST error, also when
 // the line holds `noReply`: it is no call that they can read.

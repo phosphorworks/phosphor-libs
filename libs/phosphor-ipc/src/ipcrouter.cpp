@@ -76,16 +76,6 @@ bool isStaleSocket(const QString& path)
     return probe.error() == QLocalSocket::ConnectionRefusedError;
 }
 
-// Where QLocalServer::listen(name) puts the socket of `name`: a path as
-// it is, and any other name in the temporary directory.
-QString socketFilePath(const QString& name)
-{
-    if (name.startsWith(QLatin1Char('/'))) {
-        return name;
-    }
-    return QDir::cleanPath(QDir::tempPath()) + QLatin1Char('/') + name;
-}
-
 // False when `value` is a number that the integer or float type
 // `expected` cannot hold. QVariant::convert() succeeds for such a number
 // and wraps it: 4294967297 becomes 1 for an int, and -1 becomes
@@ -301,6 +291,14 @@ IpcRouter::~IpcRouter()
     announceClosedConnections();
 }
 
+QString detail::socketFilePath(const QString& name)
+{
+    if (name.startsWith(QLatin1Char('/'))) {
+        return name;
+    }
+    return QDir::cleanPath(QDir::tempPath()) + QLatin1Char('/') + name;
+}
+
 // struct ucred is Linux's: the BSDs that have SO_PEERCRED answer it with
 // another struct, and there the socket mode is the only check.
 detail::PeerCredentials detail::peerCredentials(const QLocalSocket& socket)
@@ -437,7 +435,7 @@ bool IpcRouter::start(const QString& socketPath)
     // systemd systems; the mode protects the socket where it is not, for
     // a runtime directory such as /tmp.
     m_server = std::make_unique<QLocalServer>(this);
-    const QString file = socketFilePath(resolved);
+    const QString file = detail::socketFilePath(resolved);
     struct stat bound{};
     QString error;
     if (!listenPrivately(*m_server, file, &bound, &error)) {
@@ -1127,6 +1125,8 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
     call.connectionPid = connection.pid;
     call.requestId = request.id;
     call.noReply = request.noReply;
+    call.signalName = request.signalName;
+    call.signalObject = request.object;
     call.info = &info;
     bool ok = false;
     bool resultTooDeep = false;
@@ -1535,44 +1535,11 @@ void IpcRouter::dispatch(QLocalSocket* socket, const QByteArray& line)
         return;
     }
     if (req.type == QLatin1String(RequestType::Call)) {
-        // readFrames dispatches only for an open socket, and the router
-        // knows the id of every one.
-        const Connection connection = m_connectionBySocket.value(socket);
-        const quint64 connectionId = connection.id;
-        Q_ASSERT(connectionId != 0);
-        InvokeOutcome outcome = InvokeOutcome::Ok;
-        CallError error;
-        const QVariant result =
-            invokeCall(req.target, req.fn, req.args, connection, CallRequest{req.id, req.noReply}, &outcome, &error);
-        // The call ran, or failed, and its client does not want to know.
-        if (req.noReply) {
-            return;
-        }
-        // The method may have closed the connection (stop(), or sendEvent
-        // past the output limit). Its answer has nowhere to go.
-        if (socket->state() != QLocalSocket::ConnectedState) {
-            return;
-        }
-        if (outcome == InvokeOutcome::Deferred) {
-            if (connectionId == 0) {
-                // A deferral needs the connection's id, and without one
-                // the pending reply held no call: nothing would answer.
-                socket->write(writeLine(buildError(req.id, QString::fromUtf8(ErrorCode::CallAbandoned),
-                                                   QStringLiteral("the call came from an unknown connection"))));
-            }
-            // Otherwise the pending reply answers the call later, or did
-            // already.
-            return;
-        }
-        if (outcome != InvokeOutcome::Ok) {
-            socket->write(writeLine(buildError(req.id, error.code, error.message, error.detail)));
-            return;
-        }
-        socket->write(writeLine(buildReply(req.id, variantToJson(result))));
+        runCall(socket, req, CallRequest{.id = req.id, .noReply = req.noReply});
         return;
     }
     if (req.type == QLatin1String(RequestType::Subscribe)) {
-        handleSubscribe(socket, req.id, req.target, req.signalName);
+        handleSubscribe(socket, req);
         return;
     }
     if (req.type == QLatin1String(RequestType::Unsubscribe)) {
@@ -1581,6 +1548,60 @@ void IpcRouter::dispatch(QLocalSocket* socket, const QByteArray& line)
     }
     socket->write(writeLine(buildError(req.id, QString::fromUtf8(ErrorCode::MalformedRequest),
                                        QStringLiteral("unknown request type '%1'").arg(req.type))));
+}
+
+void IpcRouter::runCall(QLocalSocket* socket, const Request& req, const CallRequest& request)
+{
+    // readFrames dispatches only for an open socket, and the router knows
+    // the id of every one.
+    const Connection connection = m_connectionBySocket.value(socket);
+    Q_ASSERT(connection.id != 0);
+    InvokeOutcome outcome = InvokeOutcome::Ok;
+    CallError error;
+    const QVariant result = invokeCall(req.target, req.fn, req.args, connection, request, &outcome, &error);
+    // The call ran, or failed, and its client does not want to know. Or the
+    // method closed the connection (stop(), or sendEvent past the output
+    // limit), and its answer has nowhere to go.
+    if (request.noReply || socket->state() != QLocalSocket::ConnectedState) {
+        return;
+    }
+    if (outcome == InvokeOutcome::Deferred) {
+        if (connection.id == 0) {
+            // A deferral needs the connection's id, and without one the
+            // pending reply held no call: nothing would answer.
+            socket->write(writeLine(buildError(request.id, QString::fromUtf8(ErrorCode::CallAbandoned),
+                                               QStringLiteral("the call came from an unknown connection"))));
+        }
+        // Otherwise the pending reply answers the call later, or did
+        // already.
+        return;
+    }
+    if (outcome != InvokeOutcome::Ok) {
+        socket->write(writeLine(buildError(request.id, error.code, error.message, error.detail)));
+        return;
+    }
+    sendResult(socket, req.target, request, variantToJson(result));
+}
+
+bool IpcRouter::sendResult(QLocalSocket* socket, const QString& targetName, const CallRequest& request,
+                           const QJsonValue& result)
+{
+    if (!request.signalName.isEmpty()) {
+        // Again: the query can have run an event loop, or answers only now.
+        std::optional<CallError> error = subscriptionError(socket, request.id, targetName, request.signalName);
+        if (!error && target(targetName) != request.object) {
+            error = CallError{QString::fromUtf8(ErrorCode::NoSuchTarget),
+                              QStringLiteral("target '%1' went away before its query answered").arg(targetName),
+                              {}};
+        }
+        if (error) {
+            socket->write(writeLine(buildError(request.id, error->code, error->message, error->detail)));
+            return false;
+        }
+        addSubscription(socket, request.id, targetName, request.signalName);
+    }
+    socket->write(writeLine(buildReply(request.id, result)));
+    return true;
 }
 
 IpcPendingReply IpcRouter::deferCall(IpcCallContext::Call& call)
@@ -1607,7 +1628,8 @@ IpcPendingReply IpcRouter::deferCall(IpcCallContext::Call& call)
         return IpcPendingReply(this, *call.info);
     }
     const quint64 token = ++m_lastPendingToken;
-    m_pendingCalls.insert(token, PendingCall{*call.info, CallRequest{call.requestId, call.noReply}});
+    m_pendingCalls.insert(
+        token, PendingCall{*call.info, CallRequest{call.requestId, call.noReply, call.signalName, call.signalObject}});
     tokens.insert(token);
     call.pendingToken = token;
     return IpcPendingReply(this, token, *call.info);
@@ -1646,8 +1668,7 @@ bool IpcRouter::finishPendingCall(quint64 token, const QJsonValue& result)
         socket->write(writeLine(buildError(pending->request.id, refusal->code, refusal->message, refusal->detail)));
         return false;
     }
-    socket->write(writeLine(buildReply(pending->request.id, result)));
-    return true;
+    return sendResult(socket, pending->info.target, pending->request, result);
 }
 
 bool IpcRouter::isReducedNow(const IpcCallInfo& info) const
