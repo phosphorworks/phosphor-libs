@@ -149,6 +149,9 @@ after a failed load, the backend keeps its last readable document. It also sets 
 refuses flushes and migrations until a clean reload. This protects an editor that empties the file before writing in
 place. `reload()` returns an empty string for a blank file, so callers check `blankFile()` and `loadFailed()` as well.
 
+`loadedFileHash()` is the SHA-256 of the bytes that the last load read. A program that wrote the file compares it with
+the hash of its own bytes to know that this backend read them.
+
 A caller that reloads immediately constructs the backend with `JsonBackend::Load::Deferred`. The backend then reads
 and reports the file one time. Until that first reload, the backend is empty and refuses writes. For a
 machine-written file with no data worth keeping, call `setOverwriteUnreadable(true)` to turn this protection off.

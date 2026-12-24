@@ -9,6 +9,7 @@
 #include <PhosphorFsLoader/FileLock.h>
 
 #include <QColor>
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -393,8 +394,10 @@ enum class DiskRead {
 
 /// Read and parse @p path into @p out. For Unreadable, the reason goes to
 /// @p problem when the caller reports it itself, else to the log, naming what
-/// @p consequence then happens.
-DiskRead readDocument(const QString& path, QJsonObject& out, const char* consequence, QString* problem = nullptr)
+/// @p consequence then happens. @p contentHash gets the SHA-256 of the bytes of
+/// the file, parsed or not, and it becomes empty when no file was read.
+DiskRead readDocument(const QString& path, QJsonObject& out, const char* consequence, QString* problem = nullptr,
+                      QByteArray* contentHash = nullptr)
 {
     const auto unreadable = [&](const QString& reason) {
         if (problem) {
@@ -404,14 +407,22 @@ DiskRead readDocument(const QString& path, QJsonObject& out, const char* consequ
         }
         return DiskRead::Unreadable;
     };
+    if (contentHash) {
+        contentHash->clear();
+    }
     QFile f(path);
     if (!f.exists()) {
         return DiskRead::Missing;
     }
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (!f.open(QIODevice::ReadOnly)) {
         return unreadable(QStringLiteral("%1 cannot be read: %2").arg(path, f.errorString()));
     }
-    const QByteArray bytes = f.readAll();
+    QByteArray bytes = f.readAll();
+    if (contentHash) {
+        *contentHash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+    }
+    // As QIODevice::Text does it, but after the hash.
+    bytes.replace('\r', "");
     if (bytes.trimmed().isEmpty()) {
         out = QJsonObject();
         return DiskRead::Blank;
@@ -619,6 +630,8 @@ struct JsonBackend::Data
     bool notLoaded = false;
     /// The most recent load found a file of only white space (see blankFile).
     bool blank = false;
+    /// See loadedFileHash.
+    QByteArray loadedHash;
     /// setOverwriteUnreadable: a failed load does not block writes.
     bool overwriteUnreadable = false;
     /// The document that the changes of this process are measured from:
@@ -1204,7 +1217,7 @@ void JsonBackend::loadFromDisk(QString* problem)
     // deliberate delete), and starting empty with writes allowed is correct.
     d->notLoaded = false;
     QJsonObject doc;
-    const DiskRead read = readDocument(d->filePath, doc, "keeping the last readable state", problem);
+    const DiskRead read = readDocument(d->filePath, doc, "keeping the last readable state", problem, &d->loadedHash);
     d->blank = read == DiskRead::Blank;
     switch (read) {
     case DiskRead::Missing:
@@ -1264,6 +1277,11 @@ bool JsonBackend::loadFailed() const
 bool JsonBackend::blankFile() const
 {
     return d->blank;
+}
+
+QByteArray JsonBackend::loadedFileHash() const
+{
+    return d->loadedHash;
 }
 
 void JsonBackend::markDirty()
@@ -1920,11 +1938,14 @@ bool JsonBackend::applyMigration(const Schema& schema)
     // never leaves the backend's live root half-transformed. On success the
     // whole snapshot goes into place. On failure the live state keeps the
     // pre-migration shape.
+    QByteArray snapshotHash = d->loadedHash;
     auto readSnapshotForMigration = [&]() -> std::optional<QJsonObject> {
         QJsonObject snap = d->root;
+        snapshotHash = d->loadedHash;
         if (!d->dirty && !d->loadFailed) {
             QJsonObject current;
-            switch (readDocument(d->filePath, current, "not migrating it")) {
+            QByteArray currentHash;
+            switch (readDocument(d->filePath, current, "not migrating it", nullptr, &currentHash)) {
             case DiskRead::Unreadable:
                 if (!d->overwriteUnreadable) {
                     d->loadFailed = true;
@@ -1935,6 +1956,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
             case DiskRead::Missing:
             case DiskRead::Ok:
                 snap = current;
+                snapshotHash = currentHash;
                 break;
             case DiskRead::Blank:
                 if (!d->overwriteUnreadable && hasPriorSettings(d->lastGoodRoot, d->versionStampKey)) {
@@ -1978,6 +2000,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
             clearDirty();
             d->lastGoodRoot = d->root;
             d->base = d->root;
+            d->loadedHash = snapshotHash;
         }
         return true;
     }
@@ -2016,6 +2039,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
             clearDirty();
             d->lastGoodRoot = d->root;
             d->base = d->root;
+            d->loadedHash = snapshotHash;
         }
         return true;
     }
@@ -2036,6 +2060,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
     clearDirty();
     d->lastGoodRoot = d->root;
     d->base = d->root;
+    d->loadedHash = snapshotHash;
     return true;
 }
 

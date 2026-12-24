@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-config: add `JsonBackend::loadedFileHash()`, the SHA-256 of the bytes that the last load read. A program that
+  wrote the file can then know that another one read it.
+  ([workspace#200](https://github.com/phosphorworks/workspace/issues/200))
 - phosphor-rules: add `RuleStore::commitAllRules()`. It writes the file first, and keeps the old rules in memory when
   the write fails.
   ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))

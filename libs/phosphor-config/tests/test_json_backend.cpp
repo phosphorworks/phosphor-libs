@@ -5,6 +5,7 @@
 #include <PhosphorConfig/JsonBackend.h>
 #include <PhosphorConfig/Schema.h>
 
+#include <QCryptographicHash>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -1545,6 +1546,10 @@ private Q_SLOTS:
         };
 
         QVERIFY(b.applyMigration(schema));
+        QFile migrated(m_path);
+        QVERIFY(migrated.open(QIODevice::ReadOnly));
+        QCOMPARE(b.loadedFileHash(), QCryptographicHash::hash(migrated.readAll(), QCryptographicHash::Sha256).toHex());
+        migrated.close();
         QVERIFY(!b.isDirty());
         QCOMPARE(b.jsonRootSnapshot(), object(R"({"New":{"a":1,"fromPeer":7},"_version":2})"));
 
@@ -1681,6 +1686,41 @@ private Q_SLOTS:
         QVERIFY(b.applyMigration(stalled));
         QVERIFY(!b.jsonRootSnapshot().contains(QStringLiteral("corrupted")));
         QCOMPARE(b.jsonRootSnapshot(), object(R"({"G":{"v":11},"_version":2})"));
+    }
+
+    /// The hash is the one of the bytes in the file, and a write of the backend
+    /// is no load.
+    void loadedFileHash_isTheHashOfTheBytes()
+    {
+        const auto hashOf = [](const QByteArray& bytes) {
+            return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+        };
+        JsonBackend b(m_path);
+        QVERIFY(b.loadedFileHash().isEmpty());
+        for (const QByteArray& bytes : {QByteArray("{\"G\":{\"v\":1}}"), QByteArray("{\r\n \"G\": {\"v\": 2}\r\n}\r\n"),
+                                        QByteArray("{ broken"), QByteArray("\n"), QByteArray("")}) {
+            QVERIFY(writeFile(m_path, bytes));
+            b.reload();
+            QCOMPARE(b.loadedFileHash(), hashOf(bytes));
+        }
+        const QByteArray good("{\"G\":{\"v\":3}}");
+        QVERIFY(writeFile(m_path, good));
+        b.reparseConfiguration();
+        b.group(QStringLiteral("G"))->writeInt(QStringLiteral("v"), 4);
+        QVERIFY(b.commit());
+        QCOMPARE(b.loadedFileHash(), hashOf(good));
+        QCOMPARE(JsonBackend(m_path).loadedFileHash().size(), 64);
+        QVERIFY(QFile::remove(m_path));
+        b.reparseConfiguration();
+        QVERIFY(b.loadedFileHash().isEmpty());
+    }
+
+    /// Each carriage return goes before the parser sees it, also in a text.
+    void carriageReturn_isNoPartOfAValue()
+    {
+        QVERIFY(writeFile(m_path, QByteArray("{\"G\":{\"v\":\"a\r\nb\"}}\r\n")));
+        JsonBackend b(m_path);
+        QCOMPARE(b.group(QStringLiteral("G"))->readString(QStringLiteral("v")), QStringLiteral("a\nb"));
     }
 
 private:
