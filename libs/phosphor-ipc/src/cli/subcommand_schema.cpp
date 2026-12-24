@@ -15,30 +15,19 @@
 
 namespace PhosphorIpcCli {
 
-int runSchema(QStringList args, QString socketPath)
+int runSchema(const QStringList& args, const QString& socketPath)
 {
     QTextStream out(stdout);
     QTextStream err(stderr);
-    QString socketErr;
-    const QString lateSocket = stripSocketFlag(args, &socketErr);
-    if (!socketErr.isEmpty()) {
-        err << programName() << " schema: " << socketErr << "\n";
-        return ExitUsage;
-    }
-    if (!lateSocket.isEmpty()) {
-        socketPath = lateSocket;
-    }
-
+    const QString command = QStringLiteral("schema");
     if (args.size() != 1) {
-        err << programName() << " schema: expects exactly one argument: <target>\n";
-        return ExitUsage;
+        return failUsage(command, QStringLiteral("expects exactly one argument: <target>"));
     }
     const QString target = args.first();
 
     Client client;
     if (!client.connectTo(socketPath)) {
-        err << programName() << " schema: " << client.errorMessage() << "\n";
-        return ExitError;
+        return failClient(command, client);
     }
 
     QJsonObject req;
@@ -48,32 +37,21 @@ int runSchema(QStringList args, QString socketPath)
 
     const auto resp = client.request(req);
     if (!resp.has_value()) {
-        err << programName() << " schema: " << client.errorMessage() << "\n";
-        return ExitError;
+        return failClient(command, client);
     }
-    if (resp->value(QLatin1String(PhosphorIpc::Field::Type)).toString()
-        == QLatin1String(PhosphorIpc::ResponseType::Error)) {
-        err << programName()
-            << " schema: " << sanitiseForSingleLine(resp->value(QLatin1String(PhosphorIpc::Field::Code)).toString())
-            << ": " << sanitiseForSingleLine(resp->value(QLatin1String(PhosphorIpc::Field::Message)).toString())
-            << "\n";
-        return ExitError;
+    if (isErrorFrame(*resp)) {
+        return printServerError(command, *resp);
     }
     const QJsonValue resultValue = resp->value(QLatin1String(PhosphorIpc::Field::Result));
     if (!resultValue.isObject()) {
         // Defensive: server contract is `result` is the schema
         // object. A non-object result is a protocol violation that
         // would otherwise pretty-print as `{}` with exit 0,
-        // silently misleading. Exit 3 so scripts can tell.
+        // silently misleading.
         err << programName() << " schema: protocol error: server returned non-object result\n";
         return ExitError;
     }
-    // QJsonDocument::toJson escapes ASCII control bytes per the JSON
-    // spec, so the indented output is terminal-safe without further
-    // sanitization. Indented mode already appends a trailing '\n',
-    // so no explicit newline suffix is needed (Compact would
-    // require one, but we use Indented here).
-    out << QString::fromUtf8(QJsonDocument(resultValue.toObject()).toJson(QJsonDocument::Indented));
+    out << jsonForTerminal(QJsonDocument(resultValue.toObject()), QJsonDocument::Indented);
     return ExitSuccess;
 }
 

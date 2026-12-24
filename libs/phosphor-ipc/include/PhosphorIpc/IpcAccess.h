@@ -106,8 +106,8 @@ struct IpcFunctionInfo
     // function while the session is locked.
     std::optional<IpcLockClass> lockClass = {};
     // How long the answer can take, in milliseconds. A client can wait that
-    // long. The router does not enforce it: the schema gives it to clients.
-    // The call subcommand of PhosphorIpcCli does not read it. 0: not given.
+    // long, and PhosphorIpcCli does. The router does not enforce it: the
+    // schema gives it to clients. 0: not given.
     int timeoutMs = 0;
     QString description = {};
     // In any order: the schema finds each by its name.

@@ -12,32 +12,100 @@
 #include <QStringList>
 #include <QTextStream>
 
+#include <optional>
+
 namespace PhosphorIpcCli {
 
 namespace {
 
 void printUsage(const Program& program, QTextStream& out)
 {
-    out << "usage: " << program.name << " [--socket PATH] <subcommand> [args]\n";
+    const auto has = [&program](const char* command) {
+        return !program.disabledCommands.contains(QLatin1String(command));
+    };
+    out << "usage: " << program.name << " [--socket PATH] TARGET FUNCTION [VALUE...] [options]\n"
+        << "       " << program.name << " [--socket PATH] <subcommand> [args]\n";
     if (!program.description.isEmpty()) {
         out << program.description << "\n";
     }
-    out << "\nSubcommands:\n"
-        << "  call <target>.<fn> [--arg name=value ...] [--timeout SECONDS]\n"
-        << "      Invoke a function on a target and print its return value. Waits\n"
-        << "      2 seconds for the answer by default, and without a limit for\n"
-        << "      --timeout 0. Events the target sends to the call go to stderr.\n"
-        << "  list\n"
-        << "      Print every registered target id, one per line.\n"
-        << "  schema <target>\n"
-        << "      Pretty-print the target's JSON Schema.\n"
-        << "  subscribe <target>.<signal>\n"
-        << "      Stream JSON events for a signal until Ctrl+C.\n\n"
-        << "Options:\n"
-        << "  --socket PATH, -s PATH  Talk to the socket at PATH.\n";
+    out << "\nTARGET FUNCTION invokes a function on a target and prints its return value.\n"
+        << "Events the target sends to the call go to stderr.\n"
+        << "\nSubcommands:\n";
+    if (has("call")) {
+        out << "  call <target>.<fn> [VALUE...] [options]\n"
+            << "      The same as TARGET FUNCTION.\n";
+    }
+    if (has("list")) {
+        out << "  list\n"
+            << "      Print every registered target id, one per line.\n";
+    }
+    if (has("schema")) {
+        out << "  schema <target>\n"
+            << "      Pretty-print the target's JSON Schema.\n";
+    }
+    if (has("subscribe")) {
+        out << "  subscribe <target>.<signal>\n"
+            << "      Stream JSON events for a signal until Ctrl+C.\n";
+    }
+    out << "\nOptions of a call:\n"
+        << "  --arg NAME=VALUE, -a NAME=VALUE  Give an argument by its name.\n"
+        << "  --string NAME=VALUE              The same, and VALUE is text.\n"
+        << "  --timeout SECONDS                Wait that long, 0 without a limit. The default\n"
+        << "                                   is the time of the function, else 2 seconds.\n"
+        << "  --                               The words after it are values.\n"
+        << "\nOptions:\n"
+        << "  --socket PATH, -s PATH  Talk to the socket at PATH.\n"
+        << "\nExit codes: 0 success, 1 error, 2 wrong usage, 3 no connection (the call did\n"
+        << "not go out), 4 no answer in time (the call can still run).\n";
     if (!program.socketHelp.isEmpty()) {
         out << "\n" << program.socketHelp << "\n";
     }
+}
+
+// The generic subcommands.
+const QStringList& commands()
+{
+    static const QStringList names{QStringLiteral("call"), QStringLiteral("list"), QStringLiteral("schema"),
+                                   QStringLiteral("subscribe")};
+    return names;
+}
+
+// Subcommands to come. No target has their names.
+bool isReserved(const QString& command)
+{
+    return command == QLatin1String("help") || command == QLatin1String("completion");
+}
+
+// Runs a subcommand, or the call `command` FUNCTION. Nothing for a word that
+// is neither.
+std::optional<int> dispatch(const QString& command, const QStringList& args, const QString& socketPath,
+                            const QStringList& disabledCommands)
+{
+    if (disabledCommands.contains(command)) {
+        return std::nullopt;
+    }
+    if (command == QLatin1String("call")) {
+        return runCall(args, socketPath);
+    }
+    if (command == QLatin1String("list")) {
+        return runList(args, socketPath);
+    }
+    if (command == QLatin1String("schema")) {
+        return runSchema(args, socketPath);
+    }
+    if (command == QLatin1String("subscribe")) {
+        return runSubscribe(args, socketPath);
+    }
+    if (isReserved(command) || command.isEmpty() || command.startsWith(QLatin1Char('-')) || args.isEmpty()
+        || args.first().isEmpty() || args.first().startsWith(QLatin1Char('-'))) {
+        return std::nullopt;
+    }
+    return callFunction(command, args.first(), args.mid(1), socketPath);
+}
+
+QString unknownCommand(const QString& command)
+{
+    return QStringLiteral("unknown subcommand '%1', and no TARGET FUNCTION").arg(command);
 }
 
 } // namespace
@@ -75,8 +143,7 @@ int run(const Program& program, int argc, char** argv)
     QString socketErr;
     QString socketPathCli = stripSocketFlag(args, &socketErr);
     if (!socketErr.isEmpty()) {
-        err << programName() << ": " << socketErr << "\n";
-        return ExitUsage;
+        return failUsage({}, socketErr);
     }
 
     if (args.isEmpty() || args.front() == QLatin1String("--help") || args.front() == QLatin1String("-h")
@@ -95,8 +162,7 @@ int run(const Program& program, int argc, char** argv)
     socketErr.clear();
     const QString postSubcommandSocket = stripSocketFlag(args, &socketErr);
     if (!socketErr.isEmpty()) {
-        err << programName() << ": " << socketErr << "\n";
-        return ExitUsage;
+        return failUsage({}, socketErr);
     }
     if (!postSubcommandSocket.isEmpty()) {
         socketPathCli = postSubcommandSocket;
@@ -104,37 +170,34 @@ int run(const Program& program, int argc, char** argv)
     const QString socketPath =
         !socketPathCli.isEmpty() ? socketPathCli : (program.defaultSocket ? program.defaultSocket() : QString());
 
-    if (!isCommand(subcommand)) {
-        err << programName() << ": unknown subcommand '" << sanitiseForSingleLine(subcommand) << "'\n";
-        printUsage(program, err);
-        return ExitUsage;
+    if (const std::optional<int> code = dispatch(subcommand, args, socketPath, program.disabledCommands)) {
+        return *code;
     }
-    return runCommand(program.name, subcommand, args, socketPath);
+    const int code = failUsage({}, unknownCommand(subcommand));
+    printUsage(program, err);
+    return code;
 }
 
 bool isCommand(const QString& command)
 {
-    return command == QLatin1String("call") || command == QLatin1String("list") || command == QLatin1String("schema")
-        || command == QLatin1String("subscribe");
+    return commands().contains(command);
 }
 
-int runCommand(const QString& programName, const QString& command, const QStringList& args, const QString& socketPath)
+int runCommand(const QString& programName, const QString& command, const QStringList& args, const QString& socketPath,
+               const QStringList& disabledCommands)
 {
     setProgramName(programName);
-    if (command == QLatin1String("call")) {
-        return runCall(args, socketPath);
+    QStringList words = args;
+    QString error;
+    const QString givenPath = stripSocketFlag(words, &error);
+    if (!error.isEmpty()) {
+        return failUsage(command, error);
     }
-    if (command == QLatin1String("list")) {
-        return runList(args, socketPath);
+    if (const std::optional<int> code =
+            dispatch(command, words, givenPath.isEmpty() ? socketPath : givenPath, disabledCommands)) {
+        return *code;
     }
-    if (command == QLatin1String("schema")) {
-        return runSchema(args, socketPath);
-    }
-    if (command == QLatin1String("subscribe")) {
-        return runSubscribe(args, socketPath);
-    }
-    QTextStream(stderr) << programName << ": unknown subcommand '" << sanitiseForSingleLine(command) << "'\n";
-    return ExitUsage;
+    return failUsage({}, unknownCommand(command));
 }
 
 } // namespace PhosphorIpcCli

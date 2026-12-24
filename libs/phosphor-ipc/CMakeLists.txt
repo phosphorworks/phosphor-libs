@@ -193,6 +193,8 @@ set(phosphoripccli_public_HDRS
 
 add_library(PhosphorIpcCli SHARED
     ${phosphoripccli_public_HDRS}
+    src/cli/arguments.cpp
+    src/cli/arguments.h
     src/cli/client.cpp
     src/cli/client.h
     src/cli/run.cpp

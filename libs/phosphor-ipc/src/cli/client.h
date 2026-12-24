@@ -13,9 +13,9 @@
 
 namespace PhosphorIpcCli {
 
-// Single-shot QLocalSocket wrapper that speaks the phosphor-ipc
-// wire protocol (NDJSON, line-framed). Synchronous request/response:
-// connect, send one request line, wait for one response line, close.
+// QLocalSocket wrapper that speaks the phosphor-ipc wire protocol (NDJSON,
+// line-framed). Synchronous: connect one time, then send one request after
+// another, each with a wait for its response.
 // Streaming subscribe lives on a longer-lived API path; see
 // SubscribeClient in subcommand_subscribe.cpp.
 //
@@ -56,6 +56,16 @@ public:
 
     [[nodiscard]] QString errorMessage() const;
 
+    // What made connectTo() or request() fail.
+    enum class Failure {
+        // There is no connection, so the request did not go out.
+        NotConnected,
+        // The connection ended after the request went out.
+        ConnectionLost,
+        TimedOut,
+    };
+    [[nodiscard]] Failure failure() const;
+
     // Expose the underlying socket for the streaming-subscribe
     // path; ownership stays with Client.
     [[nodiscard]] QLocalSocket* socket();
@@ -73,6 +83,7 @@ private:
     QLocalSocket m_socket;
     QByteArray m_readBuffer;
     QString m_errorMessage;
+    Failure m_failure = Failure::NotConnected;
 };
 
 } // namespace PhosphorIpcCli

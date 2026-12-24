@@ -6,10 +6,15 @@
 
 #include <PhosphorIpcCli/PhosphorIpcCli.h>
 
+#include <QString>
+#include <QStringList>
+
 int main(int argc, char** argv)
 {
-    return PhosphorIpcCli::run(PhosphorIpcCli::programForApp(QStringLiteral("ipc-cli-test-ctl"),
-                                                             QStringLiteral("ipc-cli-test"), QStringLiteral("1.2.3"),
-                                                             QStringLiteral("Controls the test router.")),
-                               argc, argv);
+    PhosphorIpcCli::Program program =
+        PhosphorIpcCli::programForApp(QStringLiteral("ipc-cli-test-ctl"), QStringLiteral("ipc-cli-test"),
+                                      QStringLiteral("1.2.3"), QStringLiteral("Controls the test router."));
+    program.disabledCommands =
+        qEnvironmentVariable("IPC_CLI_TEST_DISABLED").split(QLatin1Char(','), Qt::SkipEmptyParts);
+    return PhosphorIpcCli::run(program, argc, argv);
 }

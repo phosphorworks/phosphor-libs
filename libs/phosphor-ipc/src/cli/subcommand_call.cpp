@@ -3,14 +3,19 @@
 
 #include "subcommands.h"
 
+#include "arguments.h"
 #include "client.h"
 
 #include <PhosphorIpc/IpcProtocol.h>
 
+#include <QDeadlineTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QLatin1String>
+#include <QLatin1StringView>
+#include <QLocale>
 #include <QString>
 #include <QStringList>
 #include <QTextStream>
@@ -24,197 +29,30 @@ namespace PhosphorIpcCli {
 
 namespace {
 
-// Parse one --arg value=... value into a QJsonValue. JSON-typed
-// values use their natural shape (123, 1.5, true, "hello", [1,2],
-// {"k":1}); anything that doesn't parse as JSON degrades to a
-// string. Lets the user write `--arg count=42` AND
-// `--arg payload={"k":1}` AND `--arg name=nate` without quoting
-// hell. Caveats: the bare token `null` becomes a JSON null (use
-// `"null"` to force a string); an unterminated `[1,2` falls back
-// to the literal string.
-QJsonValue parseArgValue(const QString& raw)
-{
-    const QByteArray bytes = raw.toUtf8();
-    QJsonParseError err{};
-    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &err);
-    if (err.error == QJsonParseError::NoError) {
-        if (doc.isArray()) {
-            return doc.array();
-        }
-        if (doc.isObject()) {
-            return doc.object();
-        }
-    }
-    // Try as a bare value (number / true / false / null) via the
-    // single-value JSON parsing trick: wrap in an array.
-    const QJsonDocument arrDoc = QJsonDocument::fromJson(QByteArray("[") + bytes + QByteArray("]"));
-    if (!arrDoc.isNull() && arrDoc.isArray() && arrDoc.array().size() == 1) {
-        return arrDoc.array().first();
-    }
-    // Fallback: treat as a raw string.
-    return raw;
-}
-
-// What `call` waits for an answer by default, and the longest --timeout it
-// takes (a day, well inside an int of milliseconds).
+// What a call waits for an answer when nothing else tells.
 constexpr int DefaultTimeoutMs = 2000;
-constexpr int MaxTimeoutSeconds = 24 * 60 * 60;
 
-// Parse a --timeout value in seconds, fractions allowed, into milliseconds.
-// 0 means no limit. Nothing for a value that is not a number in range.
-std::optional<int> parseTimeoutMs(const QString& raw)
+QString commandName()
 {
-    bool ok = false;
-    const double seconds = raw.toDouble(&ok);
-    if (!ok || !std::isfinite(seconds) || seconds < 0 || seconds > MaxTimeoutSeconds) {
-        return std::nullopt;
-    }
-    if (seconds == 0) {
-        return ExitSuccess;
-    }
-    // A positive value never rounds down to "no limit".
-    return std::max(1, static_cast<int>(std::lround(seconds * 1000)));
+    return QStringLiteral("call");
 }
 
-} // namespace
+QJsonObject request(QLatin1StringView type, int id, const QString& target)
+{
+    return {{QLatin1String(PhosphorIpc::Field::Type), type},
+            {QLatin1String(PhosphorIpc::Field::Id), id},
+            {QLatin1String(PhosphorIpc::Field::Target), target}};
+}
 
-int runCall(QStringList args, QString socketPath)
+// Prints an object or an array as JSON, and another value alone.
+void printResult(const QJsonValue& result)
 {
     QTextStream out(stdout);
-    QTextStream err(stderr);
-    QString socketErr;
-    const QString lateSocket = stripSocketFlag(args, &socketErr);
-    if (!socketErr.isEmpty()) {
-        err << programName() << " call: " << socketErr << "\n";
-        return ExitUsage;
-    }
-    if (!lateSocket.isEmpty()) {
-        socketPath = lateSocket;
-    }
-
-    if (args.isEmpty()) {
-        err << programName() << " call: expects <target>.<fn> [--arg name=value ...] [--timeout SECONDS]\n";
-        return ExitUsage;
-    }
-    const QString targetDotFn = args.first();
-    const int dotIdx = targetDotFn.indexOf(QLatin1Char('.'));
-    if (dotIdx <= 0 || dotIdx == targetDotFn.size() - 1) {
-        err << programName() << " call: first argument must be in the form <target>.<fn>\n";
-        return ExitUsage;
-    }
-    const QString target = targetDotFn.left(dotIdx);
-    const QString fn = targetDotFn.mid(dotIdx + 1);
-
-    // Remaining args are --arg name=value flags, in the order they're
-    // passed to the function, and an optional --timeout.
-    QJsonArray jsonArgs;
-    int timeoutMs = DefaultTimeoutMs;
-    for (int i = 1; i < args.size(); ++i) {
-        const QString& a = args.at(i);
-        if (a == QLatin1String("--timeout") || a.startsWith(QLatin1String("--timeout="))) {
-            QString value;
-            if (a == QLatin1String("--timeout")) {
-                if (i + 1 >= args.size()) {
-                    err << programName() << " call: --timeout requires a number of seconds\n";
-                    return ExitUsage;
-                }
-                value = args.at(++i);
-            } else {
-                value = a.mid(QStringLiteral("--timeout=").size());
-            }
-            const std::optional<int> parsed = parseTimeoutMs(value);
-            if (!parsed) {
-                err << programName() << " call: --timeout expects seconds from 0 to " << MaxTimeoutSeconds
-                    << " (0 waits without a limit), got '" << sanitiseForSingleLine(value) << "'\n";
-                return ExitUsage;
-            }
-            timeoutMs = *parsed;
-            continue;
-        }
-        QString pair;
-        if (a == QLatin1String("--arg") || a == QLatin1String("-a")) {
-            if (i + 1 >= args.size()) {
-                err << programName() << " call: --arg requires name=value\n";
-                return ExitUsage;
-            }
-            pair = args.at(++i);
-        } else if (a.startsWith(QLatin1String("--arg="))) {
-            pair = a.mid(QStringLiteral("--arg=").size());
-        } else {
-            err << programName() << " call: unexpected argument '" << a
-                << "' (use --arg name=value or --timeout SECONDS)\n";
-            return ExitUsage;
-        }
-        const int eq = pair.indexOf(QLatin1Char('='));
-        if (eq <= 0) {
-            err << programName() << " call: --arg expects name=value, got '" << pair << "'\n";
-            return ExitUsage;
-        }
-        // `name` is metadata for the user; the wire only carries
-        // positional args (this matches Qt's invokeMethod model).
-        // Append the value in declaration order.
-        jsonArgs.append(parseArgValue(pair.mid(eq + 1)));
-    }
-
-    Client client;
-    if (!client.connectTo(socketPath)) {
-        err << programName() << " call: " << client.errorMessage() << "\n";
-        return ExitError;
-    }
-
-    QJsonObject req;
-    req.insert(QLatin1String(PhosphorIpc::Field::Type), QLatin1String(PhosphorIpc::RequestType::Call));
-    req.insert(QLatin1String(PhosphorIpc::Field::Id), 1);
-    req.insert(QLatin1String(PhosphorIpc::Field::Target), target);
-    req.insert(QLatin1String(PhosphorIpc::Field::Fn), fn);
-    req.insert(QLatin1String(PhosphorIpc::Field::Args), jsonArgs);
-
-    // Events the target sends to this call go to stderr as they arrive, one
-    // compact JSON line each, so that stdout carries only the result.
-    const auto resp = client.request(req, timeoutMs, [&err](const QJsonObject& event) {
-        err << QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)) << "\n";
-        err.flush();
-    });
-    if (!resp.has_value()) {
-        err << programName() << " call: " << client.errorMessage() << "\n";
-        return ExitError;
-    }
-    if (resp->value(QLatin1String(PhosphorIpc::Field::Type)).toString()
-        == QLatin1String(PhosphorIpc::ResponseType::Error)) {
-        err << programName()
-            << " call: " << sanitiseForSingleLine(resp->value(QLatin1String(PhosphorIpc::Field::Code)).toString())
-            << ": " << sanitiseForSingleLine(resp->value(QLatin1String(PhosphorIpc::Field::Message)).toString());
-        const QJsonValue detail = resp->value(QLatin1String(PhosphorIpc::Field::Detail));
-        if (detail.isObject() && !detail.toObject().isEmpty()) {
-            // Detail payload is structured JSON the server may have
-            // attached (e.g. arg-index for INVALID_ARG). Emit it as
-            // a parenthesised JSON blob so scripts can grep it.
-            // QJsonDocument::toJson(Compact) appends '\n', which
-            // would split the error line mid-paren; trim it so the
-            // closing ')' lands on the same line as the JSON blob.
-            err << " (detail: "
-                << QString::fromUtf8(QJsonDocument(detail.toObject()).toJson(QJsonDocument::Compact).trimmed()) << ")";
-        }
-        err << "\n";
-        return ExitError;
-    }
-
-    const QJsonValue result = resp->value(QLatin1String(PhosphorIpc::Field::Result));
-    // Pretty-print object / array results; emit primitive results
-    // raw (no surrounding quotes for strings, easier to pipe).
-    // Object / array paths route through QJsonDocument::toJson
-    // which already escapes control bytes per JSON spec; raw string
-    // results bypass JSON serialization and need explicit
-    // sanitization against terminal escape injection before reaching
-    // stdout.
+    // A string comes without quotes, which is easier to pipe.
     if (result.isObject()) {
-        // QJsonDocument::toJson(Indented) already appends a trailing
-        // '\n', so the output is line-terminated without an explicit
-        // "\n" suffix (Compact mode is the one that omits the
-        // trailing newline; we use Indented here).
-        out << QString::fromUtf8(QJsonDocument(result.toObject()).toJson(QJsonDocument::Indented));
+        out << jsonForTerminal(QJsonDocument(result.toObject()), QJsonDocument::Indented);
     } else if (result.isArray()) {
-        out << QString::fromUtf8(QJsonDocument(result.toArray()).toJson(QJsonDocument::Indented));
+        out << jsonForTerminal(QJsonDocument(result.toArray()), QJsonDocument::Indented);
     } else if (result.isString()) {
         out << sanitiseForTerminal(result.toString()) << "\n";
     } else if (result.isNull()) {
@@ -238,9 +76,96 @@ int runCall(QStringList args, QString socketPath)
         if (std::isfinite(d) && d >= Int64Min && d < Int64Max && d == static_cast<double>(static_cast<qint64>(d))) {
             out << static_cast<qint64>(d) << "\n";
         } else {
-            out << d << "\n";
+            out << QString::number(d, 'g', QLocale::FloatingPointShortest) << "\n";
         }
     }
+}
+
+} // namespace
+
+int runCall(const QStringList& args, const QString& socketPath)
+{
+    if (args.isEmpty()) {
+        return failUsage(commandName(),
+                         QStringLiteral("expects <target>.<fn> [VALUE...] [--arg NAME=VALUE] [--string "
+                                        "NAME=VALUE] [--timeout SECONDS]"));
+    }
+    QString target;
+    QString fn;
+    if (!splitDotted(args.first(), &target, &fn)) {
+        return failUsage(commandName(), QStringLiteral("first argument must be in the form <target>.<fn>"));
+    }
+    return callFunction(target, fn, args.mid(1), socketPath);
+}
+
+int callFunction(const QString& target, const QString& fn, const QStringList& words, const QString& socketPath)
+{
+    QString error;
+    const std::optional<CallWords> callWords = parseCallWords(words, &error);
+    if (!callWords) {
+        return failUsage(commandName(), error);
+    }
+
+    Client client;
+    if (!client.connectTo(socketPath)) {
+        return failClient(commandName(), client);
+    }
+
+    // The names, the types and the time limit of the arguments. A --timeout
+    // is for both requests together.
+    const int givenMs = callWords->timeoutMs.value_or(DefaultTimeoutMs);
+    const QDeadlineTimer deadline = givenMs > 0 ? QDeadlineTimer(givenMs) : QDeadlineTimer(QDeadlineTimer::Forever);
+    const auto schema =
+        client.request(request(QLatin1StringView(PhosphorIpc::RequestType::Schema), 1, target), givenMs);
+    if (!schema) {
+        const int code = failClient(commandName(), client);
+        // The call itself did not go out.
+        return client.failure() == Client::Failure::ConnectionLost ? ExitNoConnection : code;
+    }
+    if (isErrorFrame(*schema)) {
+        return printServerError(commandName(), *schema);
+    }
+    QJsonArray forms;
+    const QJsonArray functions =
+        schema->value(QLatin1String(PhosphorIpc::Field::Result)).toObject().value(QLatin1String("functions")).toArray();
+    for (const QJsonValue& function : functions) {
+        if (function.toObject().value(QLatin1String("name")).toString() == fn) {
+            forms.append(function);
+        }
+    }
+    if (forms.isEmpty()) {
+        // As the server answers a call to it.
+        return printServerError(
+            commandName(),
+            {{QLatin1String(PhosphorIpc::Field::Code), QLatin1String(PhosphorIpc::ErrorCode::NoSuchFn)},
+             {QLatin1String(PhosphorIpc::Field::Message),
+              QStringLiteral("target '%1' has no function '%2'").arg(target, fn)}});
+    }
+    const std::optional<PlannedCall> call = planCall(*callWords, forms, &error);
+    if (!call) {
+        return failUsage(commandName(), QStringLiteral("%1.%2: %3").arg(target, fn, error));
+    }
+    int timeoutMs = call->timeoutMs > 0 ? call->timeoutMs : DefaultTimeoutMs;
+    if (callWords->timeoutMs) {
+        timeoutMs = givenMs == 0 ? 0 : std::max(1, static_cast<int>(deadline.remainingTime()));
+    }
+
+    QJsonObject req = request(QLatin1StringView(PhosphorIpc::RequestType::Call), 2, target);
+    req.insert(QLatin1String(PhosphorIpc::Field::Fn), fn);
+    req.insert(QLatin1String(PhosphorIpc::Field::Args), call->args);
+
+    // Events the target sends to this call go to stderr as they arrive, one
+    // compact JSON line each, so that stdout carries only the result.
+    const auto resp = client.request(req, timeoutMs, [](const QJsonObject& event) {
+        QTextStream(stderr) << jsonForTerminal(QJsonDocument(event), QJsonDocument::Compact) << "\n";
+    });
+    if (!resp) {
+        return failClient(commandName(), client);
+    }
+    if (isErrorFrame(*resp)) {
+        return printServerError(commandName(), *resp);
+    }
+    printResult(resp->value(QLatin1String(PhosphorIpc::Field::Result)));
     return ExitSuccess;
 }
 

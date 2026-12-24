@@ -19,6 +19,7 @@ Client::Client(QObject* parent)
 
 bool Client::connectTo(const QString& socketPath, int timeoutMs)
 {
+    m_failure = Failure::NotConnected;
     if (socketPath.isEmpty()) {
         m_errorMessage = QStringLiteral("no socket path (give --socket PATH)");
         return false;
@@ -41,6 +42,7 @@ std::optional<QJsonObject> Client::request(const QJsonObject& req, int timeoutMs
                                            const std::function<void(const QJsonObject&)>& onEvent)
 {
     if (m_socket.state() != QLocalSocket::ConnectedState) {
+        m_failure = Failure::NotConnected;
         m_errorMessage = QStringLiteral("not connected");
         return std::nullopt;
     }
@@ -165,7 +167,10 @@ std::optional<QJsonObject> Client::request(const QJsonObject& req, int timeoutMs
         if (timeoutMs > 0) {
             timeout.start(timeoutMs);
         }
-        loop.exec();
+        // flush() can end the connection. The loop would not see it any more.
+        if (m_socket.state() == QLocalSocket::ConnectedState) {
+            loop.exec();
+        }
     }
 
     QObject::disconnect(onReadyRead);
@@ -173,8 +178,10 @@ std::optional<QJsonObject> Client::request(const QJsonObject& req, int timeoutMs
 
     if (!matched) {
         if (m_socket.state() != QLocalSocket::ConnectedState) {
+            m_failure = Failure::ConnectionLost;
             m_errorMessage = QStringLiteral("server disconnected before responding");
         } else {
+            m_failure = Failure::TimedOut;
             m_errorMessage = QStringLiteral("timed out waiting for response (%1ms)").arg(timeoutMs);
         }
         return std::nullopt;
@@ -185,6 +192,11 @@ std::optional<QJsonObject> Client::request(const QJsonObject& req, int timeoutMs
 QString Client::errorMessage() const
 {
     return m_errorMessage;
+}
+
+Client::Failure Client::failure() const
+{
+    return m_failure;
 }
 
 QLocalSocket* Client::socket()

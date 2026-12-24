@@ -328,7 +328,7 @@ IpcTarget {
 | `Allowed` | The function works as before. |
 
 `timeoutMs` is how long the answer can take. The router does not enforce it. The schema gives it to clients, and
-`IpcRouter::functionInfo()` gives the table back. The `call` subcommand of `PhosphorIpcCli` does not read it.
+`IpcRouter::functionInfo()` gives the table back. `PhosphorIpcCli` waits that long for the answer.
 
 The same table describes the function for the people and programs that call it, and `setEventInfo()` describes the
 events. The schema of the target carries both, so a client can check its arguments and show help:
@@ -367,7 +367,7 @@ schema:
 QML function. The allowed values and the range of an argument of the type `array` are those of its entries. The schema
 has them in `items`.
 
-A client sends the `default` when its user gives no value. The schema marks a parameter that a call can leave out with
+A client can send the `default` when its user gives no value, so it must equal the default of the method. The schema marks a parameter that a call can leave out with
 `"optional": true`. This comes from a default argument in C++. A function with default arguments is one function in
 the schema.
 
@@ -512,27 +512,47 @@ follows another rule fills a `Program` with its own `defaultSocket`.
 
 A program that parses its own command line, such as `example ctl`, runs one generic subcommand with
 `PhosphorIpcCli::runCommand(programName, command, args, socketPath)` in its own `QCoreApplication`.
-`isCommand()` tells whether a word is one of them. The messages then start with `programName`.
+`isCommand()` tells whether a word is one of them. The messages then start with `programName`. The last parameter of
+`runCommand()`, and `Program::disabledCommands`, name the subcommands that the program does not take.
 
 ```
-myappctl call theme.setMode --arg mode=dark
-myappctl call pkg.install --arg name=foo --timeout 0   # waits for a deferred answer
+myappctl theme setMode dark
+myappctl theme setMode --arg mode=dark
+myappctl call theme.setMode dark
+myappctl audio changeVolume -5
+myappctl pkg install foo --timeout 0    # waits for a deferred answer
 myappctl list
 myappctl schema theme | jq
 myappctl subscribe theme.modeChanged    # stays connected, streams events
 ```
 
+The program reads the schema of the target before it calls the function:
+
+| Topic | Rule |
+| --- | --- |
+| Values | A `VALUE` is the next argument of the function. `--arg NAME=VALUE` names the argument. An unknown, missing or doubled argument is a usage error. |
+| Missing arguments | The last arguments stay away if they are `optional`, and the server uses its own defaults. Another argument gets its `default` in the schema. Thus both defaults must be equal. |
+| Overloads | The first one that takes the arguments. The router selects by the number of arguments alone, so a later overload with the same number is a usage error. |
+| Types | The schema gives the type, so the name `3` stays text. Where the schema has no type, a value that is JSON goes as JSON. `--string NAME=VALUE` always sends text. |
+| Words with `-` | A number is never an option. After `--`, no word is an option. |
+| Dotted names | `call` and `subscribe` split at the last dot, so the name of a target can have dots. |
+| Names of subcommands | A subcommand wins over a target with the same name. `help` and `completion` are reserved. |
+| Text of the server | Control characters come out as an escape, so that they cannot change the terminal. |
+
 | Exit code | Meaning |
 |---|---|
-| 0 | Success |
-| 1 | An error: no socket path, a connection or I/O error, an error from the server such as `NO_SUCH_TARGET`, or a setup failure such as the signal handlers of `subscribe` |
+| 0 | Success, also when a function returns `false` |
+| 1 | An error from the server such as `NO_SUCH_TARGET`, or another failure. Also a connection that ended after the call went out, because the call can have run |
 | 2 | A usage error |
+| 3 | No socket or no connection. The call did not go out, so a script can safely use a fallback |
+| 4 | No answer in time, to the call or to the request for the schema before it. So the call can still run |
 
 A program that has its own exit codes can use these, so that it runs the subcommands with no change to its codes.
 
-By default, `myappctl call` waits two seconds for the answer. `--timeout SECONDS` changes that time.
-`--timeout 0` waits without a limit, for a deferred call that answers when its work ends. Events that the target sends
-to the call go to stderr when they arrive, one compact JSON line each. Thus stdout has only the result.
+The program waits as long as the `timeoutMs` of the function, else two seconds. `--timeout SECONDS` changes that time,
+and also covers the request for the schema. `--timeout 0` waits without a limit, for a deferred call that answers when
+its work ends. Events that the target sends to the call go to stderr when they arrive, one compact JSON line each. Thus
+stdout has only the result.
 
 ### Acceptance harness
 

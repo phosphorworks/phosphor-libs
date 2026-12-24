@@ -9,7 +9,6 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -141,37 +140,23 @@ bool installSignalHandlers()
 
 } // namespace
 
-int runSubscribe(QStringList args, QString socketPath)
+int runSubscribe(const QStringList& args, const QString& socketPath)
 {
     QTextStream out(stdout);
     QTextStream err(stderr);
-    QString socketErr;
-    const QString lateSocket = stripSocketFlag(args, &socketErr);
-    if (!socketErr.isEmpty()) {
-        err << programName() << " subscribe: " << socketErr << "\n";
-        return ExitUsage;
-    }
-    if (!lateSocket.isEmpty()) {
-        socketPath = lateSocket;
-    }
-
+    const QString command = QStringLiteral("subscribe");
     if (args.size() != 1) {
-        err << programName() << " subscribe: expects exactly one argument: <target>.<signal>\n";
-        return ExitUsage;
+        return failUsage(command, QStringLiteral("expects exactly one argument: <target>.<signal>"));
     }
-    const QString targetDotSig = args.first();
-    const int dotIdx = targetDotSig.indexOf(QLatin1Char('.'));
-    if (dotIdx <= 0 || dotIdx == targetDotSig.size() - 1) {
-        err << programName() << " subscribe: argument must be in the form <target>.<signal>\n";
-        return ExitUsage;
+    QString target;
+    QString signalName;
+    if (!splitDotted(args.first(), &target, &signalName)) {
+        return failUsage(command, QStringLiteral("argument must be in the form <target>.<signal>"));
     }
-    const QString target = targetDotSig.left(dotIdx);
-    const QString signalName = targetDotSig.mid(dotIdx + 1);
 
     Client client;
     if (!client.connectTo(socketPath)) {
-        err << programName() << " subscribe: " << client.errorMessage() << "\n";
-        return ExitError;
+        return failClient(command, client);
     }
 
     constexpr qint64 SubscriptionId = 1;
@@ -183,15 +168,10 @@ int runSubscribe(QStringList args, QString socketPath)
 
     const auto firstResp = client.request(req);
     if (!firstResp.has_value()) {
-        err << programName() << " subscribe: " << client.errorMessage() << "\n";
-        return ExitError;
+        return failClient(command, client);
     }
-    if (firstResp->value(QLatin1String(PhosphorIpc::Field::Type)).toString()
-        == QLatin1String(PhosphorIpc::ResponseType::Error)) {
-        err << programName() << " subscribe: "
-            << sanitiseForSingleLine(firstResp->value(QLatin1String(PhosphorIpc::Field::Code)).toString()) << ": "
-            << sanitiseForSingleLine(firstResp->value(QLatin1String(PhosphorIpc::Field::Message)).toString()) << "\n";
-        return ExitError;
+    if (isErrorFrame(*firstResp)) {
+        return printServerError(command, *firstResp);
     }
 
     if (!installSignalHandlers()) {
@@ -216,7 +196,7 @@ int runSubscribe(QStringList args, QString socketPath)
     constexpr int UnsubscribeFlushMs = 500;
     constexpr int UnsubscribeReplyWaitMs = 200;
 
-    auto consumeBuffer = [&buffer, &out, &err]() {
+    auto consumeBuffer = [&buffer, &out, &err, &command]() {
         while (true) {
             const int nl = buffer.indexOf('\n');
             if (nl < 0) {
@@ -240,13 +220,9 @@ int runSubscribe(QStringList args, QString socketPath)
             const QJsonObject obj = doc.object();
             const QString frameType = obj.value(QLatin1String(PhosphorIpc::Field::Type)).toString();
             if (frameType == QLatin1String(PhosphorIpc::ResponseType::Event)) {
-                // Pretty-print events one-per-line so the stream
-                // can be piped through `jq` or grepped without
-                // further framing. QJsonDocument::toJson(Compact)
-                // already appends '\n', so the trimmed() form keeps
-                // exactly one newline per event line (otherwise
-                // we'd emit a double newline).
-                out << QString::fromUtf8(doc.toJson(QJsonDocument::Compact).trimmed()) << "\n";
+                // One event in each line, so that the stream can be piped
+                // through `jq` or grepped without further framing.
+                out << jsonForTerminal(doc, QJsonDocument::Compact) << "\n";
                 out.flush();
             } else if (frameType == QLatin1String(PhosphorIpc::ResponseType::Error)) {
                 // Mid-stream wire-level error: route to stderr with
@@ -255,17 +231,7 @@ int runSubscribe(QStringList args, QString socketPath)
                 // a normal event line (a downstream `jq` pipeline
                 // would choke if event-shaped objects were
                 // interleaved with error-shaped objects).
-                err << programName() << " subscribe: "
-                    << sanitiseForSingleLine(obj.value(QLatin1String(PhosphorIpc::Field::Code)).toString()) << ": "
-                    << sanitiseForSingleLine(obj.value(QLatin1String(PhosphorIpc::Field::Message)).toString());
-                const QJsonValue detail = obj.value(QLatin1String(PhosphorIpc::Field::Detail));
-                if (detail.isObject() && !detail.toObject().isEmpty()) {
-                    err << " (detail: "
-                        << QString::fromUtf8(QJsonDocument(detail.toObject()).toJson(QJsonDocument::Compact).trimmed())
-                        << ")";
-                }
-                err << "\n";
-                err.flush();
+                printServerError(command, obj);
             } else if (frameType == QLatin1String(PhosphorIpc::ResponseType::Reply)) {
                 // Reply frames (e.g. the unsubscribe ack that lands
                 // during the Ctrl+C wait) are intentionally consumed
@@ -383,7 +349,7 @@ int runSubscribe(QStringList args, QString socketPath)
     } else {
         QCoreApplication::exec();
     }
-    // Server-initiated disconnect exits 2 so scripts driving us
+    // A disconnect by the server is an error, so that scripts driving us
     // can distinguish "Ctrl+C clean stop" from "server died".
     return serverDisconnected ? ExitError : ExitSuccess;
 }
