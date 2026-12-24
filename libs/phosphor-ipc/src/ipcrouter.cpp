@@ -1743,6 +1743,13 @@ QLocalSocket* IpcRouter::connectedSocket(quint64 connectionId) const
     return socket && socket->state() == QLocalSocket::ConnectedState ? socket : nullptr;
 }
 
+void IpcRouter::flushConnection(quint64 connectionId)
+{
+    if (QLocalSocket* const socket = connectedSocket(connectionId)) {
+        socket->flush();
+    }
+}
+
 QLocalSocket* IpcRouter::socketForAnswer(const PendingCall& pending) const
 {
     return pending.request.noReply ? nullptr : connectedSocket(pending.info.connectionId);

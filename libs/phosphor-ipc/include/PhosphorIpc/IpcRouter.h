@@ -479,6 +479,7 @@ Q_SIGNALS:
 private:
     friend class IpcCallContext;
     friend class IpcPendingReply;
+    friend class SingleInstanceSocket;
 
     // How the client made a call: the id for the answer, and whether it
     // wants none. For the query of a subscribe also the signal that the
@@ -561,7 +562,9 @@ private:
     std::optional<PendingCall> takePendingCall(quint64 token);
     // The open connection with this id, or nullptr.
     [[nodiscard]] QLocalSocket* connectedSocket(quint64 connectionId) const;
-    // The same for the answer of a pending call. nullptr for a call that
+    // Writes what waits for the connection now, and not from the event loop.
+    void flushConnection(quint64 connectionId);
+    // connectedSocket() for the answer of a pending call. nullptr for a call that
     // wants no answer.
     [[nodiscard]] QLocalSocket* socketForAnswer(const PendingCall& pending) const;
     // Book a closed connection for connectionClosed, which the event loop

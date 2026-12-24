@@ -102,6 +102,7 @@ compositor exports the path as `PHOSPHOR_SOCKET` to its clients.
 | `PhosphorIpc::IpcSchemaGenerator` | Converts a `QMetaObject` to a JSON Schema. The schema response uses it, and the CLI uses it to validate arguments on the client side. |
 | `PhosphorIpc::IpcCallContext` | Mixin for a C++ target. `sendErrorReply(code, message, detail)` fails the running wire call, as `QDBusContext` does for D-Bus. `isReduced()` tells whether the access check reduced it. `deferReply()` gives the answer to an `IpcPendingReply` for later. `connectionId()` names the client connection that made the call, and `connectionPid()` names the process that opened it. |
 | `IpcAccess.h` | The function table (`IpcFunctionInfo`, `IpcLockClass`), the event table (`IpcEventInfo`) and the types of the access check (`IpcCallInfo`, `IpcAccess`). See [Functions and access](#functions-and-access). |
+| `PhosphorIpc::SingleInstanceSocket` | Makes one process the only instance of a program, and gives it the arguments of each later start. See [One instance of a program](#one-instance-of-a-program). |
 | `PhosphorIpc::IpcReconnectingClient` | An `IpcClient` that connects again after a restart of the server, and subscribes again. |
 | `PhosphorIpc::IpcClient` | Asynchronous client over one `QLocalSocket`: calls, the target list, schemas and subscriptions. It never blocks the event loop. |
 | `PhosphorIpc::IpcPendingReply` | Move-only handle to a deferred call. `finish(result)` or `fail(...)` answers it one time. If the handle is dropped without an answer, the call fails with `CALL_ABANDONED`. |
@@ -802,6 +803,41 @@ client.start();
   gone by then.
 - Never destroy the client inside one of its callbacks or signals. `deleteLater()` is safe there, except inside an
   event loop that such a callback runs.
+
+## One instance of a program
+
+`SingleInstanceSocket` makes one process the instance of a program, before the event loop runs:
+
+```cpp
+using PhosphorIpc::SingleInstanceSocket;
+
+QCoreApplication app(argc, argv);
+SingleInstanceSocket instance(PhosphorIpc::IpcRouter::displaySocketPath(QStringLiteral("myapp-instance")));
+SingleInstanceSocket::Result result = instance.acquire();
+if (result == SingleInstanceSocket::Result::Secondary) {
+    if (instance.activate(app.arguments(), qEnvironmentVariable("XDG_ACTIVATION_TOKEN"))) {
+        return 0;
+    }
+    // The other process can be at its end. Take its place then.
+    result = instance.acquire(5000);
+}
+if (result != SingleInstanceSocket::Result::Primary) {
+    return 1;
+}
+QObject::connect(&instance, &SingleInstanceSocket::activated, &window, &Window::open);
+```
+
+- The instance holds a lock (`flock`) on `<socket>.lock`. Two programs that start together never both get it, also when
+  a crash left the socket.
+- The process holds the lock until it exits. Thus a successor starts after the last save. Never remove the file.
+- `acquire(waitMs)` waits for the end of the running instance, for a program that replaces it.
+- A program makes one object for a path and keeps it. A second one in the same process gets `Secondary`, because the
+  process holds the lock already.
+- `activate()` returns `false` when the instance does not confirm the start in 2 seconds. An instance whose event loop
+  does not run can still get the start later.
+- Connect to `activated` before anything runs an event loop. A start without a receiver is lost.
+- Give this socket a name of its own, and start the program's `IpcRouter` after `acquire()` gave `Primary`. Two routers
+  that start at the same time on one stale socket can take the path from each other, and the lock prevents that.
 
 ## Arbitration and lifecycle
 
