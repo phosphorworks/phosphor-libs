@@ -180,6 +180,17 @@ public:
     /// settings, the backend keeps @c lastGoodRoot and turns @c loadFailed()
     /// on so a flush cannot overwrite an editor's in-place save.
     bool blankFile() const;
+    /// The SHA-256 of the bytes that the most recent load found in the file, as
+    /// lowercase hexadecimal digits. A process that wrote the file can compare
+    /// it with the hash of its own bytes to learn that this backend read them.
+    /// A file that does not parse has one too. Empty before the first load, and
+    /// when there was no file or it could not be opened.
+    ///
+    /// A write of this backend does not change it, also when the write merged a
+    /// change of another process into the file. So a caller must not wait
+    /// without an end for the hash of the bytes that it wrote. applyMigration()
+    /// gives the hash of the file that it took the document from.
+    QByteArray loadedFileHash() const;
 
     /// Let writes replace an unreadable file instead of refusing. For a file
     /// only machines write, such as session state, where an unreadable copy
