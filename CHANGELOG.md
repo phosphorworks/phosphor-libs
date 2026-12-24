@@ -122,6 +122,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-ipc: `variantToJson()` and a direct `IpcRouter::invoke()` end for a list that contains itself, which a script
+  object makes that holds a list property of a C++ object. Before, the result had thousands of levels, and no client
+  could read it. A result with more than 512 levels (`MaxVariantNesting`) fails its call with `INVOCATION_FAILED`.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-control: the description of a `SettingsRow` and the caption of an `ExtensionFrame` have the font of the app.
   They take only their size from the small font of the desktop, and are never larger than the normal text.
 - The embedded install (`phosphor_install_embedded`) installs the notices and data of a static library that the app

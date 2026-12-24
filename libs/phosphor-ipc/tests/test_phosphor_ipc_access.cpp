@@ -67,6 +67,15 @@ public:
     }
 };
 
+// A C++ list that a script object can hold.
+class ScriptList : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QVariantList items MEMBER items)
+public:
+    QVariantList items;
+};
+
 class Windows : public QObject, protected IpcCallContext
 {
     Q_OBJECT
@@ -1016,6 +1025,64 @@ IpcTarget {
         QCOMPARE(variantToJson(directList).toArray(), QJsonArray{reduced});
         session.locked = false;
         QVERIFY(writeLine(session.call(QStringLiteral("windows"), list)).contains("secret"));
+    }
+
+    // A script object that holds a list property of a C++ object reads it
+    // again each time. So Qt does not see that the list holds the object.
+    void resultThatContainsItselfFails()
+    {
+        Session session;
+        QQmlEngine engine;
+        IpcEngine::install(&engine, &session.fixture.router);
+        QVERIFY(session.start());
+        ScriptList holder;
+        QQmlEngine::setObjectOwnership(&holder, QQmlEngine::CppOwnership);
+        const QJSValue object = engine.newObject();
+        const QJSValue attach = engine.evaluate(QStringLiteral("(function(o, holder) { o.items = holder.items })"));
+        QVERIFY(!attach.call({object, engine.newQObject(&holder)}).isError());
+        holder.items = {QVariant::fromValue(object)};
+        session.windows.scripts = holder.items;
+
+        const QString windows = QStringLiteral("windows");
+        const QString list = QStringLiteral("listOfScripts");
+        const QString failed = QString::fromUtf8(ErrorCode::InvocationFailed);
+        const QJsonObject answer = session.call(windows, list);
+        QCOMPARE(codeOf(answer), failed);
+        QVERIFY(answer.value(QLatin1String("message")).toString().contains(QStringLiteral("contains itself")));
+        IpcRouter::InvokeOutcome outcome = IpcRouter::InvokeOutcome::Ok;
+        QVERIFY(!session.fixture.router.invoke(windows, list, {}, &outcome).isValid());
+        QCOMPARE(outcome, IpcRouter::InvokeOutcome::InvokeFailed);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("contains itself, and becomes null")));
+        QVERIFY(variantToJson(QVariant::fromValue(object)).isNull());
+    }
+
+    void deepResultFails()
+    {
+        RouterFixture fixture;
+        QQmlEngine engine;
+        IpcEngine::install(&engine, &fixture.router);
+        const std::unique_ptr<QObject> theme = create(engine, R"(import PhosphorIpcTest 1.0
+IpcTarget {
+    target: "theme"
+    function nested(levels: int) {
+        let value = 1
+        for (let i = 0; i < levels; ++i)
+            value = [value]
+        return value
+    }
+})");
+        QVERIFY(theme);
+        QVERIFY(fixture.router.start(fixture.sockPath));
+        const auto call = [&](const QString& function, const QJsonArray& args) {
+            QString problem;
+            return roundtrip(fixture.sockPath, makeCallReq(1, QStringLiteral("theme"), function, args), &problem)
+                .value_or(QJsonObject{{QStringLiteral("problem"), problem}});
+        };
+        // The converter takes one level, and each list one more.
+        QCOMPARE(call(QStringLiteral("nested"), {MaxVariantNesting - 1}).value(QLatin1String("type")).toString(),
+                 QStringLiteral("reply"));
+        QCOMPARE(codeOf(call(QStringLiteral("nested"), {MaxVariantNesting})),
+                 QString::fromUtf8(ErrorCode::InvocationFailed));
     }
 
     // Past the cap the router itself fails the call, and its text is not
