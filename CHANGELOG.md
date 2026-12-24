@@ -33,6 +33,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `IpcRouter::invoke()` gives the JavaScript value of a QML function back as a native value, such as a `QVariantMap`.
   `IpcRouter::InvokeOutcome` has the new value `Denied`.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: the function table describes each function: its arguments with their default, allowed values, range and
+  unit, the fields of its result, its errors, and whether a setter saves. `IpcRouter::setEventInfo()` and
+  `IpcTarget.events` describe the events. The schema carries both tables, and `IpcRouter::withoutDescription()` names
+  what they do not describe.
+  ([workspace#208](https://github.com/phosphorworks/workspace/issues/208))
 - phosphor-ipc: add `IpcRouter::displaySocketPathForApp()`, which reads the variable of the socket
   (`$PHOSPHOR_PLACEMENT_SOCKET` for `phosphor-placement`) before it uses the path of the display.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
@@ -82,11 +87,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-ipc: the schema of a target has a C++ method with default arguments one time, with `"optional": true` at each
+  parameter that a call can leave out. Before, it had one function for each number of arguments. The manifests of
+  phosphor-mcp-ipc work as before.
+  ([workspace#208](https://github.com/phosphorworks/workspace/issues/208))
 - **Breaking:** phosphor-control: `ModuleMetadata` adds `version`, `appDirectory`, `releaseNotes`, and `issuesUrl`
   fields. This changes the struct layout, so consumers of `PhosphorControl` must rebuild.
   ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))
 - **Breaking:** phosphor-ipc: `IpcRouter`, `IpcTarget`, `IpcCallContext::Call` and `IpcPendingReply` have new
-  members, and the router and the client are now in `libPhosphorIpcCore`. Rebuild each program that uses them.
+  members, `IpcSchemaGenerator::schemaFor()` has new parameters, and the router and the client are now in
+  `libPhosphorIpcCore`. Rebuild each program that uses them.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - **Breaking:** phosphor-audio: remove `CavaSpectrumProvider`, `SpectrumFrameParser`, `SpectrumOptions::inputMethod`,
   and `inputMethodFromSetting()`. `PhosphorAudio` now links `libpipewire-0.3 >= 1.0.0` privately behind a pimpl and

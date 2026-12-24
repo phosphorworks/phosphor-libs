@@ -56,6 +56,97 @@ std::optional<IpcLockClass> lockClassFromName(const QString& name)
     return std::nullopt;
 }
 
+std::optional<IpcEffect> effectFromName(const QString& name)
+{
+    if (name == QLatin1String("saved")) {
+        return IpcEffect::Saved;
+    }
+    if (name == QLatin1String("temporary")) {
+        return IpcEffect::Temporary;
+    }
+    return std::nullopt;
+}
+
+// Readers for an entry of `functions` and `events`, whose members have the
+// names of the schema.
+
+QString text(const QJsonObject& entry, const char* member)
+{
+    return entry.value(QLatin1String(member)).toString();
+}
+
+// A JavaScript undefined is null here.
+bool isGiven(const QJsonObject& entry, const char* member)
+{
+    const QJsonValue value = entry.value(QLatin1String(member));
+    return !value.isUndefined() && !value.isNull();
+}
+
+// The member, or undefined when it is not given or has another type, which
+// warns. `owner` names the entry.
+QJsonValue member(const QJsonObject& entry, const char* name, QJsonValue::Type type, const QString& owner)
+{
+    const QJsonValue value = entry.value(QLatin1String(name));
+    if (!isGiven(entry, name) || value.type() == type) {
+        return isGiven(entry, name) ? value : QJsonValue(QJsonValue::Undefined);
+    }
+    qWarning("PhosphorIpc::IpcTarget: '%s' of %s has the wrong type", name, qPrintable(owner));
+    return QJsonValue(QJsonValue::Undefined);
+}
+
+std::optional<double> number(const QJsonObject& entry, const char* name, const QString& owner)
+{
+    const QJsonValue value = member(entry, name, QJsonValue::Double, owner);
+    return value.isDouble() ? std::optional<double>(value.toDouble()) : std::nullopt;
+}
+
+// "'target.function(argument)'", for a warning.
+QString ownerName(const QString& target, const QJsonObject& entry, const QJsonObject& part)
+{
+    return QStringLiteral("'%1.%2(%3)'").arg(target, text(entry, "name"), text(part, "name"));
+}
+
+QList<IpcArgumentInfo> argumentsFrom(const QString& target, const QJsonObject& entry)
+{
+    QList<IpcArgumentInfo> arguments;
+    const QJsonArray params = entry.value(QLatin1String("params")).toArray();
+    for (const QJsonValue& param : params) {
+        const QJsonObject object = param.toObject();
+        const QString owner = ownerName(target, entry, object);
+        IpcArgumentInfo info{.name = text(object, "name"),
+                             .description = text(object, "description"),
+                             .type = text(object, "type"),
+                             .allowedValues = member(object, "enum", QJsonValue::Array, owner).toArray(),
+                             .minimum = number(object, "minimum", owner),
+                             .maximum = number(object, "maximum", owner),
+                             .unit = text(object, "unit")};
+        if (isGiven(object, "default")) {
+            info.defaultValue = object.value(QLatin1String("default"));
+        }
+        arguments.append(info);
+    }
+    return arguments;
+}
+
+IpcResultInfo resultFrom(const QString& target, const QJsonObject& entry)
+{
+    const QJsonObject returns = entry.value(QLatin1String("returns")).toObject();
+    IpcResultInfo result{.description = text(returns, "description"), .type = text(returns, "type")};
+    const QJsonArray fields = returns.value(QLatin1String("fields")).toArray();
+    for (const QJsonValue& field : fields) {
+        const QJsonObject object = field.toObject();
+        // A mark that is not a boolean says that the author wanted one.
+        const bool isPrivate = isGiven(object, "private")
+            && member(object, "private", QJsonValue::Bool, ownerName(target, entry, object)).toBool(true);
+        result.fields.append({.name = text(object, "name"),
+                              .description = text(object, "description"),
+                              .type = text(object, "type"),
+                              .unit = text(object, "unit"),
+                              .isPrivate = isPrivate});
+    }
+    return result;
+}
+
 } // namespace
 
 IpcTarget::IpcTarget(QObject* parent)
@@ -117,6 +208,23 @@ void IpcTarget::setFunctions(const QVariantList& functions)
     Q_EMIT functionsChanged();
 }
 
+QVariantList IpcTarget::events() const
+{
+    return m_events;
+}
+
+void IpcTarget::setEvents(const QVariantList& events)
+{
+    if (m_events == events) {
+        return;
+    }
+    m_events = events;
+    if (m_registered) {
+        applyEvents();
+    }
+    Q_EMIT eventsChanged();
+}
+
 void IpcTarget::applyFunctions()
 {
     if (!m_router || (m_functions.isEmpty() && !m_gaveFunctions)) {
@@ -125,16 +233,33 @@ void IpcTarget::applyFunctions()
     m_gaveFunctions = true;
     QList<IpcFunctionInfo> table;
     table.reserve(m_functions.size());
-    for (const QVariant& entry : std::as_const(m_functions)) {
-        const QVariantMap map = entry.toMap();
-        IpcFunctionInfo info;
-        info.name = map.value(QStringLiteral("name")).toString();
-        info.timeoutMs = map.value(QStringLiteral("timeoutMs")).toInt();
-        if (const QVariant value = map.value(QStringLiteral("lockClass")); value.isValid()) {
-            info.lockClass = lockClassFromName(value.toString());
+    for (const QVariant& value : std::as_const(m_functions)) {
+        const QJsonObject entry = variantToJson(value).toObject();
+        IpcFunctionInfo info{.name = text(entry, "name")};
+        info.timeoutMs = entry.value(QLatin1String("timeoutMs")).toVariant().toInt();
+        info.description = text(entry, "description");
+        info.arguments = argumentsFrom(m_target, entry);
+        info.result = resultFrom(m_target, entry);
+        const QJsonArray errors = entry.value(QLatin1String("errors")).toArray();
+        for (const QJsonValue& error : errors) {
+            const QJsonObject object = error.toObject();
+            info.errors.append({.code = text(object, "code"), .description = text(object, "description")});
+        }
+        const auto warn = [&](const char* member, const char* names) {
+            qWarning("PhosphorIpc::IpcTarget '%s': '%s' is not a value of %s (%s) for '%s'", qPrintable(m_target),
+                     qPrintable(entry.value(QLatin1String(member)).toVariant().toString()), member, names,
+                     qPrintable(info.name));
+        };
+        if (isGiven(entry, "lockClass")) {
+            info.lockClass = lockClassFromName(text(entry, "lockClass"));
             if (!info.lockClass) {
-                qWarning("PhosphorIpc::IpcTarget '%s': '%s' is not a lockClass (refused, reduced, allowed) of '%s'",
-                         qPrintable(m_target), qPrintable(value.toString()), qPrintable(info.name));
+                warn("lockClass", "refused, reduced, allowed");
+            }
+        }
+        if (isGiven(entry, "effect")) {
+            info.effect = effectFromName(text(entry, "effect"));
+            if (!info.effect) {
+                warn("effect", "saved, temporary");
             }
         }
         table.append(info);
@@ -142,6 +267,23 @@ void IpcTarget::applyFunctions()
     // With this object: the router can have given the name to another
     // target since, and then ignores the table.
     m_router->setFunctionInfo(m_target, table, this);
+}
+
+void IpcTarget::applyEvents()
+{
+    if (!m_router || (m_events.isEmpty() && !m_gaveEvents)) {
+        return;
+    }
+    m_gaveEvents = true;
+    QList<IpcEventInfo> table;
+    table.reserve(m_events.size());
+    for (const QVariant& value : std::as_const(m_events)) {
+        const QJsonObject entry = variantToJson(value).toObject();
+        table.append({.name = text(entry, "name"),
+                      .description = text(entry, "description"),
+                      .arguments = argumentsFrom(m_target, entry)});
+    }
+    m_router->setEventInfo(m_target, table, this);
 }
 
 bool IpcTarget::isReduced() const
@@ -223,6 +365,7 @@ void IpcTarget::componentComplete()
     }
     m_registered = true;
     applyFunctions();
+    applyEvents();
 }
 
 } // namespace PhosphorIpc

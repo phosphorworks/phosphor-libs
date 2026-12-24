@@ -101,7 +101,7 @@ compositor exports the path as `PHOSPHOR_SOCKET` to its clients.
 | `PhosphorIpcCli::run` | Runs the command-line client for a `PhosphorIpcCli::Program`: its name, its version and how it finds its socket. `programForApp()` makes the program of an app. |
 | `PhosphorIpc::IpcSchemaGenerator` | Converts a `QMetaObject` to a JSON Schema. The schema response uses it, and the CLI uses it to validate arguments on the client side. |
 | `PhosphorIpc::IpcCallContext` | Mixin for a C++ target. `sendErrorReply(code, message, detail)` fails the running wire call, as `QDBusContext` does for D-Bus. `isReduced()` tells whether the access check reduced it. `deferReply()` gives the answer to an `IpcPendingReply` for later. `connectionId()` names the client connection that made the call, and `connectionPid()` names the process that opened it. |
-| `IpcAccess.h` | The function table (`IpcFunctionInfo`, `IpcLockClass`) and the types of the access check (`IpcCallInfo`, `IpcAccess`). See [Functions and access](#functions-and-access). |
+| `IpcAccess.h` | The function table (`IpcFunctionInfo`, `IpcLockClass`), the event table (`IpcEventInfo`) and the types of the access check (`IpcCallInfo`, `IpcAccess`). See [Functions and access](#functions-and-access). |
 | `PhosphorIpc::IpcClient` | Asynchronous client over one `QLocalSocket`: calls, the target list, schemas and subscriptions. It never blocks the event loop. |
 | `PhosphorIpc::IpcPendingReply` | Move-only handle to a deferred call. `finish(result)` or `fail(...)` answers it one time. If the handle is dropped without an answer, the call fails with `CALL_ABANDONED`. |
 
@@ -263,7 +263,9 @@ private:
     void onFinished(Job& job, int exitCode)
     {
         if (exitCode == 0) {
-            job.reply.finish(QJsonValue::Null);
+            // The pending reply tells whether the call is reduced now. The
+            // answer of the context does not count here.
+            job.reply.finish(describe(job, job.reply.isReduced()));
         } else {
             job.reply.fail(QStringLiteral("exit code %1").arg(exitCode));
         }
@@ -273,9 +275,12 @@ private:
 ```
 
 Defer the reply before the work starts, so that work that ends immediately can answer. Keep one pending reply for
-each call. If every call assigns to a single member, the next call abandons the call that the member held. The router
-sends no reply when a deferring method returns, and it drops the return value. Meanwhile, the router continues to
-answer other calls on the same connection.
+each call. A method that can answer immediately also asks its pending reply:
+`reply.finish(describe(reply.isReduced()))`. With `isReduced()` of the context in this place, the client gets
+`SESSION_LOCKED` while the session is locked (see [Functions and access](#functions-and-access)). If every call
+assigns to a single member, the next call abandons the call that the member held. The router sends no reply when a
+deferring method returns, and it drops the return value. Meanwhile, the router continues to answer other calls on the
+same connection.
 
 | Rule | Behavior |
 | --- | --- |
@@ -294,7 +299,9 @@ A target can give the router a table of its functions. An entry has the name of 
 time limit:
 
 ```cpp
-router.registerTarget(QStringLiteral("windows"), &windows);
+if (!router.registerTarget(QStringLiteral("windows"), &windows)) {
+    return false; // another target has the name
+}
 router.setFunctionInfo(QStringLiteral("windows"), {
     {.name = QStringLiteral("list"), .lockClass = PhosphorIpc::IpcLockClass::Reduced},
     {.name = QStringLiteral("close"), .lockClass = PhosphorIpc::IpcLockClass::Refused},
@@ -318,8 +325,54 @@ IpcTarget {
 | `Reduced` | The function works, but does less. A query leaves out its private fields. An action does only the part that is allowed, and fails with `SESSION_LOCKED` for the rest. |
 | `Allowed` | The function works as before. |
 
-`timeoutMs` is how long the answer can take. The router only keeps it, and `IpcRouter::functionInfo()` gives the table
-back. The `call` subcommand of `PhosphorIpcCli` does not read it.
+`timeoutMs` is how long the answer can take. The router does not enforce it. The schema gives it to clients, and
+`IpcRouter::functionInfo()` gives the table back. The `call` subcommand of `PhosphorIpcCli` does not read it.
+
+The same table describes the function for the people and programs that call it, and `setEventInfo()` describes the
+events. The schema of the target carries both, so a client can check its arguments and show help:
+
+```cpp
+router.setFunctionInfo(QStringLiteral("outputs"), {
+    {.name = QStringLiteral("setScale"),
+     .lockClass = PhosphorIpc::IpcLockClass::Refused,
+     .description = QStringLiteral("Sets the scale of an output."),
+     .arguments = {{.name = QStringLiteral("output"), .description = QStringLiteral("The name of the output.")},
+                   {.name = QStringLiteral("scale"),
+                    .description = QStringLiteral("The scale."),
+                    .minimum = 0.5,
+                    .maximum = 4}},
+     .errors = {{.code = QStringLiteral("NO_OUTPUT"), .description = QStringLiteral("The output is gone.")}},
+     .effect = PhosphorIpc::IpcEffect::Temporary},
+}, &outputs);
+router.setEventInfo(QStringLiteral("outputs"), {
+    {.name = QStringLiteral("changed"), .description = QStringLiteral("An output changed.")},
+}, &outputs);
+```
+
+The properties `functions` and `events` of a QML target take the same data. Their members have the names of the
+schema:
+
+| Where | Members | C++ |
+| --- | --- | --- |
+| A function | `description`, `lockClass`, `timeoutMs`, `params`, `returns`, `errors`, `effect` (`saved` or `temporary`) | `IpcFunctionInfo` |
+| An event | `description`, `params` | `IpcEventInfo` |
+| An entry of `params` | `name`, `description`, `type`, `default`, `enum`, `minimum`, `maximum`, `unit` | `IpcArgumentInfo` |
+| `returns` | `description`, `type`, `fields` | `IpcResultInfo` |
+| An entry of `fields` | `name`, `description`, `type`, `unit`, `private` | `IpcResultField` |
+| An entry of `errors` | `code`, `description` | `IpcErrorInfo` |
+
+`type` is for a parameter or a result whose declaration names no type of JSON. An example is an untyped parameter of a
+QML function. The allowed values and the range of an argument of the type `array` are those of its entries. The schema
+has them in `items`.
+
+A client sends the `default` when its user gives no value. The schema marks a parameter that a call can leave out with
+`"optional": true`. This comes from a default argument in C++. A function with default arguments is one function in
+the schema.
+
+Every member but the name is optional. `IpcRouter::withoutDescription()` names each function, argument and event of
+the registered targets that has no description. A test of the application compares it with an empty list. QML makes a
+signal for each property, such as `textChanged`. The list leaves out such a signal if it has no parameter. Describe it
+in the event table if the target sends it.
 
 The router does not know the session. The application gives each of its routers one check, and the check decides about
 each call:
@@ -540,7 +593,7 @@ The router sends these codes: `NO_SUCH_TARGET`, `NO_SUCH_FN`, `NO_SUCH_SIGNAL`, 
 | Code | Meaning |
 | --- | --- |
 | `INVALID_ARG` | A value is wrong. The detail has `argument`, the name of the argument. For a part of an argument it also has `index` or `path`. When the number of arguments is wrong, there is no detail. |
-| `INVOCATION_FAILED` | The router could not run the method. |
+| `INVOCATION_FAILED` | The router could not run the method. Or the method ran, and its result has too many levels (see [Limits](#limits)). |
 | `CALL_FAILED` | The method ran and failed the call without a code (see [Failing a call](#failing-a-call)). |
 | `CALL_ABANDONED` | The target deferred the reply and then dropped the call without an answer (see [Answering later](#answering-later)). |
 

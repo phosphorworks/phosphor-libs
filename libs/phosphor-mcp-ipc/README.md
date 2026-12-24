@@ -182,7 +182,7 @@ The manifest is a JSON object with one member, `tools`, an array. Each entry has
 | `name` | yes | The name of the tool. 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `_`, `-` and `.`. No two tools have the same name. |
 | `title` | no | A short name for people. Not empty. |
 | `description` | yes | What the tool does, for the model. Not empty. |
-| `params` | no | The parameter names of one overload of the method, in order. It chooses that overload. `[]` chooses the overload without parameters. |
+| `params` | no | The parameter names of one overload of the method, in order. It chooses that overload. `[]` chooses the overload without parameters. A method with default arguments has one overload for each number of arguments. |
 | `annotations` | no | `readOnly`, `destructive`, `idempotent` and `openWorld`. Each is a boolean, and each is optional. The server does not send a hint that the manifest does not give. The client then assumes the least safe value. |
 
 The format is strict. The program does not start when the manifest has one of these errors:

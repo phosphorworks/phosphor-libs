@@ -1114,6 +1114,24 @@ private Q_SLOTS:
                                                  "\"a b [31m\", so the tool is left out")}));
         }
 
+        // A default for each of 20000 parameters. The bridge does not make
+        // 20000 shorter forms of it, so the method has one overload.
+        QJsonObject optional = parameter(QStringLiteral("p"));
+        optional.insert(QStringLiteral("optional"), true);
+        QJsonArray thousands;
+        for (int i = 0; i < 20000; ++i) {
+            thousands.append(optional);
+        }
+        {
+            RawSession session;
+            QVERIFY2(session.prepare(RawSession::manifestOf({QStringLiteral("huge")}),
+                                     QJsonArray{method(QStringLiteral("huge"), thousands)}),
+                     qPrintable(session.problem));
+            QCOMPARE(session.bridge->warnings().size(), 1);
+            QVERIFY2(session.bridge->warnings().first().contains(QStringLiteral("has 20000 parameters")),
+                     qPrintable(session.bridge->warnings().first()));
+        }
+
         // Nine overloads, with 0 to 8 parameters. The message lists eight.
         QJsonArray overloads;
         QStringList listed;
