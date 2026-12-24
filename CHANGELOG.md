@@ -33,6 +33,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `IpcRouter::invoke()` gives the JavaScript value of a QML function back as a native value, such as a `QVariantMap`.
   `IpcRouter::InvokeOutcome` has the new value `Denied`.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: add `SingleInstanceSocket`, which makes one process the only instance of a program with a lock that the
+  process holds until it exits. A later start gives the instance its arguments and its activation token.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: add `IpcReconnectingClient`, a client that connects again after a restart of the server and keeps its
   subscriptions. A subscribe can hold a `query`, which the router runs in one step with it, so the client misses no
   change (`IpcClient::subscribeWithQuery()`).

@@ -88,6 +88,7 @@ set(phosphoripccore_public_HDRS
     include/PhosphorIpc/IpcRouter.h
     include/PhosphorIpc/IpcProtocol.h
     include/PhosphorIpc/IpcSchemaGenerator.h
+    include/PhosphorIpc/SingleInstanceSocket.h
 )
 
 # The headers that need PhosphorIpc. PhosphorIpc.h includes all of them.
@@ -108,6 +109,7 @@ add_library(PhosphorIpcCore SHARED
     src/ipcrouterdetail.h
     src/ipcrouterdispatch.cpp
     src/ipcschemagenerator.cpp
+    src/singleinstancesocket.cpp
 )
 
 add_library(PhosphorIpc::PhosphorIpcCore ALIAS PhosphorIpcCore)

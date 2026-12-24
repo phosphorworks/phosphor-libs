@@ -16,3 +16,4 @@
 #include <PhosphorIpc/IpcRouter.h>
 #include <PhosphorIpc/IpcSchemaGenerator.h>
 #include <PhosphorIpc/IpcTarget.h>
+#include <PhosphorIpc/SingleInstanceSocket.h>
