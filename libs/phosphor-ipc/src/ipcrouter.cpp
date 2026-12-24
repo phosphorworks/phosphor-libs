@@ -210,37 +210,6 @@ QString errnoMessage(int error)
     return QString::fromStdString(std::generic_category().message(error));
 }
 
-// What the kernel tells about the process at the other end of `socket`
-// (SO_PEERCRED): its process ID, 0 when the platform or the socket gives
-// none, and whether it runs as another user than this process. struct
-// ucred is Linux's: the BSDs that have SO_PEERCRED answer it with another
-// struct, and there the socket mode is the only check.
-struct PeerCredentials
-{
-    qint64 pid = 0;
-    bool otherUser = false;
-};
-
-PeerCredentials peerCredentials(const QLocalSocket& socket)
-{
-#if defined(__linux__) && defined(SO_PEERCRED)
-    const qintptr fd = socket.socketDescriptor();
-    if (fd < 0) {
-        return {};
-    }
-    struct ucred credentials{};
-    socklen_t length = sizeof(credentials);
-    if (::getsockopt(static_cast<int>(fd), SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0
-        || length != sizeof(credentials)) {
-        return {};
-    }
-    return {credentials.pid, credentials.uid != ::geteuid()};
-#else
-    Q_UNUSED(socket)
-    return {};
-#endif
-}
-
 // Lower-case ASCII letters, digits and '-', starting with a letter: a
 // name that is safe in a file name and in an environment variable.
 bool isAppName(const QString& name)
@@ -330,6 +299,28 @@ IpcRouter::~IpcRouter()
     // connections stop() closed (and any closed before it that the loop
     // has not got to) now.
     announceClosedConnections();
+}
+
+// struct ucred is Linux's: the BSDs that have SO_PEERCRED answer it with
+// another struct, and there the socket mode is the only check.
+detail::PeerCredentials detail::peerCredentials(const QLocalSocket& socket)
+{
+#if defined(__linux__) && defined(SO_PEERCRED)
+    const qintptr fd = socket.socketDescriptor();
+    if (fd < 0) {
+        return {};
+    }
+    struct ucred credentials{};
+    socklen_t length = sizeof(credentials);
+    if (::getsockopt(static_cast<int>(fd), SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0
+        || length != sizeof(credentials)) {
+        return {};
+    }
+    return {credentials.pid, credentials.uid != ::geteuid()};
+#else
+    Q_UNUSED(socket)
+    return {};
+#endif
 }
 
 QString IpcRouter::defaultSocketPath(const QString& appName)
@@ -532,6 +523,22 @@ void IpcRouter::setMaxConnections(int max)
 int IpcRouter::maxConnections() const
 {
     return m_maxConnections;
+}
+
+void IpcRouter::setMaxRequestLineBytes(qint64 bytes)
+{
+    // 0 is no limit for a read buffer.
+    m_maxRequestLineBytes = std::max<qint64>(1, bytes);
+    // From the event loop: a pass closes a connection whose line is too long
+    // now, and this function can run inside a call of a connection.
+    for (auto it = m_connectionBySocket.keyBegin(); it != m_connectionBySocket.keyEnd(); ++it) {
+        readLater(*it);
+    }
+}
+
+qint64 IpcRouter::maxRequestLineBytes() const
+{
+    return m_maxRequestLineBytes;
 }
 
 int IpcRouter::connectionCount() const
@@ -961,7 +968,7 @@ QVariant IpcRouter::invoke(const QString& targetName, const QString& fn, const Q
                            InvokeOutcome* outcome, QString* errorMessage)
 {
     CallError error;
-    const QVariant result = invokeCall(targetName, fn, args, Connection{}, 0, outcome, &error);
+    const QVariant result = invokeCall(targetName, fn, args, Connection{}, CallRequest{}, outcome, &error);
     if (errorMessage && !error.code.isEmpty()) {
         *errorMessage = error.message;
     }
@@ -969,7 +976,8 @@ QVariant IpcRouter::invoke(const QString& targetName, const QString& fn, const Q
 }
 
 QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, const QVariantList& args,
-                               const Connection& connection, qint64 requestId, InvokeOutcome* outcome, CallError* error)
+                               const Connection& connection, const CallRequest& request, InvokeOutcome* outcome,
+                               CallError* error)
 {
     Q_ASSERT(thread() == QThread::currentThread());
     const auto fail = [&](InvokeOutcome result, const char* code, const QString& message,
@@ -1117,7 +1125,8 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
     call.router = this;
     call.connectionId = connection.id;
     call.connectionPid = connection.pid;
-    call.requestId = requestId;
+    call.requestId = request.id;
+    call.noReply = request.noReply;
     call.info = &info;
     bool ok = false;
     bool resultTooDeep = false;
@@ -1213,7 +1222,7 @@ void IpcRouter::handleNewConnection()
         // but itself. A peer of another user can reach the socket only
         // where its mode does not protect it; it is refused before it
         // counts against the cap.
-        const PeerCredentials peer = peerCredentials(*socket);
+        const detail::PeerCredentials peer = detail::peerCredentials(*socket);
         if (peer.otherUser) {
             qWarning("PhosphorIpc::IpcRouter: refused a connection from process %lld of another user",
                      static_cast<long long>(peer.pid));
@@ -1235,7 +1244,7 @@ void IpcRouter::handleNewConnection()
         // can pin arbitrary amounts of memory in the receive buffer
         // until canReadLine() finally returns true. readFrames also
         // enforces the same cap at the userspace-buffer layer.
-        socket->setReadBufferSize(detail::MaxLineBytes);
+        socket->setReadBufferSize(m_maxRequestLineBytes);
         const quint64 connectionId = nextConnectionId();
         m_connectionBySocket.insert(socket, Connection{connectionId, peer.pid});
         m_socketByConnectionId.insert(connectionId, socket);
@@ -1300,12 +1309,24 @@ void IpcRouter::handleClientReadyRead(QLocalSocket* socket)
     readFrames(socket);
 }
 
+void IpcRouter::readLater(QLocalSocket* socket)
+{
+    QMetaObject::invokeMethod(
+        this,
+        [this, guarded = QPointer<QLocalSocket>(socket)]() {
+            if (guarded) {
+                handleClientReadyRead(guarded.data());
+            }
+        },
+        Qt::QueuedConnection);
+}
+
 void IpcRouter::readFrames(QLocalSocket* socket)
 {
     // Hard cap on the unframed accumulation. canReadLine() only
     // returns true once a '\n' arrives; until then bytes accumulate
     // in the QLocalSocket's userspace buffer (bounded by
-    // setReadBufferSize(MaxLineBytes) on accept; the kernel-side
+    // setReadBufferSize on accept; the kernel-side
     // receive buffer may transiently hold a bit more before Qt
     // notices). Once bytesAvailable reaches the cap without a
     // newline, no more bytes will be delivered to userspace and
@@ -1317,9 +1338,9 @@ void IpcRouter::readFrames(QLocalSocket* socket)
     // brought no new pass here, and with the buffer full none comes.
     const auto closeIfLineTooLong = [this, socket]() {
         if (socket->state() == QLocalSocket::ConnectedState && !socket->canReadLine()
-            && socket->bytesAvailable() >= detail::MaxLineBytes) {
+            && socket->bytesAvailable() >= m_maxRequestLineBytes) {
             closeWithMalformedDiagnostic(
-                socket, QStringLiteral("request line exceeds %1 bytes; closing connection").arg(detail::MaxLineBytes));
+                socket, QStringLiteral("request line exceeds %1 bytes; closing connection").arg(m_maxRequestLineBytes));
         }
     };
     closeIfLineTooLong();
@@ -1334,13 +1355,13 @@ void IpcRouter::readFrames(QLocalSocket* socket)
             return;
         }
         QByteArray line = socket->readLine();
-        if (line.size() > detail::MaxLineBytes) {
+        if (line.size() > m_maxRequestLineBytes) {
             // Defense-in-depth: readLine returned a line that's
             // somehow larger than the cap (shouldn't happen given the
             // pre-canReadLine guard above, but Qt's behavior here is
             // documented as "up to MaxBytes" without a hard floor).
             closeWithMalformedDiagnostic(
-                socket, QStringLiteral("request line exceeds %1 bytes; closing connection").arg(detail::MaxLineBytes));
+                socket, QStringLiteral("request line exceeds %1 bytes; closing connection").arg(m_maxRequestLineBytes));
             return;
         }
         // Strip the trailing newline; QJsonDocument tolerates it
@@ -1360,19 +1381,17 @@ void IpcRouter::readFrames(QLocalSocket* socket)
             // the queued kick the leftover frames would sit in the
             // buffer indefinitely.
             if (socket->canReadLine()) {
-                QPointer<QLocalSocket> guarded(socket);
-                QMetaObject::invokeMethod(
-                    this,
-                    [this, guarded]() {
-                        if (guarded) {
-                            handleClientReadyRead(guarded.data());
-                        }
-                    },
-                    Qt::QueuedConnection);
+                readLater(socket);
+                return;
             }
-            return;
+            break;
         }
     }
+    // Only a part of a line is left. A new limit goes to the socket here,
+    // and not earlier: with more bytes in its buffer than the limit, Qt
+    // reads no more from it and reports nothing, not even its end. Now the
+    // part is shorter than the limit, or the connection closes.
+    socket->setReadBufferSize(m_maxRequestLineBytes);
     closeIfLineTooLong();
 }
 
@@ -1523,7 +1542,12 @@ void IpcRouter::dispatch(QLocalSocket* socket, const QByteArray& line)
         Q_ASSERT(connectionId != 0);
         InvokeOutcome outcome = InvokeOutcome::Ok;
         CallError error;
-        const QVariant result = invokeCall(req.target, req.fn, req.args, connection, req.id, &outcome, &error);
+        const QVariant result =
+            invokeCall(req.target, req.fn, req.args, connection, CallRequest{req.id, req.noReply}, &outcome, &error);
+        // The call ran, or failed, and its client does not want to know.
+        if (req.noReply) {
+            return;
+        }
         // The method may have closed the connection (stop(), or sendEvent
         // past the output limit). Its answer has nowhere to go.
         if (socket->state() != QLocalSocket::ConnectedState) {
@@ -1583,7 +1607,7 @@ IpcPendingReply IpcRouter::deferCall(IpcCallContext::Call& call)
         return IpcPendingReply(this, *call.info);
     }
     const quint64 token = ++m_lastPendingToken;
-    m_pendingCalls.insert(token, PendingCall{*call.info, call.requestId});
+    m_pendingCalls.insert(token, PendingCall{*call.info, CallRequest{call.requestId, call.noReply}});
     tokens.insert(token);
     call.pendingToken = token;
     return IpcPendingReply(this, token, *call.info);
@@ -1611,7 +1635,7 @@ bool IpcRouter::finishPendingCall(quint64 token, const QJsonValue& result)
 {
     Q_ASSERT(thread() == QThread::currentThread());
     const std::optional<PendingCall> pending = takePendingCall(token);
-    QLocalSocket* socket = pending ? connectedSocket(pending->info.connectionId) : nullptr;
+    QLocalSocket* socket = pending ? socketForAnswer(*pending) : nullptr;
     if (!socket) {
         return false;
     }
@@ -1619,10 +1643,10 @@ bool IpcRouter::finishPendingCall(quint64 token, const QJsonValue& result)
     const std::optional<CallError> refusal =
         result.isNull() || result.isUndefined() ? std::nullopt : refusedAnswer(pending->info, pending->toldReduced);
     if (refusal) {
-        socket->write(writeLine(buildError(pending->requestId, refusal->code, refusal->message, refusal->detail)));
+        socket->write(writeLine(buildError(pending->request.id, refusal->code, refusal->message, refusal->detail)));
         return false;
     }
-    socket->write(writeLine(buildReply(pending->requestId, result)));
+    socket->write(writeLine(buildReply(pending->request.id, result)));
     return true;
 }
 
@@ -1669,8 +1693,8 @@ void IpcRouter::abandonPendingCall(quint64 token)
 {
     Q_ASSERT(thread() == QThread::currentThread());
     const std::optional<PendingCall> pending = takePendingCall(token);
-    if (QLocalSocket* socket = pending ? connectedSocket(pending->info.connectionId) : nullptr) {
-        socket->write(writeLine(buildError(pending->requestId, QString::fromUtf8(ErrorCode::CallAbandoned),
+    if (QLocalSocket* socket = pending ? socketForAnswer(*pending) : nullptr) {
+        socket->write(writeLine(buildError(pending->request.id, QString::fromUtf8(ErrorCode::CallAbandoned),
                                            QStringLiteral("the target dropped the call without answering it"))));
     }
 }
@@ -1679,16 +1703,16 @@ bool IpcRouter::failPendingCall(quint64 token, const QString& code, const QStrin
 {
     Q_ASSERT(thread() == QThread::currentThread());
     const std::optional<PendingCall> pending = takePendingCall(token);
-    QLocalSocket* socket = pending ? connectedSocket(pending->info.connectionId) : nullptr;
+    QLocalSocket* socket = pending ? socketForAnswer(*pending) : nullptr;
     if (!socket) {
         return false;
     }
     // The text and the detail of the target's error are an answer too.
     if (const std::optional<CallError> refusal = refusedAnswer(pending->info, pending->toldReduced)) {
-        socket->write(writeLine(buildError(pending->requestId, refusal->code, refusal->message, refusal->detail)));
+        socket->write(writeLine(buildError(pending->request.id, refusal->code, refusal->message, refusal->detail)));
         return false;
     }
-    socket->write(writeLine(buildError(pending->requestId, code, message, detail)));
+    socket->write(writeLine(buildError(pending->request.id, code, message, detail)));
     return true;
 }
 
@@ -1696,6 +1720,11 @@ QLocalSocket* IpcRouter::connectedSocket(quint64 connectionId) const
 {
     QLocalSocket* socket = m_socketByConnectionId.value(connectionId).data();
     return socket && socket->state() == QLocalSocket::ConnectedState ? socket : nullptr;
+}
+
+QLocalSocket* IpcRouter::socketForAnswer(const PendingCall& pending) const
+{
+    return pending.request.noReply ? nullptr : connectedSocket(pending.info.connectionId);
 }
 
 void IpcRouter::connectionGone(quint64 connectionId)

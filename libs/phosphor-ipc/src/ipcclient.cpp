@@ -3,6 +3,8 @@
 
 #include <PhosphorIpc/IpcClient.h>
 
+#include "ipcrouterdetail.h"
+
 #include <PhosphorIpc/IpcProtocol.h>
 
 #include <QByteArray>
@@ -157,6 +159,15 @@ QJsonObject request(const char* type)
     return object;
 }
 
+QJsonObject callRequest(const QString& target, const QString& fn, const QJsonArray& args)
+{
+    QJsonObject object = request(RequestType::Call);
+    object.insert(QLatin1String(Field::Target), target);
+    object.insert(QLatin1String(Field::Fn), fn);
+    object.insert(QLatin1String(Field::Args), args);
+    return object;
+}
+
 // A text that the server sent, cut, and with a space for each character
 // that could change a log line: the control characters (the escape), the
 // format characters of the basic plane (the bidirectional overrides) and
@@ -199,6 +210,11 @@ struct IpcClient::Private
         QString signalName;
         // A subscribe that unsubscribe() ended before its answer came.
         bool dropped = false;
+        // The time limit of a call, or none.
+        int timeoutMs = 0;
+        QTimer* timer = nullptr;
+        // The call gets no answer, so nothing waits for one.
+        bool noReply = false;
     };
 
     struct Subscription
@@ -214,6 +230,10 @@ struct IpcClient::Private
 
     qint64 send(const char* function, QJsonObject request, Pending pending);
     void fail(Callback callback, const char* code, const QString& message);
+    // Starts the time limit of the request `id`, which waits.
+    void startTimer(qint64 id, Pending& waiting);
+    static void endTimer(Pending& waiting);
+    void onTimeout(qint64 id, int milliseconds);
     void onConnected();
     void onSocketError();
     void onConnectTimeout(quint64 serial, int milliseconds);
@@ -277,6 +297,7 @@ struct IpcClient::Private
     QString path;
     qint64 maxPendingWriteBytes = DefaultMaxPendingWriteBytes;
     qint64 maxReplyLineBytes = DefaultMaxReplyLineBytes;
+    qint64 maxRequestLineBytes = MaxRequestLineBytes;
     int connectTimeoutMs = DefaultConnectTimeoutMs;
     // Requests made while the client connects.
     QByteArray unsent;
@@ -343,6 +364,16 @@ void IpcClient::setMaxReplyLineBytes(qint64 bytes)
 qint64 IpcClient::maxReplyLineBytes() const
 {
     return d->maxReplyLineBytes;
+}
+
+void IpcClient::setMaxRequestLineBytes(qint64 bytes)
+{
+    d->maxRequestLineBytes = std::max<qint64>(1, bytes);
+}
+
+qint64 IpcClient::maxRequestLineBytes() const
+{
+    return d->maxRequestLineBytes;
 }
 
 void IpcClient::setConnectTimeout(int milliseconds)
@@ -426,14 +457,31 @@ QString IpcClient::serverPath() const
     return d->path;
 }
 
+qint64 IpcClient::serverPid() const
+{
+    return d->state == State::Connected ? detail::peerCredentials(*d->socket).pid : 0;
+}
+
 qint64 IpcClient::call(const QString& target, const QString& fn, const QJsonArray& args, Callback callback)
 {
-    QJsonObject object = request(RequestType::Call);
-    object.insert(QLatin1String(Field::Target), target);
-    object.insert(QLatin1String(Field::Fn), fn);
-    object.insert(QLatin1String(Field::Args), args);
-    return d->send("call", std::move(object),
-                   Private::Pending{Private::RequestKind::Call, std::move(callback), {}, {}});
+    return call(target, fn, args, std::move(callback), 0);
+}
+
+qint64 IpcClient::call(const QString& target, const QString& fn, const QJsonArray& args, Callback callback,
+                       int timeoutMs)
+{
+    Private::Pending waiting{Private::RequestKind::Call, std::move(callback), {}, {}};
+    waiting.timeoutMs = timeoutMs;
+    return d->send("call", callRequest(target, fn, args), std::move(waiting));
+}
+
+void IpcClient::notify(const QString& target, const QString& fn, const QJsonArray& args)
+{
+    QJsonObject object = callRequest(target, fn, args);
+    object.insert(QLatin1String(Field::NoReply), true);
+    Private::Pending waiting;
+    waiting.noReply = true;
+    d->send("notify", std::move(object), std::move(waiting));
 }
 
 qint64 IpcClient::list(Callback callback)
@@ -514,11 +562,11 @@ qint64 IpcClient::Private::send(const char* function, QJsonObject request, Pendi
     const QByteArray line = writeLine(request);
     // The router closes a connection that sends a longer line, which would
     // fail every other request of the client too.
-    if (line.size() > MaxRequestLineBytes) {
+    if (line.size() > maxRequestLineBytes) {
         fail(std::move(waiting.callback), ClientErrorCode::RequestTooLarge,
              QStringLiteral("the request line has %1 bytes, and the server reads at most %2")
                  .arg(line.size())
-                 .arg(MaxRequestLineBytes));
+                 .arg(maxRequestLineBytes));
         return id;
     }
     // Validate required fields and nesting depth without re-parsing the line
@@ -541,13 +589,53 @@ qint64 IpcClient::Private::send(const char* function, QJsonObject request, Pendi
                  .arg(maxPendingWriteBytes));
         return id;
     }
-    pending.insert(id, std::move(waiting));
+    // An error of the server for a call without an answer finds no request
+    // under the id, and is dropped.
+    if (!waiting.noReply) {
+        startTimer(id, waiting);
+        pending.insert(id, std::move(waiting));
+    }
     if (state == State::Connected) {
         socket->write(line);
     } else {
         unsent.append(line);
     }
     return id;
+}
+
+void IpcClient::Private::startTimer(qint64 id, Pending& waiting)
+{
+    if (waiting.timeoutMs <= 0) {
+        return;
+    }
+    waiting.timer = new QTimer(q);
+    waiting.timer->setSingleShot(true);
+    connect(waiting.timer, &QTimer::timeout, q, [this, id, milliseconds = waiting.timeoutMs] {
+        onTimeout(id, milliseconds);
+    });
+    waiting.timer->start(waiting.timeoutMs);
+}
+
+void IpcClient::Private::endTimer(Pending& waiting)
+{
+    if (QTimer* const timer = std::exchange(waiting.timer, nullptr)) {
+        timer->stop();
+        timer->deleteLater();
+    }
+}
+
+void IpcClient::Private::onTimeout(qint64 id, int milliseconds)
+{
+    const auto found = pending.find(id);
+    if (found == pending.end()) {
+        return;
+    }
+    // Out of the books first, so that a late answer finds no request.
+    Pending late = std::move(*found);
+    pending.erase(found);
+    endTimer(late);
+    fail(std::move(late.callback), ClientErrorCode::Timeout,
+         QStringLiteral("no answer came within %1 ms").arg(milliseconds));
 }
 
 void IpcClient::Private::fail(Callback callback, const char* code, const QString& message)
@@ -698,7 +786,7 @@ void IpcClient::Private::readLines()
     }
     if (!problem.isEmpty()) {
         // The client cannot tell which request such a line answers, and
-        // has no timeout, so that request would wait without end. The
+        // that request can have no time limit, so it would wait without end. The
         // lines after it are dropped, as endConnection() drops them.
         endConnection(problem, Rest::Drop);
         return;
@@ -861,6 +949,7 @@ IpcClient::Private::Delivery IpcClient::Private::interpret(const QByteArray& lin
     }
     Pending answered = std::move(*found);
     pending.erase(found);
+    endTimer(answered);
     if (answered.kind == RequestKind::Subscribe && !reply.isError() && !answered.dropped) {
         subscriptions.insert(*id, Subscription{answered.target, answered.signalName});
     }
@@ -959,7 +1048,9 @@ void IpcClient::Private::endConnection(const QString& reason, Rest rest)
     QList<qint64> ids = waiting.keys();
     std::sort(ids.begin(), ids.end());
     for (const qint64 id : std::as_const(ids)) {
-        fail(std::move(waiting[id].callback), ClientErrorCode::ConnectionClosed, text);
+        Pending& unanswered = waiting[id];
+        endTimer(unanswered);
+        fail(std::move(unanswered.callback), ClientErrorCode::ConnectionClosed, text);
     }
     QMetaObject::invokeMethod(
         q,

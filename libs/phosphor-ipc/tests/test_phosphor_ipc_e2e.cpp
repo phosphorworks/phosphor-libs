@@ -505,7 +505,7 @@ void TestPhosphorIpcE2e::oversizedLineClosesConnection()
 
     // Write 1 MiB + 1 byte without a newline in 64 KiB chunks. The
     // router's 1 MiB cap fires when server-side bytesAvailable
-    // reaches MaxLineBytes without a newline. Between chunks we
+    // reaches the line limit without a newline. Between chunks we
     // wait for the kernel to actually accept the bytes
     // (waitForBytesWritten) so the test exercises the read-side cap
     // deterministically rather than depending on the kernel send

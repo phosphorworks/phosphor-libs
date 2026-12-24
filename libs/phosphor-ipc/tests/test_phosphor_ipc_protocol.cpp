@@ -38,6 +38,7 @@ public:
     TestPhosphorIpcProtocol() = default;
 private Q_SLOTS:
     void parseRequest_acceptsValidCall();
+    void bytesTravelAsBase64();
     void parseRequest_acceptsList();
     void parseRequest_acceptsSchema();
     void parseRequest_acceptsSubscribe();
@@ -84,6 +85,25 @@ void TestPhosphorIpcProtocol::parseRequest_acceptsValidCall()
     QCOMPARE(r->fn, QStringLiteral("sayHello"));
     QCOMPARE(r->args.size(), 1);
     QCOMPARE(r->args.at(0).toString(), QStringLiteral("nate"));
+}
+
+void TestPhosphorIpcProtocol::bytesTravelAsBase64()
+{
+    QByteArray bytes;
+    for (int i = 0; i < 256; ++i) {
+        bytes.append(char(i));
+    }
+    QVERIFY(bytesFromJson(bytesToJson(bytes)) == bytes);
+    QCOMPARE(bytesToJson("hi"), QStringLiteral("aGk="));
+    QVERIFY(bytesFromJson(QStringLiteral("")) == QByteArray(""));
+    QVERIFY(!bytesFromJson(QStringLiteral("aG k=")));
+    // Cut on the way.
+    QVERIFY(!bytesFromJson(QStringLiteral("a")));
+    QVERIFY(!bytesFromJson(QStringLiteral("aGVsb")));
+    QVERIFY(!bytesFromJson(QStringLiteral("aGk")));
+    QVERIFY(!bytesFromJson(QStringLiteral("aG\u4e00k")));
+    QVERIFY(!bytesFromJson(QJsonValue(3)));
+    QVERIFY(!bytesFromJson(QJsonValue()));
 }
 
 void TestPhosphorIpcProtocol::parseRequest_acceptsList()

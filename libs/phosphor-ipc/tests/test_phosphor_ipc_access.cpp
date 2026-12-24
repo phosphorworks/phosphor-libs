@@ -1037,6 +1037,72 @@ IpcTarget {
         QVERIFY(writeLine(session.call(QStringLiteral("windows"), list)).contains("secret"));
     }
 
+    // A call without a reply passes the same check, and no answer goes out,
+    // whatever becomes of it.
+    void callWithoutAReply()
+    {
+        RouterFixture fixture;
+        Windows windows;
+        const QString name = QStringLiteral("windows");
+        bool locked = true;
+        fixture.router.setAccessCheck([&locked](const IpcCallInfo&) {
+            return locked ? IpcAccess{IpcAccess::Kind::Deny, QString::fromUtf8(ErrorCode::SessionLocked), {}}
+                          : IpcAccess{};
+        });
+        QVERIFY(fixture.router.registerTarget(name, &windows));
+        QVERIFY(fixture.router.start(fixture.sockPath));
+        QLocalSocket client;
+        QVERIFY(connectClient(client, fixture.sockPath));
+        const auto notify = [&](const QString& function, const QJsonArray& args = {}) {
+            QJsonObject request = makeCallReq(5, name, function, args);
+            request.insert(QStringLiteral("noReply"), true);
+            send(client, request);
+        };
+        // The answers up to the one of a call that gets one.
+        const auto answers = [&]() {
+            send(client, makeCallReq(9, name, QStringLiteral("nothing")));
+            QList<QJsonObject> lines = readLines(client, 1);
+            lines.append(readLines(client, 1, 50));
+            return lines;
+        };
+        const QJsonArray id{QStringLiteral("w1")};
+        notify(QStringLiteral("close"), id);
+        QCOMPARE(answers().size(), 1);
+        QCOMPARE(windows.runs, 0);
+
+        locked = false;
+        notify(QStringLiteral("close"), id);
+        notify(QStringLiteral("close"), {});
+        notify(QStringLiteral("failLater"), {QStringLiteral("reply")});
+        notify(QStringLiteral("listLater"));
+        notify(QStringLiteral("listLater"));
+        notify(QStringLiteral("listLater"));
+        const QList<QJsonObject> lines = answers();
+        QCOMPARE(lines.size(), 1);
+        QCOMPARE(lines.first().value(QLatin1String("id")).toInt(), 9);
+        QCOMPARE(windows.runs, 1);
+        QCOMPARE(windows.replies.size(), std::size_t(4));
+        QVERIFY(windows.replies.at(1).isValid());
+        QVERIFY(!windows.replies.at(1).finish(1));
+        QVERIFY(!windows.replies.at(2).fail(QStringLiteral("no")));
+        // The last one is dropped without an answer.
+        windows.replies.clear();
+        QCOMPARE(answers().size(), 1);
+
+        // Without an id and without "noReply" there is still a reply.
+        QJsonObject plain = makeCallReq(0, name, QStringLiteral("count"));
+        plain.remove(QStringLiteral("id"));
+        send(client, plain);
+        QCOMPARE(readLines(client, 1).size(), 1);
+        // A value that is no boolean is no call.
+        plain.insert(QStringLiteral("noReply"), QStringLiteral("yes"));
+        send(client, plain);
+        const QList<QJsonObject> wrong = readLines(client, 1);
+        QCOMPARE(wrong.size(), 1);
+        QCOMPARE(codeOf(wrong.first()), QString::fromUtf8(ErrorCode::MalformedRequest));
+        QCOMPARE(windows.runs, 2);
+    }
+
     void deepResultOfADirectCallIsRefused()
     {
         Session session;

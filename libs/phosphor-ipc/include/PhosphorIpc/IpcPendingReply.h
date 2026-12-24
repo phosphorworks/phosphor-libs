@@ -68,6 +68,10 @@ class IpcRouter;
 // A job that sends events to its caller asks isReduced() before each
 // IpcRouter::sendEvent. The router does not check events.
 //
+// A client can make a call that wants no answer (IpcClient::notify). The
+// target defers it as each other call. finish() and fail() then send nothing
+// and return false.
+//
 // A pending reply for a connection that has closed is still valid: finish()
 // and fail() drop the answer and return false, without a warning. The same
 // holds after the router has been destroyed.

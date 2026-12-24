@@ -10,8 +10,11 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QVariant>
+#include <QtTypes>
 
 #include <cstring>
+
+class QLocalSocket;
 
 // Private detail header shared between ipcrouter.cpp and
 // ipcrouterdispatch.cpp. Holds the meta-helpers, so both translation
@@ -20,21 +23,13 @@
 // only), and the router's per-connection resource caps, kept together
 // so the limits a client can run into are listed in one place (the
 // deferred-call cap, which targets document, is public in IpcRouter.h).
+// ipcclient.cpp takes peerCredentials() from here.
 // Not installed; consumers see only the public IpcRouter API.
 namespace PhosphorIpc::detail {
 
 // Per-socket subscription cap. Bounds the amplification factor a
 // single client can pin on broadcastEvent.
 inline constexpr int MaxSubscriptionsPerSocket = 256;
-
-// Hard cap on a single NDJSON request line. The router buffers
-// unframed bytes until canReadLine() returns true; without a cap,
-// a peer that never sends '\n' would let the per-socket buffer
-// grow until the process OOMs. 1 MiB is far above any realistic
-// shell request (the upper-bound observed is ~few hundred bytes
-// of args+target+fn payload) and well under any kernel send/recv
-// buffer ceiling. The value is public, since a client must stay under it.
-inline constexpr qint64 MaxLineBytes = MaxRequestLineBytes;
 
 // Cap on frames dispatched per batch of IpcRouter::readFrames. A peer
 // that pipelines thousands of frames in a single burst would otherwise
@@ -53,10 +48,10 @@ inline constexpr int MaxFramesPerReadyRead = 64;
 inline constexpr int MaxConsecutiveMalformedFrames = 16;
 
 // Write-side cap on the events queued to one connection, symmetric to
-// the read-side line cap (MaxLineBytes). A client that never
+// the read-side line cap (IpcRouter::setMaxRequestLineBytes). A client that never
 // reads from its socket would otherwise let the router's pending-write
 // queue for it grow without bound as events pile up. 16 MiB, 16x the
-// read cap, because event payloads can legitimately be larger than
+// default of the read cap, because event payloads can legitimately be larger than
 // request lines and a slow consumer is more common than a malformed
 // client. broadcastEvent and sendEvent check it before each event and
 // close a connection that is further behind. Replies are not checked:
@@ -65,6 +60,16 @@ inline constexpr qint64 MaxBytesToWrite = 16 * 1024 * 1024;
 
 // The cap on deferred calls per connection is public, since a target's
 // client can run into it: IpcRouter::MaxPendingCallsPerConnection.
+
+// What the kernel tells about the process at the other end of `socket`
+// (SO_PEERCRED): its process ID, 0 when the platform or the socket gives
+// none, and whether it runs as another user than this process.
+struct PeerCredentials
+{
+    qint64 pid = 0;
+    bool otherUser = false;
+};
+[[nodiscard]] PeerCredentials peerCredentials(const QLocalSocket& socket);
 
 // First method index that counts as user-declared on `object`.
 // For a plain QObject-derived target the floor is QObject's own

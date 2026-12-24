@@ -22,13 +22,16 @@
 #include <QJsonValue>
 #include <QList>
 #include <QObject>
+#include <QLocalSocket>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QString>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+#include <QTimer>
 #include <QtCore/qtclasshelpermacros.h>
 
 #include <functional>
@@ -37,6 +40,11 @@
 #include <memory>
 #include <optional>
 #include <utility>
+
+#include <csignal>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 using namespace PhosphorIpc;
 using PhosphorIpcTests::RawServer;
@@ -80,8 +88,12 @@ public:
         return QStringLiteral("installed");
     }
     // Sends an event to the subscribers of countChanged ahead of the reply.
+    std::function<void()> onAnnounce;
     Q_INVOKABLE void announce(int count)
     {
+        if (onAnnounce) {
+            onAnnounce();
+        }
         m_router.broadcastEvent(QStringLiteral("calc"), QStringLiteral("countChanged"), QJsonArray{count});
     }
 
@@ -1170,7 +1182,7 @@ private Q_SLOTS:
     {
         // More lines than the client handles in one pass. The client must
         // go on by itself: the server sends nothing more that could wake
-        // it, and the client has no timeout for an answer.
+        // it, and these calls have no time limit.
         RawSetup setup;
         QVERIFY2(setup.start(), qPrintable(setup.problem));
         const int count = 200;
@@ -1543,8 +1555,8 @@ private Q_SLOTS:
 
     void lineThatIsNoFrameEndsTheConnection()
     {
-        // The client cannot tell which request such a line answers, and it
-        // has no timeout, so that request would wait without end.
+        // The client cannot tell which request such a line answers. A
+        // request without a time limit would wait without end.
         QFETCH(QByteArray, line);
         QFETCH(QString, reason);
 
@@ -1703,6 +1715,248 @@ private Q_SLOTS:
         // A callback would be a queued call of this thread.
         QCoreApplication::processEvents();
         QVERIFY(!ran);
+    }
+
+    void callWithATimeLimit()
+    {
+        Setup setup;
+        QVERIFY2(setup.start(), qPrintable(setup.problem));
+        const QString calc = QStringLiteral("calc");
+        int answers = 0;
+        IpcReply reply;
+        const auto take = [&](const IpcReply& answer) {
+            ++answers;
+            reply = answer;
+        };
+        setup.client.call(calc, QStringLiteral("later"), QJsonArray{7}, take, 50);
+        QTRY_COMPARE(answers, 1);
+        QCOMPARE(reply.errorCode, QString::fromLatin1(ClientErrorCode::Timeout));
+        QVERIFY(reply.fromClient);
+        // The router still has the call, and its answer comes late.
+        QTRY_COMPARE(setup.calc.m_waiting.size(), std::size_t(1));
+        QVERIFY(setup.calc.m_waiting.front().reply.finish(7));
+
+        // An answer in time, on the same connection and after the late one.
+        setup.client.call(calc, QStringLiteral("sum"), QJsonArray{1, 2}, take, 1000);
+        QTRY_COMPARE(answers, 2);
+        QCOMPARE(reply.result, QJsonValue(3));
+        QTest::qWait(1100);
+        QCOMPARE(answers, 2);
+        QVERIFY(setup.client.findChildren<QTimer*>().isEmpty());
+
+        // The end of the connection comes first.
+        setup.client.call(calc, QStringLiteral("later"), QJsonArray{8}, take, 100);
+        setup.client.close();
+        QTRY_COMPARE(answers, 3);
+        QCOMPARE(reply.errorCode, QString::fromLatin1(ClientErrorCode::ConnectionClosed));
+        // Without a connection the call fails at once, not at its limit.
+        setup.client.call(calc, QStringLiteral("sum"), QJsonArray{1, 2}, take, 60000);
+        QCoreApplication::processEvents();
+        QCOMPARE(answers, 4);
+        QCOMPARE(reply.errorCode, QString::fromLatin1(ClientErrorCode::NotConnected));
+        QTest::qWait(200);
+        QCOMPARE(answers, 4);
+    }
+
+    // The limit ends in the event loop of a callback, and the answer waits
+    // behind that callback.
+    void timeLimitInTheLoopOfACallback()
+    {
+        RawSetup setup;
+        QVERIFY2(setup.start(), qPrintable(setup.problem));
+        const QString target = QStringLiteral("t");
+        const QString fn = QStringLiteral("f");
+        QStringList codes;
+        QStringList codesInTheLoop;
+        const qint64 first = setup.client.call(target, fn, {}, [&](const IpcReply&) {
+            QTRY_VERIFY(!codes.isEmpty());
+            codesInTheLoop = codes;
+        });
+        const qint64 second = setup.client.call(
+            target, fn, {},
+            [&](const IpcReply& reply) {
+                codes.append(reply.errorCode);
+            },
+            1000);
+        QVERIFY(setup.takeRequest(first));
+        QVERIFY(setup.takeRequest(second));
+        QVERIFY(setup.server.write(writeLine(buildReply(first, 1)) + writeLine(buildReply(second, 2))));
+        const QStringList timedOut{QString::fromLatin1(ClientErrorCode::Timeout)};
+        QTRY_COMPARE(codesInTheLoop, timedOut);
+
+        // The late answer runs nothing, and the connection still works.
+        QJsonValue result;
+        const qint64 third = setup.client.call(target, fn, {}, [&](const IpcReply& reply) {
+            result = reply.result;
+        });
+        QVERIFY(setup.takeRequest(third));
+        QVERIFY(setup.server.write(writeLine(buildReply(third, 3))));
+        QTRY_COMPARE(result, QJsonValue(3));
+        QCOMPARE(codes, timedOut);
+    }
+
+    // The time for the connection counts too.
+    void timeLimitWhileTheClientConnects()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("only Linux makes a client wait for a full queue");
+#endif
+        RawServer server;
+        // The kernel takes one connection, and the next one waits.
+        QVERIFY(server.listen(0));
+        IpcClient first;
+        QVERIFY(first.connectToServer(server.path()));
+        IpcClient second;
+        QVERIFY(second.connectToServer(server.path()));
+        QCOMPARE(second.state(), IpcClient::State::Connecting);
+        Answer answer;
+        second.call(QStringLiteral("calc"), QStringLiteral("sum"), QJsonArray{1, 2}, answer.take(), 50);
+        QTRY_VERIFY(answer.came);
+        QCOMPARE(answer.reply.errorCode, QString::fromLatin1(ClientErrorCode::Timeout));
+        QCOMPARE(second.state(), IpcClient::State::Connecting);
+    }
+
+    void notifyRunsTheCallAndNothingAnswers()
+    {
+        Setup setup;
+        QVERIFY2(setup.start(), qPrintable(setup.problem));
+        const QString calc = QStringLiteral("calc");
+        Answer subscribed;
+        setup.client.subscribe(calc, QStringLiteral("countChanged"), subscribed.take());
+        QTRY_VERIFY(subscribed.came);
+        QSignalSpy events(&setup.client, &IpcClient::eventReceived);
+        QSignalSpy closed(&setup.client, &IpcClient::closed);
+        setup.client.notify(calc, QStringLiteral("announce"), QJsonArray{4});
+        QTRY_COMPARE(events.size(), 1);
+        QCOMPARE(events.first().at(3).toJsonArray(), QJsonArray{4});
+        // An error of the router is lost too, and harms nothing.
+        setup.client.notify(calc, QStringLiteral("nothing"), {});
+        Answer after;
+        setup.client.call(calc, QStringLiteral("sum"), QJsonArray{1, 2}, after.take());
+        QTRY_VERIFY(after.came);
+        QCOMPARE(after.reply.result, QJsonValue(3));
+        QVERIFY(closed.isEmpty());
+
+        // What goes over the wire.
+        RawServer server;
+        QVERIFY(server.listen());
+        IpcClient raw;
+        QVERIFY(raw.connectToServer(server.path()));
+        QVERIFY(server.accept());
+        QTRY_COMPARE(raw.state(), IpcClient::State::Connected);
+        raw.notify(calc, QStringLiteral("sum"), QJsonArray{1, 2});
+        QCoreApplication::processEvents();
+        const std::optional<QJsonObject> request = server.readRequest();
+        QVERIFY(request);
+        QCOMPARE(request->value(QLatin1String("noReply")), QJsonValue(true));
+        QCOMPARE(request->value(QLatin1String("fn")), QJsonValue(QStringLiteral("sum")));
+    }
+
+    void requestLineLimitOfBothSides()
+    {
+        Setup setup;
+        QVERIFY2(setup.start(), qPrintable(setup.problem));
+        // The limits hold for the open connection too.
+        setup.fixture.router.setMaxRequestLineBytes(4 * MaxRequestLineBytes);
+        QCOMPARE(setup.fixture.router.maxRequestLineBytes(), 4 * MaxRequestLineBytes);
+        const QString text(int(2 * MaxRequestLineBytes), QLatin1Char('x'));
+        Answer refused;
+        setup.client.call(QStringLiteral("calc"), QStringLiteral("size"), QJsonArray{text}, refused.take());
+        QTRY_VERIFY(refused.came);
+        QCOMPARE(refused.reply.errorCode, QString::fromLatin1(ClientErrorCode::RequestTooLarge));
+        setup.client.setMaxRequestLineBytes(4 * MaxRequestLineBytes);
+        Answer taken;
+        setup.client.call(QStringLiteral("calc"), QStringLiteral("size"), QJsonArray{text}, taken.take());
+        QTRY_VERIFY(taken.came);
+        QCOMPARE(taken.reply.result, QJsonValue(text.size()));
+
+        setup.fixture.router.setMaxRequestLineBytes(1000);
+        QSignalSpy closed(&setup.client, &IpcClient::closed);
+        Answer lost;
+        setup.client.call(QStringLiteral("calc"), QStringLiteral("size"), QJsonArray{text}, lost.take());
+        QTRY_COMPARE(closed.size(), 1);
+        QVERIFY(lost.came);
+        QCOMPARE(lost.reply.errorCode, QString::fromLatin1(ClientErrorCode::ConnectionClosed));
+        // 0 is no limit for Qt, and so not for the router.
+        setup.fixture.router.setMaxRequestLineBytes(0);
+        QCOMPARE(setup.fixture.router.maxRequestLineBytes(), 1);
+    }
+
+    // The socket holds more than the new limit when the limit changes. Qt
+    // then reports nothing more of it, so the router must look by itself.
+    void lowerLimitWithBytesInTheBuffer()
+    {
+        RouterFixture fixture;
+        Calc calc(fixture.router);
+        QVERIFY(fixture.router.registerTarget(QStringLiteral("calc"), &calc));
+        QVERIFY(fixture.router.start(fixture.sockPath));
+        QLocalSocket part;
+        QVERIFY(PhosphorIpcTests::connectClient(part, fixture.sockPath));
+        part.write(QByteArray(2000, 'x'));
+        part.flush();
+        QTRY_COMPARE(fixture.router.connectionCount(), 1);
+        QTest::qWait(50);
+        fixture.router.setMaxRequestLineBytes(1000);
+        QTRY_COMPARE(fixture.router.connectionCount(), 0);
+
+        // Whole lines, more than the limit together, then a part of one. A
+        // call lowers the limit while they wait.
+        fixture.router.setMaxRequestLineBytes(MaxRequestLineBytes);
+        calc.onAnnounce = [&fixture] {
+            fixture.router.setMaxRequestLineBytes(200);
+        };
+        const auto line = [](qint64 id, const QString& fn, const QJsonArray& args) {
+            return writeLine(PhosphorIpcTests::makeCallReq(id, QStringLiteral("calc"), fn, args));
+        };
+        QByteArray bytes = line(1, QStringLiteral("announce"), {1});
+        for (int id = 2; id <= 10; ++id) {
+            bytes += line(id, QStringLiteral("sum"), {id, 1});
+        }
+        const QByteArray last = line(11, QStringLiteral("sum"), {11, 1});
+        QLocalSocket lines;
+        QVERIFY(PhosphorIpcTests::connectClient(lines, fixture.sockPath));
+        lines.write(bytes + last.first(20));
+        lines.flush();
+        QCOMPARE(PhosphorIpcTests::readLines(lines, 10).size(), 10);
+        lines.write(last.sliced(20));
+        lines.flush();
+        const QList<QJsonObject> answers = PhosphorIpcTests::readLines(lines, 1);
+        QCOMPARE(answers.size(), 1);
+        QCOMPARE(answers.first().value(QLatin1String("result")).toInt(), 12);
+        lines.abort();
+        QTRY_COMPARE(fixture.router.connectionCount(), 0);
+    }
+
+    void serverPidIsTheListeningProcess()
+    {
+        Setup setup;
+        QCOMPARE(setup.client.serverPid(), 0);
+        QVERIFY2(setup.start(), qPrintable(setup.problem));
+#ifdef Q_OS_LINUX
+        QCOMPARE(setup.client.serverPid(), QCoreApplication::applicationPid());
+#endif
+        setup.client.close();
+        QCOMPARE(setup.client.serverPid(), 0);
+
+#ifdef Q_OS_LINUX
+        // A server in another process.
+        RawServer server;
+        const pid_t child = ::fork();
+        QVERIFY(child >= 0);
+        if (child == 0) {
+            if (server.listen()) {
+                ::pause();
+            }
+            ::_exit(1);
+        }
+        const auto end = qScopeGuard([child] {
+            ::kill(child, SIGKILL);
+            ::waitpid(child, nullptr, 0);
+        });
+        IpcClient other;
+        QTRY_VERIFY(other.state() == IpcClient::State::Connected || (other.connectToServer(server.path()), false));
+        QCOMPARE(other.serverPid(), qint64(child));
+#endif
     }
 
     void destroyingWithACallbackThatCallsTheClient_data()

@@ -128,6 +128,16 @@ std::optional<Request> parseRequest(const QByteArray& line, QString* parseError,
         }
         return std::nullopt;
     }
+    if (req.type == QLatin1String(RequestType::Call)) {
+        const QJsonValue noReply = obj.value(QLatin1String(Field::NoReply));
+        if (!noReply.isBool() && !noReply.isUndefined() && !noReply.isNull()) {
+            if (parseError) {
+                *parseError = QStringLiteral("'noReply' must be a boolean if present");
+            }
+            return std::nullopt;
+        }
+        req.noReply = noReply.toBool();
+    }
     // Per-type required-field validation. The router's dispatchers
     // would reject most of these with the correct error code at
     // runtime, but validating at parse-time surfaces them as
@@ -400,6 +410,30 @@ std::optional<QVariant> toNative(const QVariant& value, Nesting& nesting)
 void registerVariantConverter(QMetaType type, VariantConverter converter)
 {
     variantConverters().insert(type.id(), converter);
+}
+
+QString bytesToJson(const QByteArray& bytes)
+{
+    return QString::fromLatin1(bytes.toBase64());
+}
+
+std::optional<QByteArray> bytesFromJson(const QJsonValue& value)
+{
+    if (!value.isString()) {
+        return std::nullopt;
+    }
+    // A character outside Latin-1 becomes one that base64 does not have.
+    const QByteArray encoded = value.toString().toLatin1();
+    // Qt takes a string without its padding, and so one that was cut.
+    if (encoded.size() % 4 != 0) {
+        return std::nullopt;
+    }
+    QByteArray::FromBase64Result decoded =
+        QByteArray::fromBase64Encoding(encoded, QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded) {
+        return std::nullopt;
+    }
+    return *std::move(decoded);
 }
 
 QByteArray writeLine(const QJsonObject& obj)
