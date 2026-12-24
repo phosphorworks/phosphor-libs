@@ -43,7 +43,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorControl VERSION ${PHOSPHORCONTROL_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -226,7 +226,7 @@ target_include_directories(PhosphorControl
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorControl PUBLIC cxx_std_20)
+target_compile_features(PhosphorControl PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorControl
     PUBLIC
@@ -399,7 +399,7 @@ target_include_directories(PhosphorControlQml
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/qml>
 )
 
-target_compile_features(PhosphorControlQml PUBLIC cxx_std_20)
+target_compile_features(PhosphorControlQml PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorControlQml
     PUBLIC
@@ -495,7 +495,7 @@ target_include_directories(phosphor-control-metadata PRIVATE
     # phosphorcontrol_export.h
     ${CMAKE_CURRENT_BINARY_DIR}
 )
-target_compile_features(phosphor-control-metadata PRIVATE cxx_std_20)
+target_compile_features(phosphor-control-metadata PRIVATE cxx_std_23)
 target_link_libraries(phosphor-control-metadata PRIVATE Qt6::Core)
 # Like the library, whose sources it shares: each file keeps its own
 # anonymous namespace.

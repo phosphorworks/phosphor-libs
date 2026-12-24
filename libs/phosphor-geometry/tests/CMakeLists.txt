@@ -34,7 +34,7 @@ endif()
 function(pg_add_test _name)
     add_executable(${_name} ${ARGN})
     set_target_properties(${_name} PROPERTIES AUTOMOC ON)
-    target_compile_features(${_name} PRIVATE cxx_std_20)
+    target_compile_features(${_name} PRIVATE cxx_std_23)
     target_link_libraries(${_name}
         PRIVATE
             Qt6::Test

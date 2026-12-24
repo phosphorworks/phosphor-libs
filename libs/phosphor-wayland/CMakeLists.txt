@@ -3,7 +3,7 @@
 #
 # PhosphorWayland — Wayland layer-shell integration (wlr-layer-shell-v1)
 #
-# A Qt6/C++20 library that wraps zwlr_layer_shell_v1 behind a Qt-friendly
+# A Qt6/C++23 library that wraps zwlr_layer_shell_v1 behind a Qt-friendly
 # QPA shell-integration plugin (`phosphorwayland-qpa`) plus a thin
 # `LayerSurface` helper for setting layer-surface properties on a
 # QWindow. Shader-domain headers live in the sibling
@@ -11,7 +11,7 @@
 #
 # Can be built standalone or as a subdirectory of Phosphor.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 # Library version — used for SOVERSION and as the project() version when
 # built standalone.
@@ -33,7 +33,7 @@ endif()
 # When standalone, set our own.
 if(NOT PROJECT_VERSION)
     project(PhosphorWayland VERSION ${PHOSPHORWAYLAND_VERSION} LANGUAGES C CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -395,14 +395,14 @@ target_include_directories(PhosphorWayland
         ${_ps_gen_dir}
 )
 
-# C++20 as a PUBLIC target feature: CMAKE_CXX_STANDARD is only set by the
+# C++23 as a PUBLIC target feature: CMAKE_CXX_STANDARD is only set by the
 # `if(NOT PROJECT_VERSION)` block above — i.e. only when PhosphorWayland is
 # the top-level project. When built as a subdirectory of Phosphor (or
 # any other parent) consumers inherit whatever standard the parent picked.
 # Declare the requirement on the target so find_package(PhosphorWayland)
 # consumers get the right compile-feature propagation regardless of build
 # configuration.
-target_compile_features(PhosphorWayland PUBLIC cxx_std_20)
+target_compile_features(PhosphorWayland PUBLIC cxx_std_23)
 
 if(NOT "${Qt6WaylandClient_VERSION}" STREQUAL "${_PHOSPHOR_WAYLAND_COMMIT_ROLE_CHECKED_QT}")
     unset(PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE CACHE)
@@ -478,7 +478,7 @@ if(CMAKE_PROJECT_NAME STREQUAL "PhosphorWayland" OR PHOSPHOR_LIBS_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/src
             ${_ps_gen_dir}
     )
-    target_compile_features(PhosphorWaylandGrownLayout PUBLIC cxx_std_20)
+    target_compile_features(PhosphorWaylandGrownLayout PUBLIC cxx_std_23)
     target_compile_definitions(PhosphorWaylandGrownLayout PUBLIC PHOSPHORWAYLAND_TEST_LAYOUT_GROWTH=512)
     if(PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE)
         target_compile_definitions(PhosphorWaylandGrownLayout PRIVATE PHOSPHOR_WAYLAND_HAS_COMMIT_SURFACE_ROLE=1)

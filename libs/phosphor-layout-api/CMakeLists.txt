@@ -13,7 +13,7 @@
 # stable. Implementations carry their own dependencies (Qt + their own
 # domain types) — this library carries only the shared shape.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORLAYOUTAPI_VERSION "0.1.0")
 
@@ -31,7 +31,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorLayoutApi VERSION ${PHOSPHORLAYOUTAPI_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     # ILayoutSource + CompositeLayoutSource now carry Q_OBJECT so AUTOMOC
     # must run standalone too. In-tree builds inherit the top-level
@@ -112,10 +112,10 @@ target_include_directories(PhosphorLayoutApi
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-# C++20 as PUBLIC so consumers inherit the standard regardless of whether
+# C++23 as PUBLIC so consumers inherit the standard regardless of whether
 # this library is the top-level project or built in-tree (matching the
 # pattern used by every other phosphor-* library).
-target_compile_features(PhosphorLayoutApi PUBLIC cxx_std_20)
+target_compile_features(PhosphorLayoutApi PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorLayoutApi
     PUBLIC

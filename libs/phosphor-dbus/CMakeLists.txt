@@ -14,7 +14,7 @@
 #
 # Depends on Qt6::Core, Qt6::DBus.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORDBUS_VERSION "0.1.0")
 
@@ -32,7 +32,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorDBus VERSION ${PHOSPHORDBUS_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -99,7 +99,7 @@ target_include_directories(PhosphorDBus
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorDBus PUBLIC cxx_std_20)
+target_compile_features(PhosphorDBus PUBLIC cxx_std_23)
 
 target_link_libraries(PhosphorDBus
     PUBLIC

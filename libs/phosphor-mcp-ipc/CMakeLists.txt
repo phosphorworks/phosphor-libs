@@ -21,9 +21,9 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorMcpIpc VERSION ${PHOSPHORMCPIPC_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
-    # Stay strictly ISO C++20, no GNU extensions in LGPL public headers.
+    # Stay strictly ISO C++23, no GNU extensions in LGPL public headers.
     set(CMAKE_CXX_EXTENSIONS OFF)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -90,7 +90,7 @@ target_include_directories(PhosphorMcpIpc
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorMcpIpc PUBLIC cxx_std_20)
+target_compile_features(PhosphorMcpIpc PUBLIC cxx_std_23)
 
 # PhosphorMcp is public: addTools() takes an McpServer. The socket client is
 # private, since no public header names it.

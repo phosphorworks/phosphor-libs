@@ -52,7 +52,7 @@ set(PHOSPHOR_LIBS_CMAKE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake" CACHE INTERNAL "
 # ═══════════════════════════════════════════════════════════════════════════════
 
 if(PHOSPHOR_LIBS_TOP_LEVEL)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
     set(CMAKE_AUTORCC ON)

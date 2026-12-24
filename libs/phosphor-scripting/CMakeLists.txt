@@ -16,10 +16,12 @@
 # is downloaded with CPM otherwise. Pass -DPHOSPHOR_SYSTEM_LUAU=ON to link a
 # system-provided Luau instead.
 
-# 3.18 floor: the Luau acquisition (cmake/PhosphorDependencies.cmake) uses
-# file(ARCHIVE_EXTRACT ...) (>= 3.18). A lower floor would fail mid-configure with an unknown-subcommand
-# error instead of a clear minimum-version message.
-cmake_minimum_required(VERSION 3.18)
+# 3.20 floor: C++23 (`cxx_std_23` / `CMAKE_CXX_STANDARD 23`) and the Luau
+# acquisition (cmake/PhosphorDependencies.cmake), which uses
+# file(ARCHIVE_EXTRACT ...) (>= 3.18). A lower floor would fail mid-configure
+# with an unknown feature or subcommand error instead of a clear minimum-version
+# message.
+cmake_minimum_required(VERSION 3.20)
 
 set(PHOSPHORSCRIPTING_VERSION "0.1.0")
 
@@ -37,7 +39,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorScripting VERSION ${PHOSPHORSCRIPTING_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
 endif()
 
@@ -181,7 +183,7 @@ target_include_directories(PhosphorScripting
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(PhosphorScripting PUBLIC cxx_std_20)
+target_compile_features(PhosphorScripting PUBLIC cxx_std_23)
 
 # Luau is PRIVATE: the public headers forward-declare lua_State and expose only a
 # QVariant API, so no Luau headers/symbols leak to consumers.

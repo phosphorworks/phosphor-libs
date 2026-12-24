@@ -103,7 +103,7 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
 
 ### As a subproject
 
-- Only when `PHOSPHOR_LIBS_TOP_LEVEL` is on does the tree set C++20, unity builds, `ENABLE_PCH`, ccache, ECM, the KDE
+- Only when `PHOSPHOR_LIBS_TOP_LEVEL` is on does the tree set C++23, unity builds, `ENABLE_PCH`, ccache, ECM, the KDE
   settings, `BUILD_TESTING` (default `OFF`), `QT_NO_CAST_FROM_ASCII` and clang-format. As a subproject the app's
   settings are in force. The Qt lookups and `cmake/PhosphorDependencies.cmake` run in both cases.
 - `PHOSPHOR_LIBS_CMAKE_DIR` names this tree's `cmake/`, so consumers reach the helpers by name: `PhosphorTestIsolation`

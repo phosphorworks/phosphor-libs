@@ -23,7 +23,7 @@
 #                               the Plasma panel source, and the resolver.
 #                               Depends on ::Runtime + Qt6::DBus.
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 # PhosphorScreens's own version — used for SOVERSION. When split to a
 # standalone repo, this becomes the project() version.
@@ -43,7 +43,7 @@ endif()
 
 if(NOT PROJECT_VERSION)
     project(PhosphorScreens VERSION ${PHOSPHORSCREENS_VERSION} LANGUAGES CXX)
-    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD 23)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_AUTOMOC ON)
 endif()
@@ -139,7 +139,7 @@ function(_phosphorscreens_target_defaults _target)
         # CMake's own run path names the directory of each linked library.
         INSTALL_RPATH "$ORIGIN"
     )
-    target_compile_features(${_target} PUBLIC cxx_std_20)
+    target_compile_features(${_target} PUBLIC cxx_std_23)
 endfunction()
 
 # ═══════════════════════════════════════════════════════════════════════════════
