@@ -51,6 +51,8 @@ namespace PhosphorIpc {
 //
 // The tables of the target (IpcAccess.h) add these members:
 //   - A function and an event: "description".
+//   - An event: "query", the function that returns the state that the event
+//     tells about.
 //   - A function: "lockClass" ("refused", "reduced", "allowed"),
 //     "timeoutMs", "effect" ("saved", "temporary"), and "errors", a list of
 //     {"code", "description"}.

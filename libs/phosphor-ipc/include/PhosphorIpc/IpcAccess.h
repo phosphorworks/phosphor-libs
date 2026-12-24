@@ -124,6 +124,10 @@ struct IpcEventInfo
     QString name;
     QString description = {};
     QList<IpcArgumentInfo> arguments = {};
+    // The function of the same target that returns the state that the event
+    // tells about. It takes no argument. A client can run it as the query of
+    // its subscribe (IpcClient::subscribeWithQuery).
+    QString query = {};
 };
 
 // The call that an access check decides about.

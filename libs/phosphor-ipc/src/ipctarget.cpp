@@ -281,7 +281,8 @@ void IpcTarget::applyEvents()
         const QJsonObject entry = variantToJson(value).toObject();
         table.append({.name = text(entry, "name"),
                       .description = text(entry, "description"),
-                      .arguments = argumentsFrom(m_target, entry)});
+                      .arguments = argumentsFrom(m_target, entry),
+                      .query = text(entry, "query")});
     }
     m_router->setEventInfo(m_target, table, this);
 }

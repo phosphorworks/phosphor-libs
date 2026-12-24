@@ -30,7 +30,7 @@ The library owns these parts:
   `IpcTarget` instances find it in `componentComplete`.
 
 - **`PhosphorIpcCli`** is the client for the command line, as a library of its own. It has the subcommands `call`,
-  `list`, `schema` and `subscribe`. Each app has a small program of its own that names its socket, such as
+  `list`, `schema`, `subscribe` and `batch`. Each app has a small program of its own that names its socket, such as
   `examplectl` for an app named `example`. See [Command-line program](#command-line-program).
 
 ### CMake targets
@@ -347,7 +347,9 @@ router.setFunctionInfo(QStringLiteral("outputs"), {
      .effect = PhosphorIpc::IpcEffect::Temporary},
 }, &outputs);
 router.setEventInfo(QStringLiteral("outputs"), {
-    {.name = QStringLiteral("changed"), .description = QStringLiteral("An output changed.")},
+    {.name = QStringLiteral("changed"),
+     .description = QStringLiteral("An output changed."),
+     .query = QStringLiteral("list")},
 }, &outputs);
 ```
 
@@ -357,11 +359,14 @@ schema:
 | Where | Members | C++ |
 | --- | --- | --- |
 | A function | `description`, `lockClass`, `timeoutMs`, `params`, `returns`, `errors`, `effect` (`saved` or `temporary`) | `IpcFunctionInfo` |
-| An event | `description`, `params` | `IpcEventInfo` |
+| An event | `description`, `params`, `query` | `IpcEventInfo` |
 | An entry of `params` | `name`, `description`, `type`, `default`, `enum`, `minimum`, `maximum`, `unit` | `IpcArgumentInfo` |
 | `returns` | `description`, `type`, `fields` | `IpcResultInfo` |
 | An entry of `fields` | `name`, `description`, `type`, `unit`, `private` | `IpcResultField` |
 | An entry of `errors` | `code`, `description` | `IpcErrorInfo` |
+
+The `query` of an event is the function of the same target that returns the state that the event tells about. It takes
+no argument. A client can run it as the query of its subscribe (see [Subscribe with a query](#subscribe-with-a-query)).
 
 `type` is for a parameter or a result whose declaration names no type of JSON. An example is an untyped parameter of a
 QML function. The allowed values and the range of an argument of the type `array` are those of its entries. The schema
@@ -465,7 +470,7 @@ the router as a member is partly destroyed. Thus the receiver declares the route
 uses, or disconnects first.
 
 A client that gets an event that it did not subscribe to can ignore it. `myappctl call` prints the events sent to
-its call on stderr. `myappctl subscribe` prints every event that it receives.
+its call on stderr.
 
 `IpcRouter::connectionOpened(id)` comes when the router accepts a connection, before it reads from it.
 `connectionCount()` returns the number of connections that are open now. `setMaxConnections(max)` sets a limit on
@@ -524,7 +529,10 @@ myappctl audio changeVolume -5
 myappctl pkg install foo --timeout 0    # waits for a deferred answer
 myappctl list
 myappctl schema theme | jq
+myappctl theme status --field mode      # prints one member of the result
 myappctl subscribe theme.modeChanged    # stays connected, streams events
+myappctl subscribe 'theme.*' audio.volumeChanged --initial --reconnect
+myappctl batch < calls.txt
 ```
 
 The program reads the schema of the target before it calls the function:
@@ -538,16 +546,16 @@ The program reads the schema of the target before it calls the function:
 | Types | The schema gives the type, so the name `3` stays text. Where the schema has no type, a value that is JSON goes as JSON. `--string NAME=VALUE` always sends text. |
 | Words with `-` | A number is never an option. After `--`, no word is an option. |
 | Dotted names | `call` and `subscribe` split at the last dot, so the name of a target can have dots. |
-| Names of subcommands | A subcommand wins over a target with the same name. `batch`, `help` and `completion` are reserved. |
+| Names of subcommands | A subcommand wins over a target with the same name. `help` and `completion` are reserved. |
 | Text of the server | Control characters come out as an escape, so that they cannot change the terminal. |
 
 | Exit code | Meaning |
 |---|---|
 | 0 | Success, also when a function returns `false` |
-| 1 | An error from the server such as `NO_SUCH_TARGET`, or another failure. Also a connection that ended after the call went out, because the call can have run |
+| 1 | An error from the server such as `NO_SUCH_TARGET`, or another failure, such as a full disk for the output. Also a connection that ended after the call went out, because the call can have run |
 | 2 | A usage error |
-| 3 | No socket or no connection. The call did not go out, so a script can safely use a fallback |
-| 4 | No answer in time, to the call or to the request for the schema before it. So the call can still run |
+| 3 | No socket or no connection. No call went out, so a script can safely use a fallback |
+| 4 | No answer in time, to the call or to the request for the schema before it. So the call can still run. Also a `subscribe` that got too few events in its time |
 
 A program that has its own exit codes can use these, so that it runs the subcommands with no change to its codes.
 
@@ -555,6 +563,53 @@ The program waits as long as the `timeoutMs` of the function, else two seconds. 
 and also covers the request for the schema. `--timeout 0` waits without a limit, for a deferred call that answers when
 its work ends. Events that the target sends to the call go to stderr when they arrive, one compact JSON line each. Thus
 stdout has only the result.
+
+These options are for every subcommand:
+
+| Option | Effect |
+| --- | --- |
+| `--compact` | JSON on one line. Without it, a JSON result has indents. |
+| `--field PATH` | Prints a part of the result. `items.0.name` is the member `name` of the first entry of `items`. A path with no value is an error with exit code 1. The path cannot name a member that has a dot in its name. `list` does not take it. |
+| `--quiet` | Prints only errors. The exit code tells the rest. |
+
+#### Events
+
+`subscribe` takes one or more events, or `TARGET.*` for each event in the schema of a target. Put `TARGET.*` in quotes,
+because the shell can take the `*`. Each event is one line of JSON:
+
+```jsonc
+{"args":["dark"],"event":"modeChanged","target":"theme"}
+// With --initial
+{"event":"modeChanged","initial":{"mode":"light"},"target":"theme"}
+```
+
+| Option | Effect |
+| --- | --- |
+| `--count N` | Ends after N events, with exit code 0. A line with `initial` does not count. With `Ctrl+C` or `SIGTERM` before that, the exit code is 1. Without `--count`, that is the normal end, with exit code 0. |
+| `--timeout SECONDS` | Ends after that time. The exit code is 0, or 4 when `--count` did not get its events or the subscriptions did not start. |
+| `--initial` | Prints the state first. It is the result of the `query` that the event table names. Each later change is an event. An event without a `query` is an error. With `TARGET.*`, one event with a `query` is enough. The queries run one after the other, and the events without a query start first. |
+| `--reconnect` | Waits for the server, and subscribes again after each end. Each problem goes to stderr one time. Events can be missing in between, so `--initial` prints the state again. When one event fails, the others keep their subscription. |
+
+With `--field`, the path starts at the object of the line, such as `args.0`. An event that does not have the path prints
+nothing. Without `--reconnect`, the program exits with 1 when the server ends the connection or a subscription.
+
+#### Many calls
+
+`batch` reads one call from each line of its input, as `TARGET FUNCTION [VALUE...]` or `call TARGET.FUNCTION [VALUE...]`,
+with the options of a call. It makes them on one connection:
+
+```
+# Quotes work as in a shell, but there are no variables.
+theme setMode dark
+theme setName "My theme"
+theme setColors '{"accent": "#ff0000"}' --quiet
+```
+
+- Each call runs when its line comes, so a program can keep `batch` open in a pipe.
+- An empty line and a line that starts with `#` do nothing.
+- It stops at the first error, with the exit code of that error. The calls before it stay done. `--keep-going` runs the
+  other lines too, and the exit code is that of the first error.
+- The exit code is 3 only when no call went out. If a call went out, a missing connection gives 1.
 
 ### Acceptance harness
 

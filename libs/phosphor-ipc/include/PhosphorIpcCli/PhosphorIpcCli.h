@@ -19,12 +19,17 @@
 //   call <target>.<fn>, with the same words after it
 //   list
 //   schema <target>
-//   subscribe <target>.<signal>
+//   subscribe <target>.<event>... [--count N] [--timeout SECONDS] [--initial]
+//       [--reconnect]
+//   batch [--keep-going]
 //
 // The first form calls a function too. A subcommand wins over a target with
-// the same name, so no target has the name of one. "batch", "help" and
-// "completion" are reserved for later subcommands. The schema of the target gives the
+// the same name, so no target has the name of one. "help" and "completion"
+// are reserved for later subcommands. The schema of the target gives the
 // names and the types of the arguments.
+//
+// --compact, --field PATH and --quiet say what each of them prints. batch reads
+// one call from each line of stdin.
 //
 // --socket PATH (or -s PATH), before or after the subcommand, overrides the
 // app's socket.
@@ -57,15 +62,17 @@ struct Program
 // subcommand and returns the exit code:
 //   0: success, also when a function returns false.
 //   1: an error from the server, or another failure. Also a connection that
-//      ended after the call went out, because the call can have run.
+//      ended after the call went out, because the call can have run, and a
+//      subscribe with --count that a signal ended before its last event.
 //   2: a usage error.
-//   3: no socket or no connection. The call did not go out.
+//   3: no socket or no connection. No call went out.
 //   4: no answer in time, to the call or to the request for the schema
-//      before it. So the call can still run.
+//      before it. So the call can still run. Also a subscribe whose events
+//      did not come in its time.
 [[nodiscard]] PHOSPHORIPCCLI_EXPORT int run(const Program& program, int argc, char** argv);
 
-// Whether `command` is one of the generic subcommands: call, list, schema or
-// subscribe.
+// Whether `command` is one of the generic subcommands: call, list, schema,
+// subscribe or batch.
 [[nodiscard]] PHOSPHORIPCCLI_EXPORT bool isCommand(const QString& command);
 
 // Runs one generic subcommand, or the call `command` FUNCTION, in a program that parses its own command line

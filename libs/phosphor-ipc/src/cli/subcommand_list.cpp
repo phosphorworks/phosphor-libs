@@ -15,7 +15,7 @@
 
 namespace PhosphorIpcCli {
 
-int runList(const QStringList& args, const QString& socketPath)
+int runList(const QStringList& args, const QString& socketPath, const Output& output)
 {
     QTextStream out(stdout);
     QTextStream err(stderr);
@@ -23,6 +23,9 @@ int runList(const QStringList& args, const QString& socketPath)
 
     if (!args.isEmpty()) {
         return failUsage(command, QStringLiteral("takes no arguments"));
+    }
+    if (!output.field.isEmpty()) {
+        return failUsage(command, QStringLiteral("prints names, which have no --field"));
     }
 
     Client client;
@@ -54,6 +57,9 @@ int runList(const QStringList& args, const QString& socketPath)
         }
         sorted.append(v.toString());
     }
+    if (output.quiet) {
+        return ExitSuccess;
+    }
     // Stable output regardless of QHash insertion order.
     sorted.sort();
     for (const QString& name : sorted) {
@@ -64,7 +70,7 @@ int runList(const QStringList& args, const QString& socketPath)
         // target output framing.
         out << sanitiseForSingleLine(name) << "\n";
     }
-    return ExitSuccess;
+    return isWritten(out) ? ExitSuccess : failOutput(command);
 }
 
 } // namespace PhosphorIpcCli

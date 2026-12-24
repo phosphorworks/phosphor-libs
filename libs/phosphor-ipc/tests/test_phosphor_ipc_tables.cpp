@@ -130,7 +130,8 @@ QList<IpcEventInfo> eventTable()
     return {{.name = QStringLiteral("changed"),
              .description = QStringLiteral("An output changed."),
              .arguments = {{.name = QStringLiteral("output"), .description = QStringLiteral("Its name.")},
-                           {.name = QStringLiteral("isOn"), .description = QStringLiteral("Whether it is on.")}}}};
+                           {.name = QStringLiteral("isOn"), .description = QStringLiteral("Whether it is on.")}},
+             .query = QStringLiteral("windows")}};
 }
 
 // The entries with the name in "functions" or "signals".
@@ -220,7 +221,7 @@ private Q_SLOTS:
                 {"name": "title", "description": "The title.", "private": true}]}}])"));
         QVERIFY(entries(schema, "functions", QStringLiteral("nothing")).isEmpty());
         QCOMPARE(entries(schema, "signals", QStringLiteral("changed")), json(R"([{
-            "name": "changed", "description": "An output changed.", "params": [
+            "name": "changed", "description": "An output changed.", "query": "windows", "params": [
                 {"name": "output", "type": "string", "description": "Its name."},
                 {"name": "isOn", "type": "boolean", "description": "Whether it is on.", "optional": true}]}])"));
 
@@ -315,7 +316,7 @@ IpcTarget {
                    fields: [{ name: "title", description: "Its title.", type: "string", private: true }] },
         errors: [{ code: "BUSY", description: "It scans." }]
     }]
-    events: [{ name: "changed", description: "Another station plays.",
+    events: [{ name: "changed", description: "Another station plays.", query: "station",
                params: [{ name: "station", description: "Its name." }] }]
 })",
                           QUrl());
@@ -335,7 +336,7 @@ IpcTarget {
                 {"name": "title", "description": "Its title.", "type": "string", "private": true}]},
             "errors": [{"code": "BUSY", "description": "It scans."}]}])"));
         QCOMPARE(entries(schema, "signals", QStringLiteral("changed")), json(R"([{
-            "name": "changed", "description": "Another station plays.",
+            "name": "changed", "description": "Another station plays.", "query": "station",
             "params": [{"name": "station", "type": "string", "description": "Its name."}]}])"));
 
         // A binding in the table, and the end of the item.

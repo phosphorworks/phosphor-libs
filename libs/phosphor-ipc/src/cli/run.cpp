@@ -44,15 +44,33 @@ void printUsage(const Program& program, QTextStream& out)
             << "      Pretty-print the target's JSON Schema.\n";
     }
     if (has("subscribe")) {
-        out << "  subscribe <target>.<signal>\n"
-            << "      Stream JSON events for a signal until Ctrl+C.\n";
+        out << "  subscribe <target>.<event>... [options]\n"
+            << "      Print each event as one line of JSON until Ctrl+C. '<target>.*' is each\n"
+            << "      event of the target.\n";
+    }
+    if (has("batch")) {
+        out << "  batch [--keep-going]\n"
+            << "      Read one call from each line of stdin, as TARGET FUNCTION [VALUE...].\n"
+            << "      Stop at the first error, or go on with --keep-going.\n";
     }
     out << "\nOptions of a call:\n"
         << "  --arg NAME=VALUE, -a NAME=VALUE  Give an argument by its name.\n"
         << "  --string NAME=VALUE              The same, and VALUE is text.\n"
         << "  --timeout SECONDS                Wait that long, 0 without a limit. The default\n"
         << "                                   is the time of the function, else 2 seconds.\n"
-        << "  --                               The words after it are values.\n"
+        << "  --                               The words after it are values.\n";
+    if (has("subscribe")) {
+        out << "\nOptions of subscribe:\n"
+            << "  --count N          End after N events.\n"
+            << "  --timeout SECONDS  End after that time. It is an error when the N events did\n"
+            << "                     not come.\n"
+            << "  --initial          Print the state first, for events whose schema has a query.\n"
+            << "  --reconnect        Wait for the server, and subscribe again after an end.\n";
+    }
+    out << "\nOptions of the output:\n"
+        << "  --compact     Print JSON on one line.\n"
+        << "  --field PATH  Print a part of the result, such as items.0.name.\n"
+        << "  --quiet       Print only errors.\n"
         << "\nOptions:\n"
         << "  --socket PATH, -s PATH  Talk to the socket at PATH.\n"
         << "\nExit codes: 0 success, 1 error, 2 wrong usage, 3 no connection (the call did\n"
@@ -66,42 +84,44 @@ void printUsage(const Program& program, QTextStream& out)
 const QStringList& commands()
 {
     static const QStringList names{QStringLiteral("call"), QStringLiteral("list"), QStringLiteral("schema"),
-                                   QStringLiteral("subscribe")};
+                                   QStringLiteral("subscribe"), QStringLiteral("batch")};
     return names;
 }
 
 // Subcommands to come. No target has their names.
 bool isReserved(const QString& command)
 {
-    return command == QLatin1String("batch") || command == QLatin1String("help")
-        || command == QLatin1String("completion");
+    return command == QLatin1String("help") || command == QLatin1String("completion");
 }
 
 // Runs a subcommand, or the call `command` FUNCTION. Nothing for a word that
 // is neither.
 std::optional<int> dispatch(const QString& command, const QStringList& args, const QString& socketPath,
-                            const QStringList& disabledCommands)
+                            const Output& output, const QStringList& disabledCommands)
 {
     if (disabledCommands.contains(command)) {
         return std::nullopt;
     }
     if (command == QLatin1String("call")) {
-        return runCall(args, socketPath);
+        return runCall(args, socketPath, output);
     }
     if (command == QLatin1String("list")) {
-        return runList(args, socketPath);
+        return runList(args, socketPath, output);
     }
     if (command == QLatin1String("schema")) {
-        return runSchema(args, socketPath);
+        return runSchema(args, socketPath, output);
     }
     if (command == QLatin1String("subscribe")) {
-        return runSubscribe(args, socketPath);
+        return runSubscribe(args, socketPath, output);
+    }
+    if (command == QLatin1String("batch")) {
+        return runBatch(args, socketPath, output);
     }
     if (isReserved(command) || command.isEmpty() || command.startsWith(QLatin1Char('-')) || args.isEmpty()
         || args.first().isEmpty() || args.first().startsWith(QLatin1Char('-'))) {
         return std::nullopt;
     }
-    return callFunction(command, args.first(), args.mid(1), socketPath);
+    return Caller(socketPath).call(QStringLiteral("call"), command, args.first(), args.mid(1), output);
 }
 
 QString unknownCommand(const QString& command)
@@ -146,6 +166,10 @@ int run(const Program& program, int argc, char** argv)
     if (!socketErr.isEmpty()) {
         return failUsage({}, socketErr);
     }
+    Output output;
+    if (!stripOutputFlags(args, &output, &socketErr)) {
+        return failUsage({}, socketErr);
+    }
 
     if (args.isEmpty() || args.front() == QLatin1String("--help") || args.front() == QLatin1String("-h")
         || args.front() == QLatin1String("help")) {
@@ -171,7 +195,7 @@ int run(const Program& program, int argc, char** argv)
     const QString socketPath =
         !socketPathCli.isEmpty() ? socketPathCli : (program.defaultSocket ? program.defaultSocket() : QString());
 
-    if (const std::optional<int> code = dispatch(subcommand, args, socketPath, program.disabledCommands)) {
+    if (const std::optional<int> code = dispatch(subcommand, args, socketPath, output, program.disabledCommands)) {
         return *code;
     }
     const int code = failUsage({}, unknownCommand(subcommand));
@@ -194,8 +218,12 @@ int runCommand(const QString& programName, const QString& command, const QString
     if (!error.isEmpty()) {
         return failUsage(command, error);
     }
+    Output output;
+    if (!stripOutputFlags(words, &output, &error)) {
+        return failUsage(command, error);
+    }
     if (const std::optional<int> code =
-            dispatch(command, words, givenPath.isEmpty() ? socketPath : givenPath, disabledCommands)) {
+            dispatch(command, words, givenPath.isEmpty() ? socketPath : givenPath, output, disabledCommands)) {
         return *code;
     }
     return failUsage({}, unknownCommand(command));

@@ -97,17 +97,24 @@ int failUsage(const QString& command, const QString& message)
 
 int failClient(const QString& command, const Client& client)
 {
-    QTextStream(stderr) << programName() << " " << command << ": " << sanitiseForSingleLine(client.errorMessage())
-                        << "\n";
+    int code = ExitError;
     switch (client.failure()) {
     case Client::Failure::NotConnected:
-        return ExitNoConnection;
+        code = ExitNoConnection;
+        break;
     case Client::Failure::TimedOut:
-        return ExitTimeout;
+        code = ExitTimeout;
+        break;
     case Client::Failure::ConnectionLost:
         break;
     }
-    return ExitError;
+    return failWith(command, client.errorMessage(), code);
+}
+
+int failWith(const QString& command, const QString& message, int code)
+{
+    QTextStream(stderr) << programName() << " " << command << ": " << sanitiseForSingleLine(message) << "\n";
+    return code;
 }
 
 int printServerError(const QString& command, const QJsonObject& error)
@@ -143,10 +150,6 @@ bool splitDotted(const QString& word, QString* target, QString* name)
     return true;
 }
 
-namespace {
-// Strips every `<name> VALUE` / `<name>=VALUE` (and `<shortName> VALUE`
-// when it is set) before a `--` from `args` and returns the last value, or empty when
-// the option is not there. `valueName` names the value in the errors.
 QString stripOption(QStringList& args, QLatin1StringView name, QLatin1StringView shortName, QLatin1StringView valueName,
                     QString* errorMessage)
 {
@@ -158,8 +161,9 @@ QString stripOption(QStringList& args, QLatin1StringView name, QLatin1StringView
             break;
         }
         if (a == name || (!shortName.isEmpty() && a == shortName)) {
-            if (i + 1 >= args.size()) {
-                // Dangling flag with no value. Surface as a usage
+            if (args.value(i + 1).isEmpty()) {
+                // Dangling flag with no value, or with an empty one, such
+                // as an unset variable of a script. Surface as a usage
                 // error rather than leaving the bare flag in args
                 // (where the subcommand handler would otherwise treat
                 // it as a positional argument — schema would try to
@@ -195,7 +199,6 @@ QString stripOption(QStringList& args, QLatin1StringView name, QLatin1StringView
     }
     return resolved;
 }
-} // namespace
 
 QString stripSocketFlag(QStringList& args, QString* errorMessage)
 {
