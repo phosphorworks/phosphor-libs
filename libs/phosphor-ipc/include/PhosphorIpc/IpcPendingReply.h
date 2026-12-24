@@ -4,6 +4,7 @@
 
 #include <PhosphorIpc/phosphoripccore_export.h>
 
+#include <QJsonObject>
 #include <QJsonValue>
 #include <QPointer>
 #include <QString>
@@ -102,10 +103,12 @@ public:
 
     // Sends an error with the target's own `code`, for a failure a client is
     // meant to tell apart from others. An empty code sends CALL_FAILED. The
-    // code goes out as given: pick one outside IpcProtocol's ErrorCode list,
-    // whose codes name what the router found, so that a client can tell the
-    // router's errors from the target's. Returns as finish() does.
+    // code goes out as given: one of ErrorCode where it fits, else a code of
+    // the target's own. Returns as finish() does.
     bool fail(const QString& code, const QString& message);
+    // fail() with a `detail` object, which goes out as the `detail` member
+    // of the error. An empty object leaves the member out.
+    bool fail(const QString& code, const QString& message, const QJsonObject& detail);
 
 private:
     friend class IpcRouter;

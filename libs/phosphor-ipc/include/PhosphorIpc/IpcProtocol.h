@@ -97,24 +97,67 @@ constexpr auto Error = "error";
 
 // Error `code` strings the server returns. Stable across protocol
 // version 1, adding new codes is safe; renaming or removing one
-// is a protocol break. A deferred call may also fail with a code its
-// target picked (IpcPendingReply::fail), which is not in this list.
+// is a protocol break. The router sends the first group itself. A target
+// sends the second one, with IpcCallContext::sendErrorReply or
+// IpcPendingReply::fail, so that each program names a case with the same
+// code. A target can also define a code of its own for a case that this
+// list does not have. Its documentation then lists the code.
 namespace ErrorCode {
 constexpr auto NoSuchTarget = "NO_SUCH_TARGET";
 constexpr auto NoSuchFn = "NO_SUCH_FN";
 constexpr auto NoSuchSignal = "NO_SUCH_SIGNAL";
 constexpr auto NoSuchSubscription = "NO_SUCH_SUBSCRIPTION";
+// A value of an argument is wrong. The detail names the argument
+// (ErrorDetail::Argument), when one argument is at fault. A target sends
+// it too, for a value of the right type that it refuses.
 constexpr auto InvalidArg = "INVALID_ARG";
 constexpr auto InvocationFailed = "INVOCATION_FAILED";
 constexpr auto MalformedRequest = "MALFORMED_REQUEST";
-// The call ran and failed: the target called
-// IpcCallContext::sendErrorReply, or IpcPendingReply::fail without a
-// code. Also a deferral past the router's cap on waiting deferred calls.
+// The call ran and failed, and the target gave no code
+// (IpcCallContext::sendErrorReply or IpcPendingReply::fail). Also a deferral past the router's cap on waiting deferred
+// calls.
 constexpr auto CallFailed = "CALL_FAILED";
 // The target deferred the call's reply and dropped the IpcPendingReply
 // without answering it.
 constexpr auto CallAbandoned = "CALL_ABANDONED";
+
+// The object does not exist. Another kind of object has a code of the
+// same form, NO_X.
+constexpr auto NoWindow = "NO_WINDOW";
+constexpr auto NoOutput = "NO_OUTPUT";
+constexpr auto NoScreen = "NO_SCREEN";
+constexpr auto NoWorkspace = "NO_WORKSPACE";
+constexpr auto NoLayout = "NO_LAYOUT";
+constexpr auto NoApp = "NO_APP";
+// The session is locked, and the function does not work then.
+constexpr auto SessionLocked = "SESSION_LOCKED";
+// This caller cannot use the function.
+constexpr auto AccessDenied = "ACCESS_DENIED";
+// An open dialog blocks the surface.
+constexpr auto DialogOpen = "DIALOG_OPEN";
+// Another client holds it.
+constexpr auto Busy = "BUSY";
+// The function needs `confirm=true`.
+constexpr auto NotConfirmed = "NOT_CONFIRMED";
+// The service is not there.
+constexpr auto Unavailable = "UNAVAILABLE";
+// The object exists, but cannot do this.
+constexpr auto NotSupported = "NOT_SUPPORTED";
+// The user or an app stopped the action.
+constexpr auto Canceled = "CANCELED";
+// The file was not written.
+constexpr auto WriteFailed = "WRITE_FAILED";
 } // namespace ErrorCode
+
+// Members of the `detail` object of an INVALID_ARG error.
+namespace ErrorDetail {
+// The name of the argument, as the schema gives it.
+constexpr auto Argument = "argument";
+// The part of the argument that is wrong: a position in a list, or a path
+// in an object.
+constexpr auto Index = "index";
+constexpr auto Path = "path";
+} // namespace ErrorDetail
 
 // Parsed request shape, populated by parseRequest from a single
 // JSON line. A field that the line does not hold keeps its default.

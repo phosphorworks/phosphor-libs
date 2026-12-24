@@ -5,6 +5,7 @@
 #include <PhosphorIpc/IpcPendingReply.h>
 #include <PhosphorIpc/phosphoripccore_export.h>
 
+#include <QJsonObject>
 #include <QString>
 
 namespace PhosphorIpc {
@@ -30,7 +31,9 @@ class IpcRouter;
 //     };
 //
 // The client then gets {"type":"error","code":"CALL_FAILED","message":...}
-// in place of the reply, and the method's return value is dropped.
+// in place of the reply, and the method's return value is dropped. With a
+// code, as in sendErrorReply(QString::fromUtf8(ErrorCode::NoWindow), ...),
+// the client can tell the failure apart from others.
 // IpcRouter::invoke reports InvokeOutcome::CallFailed with the message.
 //
 // The base can be protected, as above. The router records the running call
@@ -70,12 +73,19 @@ protected:
     // True while the router runs a wire call on this object.
     [[nodiscard]] bool calledFromIpc() const;
 
-    // Fails the running wire call with `message`. A second call replaces
-    // the message. Outside a wire call it does nothing. After deferReply()
+    // Fails the running wire call with CALL_FAILED and `message`. A second
+    // call replaces the error. Outside a wire call it does nothing. After deferReply()
     // the error still goes out when the method returns, unless the pending
     // reply has answered the call already, and the pending reply then has
     // nothing left to answer.
     void sendErrorReply(const QString& message);
+
+    // sendErrorReply() with a `code` of the target, for a failure that a
+    // client is meant to tell apart from others: one of ErrorCode where it
+    // fits, else a code of the target's own. An empty code sends
+    // CALL_FAILED. `detail` goes out as the `detail` member of the error,
+    // which an empty object leaves out.
+    void sendErrorReply(const QString& code, const QString& message, const QJsonObject& detail = {});
 
     // The connection that made the running wire call: a number the router
     // gives each client connection it accepts, unique in the process and
@@ -122,8 +132,11 @@ private:
         // by a nested event loop inside the method sees a higher level,
         // and no call.
         int loopLevel = 0;
+        // The error of sendErrorReply(). An empty code is CALL_FAILED.
         bool failed = false;
+        QString code;
         QString message;
+        QJsonObject detail;
         Call* outer = nullptr;
         // The router that runs the call, the connection and request it came
         // from and the connection's process (all 0 for a direct

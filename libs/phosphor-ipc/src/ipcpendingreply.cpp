@@ -90,9 +90,15 @@ bool IpcPendingReply::fail(const QString& message)
 
 bool IpcPendingReply::fail(const QString& code, const QString& message)
 {
+    return fail(code, message, QJsonObject());
+}
+
+bool IpcPendingReply::fail(const QString& code, const QString& message, const QJsonObject& detail)
+{
     const quint64 token = takeToken();
     return token != 0
-        && m_router->failPendingCall(token, code.isEmpty() ? QString::fromUtf8(ErrorCode::CallFailed) : code, message);
+        && m_router->failPendingCall(token, code.isEmpty() ? QString::fromUtf8(ErrorCode::CallFailed) : code, message,
+                                     detail);
 }
 
 void IpcPendingReply::abandon()

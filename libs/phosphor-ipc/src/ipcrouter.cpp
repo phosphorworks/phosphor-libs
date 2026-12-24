@@ -17,6 +17,7 @@
 #include <QGenericArgument>
 #include <QGenericReturnArgument>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QJsonValue>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -722,38 +723,51 @@ QJsonObject IpcRouter::schemaFor(const QString& targetName) const
 QVariant IpcRouter::invoke(const QString& targetName, const QString& fn, const QVariantList& args,
                            InvokeOutcome* outcome, QString* errorMessage)
 {
-    return invokeCall(targetName, fn, args, Connection{}, 0, outcome, errorMessage);
+    CallError error;
+    const QVariant result = invokeCall(targetName, fn, args, Connection{}, 0, outcome, &error);
+    if (errorMessage && !error.code.isEmpty()) {
+        *errorMessage = error.message;
+    }
+    return result;
 }
 
 QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, const QVariantList& args,
-                               const Connection& connection, qint64 requestId, InvokeOutcome* outcome,
-                               QString* errorMessage)
+                               const Connection& connection, qint64 requestId, InvokeOutcome* outcome, CallError* error)
 {
     Q_ASSERT(thread() == QThread::currentThread());
-    auto fail = [&](InvokeOutcome code, const QString& msg) -> QVariant {
+    const auto fail = [&](InvokeOutcome result, const char* code, const QString& message,
+                          const QJsonObject& detail = {}) -> QVariant {
         if (outcome) {
-            *outcome = code;
+            *outcome = result;
         }
-        if (errorMessage) {
-            *errorMessage = msg;
+        *error = CallError{QString::fromUtf8(code), message, detail};
+        return {};
+    };
+    // The error that the method gave its call.
+    const auto failWithCallError = [&](const IpcCallContext::Call& call) -> QVariant {
+        if (outcome) {
+            *outcome = InvokeOutcome::CallFailed;
         }
+        *error = CallError{call.code.isEmpty() ? QString::fromUtf8(ErrorCode::CallFailed) : call.code, call.message,
+                           call.detail};
         return {};
     };
 
     const auto targetIt = m_targets.find(targetName);
     QObject* obj = (targetIt != m_targets.end()) ? targetIt.value().object.data() : nullptr;
     if (!obj) {
-        return fail(InvokeOutcome::NoSuchTarget, QStringLiteral("unknown target '%1'").arg(targetName));
+        return fail(InvokeOutcome::NoSuchTarget, ErrorCode::NoSuchTarget,
+                    QStringLiteral("unknown target '%1'").arg(targetName));
     }
     // Look up the overload in the target's cached flat method table.
     ensureTargetCache(targetIt.value(), obj);
     const QMetaMethod method = findCachedMethod(targetIt.value(), obj->metaObject(), fn, static_cast<int>(args.size()));
     if (!method.isValid()) {
-        return fail(InvokeOutcome::NoSuchFn,
+        return fail(InvokeOutcome::NoSuchFn, ErrorCode::NoSuchFn,
                     QStringLiteral("target '%1' has no invokable method '%2'").arg(targetName, fn));
     }
     if (method.parameterCount() != args.size()) {
-        return fail(InvokeOutcome::ArgCountMismatch,
+        return fail(InvokeOutcome::ArgCountMismatch, ErrorCode::InvalidArg,
                     QStringLiteral("argument count mismatch: '%1.%2' expects %3, got %4")
                         .arg(targetName, fn)
                         .arg(method.parameterCount())
@@ -763,7 +777,7 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
     // Build the arg array on the stack. Qt's invokeMethod uses 10
     // QGenericArgument slots, so coerced arguments fit without heap allocation.
     if (args.size() > MaxCallArgs) {
-        return fail(InvokeOutcome::ArgCountMismatch,
+        return fail(InvokeOutcome::ArgCountMismatch, ErrorCode::InvalidArg,
                     QStringLiteral("argument count exceeds dispatch limit of %1").arg(MaxCallArgs));
     }
     const QMetaType variantType = QMetaType::fromType<QVariant>();
@@ -771,15 +785,22 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
     QVariant coerced[MaxCallArgs];
     QGenericArgument g[MaxCallArgs];
     const int argCount = static_cast<int>(args.size());
+    // The detail of an error that one argument causes.
+    const auto argumentDetail = [&method](int index) {
+        const QByteArray name = method.parameterNames().value(index);
+        return name.isEmpty() ? QJsonObject()
+                              : QJsonObject{{QLatin1String(ErrorDetail::Argument), QString::fromUtf8(name)}};
+    };
     for (int i = 0; i < argCount; ++i) {
         QVariant v = args.at(i);
         const QMetaType expected(method.parameterType(i));
         if (expected != variantType && v.metaType() != expected) {
             if (!numberFits(v, expected)) {
-                return fail(InvokeOutcome::ArgConvertFailed,
+                return fail(InvokeOutcome::ArgConvertFailed, ErrorCode::InvalidArg,
                             QStringLiteral("arg %1 for '%2.%3': %4 is out of the range of %5")
                                 .arg(i)
-                                .arg(targetName, fn, v.toString(), QLatin1String(expected.name())));
+                                .arg(targetName, fn, v.toString(), QLatin1String(expected.name())),
+                            argumentDetail(i));
             }
             const bool toUnsigned64 = expected.id() == QMetaType::ULongLong
                 || (expected.id() == QMetaType::ULong && sizeof(unsigned long) == sizeof(qulonglong));
@@ -789,11 +810,12 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
             }
             if (!v.convert(expected)) {
                 const char* incomingType = args.at(i).typeName();
-                return fail(InvokeOutcome::ArgConvertFailed,
+                return fail(InvokeOutcome::ArgConvertFailed, ErrorCode::InvalidArg,
                             QStringLiteral("arg %1 for '%2.%3': cannot convert %4 to %5")
                                 .arg(i)
                                 .arg(targetName, fn, QLatin1String(incomingType ? incomingType : "<null-variant>"),
-                                     QLatin1String(expected.name())));
+                                     QLatin1String(expected.name())),
+                            argumentDetail(i));
             }
         }
         coerced[i] = std::move(v);
@@ -844,7 +866,7 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
             takePendingCall(call.pendingToken);
         }
         return fail(
-            InvokeOutcome::InvokeFailed,
+            InvokeOutcome::InvokeFailed, ErrorCode::InvocationFailed,
             QStringLiteral("invocation of '%1.%2' failed (QMetaMethod::invoke returned false)").arg(targetName, fn));
     }
     if (call.deferred) {
@@ -854,7 +876,7 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
         // the method already. Taking the call out of m_pendingCalls makes
         // a later finish() on the pending reply a no-op.
         if (call.failed && (call.pendingToken == 0 || takePendingCall(call.pendingToken))) {
-            return fail(InvokeOutcome::CallFailed, call.message);
+            return failWithCallError(call);
         }
         if (outcome) {
             *outcome = InvokeOutcome::Deferred;
@@ -862,7 +884,7 @@ QVariant IpcRouter::invokeCall(const QString& targetName, const QString& fn, con
         return {};
     }
     if (call.failed) {
-        return fail(InvokeOutcome::CallFailed, call.message);
+        return failWithCallError(call);
     }
     if (outcome) {
         *outcome = InvokeOutcome::Ok;
@@ -1186,8 +1208,8 @@ void IpcRouter::dispatch(QLocalSocket* socket, const QByteArray& line)
         const quint64 connectionId = connection.id;
         Q_ASSERT(connectionId != 0);
         InvokeOutcome outcome = InvokeOutcome::Ok;
-        QString invokeError;
-        const QVariant result = invokeCall(req.target, req.fn, req.args, connection, req.id, &outcome, &invokeError);
+        CallError error;
+        const QVariant result = invokeCall(req.target, req.fn, req.args, connection, req.id, &outcome, &error);
         // The method may have closed the connection (stop(), or sendEvent
         // past the output limit). Its answer has nowhere to go.
         if (socket->state() != QLocalSocket::ConnectedState) {
@@ -1205,32 +1227,7 @@ void IpcRouter::dispatch(QLocalSocket* socket, const QByteArray& line)
             return;
         }
         if (outcome != InvokeOutcome::Ok) {
-            // Structured outcome -> wire error code. No string
-            // matching: a future tweak to the diagnostic message
-            // can't silently misclassify the error.
-            QString code = QString::fromUtf8(ErrorCode::InvocationFailed);
-            switch (outcome) {
-            case InvokeOutcome::NoSuchTarget:
-                code = QString::fromUtf8(ErrorCode::NoSuchTarget);
-                break;
-            case InvokeOutcome::NoSuchFn:
-                code = QString::fromUtf8(ErrorCode::NoSuchFn);
-                break;
-            case InvokeOutcome::ArgCountMismatch:
-            case InvokeOutcome::ArgConvertFailed:
-                code = QString::fromUtf8(ErrorCode::InvalidArg);
-                break;
-            case InvokeOutcome::InvokeFailed:
-                code = QString::fromUtf8(ErrorCode::InvocationFailed);
-                break;
-            case InvokeOutcome::CallFailed:
-                code = QString::fromUtf8(ErrorCode::CallFailed);
-                break;
-            case InvokeOutcome::Ok:
-            case InvokeOutcome::Deferred:
-                Q_UNREACHABLE();
-            }
-            socket->write(writeLine(buildError(req.id, code, invokeError)));
+            socket->write(writeLine(buildError(req.id, error.code, error.message, error.detail)));
             return;
         }
         socket->write(writeLine(buildReply(req.id, variantToJson(result))));
@@ -1307,7 +1304,7 @@ bool IpcRouter::finishPendingCall(quint64 token, const QJsonValue& result)
     return true;
 }
 
-bool IpcRouter::failPendingCall(quint64 token, const QString& code, const QString& message)
+bool IpcRouter::failPendingCall(quint64 token, const QString& code, const QString& message, const QJsonObject& detail)
 {
     Q_ASSERT(thread() == QThread::currentThread());
     const std::optional<PendingCall> pending = takePendingCall(token);
@@ -1315,7 +1312,7 @@ bool IpcRouter::failPendingCall(quint64 token, const QString& code, const QStrin
     if (!socket) {
         return false;
     }
-    socket->write(writeLine(buildError(pending->requestId, code, message)));
+    socket->write(writeLine(buildError(pending->requestId, code, message, detail)));
     return true;
 }
 

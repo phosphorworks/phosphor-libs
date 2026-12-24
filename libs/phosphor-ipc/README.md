@@ -93,7 +93,7 @@ compositor exports the path as `PHOSPHOR_SOCKET` to its clients.
 | `PhosphorIpc::IpcEngine` | Bridge between an `IpcRouter` that the application owns and the `IpcTarget` instances in QML. |
 | `PhosphorIpcCli::run` | Runs the command-line client for a `PhosphorIpcCli::Program`: its name, its version and how it finds its socket. `programForApp()` makes the program of an app. |
 | `PhosphorIpc::IpcSchemaGenerator` | Converts a `QMetaObject` to a JSON Schema. The schema response uses it, and the CLI uses it to validate arguments on the client side. |
-| `PhosphorIpc::IpcCallContext` | Mixin for a C++ target. `sendErrorReply(message)` fails the running wire call with `CALL_FAILED`, as `QDBusContext` does for D-Bus. `deferReply()` gives the answer to an `IpcPendingReply` for later. `connectionId()` names the client connection that made the call, and `connectionPid()` names the process that opened it. |
+| `PhosphorIpc::IpcCallContext` | Mixin for a C++ target. `sendErrorReply(code, message, detail)` fails the running wire call, as `QDBusContext` does for D-Bus. `deferReply()` gives the answer to an `IpcPendingReply` for later. `connectionId()` names the client connection that made the call, and `connectionPid()` names the process that opened it. |
 | `PhosphorIpc::IpcClient` | Asynchronous client over one `QLocalSocket`: calls, the target list, schemas and subscriptions. It never blocks the event loop. |
 | `PhosphorIpc::IpcPendingReply` | Move-only handle to a deferred call. `finish(result)` or `fail(...)` answers it one time. If the handle is dropped without an answer, the call fails with `CALL_ABANDONED`. |
 
@@ -169,7 +169,7 @@ If a method cannot do what the client asked, it fails the call. The client then 
 reply:
 
 ```jsonc
-{"type":"error","id":42,"code":"CALL_FAILED","message":"no pane 7"}
+{"type":"error","id":42,"code":"NO_PANE","message":"no pane 7","detail":{"pane":7}}
 ```
 
 A C++ target inherits `IpcCallContext` next to `QObject`, and calls `sendErrorReply` while its method runs:
@@ -182,7 +182,8 @@ public:
     Q_INVOKABLE int focus(int pane)
     {
         if (!exists(pane)) {
-            sendErrorReply(QStringLiteral("no pane %1").arg(pane));
+            sendErrorReply(QStringLiteral("NO_PANE"), QStringLiteral("no pane %1").arg(pane),
+                           {{QStringLiteral("pane"), pane}});
             return 0; // dropped
         }
         ...
@@ -190,14 +191,18 @@ public:
 };
 ```
 
-A QML function calls `sendErrorReply` on its `IpcTarget`:
+The code lets a client tell the failure from others. [Error codes](#error-codes) lists the shared ones. A target uses
+one of them where it fits, and its own code for another case. The detail is an object with facts about the failure.
+It is optional. `sendErrorReply(message)` sends the code `CALL_FAILED`.
+
+A QML function calls `sendError` or `sendErrorReply` on its `IpcTarget`:
 
 ```qml
 IpcTarget {
     target: "theme"
     function setMode(mode: string) {
         if (mode !== "light" && mode !== "dark") {
-            sendErrorReply("mode is light or dark")
+            sendError("INVALID_ARG", "mode is light or dark", { argument: "mode" })
             return
         }
         Theme.mode = mode
@@ -265,7 +270,7 @@ answer other calls on the same connection.
 
 | Rule | Behavior |
 | --- | --- |
-| One answer | `finish(result)` sends the reply. `fail(message)` sends a `CALL_FAILED` error, and `fail(code, message)` sends an error with the target's code. The first answer stands. Later answers do nothing and return false. If a method calls `sendErrorReply` after `deferReply`, the call gets that error when the method returns, unless the pending reply answered first. |
+| One answer | `finish(result)` sends the reply. `fail(message)` sends a `CALL_FAILED` error, and `fail(code, message, detail)` sends an error with the target's code and an optional detail. The first answer stands. Later answers do nothing and return false. If a method calls `sendErrorReply` after `deferReply`, the call gets that error when the method returns, unless the pending reply answered first. |
 | Never left waiting | If an `IpcPendingReply` is destroyed (or overwritten by a move) without an answer, the call fails with `CALL_ABANDONED`. |
 | Closed connection | If the connection of the call has closed, `finish` and `fail` drop the answer and return false, with no warning. The same occurs for a pending reply that outlives the router. True means that the router queued the answer on an open connection. A client that went away before the router noticed loses it, and `connectionClosed` follows. |
 | Move-only, router thread | The handle moves and cannot be copied. Answer it and destroy it on the router's thread. Debug builds assert this. In release builds, `finish` and `fail` write a warning, return false and keep the call. The handle can then still answer it on the router's thread. |
@@ -441,20 +446,35 @@ agree on a version. An incompatible change shows as malformed-request errors wit
 {"type":"error","id":42,"code":"NO_SUCH_TARGET","message":"..."}
 ```
 
-An error can also have a `detail` object. The member is absent when the object is empty, and the router sends none
-today.
+An error can also have a `detail` object. The member is absent when the object is empty.
 
 ### Error codes
 
 The router sends these codes: `NO_SUCH_TARGET`, `NO_SUCH_FN`, `NO_SUCH_SIGNAL`, `NO_SUCH_SUBSCRIPTION`,
-`INVALID_ARG`, `INVOCATION_FAILED`, `MALFORMED_REQUEST`, `CALL_FAILED`, `CALL_ABANDONED`. A deferred reply can also
-fail with a code that the target defines.
+`INVALID_ARG`, `INVOCATION_FAILED`, `MALFORMED_REQUEST`, `CALL_FAILED`, `CALL_ABANDONED`.
 
 | Code | Meaning |
 | --- | --- |
+| `INVALID_ARG` | A value is wrong. The detail has `argument`, the name of the argument. For a part of an argument it also has `index` or `path`. When the number of arguments is wrong, there is no detail. |
 | `INVOCATION_FAILED` | The router could not run the method. |
-| `CALL_FAILED` | The method ran and failed the call itself (see [Failing a call](#failing-a-call)). |
+| `CALL_FAILED` | The method ran and failed the call without a code (see [Failing a call](#failing-a-call)). |
 | `CALL_ABANDONED` | The target deferred the reply and then dropped the call without an answer (see [Answering later](#answering-later)). |
+
+A target sends these codes, and `INVALID_ARG`. They are constants in `ErrorCode` (`IpcProtocol.h`). A target can
+define its own code for a case that this table does not have, and its documentation lists the code.
+
+| Code | Meaning |
+| --- | --- |
+| `NO_WINDOW`, `NO_OUTPUT`, `NO_SCREEN`, `NO_WORKSPACE`, `NO_LAYOUT`, `NO_APP`, and `NO_X` for another object | The object does not exist. |
+| `SESSION_LOCKED` | The session is locked. |
+| `ACCESS_DENIED` | This caller cannot use the function. |
+| `DIALOG_OPEN` | An open dialog blocks the surface. |
+| `BUSY` | Another client holds it. |
+| `NOT_CONFIRMED` | `confirm=true` is missing. |
+| `UNAVAILABLE` | The service is not there. |
+| `NOT_SUPPORTED` | The object exists, but cannot do this. |
+| `CANCELED` | The user or an app stopped the action. |
+| `WRITE_FAILED` | The file was not written. |
 
 ### Request ids and order
 
@@ -531,7 +551,7 @@ The comment of the class in `IpcClient.h` is the full contract. The parts below 
 | A callback that runs an event loop | While that loop runs, the client handles no further line of the server. A loop that waits for another answer of the same client never ends. The end of the connection does not wait. Its failures and `closed()` come inside that loop. |
 
 `IpcReply` holds the result, or an error with its code, message and detail. The code is the server's (`ErrorCode`, or
-the code that a target gave a deferred call) or one of the client's. The client's codes never travel on the wire. A
+the code that a target gave) or one of the client's. The client's codes never travel on the wire. A
 target can choose any code, also one that reads like a code of the client. `IpcReply::fromClient` tells the two
 apart.
 

@@ -385,10 +385,19 @@ private:
         qint64 pid = 0;
     };
 
+    // Why a call failed, as its error frame tells it.
+    struct CallError
+    {
+        QString code;
+        QString message;
+        QJsonObject detail;
+    };
+
     // invoke() for a call from `connection` (an id of 0: none) with
-    // request id `requestId`, as the wire dispatcher makes it.
+    // request id `requestId`, as the wire dispatcher makes it. Sets
+    // `*error` for each outcome but Ok and Deferred.
     QVariant invokeCall(const QString& target, const QString& fn, const QVariantList& args,
-                        const Connection& connection, qint64 requestId, InvokeOutcome* outcome, QString* errorMessage);
+                        const Connection& connection, qint64 requestId, InvokeOutcome* outcome, CallError* error);
     // Registers the running call's pending reply. Called by
     // IpcCallContext::deferReply for a call from a connection. Past
     // MaxPendingCallsPerConnection it fails the call instead and returns a
@@ -398,7 +407,7 @@ private:
     // m_pendingCalls, and later ones find nothing. True when the answer
     // was queued on an open connection.
     bool finishPendingCall(quint64 token, const QJsonValue& result);
-    bool failPendingCall(quint64 token, const QString& code, const QString& message);
+    bool failPendingCall(quint64 token, const QString& code, const QString& message, const QJsonObject& detail);
     // Takes the pending call `token` out of the books, or nothing when no
     // call waits under it.
     std::optional<PendingCall> takePendingCall(quint64 token);
