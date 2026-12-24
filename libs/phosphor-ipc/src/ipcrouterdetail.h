@@ -24,8 +24,9 @@ class QLocalSocket;
 // only), and the router's per-connection resource caps, kept together
 // so the limits a client can run into are listed in one place (the
 // deferred-call cap, which targets document, is public in IpcRouter.h).
-// ipcclient.cpp and ipcreconnectingclient.cpp take the socket helpers from
-// here.
+// The clients (ipcclient.cpp, ipcreconnectingclient.cpp,
+// singleinstancesocket.cpp and cli/client.cpp of PhosphorIpcCli) take the
+// socket helpers from here.
 // Not installed; consumers see only the public IpcRouter API.
 namespace PhosphorIpc::detail {
 
@@ -71,7 +72,14 @@ struct PeerCredentials
     qint64 pid = 0;
     bool otherUser = false;
 };
-[[nodiscard]] PeerCredentials peerCredentials(const QLocalSocket& socket);
+// Exported for the command-line client, which has a socket of its own.
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT PeerCredentials peerCredentials(const QLocalSocket& socket);
+
+// A socket that connects waits for a place in the queue of the server, which
+// is full (EAGAIN). QLocalSocket then tries again without a pause, because the
+// kernel reports such a socket as ready. So its users abort the attempt, and
+// try again after this time in milliseconds.
+inline constexpr int FullQueueRetryMs = 20;
 
 // Where QLocalServer and QLocalSocket put the socket of `name`: a path as it
 // is, and any other name in the temporary directory.

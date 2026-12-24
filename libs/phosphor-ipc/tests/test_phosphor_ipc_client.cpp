@@ -34,6 +34,7 @@
 #include <QTimer>
 #include <QtCore/qtclasshelpermacros.h>
 
+#include <ctime>
 #include <functional>
 #include <limits>
 #include <list>
@@ -1742,7 +1743,9 @@ private Q_SLOTS:
         QCOMPARE(reply.result, QJsonValue(3));
         QTest::qWait(1100);
         QCOMPARE(answers, 2);
-        QVERIFY(setup.client.findChildren<QTimer*>().isEmpty());
+        // The timers of the calls are gone.
+        const IpcClient idle;
+        QCOMPARE(setup.client.findChildren<QTimer*>().size(), idle.findChildren<QTimer*>().size());
 
         // The end of the connection comes first.
         setup.client.call(calc, QStringLiteral("later"), QJsonArray{8}, take, 100);
@@ -1793,6 +1796,31 @@ private Q_SLOTS:
         QVERIFY(setup.server.write(writeLine(buildReply(third, 3))));
         QTRY_COMPARE(result, QJsonValue(3));
         QCOMPARE(codes, timedOut);
+    }
+
+    void waitingForAFullQueueTakesNoProcessorTime()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("only Linux makes a client wait for a full queue");
+#endif
+        RawServer server;
+        QVERIFY(server.listen(0));
+        QVERIFY(server.holdNextConnection());
+        IpcClient client;
+        QVERIFY(client.connectToServer(server.path()));
+        const auto processorMs = [] {
+            timespec time{};
+            ::clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time);
+            return time.tv_sec * 1000 + time.tv_nsec / 1000000;
+        };
+        const auto before = processorMs();
+        QTest::qWait(1000);
+        const auto used = processorMs() - before;
+        QVERIFY2(used < 300, qPrintable(QString::number(used)));
+        QCOMPARE(client.state(), IpcClient::State::Connecting);
+        QSignalSpy connected(&client, &IpcClient::connected);
+        QVERIFY(server.acceptHeld());
+        QTRY_COMPARE(connected.size(), 1);
     }
 
     // The time for the connection counts too.

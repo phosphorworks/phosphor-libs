@@ -102,6 +102,16 @@ phosphoripc_add_test(test_phosphor_ipc_umask)
 # is not.
 set_target_properties(test_phosphor_ipc_umask PROPERTIES ENABLE_EXPORTS ON)
 
+# This one defines geteuid() in the same way.
+phosphoripc_add_test(test_phosphor_ipc_otheruser)
+set_target_properties(test_phosphor_ipc_otheruser PROPERTIES ENABLE_EXPORTS ON)
+target_link_libraries(test_phosphor_ipc_otheruser PRIVATE PhosphorIpc::PhosphorIpcCli)
+
+phosphoripc_add_test(test_phosphor_ipc_hang)
+target_link_libraries(test_phosphor_ipc_hang PRIVATE PhosphorIpc::PhosphorIpcCli)
+# It waits for limits of 5 seconds, about 40 seconds in total.
+set_tests_properties(test_phosphor_ipc_hang PROPERTIES TIMEOUT 90)
+
 # The command-line client runs as a child process, as an app's program
 # runs, against the router of the test.
 add_executable(phosphor_ipc_cli_fixture phosphor_ipc_cli_fixture.cpp)

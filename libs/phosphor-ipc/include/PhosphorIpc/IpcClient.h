@@ -224,8 +224,8 @@ public:
 
     // How long connectToServer() waits for the connection, in
     // milliseconds. An attempt that takes longer ends as a failed one. 0
-    // or less waits without a limit: Qt itself reports no failure for a
-    // server that never accepts the connection.
+    // or less waits without a limit, for a server that never accepts the
+    // connection.
     void setConnectTimeout(int milliseconds);
     [[nodiscard]] int connectTimeout() const;
 
@@ -237,7 +237,8 @@ public:
     // fails, both from the event loop. A connection that fails
     // immediately (no socket at the path) leaves the client Unconnected
     // when this returns, so the requests made next fail with
-    // NOT_CONNECTED. False, with a warning, while a connection is made or
+    // NOT_CONNECTED. A server that runs as another user (SO_PEERCRED) is a
+    // failure too, and gets nothing of what waits. False, with a warning, while a connection is made or
     // open, and from another thread. False while the client is destroyed.
     bool connectToServer(const QString& path);
 
@@ -313,6 +314,16 @@ Q_SIGNALS:
     void subscriptionEnded(qint64 subscriptionId, const PhosphorIpc::IpcReply& error);
 
 private:
+    friend class IpcReconnectingClient;
+    // While a callback or a slot runs an event loop, the client reads no
+    // further line, so a missing answer says nothing about the server.
+    [[nodiscard]] bool isHandlingLine() const;
+    // What waits in the write queue (maxPendingWriteBytes()).
+    [[nodiscard]] qint64 queuedBytes() const;
+    // What left that queue since the start of the client. Only a server that
+    // reads makes it grow for long.
+    [[nodiscard]] qint64 writtenBytes() const;
+
     struct Private;
     std::unique_ptr<Private> d;
 };
