@@ -14,10 +14,17 @@
 // has its own small program (for example examplectl) that names the app and
 // its socket, and calls run(). The subcommands are the same in each:
 //
-//   call <target>.<fn> [--arg name=value ...] [--timeout SECONDS]
+//   TARGET FUNCTION [VALUE...] [--arg NAME=VALUE] [--string NAME=VALUE]
+//       [--timeout SECONDS]
+//   call <target>.<fn>, with the same words after it
 //   list
 //   schema <target>
 //   subscribe <target>.<signal>
+//
+// The first form calls a function too. A subcommand wins over a target with
+// the same name, so no target has the name of one. "help" and "completion"
+// are reserved for later subcommands. The schema of the target gives the
+// names and the types of the arguments.
 //
 // --socket PATH (or -s PATH), before or after the subcommand, overrides the
 // app's socket.
@@ -31,10 +38,13 @@ struct Program
     // What the program controls, in one line under the usage line.
     QString description;
     // The socket path when there is no --socket. Empty when none is found:
-    // the program then fails with exit code 2.
+    // the program then fails with exit code 3.
     std::function<QString()> defaultSocket;
     // How defaultSocket finds the path, for --help.
     QString socketHelp;
+    // Subcommands that the program does not have. A target cannot use such a
+    // name either.
+    QStringList disabledCommands;
 };
 
 // A Program for the app `appName`: its socket is
@@ -44,21 +54,28 @@ struct Program
                                                           const QString& version, const QString& description);
 
 // Runs the program on the command line: makes the QCoreApplication, runs the
-// subcommand and returns the exit code. 0:
-// success. 1: an error, such as no socket, a failed connection or an error
-// from the server. 2: a usage error.
+// subcommand and returns the exit code:
+//   0: success, also when a function returns false.
+//   1: an error from the server, or another failure. Also a connection that
+//      ended after the call went out, because the call can have run.
+//   2: a usage error.
+//   3: no socket or no connection. The call did not go out.
+//   4: no answer in time, to the call or to the request for the schema
+//      before it. So the call can still run.
 [[nodiscard]] PHOSPHORIPCCLI_EXPORT int run(const Program& program, int argc, char** argv);
 
 // Whether `command` is one of the generic subcommands: call, list, schema or
 // subscribe.
 [[nodiscard]] PHOSPHORIPCCLI_EXPORT bool isCommand(const QString& command);
 
-// Runs one generic subcommand in a program that parses its own command line
+// Runs one generic subcommand, or the call `command` FUNCTION, in a program that parses its own command line
 // and has its QCoreApplication already, such as `example ctl`. `args` are
 // the words after the command. A --socket among them overrides `socketPath`.
 // The messages start with `programName`, for example "example ctl". The
-// exit codes are those of run(). 2 for a command that isCommand() refuses.
+// exit codes are those of run(). 2 for a command in `disabledCommands`, which
+// the program does itself or does not have.
 [[nodiscard]] PHOSPHORIPCCLI_EXPORT int runCommand(const QString& programName, const QString& command,
-                                                   const QStringList& args, const QString& socketPath);
+                                                   const QStringList& args, const QString& socketPath,
+                                                   const QStringList& disabledCommands = {});
 
 } // namespace PhosphorIpcCli

@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-ipc: `PhosphorIpcCli` takes `TARGET FUNCTION VALUE...` as a short form of `call`, values without names, and
+  `--string NAME=VALUE`. `runCommand()` and `Program::disabledCommands` can switch a subcommand off.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: add `PhosphorIpc::PhosphorIpcCore`, which holds the router, the client, the wire format and the call
   context without `Qt6::Qml`. `PhosphorIpc::PhosphorIpc` keeps `IpcTarget` and `IpcEngine`, and passes the core on, so
   its users keep their link lines. A program that returns a `QJSValue` from a C++ target, and uses no symbol of
@@ -108,6 +111,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- **Breaking:** phosphor-ipc: `PhosphorIpcCli` exits with 3 when there is no connection, and with 4 when no answer comes
+  in time. Both were 1. It reads the schema before a call, so the names of the arguments count and the schema gives
+  their types. `call` and `subscribe` split the name at the last dot. A call waits for the `timeoutMs` of the function.
+  `Program` and `runCommand()` have a new member and parameter, so rebuild the programs that use them.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: the schema of a target has a C++ method with default arguments one time, with `"optional": true` at each
   parameter that a call can leave out. Before, it had one function for each number of arguments. The manifests of
   phosphor-mcp-ipc work as before.
@@ -161,6 +169,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-ipc: `PhosphorIpcCli` escapes the control characters 0x7F to 0x9F, and each text of the server goes through
+  the filter of the terminal. ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-ipc: `variantToJson()` and a direct `IpcRouter::invoke()` end for a list that contains itself, which a script
   object makes that holds a list property of a C++ object. Before, the result had thousands of levels, and no client
   could read it. A result with more than 512 levels (`MaxVariantNesting`) fails its call with `INVOCATION_FAILED`.

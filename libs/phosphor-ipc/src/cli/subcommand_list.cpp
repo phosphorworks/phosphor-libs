@@ -15,32 +15,19 @@
 
 namespace PhosphorIpcCli {
 
-int runList(QStringList args, QString socketPath)
+int runList(const QStringList& args, const QString& socketPath)
 {
     QTextStream out(stdout);
     QTextStream err(stderr);
-
-    // Allow `<program> list --socket /path` in addition to the
-    // top-level position, useful when alias-chaining.
-    QString socketErr;
-    const QString lateSocket = stripSocketFlag(args, &socketErr);
-    if (!socketErr.isEmpty()) {
-        err << programName() << " list: " << socketErr << "\n";
-        return ExitUsage;
-    }
-    if (!lateSocket.isEmpty()) {
-        socketPath = lateSocket;
-    }
+    const QString command = QStringLiteral("list");
 
     if (!args.isEmpty()) {
-        err << programName() << " list: takes no arguments\n";
-        return ExitUsage;
+        return failUsage(command, QStringLiteral("takes no arguments"));
     }
 
     Client client;
     if (!client.connectTo(socketPath)) {
-        err << programName() << " list: " << client.errorMessage() << "\n";
-        return ExitError;
+        return failClient(command, client);
     }
 
     QJsonObject req;
@@ -49,16 +36,10 @@ int runList(QStringList args, QString socketPath)
 
     const auto resp = client.request(req);
     if (!resp.has_value()) {
-        err << programName() << " list: " << client.errorMessage() << "\n";
-        return ExitError;
+        return failClient(command, client);
     }
-    if (resp->value(QLatin1String(PhosphorIpc::Field::Type)).toString()
-        == QLatin1String(PhosphorIpc::ResponseType::Error)) {
-        err << programName()
-            << " list: " << sanitiseForSingleLine(resp->value(QLatin1String(PhosphorIpc::Field::Code)).toString())
-            << ": " << sanitiseForSingleLine(resp->value(QLatin1String(PhosphorIpc::Field::Message)).toString())
-            << "\n";
-        return ExitError;
+    if (isErrorFrame(*resp)) {
+        return printServerError(command, *resp);
     }
     const QJsonArray names = resp->value(QLatin1String(PhosphorIpc::Field::Result)).toArray();
     QStringList sorted;
