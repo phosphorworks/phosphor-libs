@@ -37,10 +37,10 @@ include(GenerateExportHeader)
 find_package(Qt6 ${PHOSPHORMCPIPC_QT_MIN} REQUIRED COMPONENTS Core)
 # The siblings, as in-tree targets when this tree declared them first (the
 # top-level CMakeLists adds this library after both), else installed copies.
-# The versions are the first with what this library uses: IpcClient, and
+# The versions are the first with what this library uses: PhosphorIpcCore, and
 # McpTool::isValidName with McpServer::toolProblem.
-if(NOT TARGET PhosphorIpc::PhosphorIpc)
-    find_package(PhosphorIpc 0.4 REQUIRED)
+if(NOT TARGET PhosphorIpc::PhosphorIpcCore)
+    find_package(PhosphorIpc 0.6 REQUIRED COMPONENTS Core)
 endif()
 if(NOT TARGET PhosphorMcp::PhosphorMcp)
     find_package(PhosphorMcp 0.2 REQUIRED)
@@ -99,7 +99,7 @@ target_link_libraries(PhosphorMcpIpc
         Qt6::Core
         PhosphorMcp::PhosphorMcp
     PRIVATE
-        PhosphorIpc::PhosphorIpc
+        PhosphorIpc::PhosphorIpcCore
 )
 
 set_target_properties(PhosphorMcpIpc PROPERTIES
@@ -125,7 +125,7 @@ target_compile_definitions(phosphor-mcp-ipc PRIVATE PHOSPHORMCPIPC_VERSION="${PH
 # Install
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# The program loads libPhosphorMcpIpc, which loads libPhosphorIpc and
+# The program loads libPhosphorMcpIpc, which loads libPhosphorIpcCore and
 # libPhosphorMcp. They can install outside the directories that the
 # dynamic linker searches by itself. The program and the library then each
 # need a run path, because a run path serves only the file that holds it.

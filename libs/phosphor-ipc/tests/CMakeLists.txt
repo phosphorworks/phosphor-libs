@@ -72,10 +72,28 @@ target_link_libraries(test_phosphor_ipc_qmlmodule
         PhosphorIpcQmlplugin
 )
 
+# A program with PhosphorIpcCore alone. The test checks that the process loads
+# no QML, and the firewall that the link closure reaches none.
+add_executable(test_phosphor_ipc_core test_phosphor_ipc_core.cpp)
+set_target_properties(test_phosphor_ipc_core PROPERTIES UNITY_BUILD OFF)
+target_link_libraries(test_phosphor_ipc_core PRIVATE PhosphorIpc::PhosphorIpcCore Qt6::Test)
+add_test(NAME test_phosphor_ipc_core COMMAND test_phosphor_ipc_core WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+phosphor_apply_test_isolation(test_phosphor_ipc_core)
+set_tests_properties(test_phosphor_ipc_core PROPERTIES TIMEOUT 30 LABELS "phosphoripc")
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../../../cmake/PhosphorLinkFirewall.cmake")
+    include(${CMAKE_CURRENT_LIST_DIR}/../../../cmake/PhosphorLinkFirewall.cmake)
+    phosphor_link_firewall(ipc-core-qml
+        TARGETS PhosphorIpcCore PhosphorIpcCli test_phosphor_ipc_core
+        FORBID "^Qt6?::(Qml|Quick)(Private)?$"
+        REASON "The core and the command-line client are for programs without a QML engine. IpcTarget, \
+IpcEngine and the conversion of JavaScript values belong to PhosphorIpc."
+    )
+endif()
+
 phosphoripc_add_test(test_phosphor_ipc_umask)
 # The umask test defines umask() to count the calls. Exported (with default
 # visibility in the source), it is the one that the dynamic linker binds for
-# libPhosphorIpc too, which a definition that stays inside the executable
+# libPhosphorIpcCore too, which a definition that stays inside the executable
 # is not.
 set_target_properties(test_phosphor_ipc_umask PROPERTIES ENABLE_EXPORTS ON)
 

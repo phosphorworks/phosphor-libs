@@ -12,6 +12,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-ipc: add `PhosphorIpc::PhosphorIpcCore`, which holds the router, the client, the wire format and the call
+  context without `Qt6::Qml`. `PhosphorIpc::PhosphorIpc` keeps `IpcTarget` and `IpcEngine`, and passes the core on, so
+  its users keep their link lines. A program that returns a `QJSValue` from a C++ target, and uses no symbol of
+  `PhosphorIpc`, registers the conversion itself. `PhosphorIpcCli` and phosphor-mcp-ipc link only the core. `find_package(PhosphorIpc)` takes
+  the components `Core`, `Cli` and `Qml`. Add `registerVariantConverter()`, which gives `variantToJson()` the
+  conversion of a type of another library.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - phosphor-paths: add `appDataSubdirFor()` and `appStateDirFor()` (`SuiteDirectories.h`) for cross-app suite data and
   state directory lookups. Both validate the directory name and return an empty string for invalid input.
   ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))

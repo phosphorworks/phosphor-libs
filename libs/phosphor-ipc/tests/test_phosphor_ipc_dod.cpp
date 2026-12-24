@@ -625,12 +625,12 @@ private Q_SLOTS:
         QSKIP("Allocator interposition is disabled under sanitizers");
 #else
         // Dual genuine cross-DSO positive controls verifying both C++ operator
-        // new and C/Qt malloc inside libPhosphorIpc.so are intercepted.
+        // new and C/Qt malloc inside libPhosphorIpcCore.so are intercepted.
         {
             ScopedAllocCounter probeNew;
             IpcClient probeClient;
             probeNew.stop();
-            QVERIFY2(probeNew.newAllocs() > 0, "Expected cross-DSO operator new inside libPhosphorIpc.so");
+            QVERIFY2(probeNew.newAllocs() > 0, "Expected cross-DSO operator new inside libPhosphorIpcCore.so");
             QCOMPARE(probeClient.state(), IpcClient::State::Unconnected);
         }
         {
@@ -638,7 +638,7 @@ private Q_SLOTS:
             ScopedAllocCounter probeMalloc;
             const QByteArray bytes = writeLine(reply);
             probeMalloc.stop();
-            QVERIFY2(probeMalloc.mallocAllocs() > 0, "Expected cross-DSO malloc inside libPhosphorIpc.so");
+            QVERIFY2(probeMalloc.mallocAllocs() > 0, "Expected cross-DSO malloc inside libPhosphorIpcCore.so");
             QVERIFY(!bytes.isEmpty());
         }
 

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#include <PhosphorIpc/IpcEngine.h>
 #include <PhosphorIpc/IpcProtocol.h>
 
 #include <QByteArray>
@@ -428,6 +429,10 @@ void TestPhosphorIpcProtocol::variantToJson_nullAndJavaScript()
 {
     // A JSON null that came in as an argument.
     QCOMPARE(variantToJson(QVariant::fromValue(nullptr)), QJsonValue(QJsonValue::Null));
+
+    // PhosphorIpc converts JavaScript values. A linker that runs with
+    // --as-needed drops the library from a program that uses none of it.
+    QCOMPARE(IpcEngine::routerFor(nullptr), nullptr);
 
     // What an untyped QML function returns, and what emitEvent gets from
     // QML: JavaScript values.

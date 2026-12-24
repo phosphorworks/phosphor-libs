@@ -3,7 +3,7 @@
 #pragma once
 
 #include <PhosphorIpc/IpcPendingReply.h>
-#include <PhosphorIpc/phosphoripc_export.h>
+#include <PhosphorIpc/phosphoripccore_export.h>
 
 #include <QString>
 
@@ -57,7 +57,7 @@ class IpcRouter;
 // its own (IpcRouter::sendEvent, on the router that runs the call) and drop
 // the client's work when the connection closes
 // (IpcRouter::connectionClosed).
-class PHOSPHORIPC_EXPORT IpcCallContext
+class PHOSPHORIPCCORE_EXPORT IpcCallContext
 {
 public:
     virtual ~IpcCallContext();

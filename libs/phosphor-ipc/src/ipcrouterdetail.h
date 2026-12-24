@@ -3,12 +3,14 @@
 #pragma once
 
 #include <PhosphorIpc/IpcProtocol.h>
-#include <PhosphorIpc/IpcTarget.h>
 
 #include <QByteArray>
+#include <QMetaClassInfo>
 #include <QMetaMethod>
 #include <QMetaObject>
 #include <QObject>
+
+#include <cstring>
 
 // Private detail header shared between ipcrouter.cpp and
 // ipcrouterdispatch.cpp. Holds the meta-helpers, so both translation
@@ -66,20 +68,24 @@ inline constexpr qint64 MaxBytesToWrite = 16 * 1024 * 1024;
 // First method index that counts as user-declared on `object`.
 // For a plain QObject-derived target the floor is QObject's own
 // methodCount (filters destroyed, objectNameChanged, deleteLater,
-// etc.). For QML-instantiated IpcTarget wrappers (the common case
-// the QML import surface produces), the floor is IpcTarget's
-// methodCount so the wrapper's own infrastructure methods —
-// notably IpcTarget::emitEvent, a Q_INVOKABLE called by QML to
-// inject events into the router — do NOT become wire-callable on
-// every IpcTarget instance. The schema generator and
+// etc.). For a wrapper class, which marks itself with the class info
+// "PhosphorIpc.Wrapper" (IpcTarget of the QML library), the floor is the
+// wrapper's methodCount. Its own infrastructure methods, notably
+// IpcTarget::emitEvent, a Q_INVOKABLE called by QML to inject events
+// into the router, then do NOT become wire-callable on every instance.
+// The mark keeps the QML library out of this one. The schema generator and
 // IpcRouter::ensureTargetCache both call this helper so they
 // advertise and dispatch the SAME set of methods, preventing
 // wire/schema drift that would let a remote client invoke methods
 // the schema never advertised.
 [[nodiscard]] inline int firstUserMethodIndex(const QObject* object)
 {
-    if (qobject_cast<const IpcTarget*>(object)) {
-        return IpcTarget::staticMetaObject.methodCount();
+    for (const QMetaObject* meta = object->metaObject(); meta; meta = meta->superClass()) {
+        for (int i = meta->classInfoOffset(); i < meta->classInfoCount(); ++i) {
+            if (std::strcmp(meta->classInfo(i).name(), "PhosphorIpc.Wrapper") == 0) {
+                return meta->methodCount();
+            }
+        }
     }
     return QObject::staticMetaObject.methodCount();
 }

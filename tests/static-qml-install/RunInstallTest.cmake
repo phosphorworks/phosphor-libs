@@ -64,5 +64,20 @@ foreach(program IN ITEMS static_qml_direct_link static_qml_import_scan)
     message(STATUS "${step_output}")
 endforeach()
 
+# 4. A program with the component Core of PhosphorIpc alone, in a project that
+#    never finds QtQml (core-consumer/).
+run_step("configure the core consumer" ${CMAKE_COMMAND}
+    -S "${PHOSPHOR_CONSUMER_DIR}/../core-consumer" -B "${PHOSPHOR_WORK_DIR}/core-consumer-build"
+    -G "${PHOSPHOR_GENERATOR}"
+    "-DCMAKE_MAKE_PROGRAM=${PHOSPHOR_MAKE_PROGRAM}"
+    "-DCMAKE_CXX_COMPILER=${PHOSPHOR_CXX_COMPILER}"
+    "-DCMAKE_CXX_FLAGS=${PHOSPHOR_CXX_FLAGS}"
+    "-DCMAKE_BUILD_TYPE=${PHOSPHOR_BUILD_TYPE}"
+    "-DCMAKE_PREFIX_PATH=${prefix}"
+    "-DPHOSPHOR_EXPECTED_PREFIX=${prefix}"
+    -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF)
+run_step("build the core consumer" ${CMAKE_COMMAND} --build "${PHOSPHOR_WORK_DIR}/core-consumer-build")
+run_step("run ipc_core" "${PHOSPHOR_WORK_DIR}/core-consumer-build/ipc_core")
+
 # The installed tree is large: keep it only when a step failed.
 file(REMOVE_RECURSE "${PHOSPHOR_WORK_DIR}")

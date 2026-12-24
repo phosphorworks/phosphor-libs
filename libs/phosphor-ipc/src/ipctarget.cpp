@@ -7,11 +7,34 @@
 #include <PhosphorIpc/IpcProtocol.h>
 #include <PhosphorIpc/IpcRouter.h>
 
+#include <QJSValue>
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QMetaType>
 #include <QQmlEngine>
+#include <QVariant>
+#include <QtGlobal>
 
 namespace PhosphorIpc {
+
+namespace {
+
+// An untyped QML function returns a JavaScript value, and an object or an
+// array from it would otherwise go out as its toString(), "". A function
+// comes back as it is, which variantToJson sends as null.
+void registerJsValueConverter()
+{
+    registerVariantConverter(QMetaType::fromType<QJSValue>(), [](const QVariant& value) {
+        return value.value<QJSValue>().toVariant(QJSValue::ConvertJSObjects);
+    });
+}
+// When the library is loaded, so that a C++ target of a program without an
+// IpcTarget has the conversion too. A linker with --as-needed drops the
+// library from a program that uses no symbol of it. Such a program calls
+// registerVariantConverter() itself.
+Q_CONSTRUCTOR_FUNCTION(registerJsValueConverter)
+
+} // namespace
 
 IpcTarget::IpcTarget(QObject* parent)
     : QObject(parent)

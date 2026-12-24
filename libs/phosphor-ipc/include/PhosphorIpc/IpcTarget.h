@@ -44,6 +44,10 @@ class PHOSPHORIPC_EXPORT IpcTarget : public QObject, public QQmlParserStatus, pr
     Q_OBJECT
     Q_INTERFACES(QQmlParserStatus)
     QML_ELEMENT
+    // The methods of this class and of its bases are not on the wire. The
+    // router and the schema generator, which do not know this class, read
+    // the mark (detail::firstUserMethodIndex in ipcrouterdetail.h).
+    Q_CLASSINFO("PhosphorIpc.Wrapper", "true")
     Q_PROPERTY(QString target READ target WRITE setTarget NOTIFY targetChanged)
 public:
     explicit IpcTarget(QObject* parent = nullptr);

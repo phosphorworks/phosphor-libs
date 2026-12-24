@@ -5,8 +5,6 @@
 
 #include "ipcrouterdetail.h"
 
-#include <PhosphorIpc/IpcTarget.h>
-
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLatin1String>

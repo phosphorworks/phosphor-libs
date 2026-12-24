@@ -2,15 +2,20 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
 # PhosphorIpc, typed JSON-over-Unix-socket invocation channel for Phosphor
-# applications such as phosphor-shell. Lets compositor keybinds, external scripts, and other
-# shells drive Phosphor actions via `phosphorctl call <target>.<fn>`,
-# without replacing the existing D-Bus surface. It holds the router of an
-# application (IpcRouter) and the QML type for its targets (IpcTarget). It
-# also holds a client of the wire format for C++ programs (IpcClient).
+# applications such as phosphor-shell. Compositor keybinds, external scripts
+# and other shells drive an application with it, for example with
+# `examplectl call <target>.<fn>`. It has two libraries, beside the
+# command-line client PhosphorIpcCli:
+#
+#   PhosphorIpcCore  The router of an application (IpcRouter), the client
+#                    for C++ programs (IpcClient), the wire format and the
+#                    call context. It links no QML.
+#   PhosphorIpc      The QML type for the targets (IpcTarget) and IpcEngine.
+#                    It passes PhosphorIpcCore on, so it stands for both.
 
 cmake_minimum_required(VERSION 3.16)
 
-set(PHOSPHORIPC_VERSION "0.5.0")
+set(PHOSPHORIPC_VERSION "0.6.0")
 
 # The Qt floor this library requires AND advertises in its generated
 # PhosphorIpcConfig.cmake. Taken from the top-level QT_MIN_VERSION when built in-tree so
@@ -51,7 +56,8 @@ include(GenerateExportHeader)
 # the same. A program that uses a socket of its own gets QtNetwork with
 # the library, as this library's tests do.
 # Qml: IpcTarget's QML_ELEMENT registration, and the JavaScript values
-# (QJSValue) that variantToJson turns into JSON. No Gui here: none of the
+# (QJSValue) that variantToJson turns into JSON. Only PhosphorIpc links it,
+# never PhosphorIpcCore. No Gui here: none of the
 # public headers (IpcRouter, IpcTarget, IpcClient, IpcProtocol,
 # IpcSchemaGenerator, IpcEngine, IpcCallContext, IpcPendingReply, the
 # PhosphorIpc umbrella) pull in any QtGui types, so linking
@@ -73,37 +79,50 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Library
 # ═══════════════════════════════════════════════════════════════════════════════
 
-set(phosphoripc_public_HDRS
-    include/PhosphorIpc/PhosphorIpc.h
+set(phosphoripccore_public_HDRS
     include/PhosphorIpc/IpcCallContext.h
     include/PhosphorIpc/IpcClient.h
     include/PhosphorIpc/IpcPendingReply.h
     include/PhosphorIpc/IpcRouter.h
-    include/PhosphorIpc/IpcTarget.h
-    include/PhosphorIpc/IpcEngine.h
     include/PhosphorIpc/IpcProtocol.h
     include/PhosphorIpc/IpcSchemaGenerator.h
 )
 
-set(phosphoripc_SRCS
+# The headers that need PhosphorIpc. PhosphorIpc.h includes all of them.
+set(phosphoripc_public_HDRS
+    include/PhosphorIpc/PhosphorIpc.h
+    include/PhosphorIpc/IpcTarget.h
+    include/PhosphorIpc/IpcEngine.h
+)
+
+add_library(PhosphorIpcCore SHARED
+    ${phosphoripccore_public_HDRS}
     src/ipccallcontext.cpp
     src/ipcclient.cpp
     src/ipcpendingreply.cpp
-    src/ipcrouter.cpp
-    src/ipcrouterdispatch.cpp
-    src/ipctarget.cpp
-    src/ipcengine.cpp
     src/ipcprotocol.cpp
+    src/ipcrouter.cpp
+    src/ipcrouterdetail.h
+    src/ipcrouterdispatch.cpp
     src/ipcschemagenerator.cpp
 )
 
+add_library(PhosphorIpc::PhosphorIpcCore ALIAS PhosphorIpcCore)
+
+# Shared, so that a process has one copy of IpcTarget and its meta-object,
+# also when several of its libraries and plugins use it.
 add_library(PhosphorIpc SHARED
     ${phosphoripc_public_HDRS}
-    ${phosphoripc_SRCS}
+    src/ipctarget.cpp
+    src/ipcengine.cpp
 )
 
 add_library(PhosphorIpc::PhosphorIpc ALIAS PhosphorIpc)
 
+generate_export_header(PhosphorIpcCore
+    EXPORT_FILE_NAME ${CMAKE_CURRENT_BINARY_DIR}/PhosphorIpc/phosphoripccore_export.h
+    EXPORT_MACRO_NAME PHOSPHORIPCCORE_EXPORT
+)
 generate_export_header(PhosphorIpc
     EXPORT_FILE_NAME ${CMAKE_CURRENT_BINARY_DIR}/PhosphorIpc/phosphoripc_export.h
     EXPORT_MACRO_NAME PHOSPHORIPC_EXPORT
@@ -119,33 +138,38 @@ if(NOT DEFINED KDE_INSTALL_LIBDIR)
     set(KDE_INSTALL_LIBDIR ${CMAKE_INSTALL_LIBDIR})
 endif()
 
-target_include_directories(PhosphorIpc
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
-        $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
-)
+foreach(_target IN ITEMS PhosphorIpcCore PhosphorIpc)
+    target_include_directories(${_target}
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
+            $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
+    )
+    target_compile_features(${_target} PUBLIC cxx_std_20)
+    set_target_properties(${_target} PROPERTIES
+        VERSION ${PHOSPHORIPC_VERSION}
+        SOVERSION 0
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON
+        UNITY_BUILD OFF
+    )
+endforeach()
 
-target_compile_features(PhosphorIpc PUBLIC cxx_std_20)
-
-target_compile_definitions(PhosphorIpc
+target_compile_definitions(PhosphorIpcCore
     PUBLIC
         PHOSPHOR_IPC_PROTOCOL_VERSION=${PHOSPHOR_IPC_PROTOCOL_VERSION}
 )
 
-target_link_libraries(PhosphorIpc
+target_link_libraries(PhosphorIpcCore
     PUBLIC
         Qt6::Core
-        Qt6::Qml
         Qt6::Network
 )
 
-set_target_properties(PhosphorIpc PROPERTIES
-    VERSION ${PHOSPHORIPC_VERSION}
-    SOVERSION 0
-    CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN ON
-    UNITY_BUILD OFF
+target_link_libraries(PhosphorIpc
+    PUBLIC
+        PhosphorIpc::PhosphorIpcCore
+        Qt6::Qml
 )
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -155,8 +179,8 @@ set_target_properties(PhosphorIpc PROPERTIES
 # PhosphorIpcCli is the command-line client of a socket (call, list, schema,
 # subscribe) as a library. Each app has a small program of its own
 # (for example examplectl) that names its socket and calls
-# PhosphorIpcCli::run(). It needs QtCore and QtNetwork only, but links
-# PhosphorIpc for the wire format and the socket names.
+# PhosphorIpcCli::run(). It links PhosphorIpcCore for the wire format and
+# the socket names, and no QML.
 
 set(phosphoripccli_public_HDRS
     include/PhosphorIpcCli/PhosphorIpcCli.h
@@ -195,7 +219,7 @@ target_link_libraries(PhosphorIpcCli
     PUBLIC
         Qt6::Core
     PRIVATE
-        PhosphorIpc::PhosphorIpc
+        PhosphorIpc::PhosphorIpcCore
         Qt6::Network
 )
 
@@ -282,14 +306,14 @@ endif()
 if(NOT COMMAND phosphor_install_targets)
     include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/PhosphorSuite.cmake")
 endif()
+phosphor_install_targets(TARGETS PhosphorIpcCore EXPORT PhosphorIpcTargets)
 phosphor_install_targets(TARGETS PhosphorIpc EXPORT PhosphorIpcTargets)
 phosphor_install_targets(TARGETS PhosphorIpcCli EXPORT PhosphorIpcTargets)
 phosphor_install_static_qml_module(PhosphorIpcQml EXPORT PhosphorIpcTargets)
 
-phosphor_install_devel(FILES ${phosphoripc_public_HDRS}
-    DESTINATION ${KDE_INSTALL_INCLUDEDIR}/PhosphorIpc
-)
-phosphor_install_devel(FILES ${CMAKE_CURRENT_BINARY_DIR}/PhosphorIpc/phosphoripc_export.h
+phosphor_install_devel(FILES ${phosphoripccore_public_HDRS} ${phosphoripc_public_HDRS}
+        ${CMAKE_CURRENT_BINARY_DIR}/PhosphorIpc/phosphoripccore_export.h
+        ${CMAKE_CURRENT_BINARY_DIR}/PhosphorIpc/phosphoripc_export.h
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/PhosphorIpc
 )
 phosphor_install_devel(FILES ${phosphoripccli_public_HDRS}

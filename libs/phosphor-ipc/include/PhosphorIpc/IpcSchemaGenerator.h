@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
-#include <PhosphorIpc/phosphoripc_export.h>
+#include <PhosphorIpc/phosphoripccore_export.h>
 
 #include <QJsonObject>
 #include <QString>
@@ -49,7 +49,7 @@ namespace PhosphorIpc {
 // requiring documentation maintained out of band.
 namespace IpcSchemaGenerator {
 
-[[nodiscard]] PHOSPHORIPC_EXPORT QJsonObject schemaFor(const QString& targetName, const QObject* object);
+[[nodiscard]] PHOSPHORIPCCORE_EXPORT QJsonObject schemaFor(const QString& targetName, const QObject* object);
 
 } // namespace IpcSchemaGenerator
 
