@@ -51,6 +51,10 @@ public:
     /// The output this lock surface covers. Immutable once the window is
     /// shown (the wl_output is bound at surface creation). A null screen
     /// resolves to the primary one.
+    ///
+    /// The surface requests this output and no other: QWindow::screen() can
+    /// name another one, because Qt derives it from the position of the
+    /// window. When the output is gone, the window gets no lock surface.
     void setScreen(QScreen* screen);
     [[nodiscard]] QScreen* screen() const;
 
@@ -77,10 +81,14 @@ private:
     friend class SessionLockWindow;
     explicit LockSurface(QWindow* window);
     void setConfigured(bool configured);
+    /// The output for the lock surface: the one of setScreen(), null when that
+    /// one is gone, or the screen of the window when setScreen() never ran.
+    [[nodiscard]] QScreen* targetScreen() const;
 
     QPointer<QWindow> m_window;
     QPointer<QScreen> m_screen;
     bool m_configured = false;
+    bool m_screenChosen = false;
 };
 
 } // namespace PhosphorWayland

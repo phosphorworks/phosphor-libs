@@ -4,6 +4,9 @@
 #pragma once
 
 #include <cstdint>
+
+#include <QPointer>
+#include <QScreen>
 // Private Qt Wayland: Qt has no public API for a shell surface.
 #include <QtWaylandClient/private/qwaylandshellsurface_p.h>
 #include "session_lock_protocol.h"
@@ -50,9 +53,14 @@ public:
 
 private:
     void updatePosition();
+    [[nodiscard]] bool isOutputTaken(const QScreen* screen) const;
 
     LayerShellIntegration* m_integration = nullptr;
     QtWaylandClient::QWaylandWindow* m_waylandWindow = nullptr;
+    // The output that the surface requested. Null when the output is gone.
+    QPointer<QScreen> m_screen;
+    /// The lock that the surface belongs to, see LayerShellIntegration::sessionLockSerial().
+    std::uint64_t m_lockSerial = 0;
     struct wl_surface* m_wlSurface = nullptr;
     struct ext_session_lock_surface_v1* m_lockSurface = nullptr;
     bool m_configured = false;

@@ -3,6 +3,7 @@
 
 #include "layershellwindow.h"
 #include "layershellintegration.h"
+#include "windowscreen.h"
 #include <PhosphorWayland/LayerSurface.h>
 
 #include <any>
@@ -51,14 +52,16 @@ LayerShellWindow::LayerShellWindow(LayerShellIntegration* integration, QtWayland
         return;
     }
 
-    // Resolve wl_output locally — only needed for zwlr_layer_shell_v1_get_layer_surface().
+    // The output that LayerSurface::setScreen() chose. QWindow::screen() can name another one, because Qt
+    // derives it from the position of the window (see windowscreen.h). It is the answer only when no screen was
+    // chosen, or when the chosen one is gone. A null output lets the compositor choose.
     // Not stored as a member since it is not referenced after construction.
-    // If the screen was hot-unplugged between LayerSurface::get() and now,
-    // screen() returns nullptr and we pass NULL to the compositor (which then
-    // chooses the output — usually primary).
     struct wl_output* output = nullptr;
-    QScreen* targetScreen = qwindow->screen();
+    const auto* const boundSurface = qwindow->property(LayerSurfaceProps::Surface).value<LayerSurface*>();
+    QScreen* const chosenScreen = boundSurface ? boundSurface->screen() : nullptr;
+    QScreen* const targetScreen = isConnectedScreen(chosenScreen) ? chosenScreen : qwindow->screen();
     if (targetScreen) {
+        syncWindowScreen(qwindow, targetScreen);
         auto* waylandScreen = dynamic_cast<QtWaylandClient::QWaylandScreen*>(targetScreen->handle());
         if (waylandScreen) {
             output = waylandScreen->output();

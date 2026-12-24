@@ -277,3 +277,29 @@ add_dependencies(test_plugin_layout phosphorwayland-qpa)
 add_test(NAME test_plugin_layout COMMAND test_plugin_layout)
 phosphor_apply_test_isolation(test_plugin_layout)
 set_tests_properties(test_plugin_layout PROPERTIES LABELS "phosphorwayland")
+
+# The output of each lock and layer surface, with the Wayland platform of Qt and the QPA plugin of this build against
+# an in-process server. The program sets QT_QPA_PLATFORM itself.
+phosphorwayland_test_server_protocol(ext-session-lock-v1)
+phosphorwayland_test_server_protocol(wlr-layer-shell-unstable-v1)
+add_library(phosphorwayland_test_surfaceoutput_server STATIC
+    ${_pw_test_gen_dir}/ext-session-lock-v1-server-protocol.h
+    ${_pw_test_gen_dir}/ext-session-lock-v1-protocol.c
+    ${_pw_test_gen_dir}/wlr-layer-shell-unstable-v1-server-protocol.h
+    ${_pw_test_gen_dir}/wlr-layer-shell-unstable-v1-protocol.c
+    ../src/qpa/xdg_popup_stub.c
+)
+set_target_properties(phosphorwayland_test_surfaceoutput_server PROPERTIES UNITY_BUILD OFF AUTOMOC OFF)
+target_include_directories(phosphorwayland_test_surfaceoutput_server PUBLIC ${_pw_test_gen_dir})
+target_link_libraries(phosphorwayland_test_surfaceoutput_server PUBLIC Wayland::Server)
+
+phosphorwayland_add_test(test_surfaceoutput)
+target_compile_definitions(test_surfaceoutput PRIVATE
+    PHOSPHORWAYLAND_QPA_PLUGIN="$<TARGET_FILE:phosphorwayland-qpa>")
+target_link_libraries(test_surfaceoutput
+    PRIVATE
+        phosphorwayland_test_surfaceoutput_server
+        Wayland::Client
+)
+add_dependencies(test_surfaceoutput phosphorwayland-qpa)
+set_tests_properties(test_surfaceoutput PROPERTIES TIMEOUT 60)
