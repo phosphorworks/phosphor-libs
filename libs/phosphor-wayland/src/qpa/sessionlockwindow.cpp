@@ -3,10 +3,14 @@
 
 #include "sessionlockwindow.h"
 #include "layershellintegration.h"
+#include "windowscreen.h"
 #include <PhosphorWayland/LockSurface.h>
 
 #include <QLoggingCategory>
 #include <QScreen>
+
+#include <algorithm>
+
 // Private Qt Wayland: Qt has no public API for a shell surface.
 #include <QtWaylandClient/private/qwaylanddisplay_p.h>
 #include <QtWaylandClient/private/qwaylandscreen_p.h>
@@ -16,6 +20,9 @@
 Q_LOGGING_CATEGORY(lcSessionLockWindow, "phosphorwayland.qpa.sessionlockwindow")
 
 namespace PhosphorWayland {
+
+// The windows that have a lock surface. GUI thread only.
+Q_GLOBAL_STATIC(QList<SessionLockWindow*>, s_lockWindows)
 
 static const struct ext_session_lock_surface_v1_listener s_lockSurfaceListener = {
     .configure = SessionLockWindow::handleConfigure,
@@ -49,9 +56,12 @@ SessionLockWindow::SessionLockWindow(LayerShellIntegration* integration, QtWayla
 
     // A lock surface is bound to one output; the protocol has no "let the
     // compositor pick" case like layer-shell's null output, so a window whose
-    // screen has already gone (hot-unplug) gets no surface at all.
+    // screen has already gone (hot-unplug) gets no surface at all. Qt moves
+    // such a window to another screen, so QWindow::screen() is not the output
+    // that the window was made for (see windowscreen.h).
     struct wl_output* output = nullptr;
-    QScreen* targetScreen = qwindow->screen();
+    const auto* const lockSurface = qwindow->property(LockSurfaceProps::Surface).value<LockSurface*>();
+    QScreen* const targetScreen = lockSurface ? lockSurface->targetScreen() : qwindow->screen();
     if (targetScreen) {
         if (auto* waylandScreen = dynamic_cast<QtWaylandClient::QWaylandScreen*>(targetScreen->handle()))
             output = waylandScreen->output();
@@ -62,11 +72,22 @@ SessionLockWindow::SessionLockWindow(LayerShellIntegration* integration, QtWayla
         return;
     }
 
+    // A second surface for one output is the fatal error duplicate_output.
+    // It ends this client while it locks the session, so refuse it here.
+    m_lockSerial = integration->sessionLockSerial();
+    if (isOutputTaken(targetScreen)) {
+        qCCritical(lcSessionLockWindow) << "Output" << targetScreen->name() << "already has a lock surface";
+        return;
+    }
+    m_screen = targetScreen;
+    syncWindowScreen(qwindow, targetScreen);
+
     m_lockSurface = ext_session_lock_v1_get_lock_surface(lock, m_wlSurface, output);
     if (!m_lockSurface) {
         qCCritical(lcSessionLockWindow) << "ext_session_lock_v1_get_lock_surface failed";
         return;
     }
+    s_lockWindows->append(this);
     ext_session_lock_surface_v1_add_listener(m_lockSurface, &s_lockSurfaceListener, this);
 
     // No wl_surface_commit here: the compositor sends the first configure on
@@ -81,6 +102,8 @@ SessionLockWindow::SessionLockWindow(LayerShellIntegration* integration, QtWayla
 SessionLockWindow::~SessionLockWindow()
 {
     if (m_lockSurface) {
+        if (!s_lockWindows.isDestroyed())
+            s_lockWindows->removeOne(this);
         // Sever the listener's back-pointer before destroying the proxy, the
         // same order clipboarddevice.cpp and foreigntoplevel.cpp use. An event
         // already queued against this surface would otherwise dispatch into
@@ -88,6 +111,13 @@ SessionLockWindow::~SessionLockWindow()
         wl_proxy_set_user_data(reinterpret_cast<struct wl_proxy*>(m_lockSurface), nullptr);
         ext_session_lock_surface_v1_destroy(m_lockSurface);
     }
+}
+
+bool SessionLockWindow::isOutputTaken(const QScreen* screen) const
+{
+    return std::any_of(s_lockWindows->cbegin(), s_lockWindows->cend(), [this, screen](const SessionLockWindow* other) {
+        return other->m_lockSerial == m_lockSerial && other->m_screen == screen;
+    });
 }
 
 bool SessionLockWindow::isExposed() const
@@ -134,10 +164,9 @@ void SessionLockWindow::updatePosition()
     // origin; telling Qt keeps mapFromGlobal() honest for pointer hit tests.
     if (!m_waylandWindow)
         return;
-    QWindow* qwindow = m_waylandWindow->window();
-    if (!qwindow || !qwindow->screen())
+    if (!m_screen)
         return;
-    m_waylandWindow->repositionFromApplyConfigure(qwindow->screen()->geometry().topLeft());
+    m_waylandWindow->repositionFromApplyConfigure(m_screen->geometry().topLeft());
 }
 
 void SessionLockWindow::handleConfigure(void* data, struct ext_session_lock_surface_v1* /*surface*/, uint32_t serial,

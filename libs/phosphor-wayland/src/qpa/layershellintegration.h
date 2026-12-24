@@ -3,10 +3,12 @@
 
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
+
 #include <QCoreApplication>
 #include <QThread>
 // Private Qt Wayland: Qt has no public API for a shell integration.
@@ -201,10 +203,20 @@ public:
     }
     void setActiveSessionLock(struct ext_session_lock_v1* lock)
     {
+        if (lock && lock != m_activeSessionLock) {
+            ++m_sessionLockSerial;
+        }
         m_activeSessionLock = lock;
         if (!lock) {
             m_activeSessionLockGranted = false;
         }
+    }
+
+    /// Tells one lock from the next. The address does not, because a new lock
+    /// can get the address of a lock that is gone.
+    std::uint64_t sessionLockSerial() const
+    {
+        return m_sessionLockSerial;
     }
 
     /// Whether the compositor has already sent `locked` for
@@ -276,6 +288,7 @@ private:
     bool m_sessionLockManagerAvailable = false;
     struct ext_session_lock_v1* m_activeSessionLock = nullptr;
     bool m_activeSessionLockGranted = false;
+    std::uint64_t m_sessionLockSerial = 0;
 
     std::vector<std::pair<CallbackId, GlobalRemovedCallback>> m_globalRemovedCallbacks;
     CallbackId m_nextCallbackId = 1;

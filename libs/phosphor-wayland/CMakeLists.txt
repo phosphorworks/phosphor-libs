@@ -343,6 +343,7 @@ set(phosphorwayland_layershell_SRCS
     src/qpa/layershellwindow.h
     src/qpa/sessionlockwindow.cpp
     src/qpa/sessionlockwindow.h
+    src/qpa/windowscreen.h
     src/qpa/xdg_popup_stub.c
     src/qpa/xdg_toplevel_stub.c
     ${_ps_gen_dir}/wlr-layer-shell-unstable-v1-protocol.c

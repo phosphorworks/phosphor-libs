@@ -3,6 +3,7 @@
 
 #include <PhosphorWayland/LockSurface.h>
 #include "qpa/layershellintegration.h"
+#include "qpa/windowscreen.h"
 
 #include <QGuiApplication>
 #include <QHash>
@@ -75,14 +76,15 @@ bool LockSurface::isSupported()
 
 void LockSurface::setScreen(QScreen* screen)
 {
+    QScreen* resolved = screen ? screen : QGuiApplication::primaryScreen();
+    if (m_screen == resolved)
+        return;
     if (m_window && m_window->isVisible()) {
         qCWarning(lcLockSurface) << "setScreen() called after show(); the output binding is immutable";
         return;
     }
-    QScreen* resolved = screen ? screen : QGuiApplication::primaryScreen();
-    if (m_screen == resolved)
-        return;
     m_screen = resolved;
+    m_screenChosen = resolved != nullptr;
     if (m_window && resolved)
         m_window->setScreen(resolved);
     Q_EMIT screenChanged();
@@ -91,6 +93,13 @@ void LockSurface::setScreen(QScreen* screen)
 QScreen* LockSurface::screen() const
 {
     return m_screen;
+}
+
+QScreen* LockSurface::targetScreen() const
+{
+    if (m_screenChosen)
+        return isConnectedScreen(m_screen) ? m_screen.data() : nullptr;
+    return m_window ? m_window->screen() : nullptr;
 }
 
 bool LockSurface::isConfigured() const
