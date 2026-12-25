@@ -40,10 +40,10 @@ struct Option
 constexpr Option GlobalOptions[] = {
     {"--socket", true, "talk to the socket at this path"},
     {"-s", true, "talk to the socket at this path"},
-    {"--compact", false, "print JSON on one line"},
-    {"--field", true, "print a part of the result"},
     {"--quiet", false, "print only errors"},
 };
+constexpr Option CompactOption[] = {{"--compact", false, "print JSON on one line"}};
+constexpr Option FieldOption[] = {{"--field", true, "print a part of the result"}};
 constexpr Option FirstOptions[] = {
     {"--help", false, "show the usage"},
     {"--version", false, "show the version"},
@@ -176,6 +176,15 @@ private:
             }
         }
         add(GlobalOptions);
+        // Only for a command that prints JSON.
+        const bool printsResult = m_command.isEmpty() || isCall() || m_command == QLatin1String("schema")
+            || m_command == QLatin1String("batch");
+        if (printsResult) {
+            add(CompactOption);
+        }
+        if (printsResult || m_command == QLatin1String("subscribe")) {
+            add(FieldOption);
+        }
         return found;
     }
 

@@ -614,10 +614,14 @@ private Q_SLOTS:
         row("subscribe theme.reset theme.r", {});
         row("subscribe --",
             list("word --count|word --timeout|word --initial|word --reconnect|word --help"
-                 "|word --socket|word --compact|word --field|word --quiet"));
+                 "|word --socket|word --quiet|word --field"));
         row("subscribe --initial --i", {});
         row("list _", {});
         row("list --a", list("word --all"));
+        // Only what the subcommand takes.
+        row("list --", list("word --all|word --help|word --socket|word --quiet"));
+        row("help --", list("word --help|word --socket|word --quiet"));
+        row("schema --", list("word --help|word --socket|word --quiet|word --compact|word --field"));
         row("batch --k", list("word --keep-going"));
         row("schema t", list("word theme"));
         row("schema theme _", {});
