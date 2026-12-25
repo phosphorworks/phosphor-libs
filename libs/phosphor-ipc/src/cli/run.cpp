@@ -4,6 +4,7 @@
 #include <PhosphorIpcCli/PhosphorIpcCli.h>
 
 #include "subcommands.h"
+#include "usage.h"
 
 #include <PhosphorIpc/IpcRouter.h>
 
@@ -12,98 +13,11 @@
 #include <QStringList>
 #include <QTextStream>
 
-#include <algorithm>
-#include <iterator>
 #include <optional>
-#include <span>
 
 namespace PhosphorIpcCli {
 
 namespace {
-
-void printUsage(const Program& program, QTextStream& out)
-{
-    const auto has = [&program](const char* command) {
-        return !program.disabledCommands.contains(QLatin1String(command));
-    };
-    out << "usage: " << program.name << " [--socket PATH] TARGET FUNCTION [VALUE...] [options]\n"
-        << "       " << program.name << " [--socket PATH] <subcommand> [args]\n";
-    if (!program.description.isEmpty()) {
-        out << program.description << "\n";
-    }
-    out << "\nTARGET FUNCTION invokes a function on a target and prints its return value.\n"
-        << "Events the target sends to the call go to stderr.\n"
-        << "\nSubcommands:\n";
-    if (has("call")) {
-        out << "  call <target>.<fn> [VALUE...] [options]\n"
-            << "      The same as TARGET FUNCTION.\n";
-    }
-    if (has("list")) {
-        out << "  list [--all]\n"
-            << "      Print every registered target id, one per line. With --all, print each\n"
-            << "      function with its arguments.\n";
-    }
-    if (has("schema")) {
-        out << "  schema <target>\n"
-            << "      Pretty-print the target's JSON Schema.\n";
-    }
-    if (has("subscribe")) {
-        out << "  subscribe <target>.<event>... [options]\n"
-            << "      Print each event as one line of JSON until Ctrl+C. '<target>.*' is each\n"
-            << "      event of the target.\n";
-    }
-    if (has("batch")) {
-        out << "  batch [--keep-going]\n"
-            << "      Read one call from each line of stdin, as TARGET FUNCTION [VALUE...].\n"
-            << "      Stop at the first error, or go on with --keep-going.\n";
-    }
-    if (has("help")) {
-        out << "  help [<target>[.<name>]]\n"
-            << "      Describe a target, a function or an event. Without one, print this text.\n";
-    }
-    if (has("completion")) {
-        out << "  completion bash|zsh|fish\n"
-            << "      Print the script that completes this program in the shell.\n";
-    }
-    out << "\nOptions of a call:\n"
-        << "  --arg NAME=VALUE, -a NAME=VALUE  Give an argument by its name.\n"
-        << "  --string NAME=VALUE              The same, and VALUE is text.\n"
-        << "  --timeout SECONDS                Wait that long, 0 without a limit. The default\n"
-        << "                                   is the time of the function, else 2 seconds.\n"
-        << "  --                               The words after it are values.\n";
-    if (has("help")) {
-        out << "  --help, -h                       Describe the function. It does not run.\n";
-    }
-    if (has("subscribe")) {
-        out << "\nOptions of subscribe:\n"
-            << "  --count N          End after N events.\n"
-            << "  --timeout SECONDS  End after that time. It is an error when the N events did\n"
-            << "                     not come.\n"
-            << "  --initial          Print the state first, for events whose schema has a query.\n"
-            << "  --reconnect        Wait for the server, and subscribe again after an end.\n";
-    }
-    out << "\nOptions of the output:\n"
-        << "  --compact     Print JSON on one line.\n"
-        << "  --field PATH  Print a part of the result, such as items.0.name.\n"
-        << "  --quiet       Print only errors.\n"
-        << "\nOptions:\n"
-        << "  --socket PATH, -s PATH  Talk to the socket at PATH.\n"
-        << "\nExit codes: 0 success, 1 error, 2 wrong usage, 3 no connection (the call did\n"
-        << "not go out), 4 no answer in time (the call can still run).\n";
-    if (!program.socketHelp.isEmpty()) {
-        out << "\n" << program.socketHelp << "\n";
-    }
-}
-
-constexpr Subcommand Subcommands[] = {
-    {"call", "call a function of a target"},
-    {"list", "list the targets"},
-    {"schema", "print the JSON Schema of a target"},
-    {"subscribe", "print events as they come"},
-    {"batch", "make the call of each line of standard input"},
-    {"help", "describe a target, a function or an event"},
-    {"completion", "print the script that completes this program"},
-};
 
 bool isHelpOption(const QString& word)
 {
@@ -261,18 +175,6 @@ int run(const Program& program, int argc, char** argv)
     const int code = failUsage({}, unknownCommand(subcommand));
     printUsage(program, err);
     return code;
-}
-
-std::span<const Subcommand> subcommands()
-{
-    return Subcommands;
-}
-
-bool isCommand(const QString& command)
-{
-    return std::any_of(std::begin(Subcommands), std::end(Subcommands), [&command](const Subcommand& known) {
-        return command == QLatin1String(known.name);
-    });
 }
 
 int runCommand(const QString& programName, const QString& command, const QStringList& args, const QString& socketPath,

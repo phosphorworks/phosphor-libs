@@ -4,25 +4,14 @@
 
 #include "client.h"
 #include "output.h"
+#include "text.h"
 
-#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLatin1StringView>
 #include <QString>
 #include <QStringList>
 
-#include <span>
-
 namespace PhosphorIpcCli {
-
-struct Subcommand
-{
-    const char* name;
-    // For a completion.
-    const char* description;
-};
-// The generic subcommands, in the order of the usage text.
-[[nodiscard]] std::span<const Subcommand> subcommands();
 
 // The exit codes. A program with exit codes of its own uses the same ones, so
 // that it can run these subcommands with no change to its codes.
@@ -61,31 +50,6 @@ inline constexpr int ExitTimeout = 4;
 // got, else the application name (Program::name).
 [[nodiscard]] QString programName();
 void setProgramName(const QString& name);
-
-// Sanitize a server-supplied string for safe stdout printing.
-// Server-side targets may return / broadcast strings that originated
-// from untrusted sources (window titles, app-ids, user input
-// reflected back). Writing those raw to a terminal would allow
-// ANSI escape injection (cursor moves, OSC title rewrites, screen
-// clears). Replaces control characters (0x00-0x1F, and 0x7F-0x9F, which
-// hold the one-character forms of the same sequences) except '\t' and
-// '\n' with their `\xNN` two-digit hex escape, preserving
-// the visible text payload while neutralizing the terminal-attack
-// vector. Use this for multi-line text contexts (raw string
-// results, broadcast payloads) where newlines are semantically OK.
-[[nodiscard]] QString sanitiseForTerminal(const QString& s);
-
-// Strict single-line variant: also escapes '\n', '\r', and '\t' so
-// a server-supplied string can't break out of a one-line stderr
-// diagnostic. Used in `<program> <sub>: <code>: <message>`-style
-// error reporting, where a newline in `message` would visually
-// split the error across what looks like two log entries.
-[[nodiscard]] QString sanitiseForSingleLine(const QString& s);
-
-// JSON as text for the terminal. JSON escapes 0x00-0x1F by itself, and this
-// also escapes 0x7F-0x9F, in the form of JSON, so the data is the same.
-// Compact has no newline at its end, and Indented has one.
-[[nodiscard]] QString jsonForTerminal(const QJsonDocument& json, QJsonDocument::JsonFormat format);
 
 // Each writes one line to stderr, `<program> <command>: <message>`, and
 // returns the exit code. The text can hold words of the user or the server:

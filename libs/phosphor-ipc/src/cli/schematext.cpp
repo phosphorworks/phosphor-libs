@@ -3,7 +3,7 @@
 
 #include "schematext.h"
 
-#include "subcommands.h"
+#include "text.h"
 
 #include <QJsonDocument>
 #include <QLatin1String>
@@ -14,32 +14,11 @@ namespace PhosphorIpcCli {
 
 namespace {
 
-QString textOf(const QJsonObject& object, const char* key)
-{
-    return sanitiseForSingleLine(object.value(QLatin1String(key)).toString());
-}
-
-QString nameOf(const QJsonObject& object)
-{
-    const QString name = textOf(object, "name");
-    return name.isEmpty() ? QStringLiteral("?") : name;
-}
-
 // The value as JSON on one line, safe for a terminal.
 QString jsonText(const QJsonValue& value)
 {
     const QString list = jsonForTerminal(QJsonDocument(QJsonArray{value}), QJsonDocument::Compact);
     return list.sliced(1, list.size() - 2); // without the [ and the ]
-}
-
-QString typeText(const QJsonObject& schema)
-{
-    const QString type = textOf(schema, "type");
-    if (type.isEmpty()) {
-        return QStringLiteral("any value");
-    }
-    const QString itemType = textOf(schema.value(QLatin1String("items")).toObject(), "type");
-    return itemType.isEmpty() ? type : QStringLiteral("%1 of %2").arg(type, itemType);
 }
 
 // The allowed values and the range, or nothing.
@@ -66,28 +45,6 @@ QString limitsText(const QJsonObject& schema)
     return parts.join(QLatin1String("; "));
 }
 
-// "size: integer in px; from 1 to 9; default 4"
-QString paramText(const QJsonObject& param)
-{
-    QString text = QStringLiteral("%1: %2").arg(nameOf(param), typeText(param));
-    const QString unit = textOf(param, "unit");
-    if (!unit.isEmpty()) {
-        text += QStringLiteral(" in %1").arg(unit);
-    }
-    // For a list, the limits are those of each entry.
-    const bool isList = param.value(QLatin1String("type")).toString() == QLatin1String("array");
-    const QString limits = limitsText(isList ? param.value(QLatin1String("items")).toObject() : param);
-    if (!limits.isEmpty()) {
-        text += (isList ? QStringLiteral("; each ") : QStringLiteral("; ")) + limits;
-    }
-    if (param.contains(QLatin1String("default"))) {
-        text += QStringLiteral("; default %1").arg(jsonText(param.value(QLatin1String("default"))));
-    } else if (canLeaveOut(param)) {
-        text += QStringLiteral("; optional");
-    }
-    return text;
-}
-
 void writeLine(QTextStream& out, int indent, const QString& text)
 {
     if (!text.isEmpty()) {
@@ -104,7 +61,7 @@ void writeParams(QTextStream& out, const QJsonObject& entry)
     out << "\nArguments:\n";
     for (const QJsonValue& value : params) {
         const QJsonObject param = value.toObject();
-        writeLine(out, 2, paramText(param));
+        writeLine(out, 2, nameOf(param) + QLatin1String(": ") + paramFacts(param));
         writeLine(out, 6, textOf(param, "description"));
     }
 }
@@ -121,11 +78,7 @@ void writeResult(QTextStream& out, const QJsonObject& function)
     const QJsonArray fields = returns.value(QLatin1String("fields")).toArray();
     for (const QJsonValue& value : fields) {
         const QJsonObject field = value.toObject();
-        QString text = paramText(field);
-        if (field.value(QLatin1String("private")).toBool()) {
-            text += QStringLiteral("; not in a reduced answer");
-        }
-        writeLine(out, 2, text);
+        writeLine(out, 2, nameOf(field) + QLatin1String(": ") + paramFacts(field));
         writeLine(out, 6, textOf(field, "description"));
     }
 }
@@ -179,6 +132,63 @@ void writeList(QTextStream& out, const char* title, const QJsonArray& entries)
 }
 
 } // namespace
+
+QString textOf(const QJsonObject& object, const char* key)
+{
+    return sanitiseForSingleLine(object.value(QLatin1String(key)).toString());
+}
+
+QString nameOf(const QJsonObject& object)
+{
+    const QString name = textOf(object, "name");
+    return name.isEmpty() ? QStringLiteral("?") : name;
+}
+
+QString typeText(const QJsonObject& schema)
+{
+    const QString type = textOf(schema, "type");
+    if (type.isEmpty()) {
+        return QStringLiteral("any value");
+    }
+    const QString itemType = textOf(schema.value(QLatin1String("items")).toObject(), "type");
+    return itemType.isEmpty() ? type : QStringLiteral("%1 of %2").arg(type, itemType);
+}
+
+QString paramFacts(const QJsonObject& param)
+{
+    QString text = typeText(param);
+    const QString unit = textOf(param, "unit");
+    if (!unit.isEmpty()) {
+        text += QStringLiteral(" in %1").arg(unit);
+    }
+    // For a list, the limits are those of each entry.
+    const bool isList = param.value(QLatin1String("type")).toString() == QLatin1String("array");
+    const QString limits = limitsText(isList ? param.value(QLatin1String("items")).toObject() : param);
+    if (!limits.isEmpty()) {
+        text += (isList ? QStringLiteral("; each ") : QStringLiteral("; ")) + limits;
+    }
+    if (param.contains(QLatin1String("default"))) {
+        text += QStringLiteral("; default %1").arg(jsonText(param.value(QLatin1String("default"))));
+    } else if (canLeaveOut(param)) {
+        text += QStringLiteral("; optional");
+    }
+    if (param.value(QLatin1String("private")).toBool()) {
+        text += QStringLiteral("; not in a reduced answer");
+    }
+    return text;
+}
+
+QStringList functionNotes(const QJsonObject& function)
+{
+    QStringList notes{effectText(function.value(QLatin1String("effect")).toString()),
+                      lockText(function.value(QLatin1String("lockClass")).toString())};
+    const double seconds = function.value(QLatin1String("timeoutMs")).toDouble() / 1000;
+    if (seconds > 0) {
+        notes.append(QStringLiteral("The answer can take %1 seconds.").arg(seconds));
+    }
+    notes.removeAll(QString());
+    return notes;
+}
 
 QJsonArray entriesNamed(const QJsonObject& schema, QLatin1StringView list, const QString& name)
 {
@@ -234,13 +244,7 @@ void writeFunction(QTextStream& out, const QString& target, const QJsonObject& f
     writeResult(out, function);
     writeErrors(out, function);
 
-    QStringList notes{effectText(function.value(QLatin1String("effect")).toString()),
-                      lockText(function.value(QLatin1String("lockClass")).toString())};
-    const double seconds = function.value(QLatin1String("timeoutMs")).toDouble() / 1000;
-    if (seconds > 0) {
-        notes.append(QStringLiteral("The answer can take %1 seconds.").arg(seconds));
-    }
-    notes.removeAll(QString());
+    const QStringList notes = functionNotes(function);
     if (!notes.isEmpty()) {
         out << "\n" << notes.join(QLatin1Char('\n')) << "\n";
     }
