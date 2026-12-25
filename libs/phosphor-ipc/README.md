@@ -724,21 +724,27 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/myappctl.1 DESTINATION ${CMAKE_INSTALL
 # The page in the repository: `cmake --build build --target myappctl_page` writes it.
 add_custom_target(myappctl_page
     COMMAND PhosphorIpc::phosphor-ipc-reference markdown ${program} ${schemas} --output ${page} VERBATIM)
-# The test fails when the page is not that of the two files.
-add_test(NAME myappctl_page
-    COMMAND PhosphorIpc::phosphor-ipc-reference markdown ${program} ${schemas} --check ${page})
+# The test fails when the page is not that of the two files. It needs a name that no target has, because the check of
+# the test isolation takes a test with the name of a target for a program.
+if(BUILD_TESTING)
+    add_test(NAME test_myappctl_page
+        COMMAND PhosphorIpc::phosphor-ipc-reference markdown ${program} ${schemas} --check ${page})
+    include(${PHOSPHOR_LIBS_CMAKE_DIR}/PhosphorTestIsolation.cmake)
+    phosphor_apply_command_test_isolation(test_myappctl_page)
+endif()
 ```
 
-After a change of a function, build the test, write the schemas with it, and then write the page:
+After a change of a function, build the test, write the schemas with it, and then write the page. The
+first command builds only the test, because the man page needs the schemas and a new app does not have them yet:
 
 ```
-cmake --build build
+cmake --build build --target test_ipc
 MYAPP_WRITE_SCHEMAS=1 ctest --test-dir build -R test_ipc
 cmake --build build --target myappctl_page
 ```
 
 Two tests keep the page right. The test of the app fails when the schemas are not those of the program. The test
-`myappctl_page` fails when the page is old. The tool runs in the build, so a cross build needs an emulator
+`test_myappctl_page` fails when the page is old. The tool runs in the build, so a cross build needs an emulator
 (`CMAKE_CROSSCOMPILING_EMULATOR`), as for the completion scripts. The tool exits with 1 for a page that differs and for
 a wrong file, and with 2 for a wrong command line.
 
