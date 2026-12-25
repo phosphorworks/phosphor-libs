@@ -9,6 +9,8 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <expected>
+#include <string>
 
 #include <poll.h>
 #include <sys/socket.h>
@@ -47,42 +49,48 @@ constexpr int PidfdMessage = 0x04;
 constexpr int PidfdMessage = -1;
 #endif
 
-std::string socketFailed()
+/// Success, or the reason of the failure.
+using Status = std::expected<void, std::string>;
+
+std::unexpected<std::string> socketFailed()
 {
-    return std::string("the handshake socket failed: ") + std::strerror(errno);
+    return std::unexpected(std::string("the handshake socket failed: ") + std::strerror(errno));
+}
+
+/// Whether @p status is a success. The reason of a failure goes to @p error,
+/// the out-parameter of the public functions.
+bool succeeded(Status status, std::string* error)
+{
+    if (!status)
+        setError(error, std::move(status).error());
+    return status.has_value();
 }
 
 /// Refuses a socket that cannot carry a handshake.
-bool checkSocket(int socket, std::string* error)
+Status checkSocket(int socket)
 {
-    if (socket < 0) {
-        setError(error, "the handshake socket is not valid");
-        return false;
-    }
-    if (!isUnixStreamSocket(socket)) {
-        setError(error, "the handshake needs a connected Unix stream socket");
-        return false;
-    }
-    return true;
+    if (socket < 0)
+        return std::unexpected("the handshake socket is not valid");
+    if (!isUnixStreamSocket(socket))
+        return std::unexpected("the handshake needs a connected Unix stream socket");
+    return {};
 }
 
-/// Waits for @p events on @p socket, with the error for a timeout or a failure.
-bool waitSocket(int socket, short events, const Deadline& deadline, std::string* error)
+/// Waits for @p events on @p socket. A timeout is a failure.
+Status waitSocket(int socket, short events, const Deadline& deadline)
 {
     switch (waitFor(socket, events, deadline)) {
     case Wait::Ready:
-        return true;
+        return {};
     case Wait::TimedOut:
-        setError(error, "the handshake timed out");
-        return false;
+        return std::unexpected("the handshake timed out");
     case Wait::Failed:
-        setError(error, socketFailed());
-        return false;
+        break;
     }
-    return false;
+    return socketFailed();
 }
 
-bool sendAll(int socket, const void* bytes, std::size_t size, const Deadline& deadline, std::string* error)
+Status sendAll(int socket, const void* bytes, std::size_t size, const Deadline& deadline)
 {
     const char* p = static_cast<const char*>(bytes);
     while (size) {
@@ -90,18 +98,16 @@ bool sendAll(int socket, const void* bytes, std::size_t size, const Deadline& de
         if (n < 0 && errno == EINTR)
             continue;
         if (n < 0 && errno == EAGAIN) {
-            if (!waitSocket(socket, POLLOUT, deadline, error))
-                return false;
+            if (Status ready = waitSocket(socket, POLLOUT, deadline); !ready)
+                return ready;
             continue;
         }
-        if (n <= 0) {
-            setError(error, socketFailed());
-            return false;
-        }
+        if (n <= 0)
+            return socketFailed();
         p += n;
         size -= std::size_t(n);
     }
-    return true;
+    return {};
 }
 
 /// The fds that came with a message: the first RingFds of them, and how many
@@ -130,13 +136,12 @@ struct ReceivedFds
 
 /// Reads exactly @p size bytes. Fds that come with them go to @p fds; with no
 /// @p fds, they are closed.
-bool receiveAll(int socket, void* bytes, std::size_t size, const Deadline& deadline, std::string* error,
-                ReceivedFds* fds = nullptr)
+Status receiveAll(int socket, void* bytes, std::size_t size, const Deadline& deadline, ReceivedFds* fds = nullptr)
 {
     char* p = static_cast<char*>(bytes);
     while (size) {
-        if (!waitSocket(socket, POLLIN, deadline, error))
-            return false;
+        if (Status ready = waitSocket(socket, POLLIN, deadline); !ready)
+            return ready;
         iovec io{p, size};
         alignas(cmsghdr) char control[ControlBytes] = {};
         msghdr message{};
@@ -149,8 +154,7 @@ bool receiveAll(int socket, void* bytes, std::size_t size, const Deadline& deadl
         if (n < 0) {
             if (errno == EINTR || errno == EAGAIN)
                 continue;
-            setError(error, socketFailed());
-            return false;
+            return socketFailed();
         }
         for (cmsghdr* c = CMSG_FIRSTHDR(&message); c; c = CMSG_NXTHDR(&message, c)) {
             if (c->cmsg_level != SOL_SOCKET)
@@ -170,32 +174,29 @@ bool receiveAll(int socket, void* bytes, std::size_t size, const Deadline& deadl
             }
         }
         if (message.msg_flags & MSG_CTRUNC) {
-            setError(error,
-                     "file descriptors of the handshake were dropped: too many came, or this process has no free "
-                     "descriptor");
-            return false;
+            return std::unexpected(
+                "file descriptors of the handshake were dropped: too many came, or this process has no free "
+                "descriptor");
         }
-        if (n == 0) {
-            setError(error, "the other end closed the handshake socket");
-            return false;
-        }
+        if (n == 0)
+            return std::unexpected("the other end closed the handshake socket");
         p += n;
         size -= std::size_t(n);
     }
-    return true;
+    return {};
 }
 
-bool answer(int socket, std::uint32_t status, const Deadline& deadline, std::string* error = nullptr)
+Status answer(int socket, std::uint32_t status, const Deadline& deadline)
 {
     const std::uint32_t reply[3] = {HandshakeMagic, ProtocolVersion, status};
-    return sendAll(socket, reply, sizeof reply, deadline, error);
+    return sendAll(socket, reply, sizeof reply, deadline);
 }
 
 } // namespace
 
 bool offerRing(int socket, RingWriter& ring, int timeoutMs, std::string* error)
 {
-    if (!checkSocket(socket, error))
+    if (!succeeded(checkSocket(socket), error))
         return false;
     if (ring.m_offered) {
         setError(error, "the ring was offered already, and a reader may hold it");
@@ -229,7 +230,7 @@ bool offerRing(int socket, RingWriter& ring, int timeoutMs, std::string* error)
         if (errno == EINTR)
             continue;
         if (errno == EAGAIN) {
-            if (!waitSocket(socket, POLLOUT, deadline, error))
+            if (!succeeded(waitSocket(socket, POLLOUT, deadline), error))
                 return false;
             continue;
         }
@@ -243,11 +244,11 @@ bool offerRing(int socket, RingWriter& ring, int timeoutMs, std::string* error)
     ring.m_offered = true;
     ring.handedOver();
     if (std::size_t(sent) < messageSize
-        && !sendAll(socket, message + sent, messageSize - std::size_t(sent), deadline, error)) {
+        && !succeeded(sendAll(socket, message + sent, messageSize - std::size_t(sent), deadline), error)) {
         return false;
     }
     std::uint32_t reply[3] = {};
-    if (!receiveAll(socket, reply, sizeof reply, deadline, error))
+    if (!succeeded(receiveAll(socket, reply, sizeof reply, deadline), error))
         return false;
     if (reply[0] != HandshakeMagic) {
         setError(error, "the other end answered with something that is not a phosphor-channel handshake");
@@ -274,7 +275,7 @@ bool offerRing(int socket, RingWriter& ring, int timeoutMs, std::string* error)
 
 std::unique_ptr<RingReader> acceptRing(int socket, const AcceptOptions& options, int timeoutMs, std::string* error)
 {
-    if (!checkSocket(socket, error))
+    if (!succeeded(checkSocket(socket), error))
         return nullptr;
     const Deadline deadline(timeoutMs);
     std::uint32_t header[4] = {};
@@ -284,10 +285,10 @@ std::unique_ptr<RingReader> acceptRing(int socket, const AcceptOptions& options,
     // socket may be what failed.
     const auto refuse = [&](std::uint32_t status) -> std::unique_ptr<RingReader> {
         fds.close();
-        answer(socket, status, deadline);
+        (void)answer(socket, status, deadline);
         return nullptr;
     };
-    if (!receiveAll(socket, header, sizeof header, deadline, error, &fds))
+    if (!succeeded(receiveAll(socket, header, sizeof header, deadline, &fds), error))
         return refuse(Refused);
     if (header[0] != HandshakeMagic) {
         fds.close();
@@ -304,7 +305,7 @@ std::unique_ptr<RingReader> acceptRing(int socket, const AcceptOptions& options,
         return refuse(Refused);
     }
     std::string codec(header[3], '\0');
-    if (!receiveAll(socket, codec.data(), codec.size(), deadline, error))
+    if (!succeeded(receiveAll(socket, codec.data(), codec.size(), deadline), error))
         return refuse(Refused);
     if (!validCodec(codec)) {
         setError(error, "the ring offer has a bad codec tag");
@@ -320,10 +321,9 @@ std::unique_ptr<RingReader> acceptRing(int socket, const AcceptOptions& options,
     fds.count = 0;
     if (!ring)
         return refuse(Refused);
-    std::string answerError;
-    if (!answer(socket, Accepted, deadline, &answerError)) {
+    if (const Status answered = answer(socket, Accepted, deadline); !answered) {
         // The writer did not learn that it has a reader: drop the ring.
-        setError(error, "cannot answer the ring's writer: " + answerError);
+        setError(error, "cannot answer the ring's writer: " + answered.error());
         return nullptr;
     }
     return ring;

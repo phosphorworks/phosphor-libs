@@ -120,6 +120,8 @@ private Q_SLOTS:
     void bothRefuseAnInvalidSocket();
     void bothRefuseASocketOfRecords();
     void timesOut();
+    void bothReportAClosedSocket();
+    void reader_dropsARingWhoseWriterIsGone();
 };
 
 void TestHandshake::ringCrossesTheSocket()
@@ -405,6 +407,44 @@ void TestHandshake::timesOut()
     std::string error;
     QVERIFY(!acceptRing(pair.b, AcceptOptions(), 50, &error));
     QVERIFY2(error.find("timed out") != std::string::npos, error.c_str());
+}
+
+void TestHandshake::bothReportAClosedSocket()
+{
+    std::string error;
+    {
+        SocketPair pair;
+        QVERIFY(::shutdown(pair.a, SHUT_WR) == 0);
+        QVERIFY(!acceptRing(pair.b, AcceptOptions(), 2000, &error));
+        QVERIFY2(error.find("closed the handshake socket") != std::string::npos, error.c_str());
+    }
+    error.clear();
+    SocketPair pair;
+    auto writer = RingWriter::create(1 << 16, "t.v1", nullptr);
+    QVERIFY(writer);
+    QVERIFY(::shutdown(pair.b, SHUT_WR) == 0);
+    QVERIFY(!offerRing(pair.a, *writer, 2000, &error));
+    QVERIFY2(error.find("closed the handshake socket") != std::string::npos, error.c_str());
+}
+
+void TestHandshake::reader_dropsARingWhoseWriterIsGone()
+{
+    SocketPair pair;
+    auto writer = RingWriter::create(1 << 16, "t.v1", nullptr);
+    QVERIFY(writer);
+    std::string error;
+    // The whole offer goes out, and no answer comes in time.
+    QVERIFY(!offerRing(pair.a, *writer, 50, &error));
+    QVERIFY2(error.find("timed out") != std::string::npos, error.c_str());
+    ::close(pair.a);
+    pair.a = -1;
+    const std::size_t before = openFds();
+    QVERIFY(!acceptRing(pair.b, AcceptOptions(), 2000, &error));
+    // Both the step that failed and the reason of the socket.
+    QVERIFY2(error.find("cannot answer the ring's writer: the handshake socket failed: ") != std::string::npos,
+             error.c_str());
+    // The fds that came with the offer are closed again.
+    QCOMPARE(openFds(), before);
 }
 
 QTEST_GUILESS_MAIN(TestHandshake)
