@@ -45,7 +45,7 @@ public:
     // or hardcoded for built-ins. Standard names follow the
     // dot-namespaced convention documented in the design docs
     // (`bar.widget`, `control-center.tile`, `network.read`,
-    // `notify.send`, etc.). Enforcement is deferred to Phase 5; today
+    // `notifications.send`, etc.). Enforcement is deferred to Phase 5; today
     // the list is informational.
     //
     // Defaulted to an empty list rather than pure-virtual: the five
