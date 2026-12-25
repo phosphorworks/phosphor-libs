@@ -31,27 +31,32 @@ bool WindowQuery::hasWindow() const
 
 std::optional<QVariant> WindowQuery::valueForField(Field field) const
 {
+    constexpr auto toVariant = [](const auto& value) {
+        return QVariant(value);
+    };
     switch (field) {
     case Field::AppId:
-        return appId ? std::optional<QVariant>(*appId) : std::nullopt;
+        return appId.transform(toVariant);
     case Field::WindowClass:
-        return windowClass ? std::optional<QVariant>(*windowClass) : std::nullopt;
+        return windowClass.transform(toVariant);
     case Field::DesktopFile:
-        return desktopFile ? std::optional<QVariant>(*desktopFile) : std::nullopt;
+        return desktopFile.transform(toVariant);
     case Field::WindowRole:
-        return windowRole ? std::optional<QVariant>(*windowRole) : std::nullopt;
+        return windowRole.transform(toVariant);
     case Field::Title:
-        return title ? std::optional<QVariant>(*title) : std::nullopt;
+        return title.transform(toVariant);
     case Field::Pid:
-        return pid ? std::optional<QVariant>(*pid) : std::nullopt;
+        return pid.transform(toVariant);
     case Field::WindowType:
-        return windowType ? std::optional<QVariant>(static_cast<int>(*windowType)) : std::nullopt;
+        return windowType.transform([](PhosphorProtocol::WindowType type) {
+            return QVariant(static_cast<int>(type));
+        });
     case Field::IsSticky:
-        return isSticky ? std::optional<QVariant>(*isSticky) : std::nullopt;
+        return isSticky.transform(toVariant);
     case Field::IsFullscreen:
-        return isFullscreen ? std::optional<QVariant>(*isFullscreen) : std::nullopt;
+        return isFullscreen.transform(toVariant);
     case Field::IsMinimized:
-        return isMinimized ? std::optional<QVariant>(*isMinimized) : std::nullopt;
+        return isMinimized.transform(toVariant);
     case Field::ScreenId:
         return std::optional<QVariant>(screenId);
     case Field::VirtualDesktop:
@@ -63,51 +68,51 @@ std::optional<QVariant> WindowQuery::valueForField(Field field) const
     case Field::ColorScheme:
         return std::optional<QVariant>(colorScheme);
     case Field::ScreenWidth:
-        return screenWidth ? std::optional<QVariant>(*screenWidth) : std::nullopt;
+        return screenWidth.transform(toVariant);
     case Field::ScreenHeight:
-        return screenHeight ? std::optional<QVariant>(*screenHeight) : std::nullopt;
+        return screenHeight.transform(toVariant);
     case Field::ScreenAspectRatio:
         return std::optional<QVariant>(screenAspectRatio);
     case Field::IsMaximized:
-        return isMaximized ? std::optional<QVariant>(*isMaximized) : std::nullopt;
+        return isMaximized.transform(toVariant);
     case Field::IsFocused:
-        return isFocused ? std::optional<QVariant>(*isFocused) : std::nullopt;
+        return isFocused.transform(toVariant);
     case Field::IsTransient:
-        return isTransient ? std::optional<QVariant>(*isTransient) : std::nullopt;
+        return isTransient.transform(toVariant);
     case Field::IsNotification:
-        return isNotification ? std::optional<QVariant>(*isNotification) : std::nullopt;
+        return isNotification.transform(toVariant);
     case Field::Width:
-        return width ? std::optional<QVariant>(*width) : std::nullopt;
+        return width.transform(toVariant);
     case Field::Height:
-        return height ? std::optional<QVariant>(*height) : std::nullopt;
+        return height.transform(toVariant);
     case Field::KeepAbove:
-        return keepAbove ? std::optional<QVariant>(*keepAbove) : std::nullopt;
+        return keepAbove.transform(toVariant);
     case Field::KeepBelow:
-        return keepBelow ? std::optional<QVariant>(*keepBelow) : std::nullopt;
+        return keepBelow.transform(toVariant);
     case Field::SkipTaskbar:
-        return skipTaskbar ? std::optional<QVariant>(*skipTaskbar) : std::nullopt;
+        return skipTaskbar.transform(toVariant);
     case Field::SkipPager:
-        return skipPager ? std::optional<QVariant>(*skipPager) : std::nullopt;
+        return skipPager.transform(toVariant);
     case Field::SkipSwitcher:
-        return skipSwitcher ? std::optional<QVariant>(*skipSwitcher) : std::nullopt;
+        return skipSwitcher.transform(toVariant);
     case Field::IsModal:
-        return isModal ? std::optional<QVariant>(*isModal) : std::nullopt;
+        return isModal.transform(toVariant);
     case Field::HasDecoration:
-        return hasDecoration ? std::optional<QVariant>(*hasDecoration) : std::nullopt;
+        return hasDecoration.transform(toVariant);
     case Field::IsResizable:
-        return isResizable ? std::optional<QVariant>(*isResizable) : std::nullopt;
+        return isResizable.transform(toVariant);
     case Field::IsMovable:
-        return isMovable ? std::optional<QVariant>(*isMovable) : std::nullopt;
+        return isMovable.transform(toVariant);
     case Field::IsMaximizable:
-        return isMaximizable ? std::optional<QVariant>(*isMaximizable) : std::nullopt;
+        return isMaximizable.transform(toVariant);
     case Field::PositionX:
-        return positionX ? std::optional<QVariant>(*positionX) : std::nullopt;
+        return positionX.transform(toVariant);
     case Field::PositionY:
-        return positionY ? std::optional<QVariant>(*positionY) : std::nullopt;
+        return positionY.transform(toVariant);
     case Field::CaptionNormal:
-        return captionNormal ? std::optional<QVariant>(*captionNormal) : std::nullopt;
+        return captionNormal.transform(toVariant);
     case Field::WindowTag:
-        return windowTag ? std::optional<QVariant>(*windowTag) : std::nullopt;
+        return windowTag.transform(toVariant);
     }
     if (isBuiltinField(field)) {
         return std::nullopt;
