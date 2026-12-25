@@ -185,7 +185,7 @@ target_link_libraries(PhosphorIpc
 # ═══════════════════════════════════════════════════════════════════════════════
 #
 # PhosphorIpcCli is the command-line client of a socket (call, list, schema,
-# subscribe, batch) as a library. Each app has a small program of its own
+# subscribe, batch, help, completion) as a library. Each app has a small program of its own
 # (for example examplectl) that names its socket and calls
 # PhosphorIpcCli::run(). It links PhosphorIpcCore for the wire format and
 # the socket names, and no QML.
@@ -200,11 +200,19 @@ add_library(PhosphorIpcCli SHARED
     src/cli/arguments.h
     src/cli/client.cpp
     src/cli/client.h
+    src/cli/completion.cpp
+    src/cli/completion.h
+    src/cli/inspector.cpp
+    src/cli/inspector.h
     src/cli/output.cpp
     src/cli/output.h
     src/cli/run.cpp
+    src/cli/schematext.cpp
+    src/cli/schematext.h
     src/cli/subcommand_batch.cpp
     src/cli/subcommand_call.cpp
+    src/cli/subcommand_completion.cpp
+    src/cli/subcommand_help.cpp
     src/cli/subcommand_list.cpp
     src/cli/subcommand_schema.cpp
     src/cli/subcommand_subscribe.cpp

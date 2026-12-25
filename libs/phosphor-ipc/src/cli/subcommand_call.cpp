@@ -5,6 +5,7 @@
 
 #include "arguments.h"
 #include "client.h"
+#include "schematext.h"
 
 #include <PhosphorIpc/IpcProtocol.h>
 
@@ -29,6 +30,20 @@ namespace {
 // What a call waits for an answer when nothing else tells.
 constexpr int DefaultTimeoutMs = 2000;
 
+bool isTargetMissing(const QJsonObject& response)
+{
+    return isErrorFrame(response)
+        && response.value(QLatin1String(PhosphorIpc::Field::Code)).toString()
+        == QLatin1String(PhosphorIpc::ErrorCode::NoSuchTarget);
+}
+
+// The forms of the function in the answer to a schema request.
+QJsonArray functionsNamed(const QJsonObject& response, const QString& fn)
+{
+    return entriesNamed(response.value(QLatin1String(PhosphorIpc::Field::Result)).toObject(),
+                        QLatin1StringView("functions"), fn);
+}
+
 QString commandName()
 {
     return QStringLiteral("call");
@@ -48,7 +63,7 @@ int runCall(const QStringList& args, const QString& socketPath, const Output& ou
     if (!splitDotted(args.first(), &target, &fn)) {
         return failUsage(commandName(), QStringLiteral("first argument must be in the form <target>.<fn>"));
     }
-    return Caller(socketPath).call(commandName(), target, fn, args.mid(1), output);
+    return Caller(socketPath).callWord(commandName(), args.first(), args.mid(1), output);
 }
 
 Caller::Caller(const QString& socketPath)
@@ -71,6 +86,20 @@ QJsonObject Caller::nextRequest(QLatin1StringView type, const QString& target)
 int Caller::call(const QString& command, const QString& target, const QString& fn, const QStringList& words,
                  const Output& output)
 {
+    return run(command, target, fn, false, words, output);
+}
+
+int Caller::callWord(const QString& command, const QString& word, const QStringList& words, const Output& output)
+{
+    QString target;
+    QString fn;
+    static_cast<void>(splitDotted(word, &target, &fn));
+    return run(command, target, fn, true, words, output);
+}
+
+int Caller::run(const QString& command, QString target, QString fn, bool canMoveDot, const QStringList& words,
+                const Output& output)
+{
     QString error;
     const std::optional<CallWords> callWords = parseCallWords(words, &error);
     if (!callWords) {
@@ -89,6 +118,9 @@ int Caller::call(const QString& command, const QString& target, const QString& f
     const auto askForSchema = [&](int limitMs) {
         return m_client.request(nextRequest(QLatin1StringView(PhosphorIpc::RequestType::Schema), target), limitMs);
     };
+    const auto remainingMs = [&] {
+        return callWords->timeoutMs && givenMs > 0 ? std::max(1, static_cast<int>(deadline.remainingTime())) : givenMs;
+    };
     std::optional<QJsonObject> schema = askForSchema(givenMs);
     if (!schema && isOldConnection && m_client.failure() == Client::Failure::ConnectionLost) {
         // No event loop runs between two calls, so only the request shows that
@@ -96,8 +128,31 @@ int Caller::call(const QString& command, const QString& target, const QString& f
         if (!m_client.connectTo(m_socketPath)) {
             return failClient(command, m_client);
         }
-        schema = askForSchema(
-            callWords->timeoutMs && givenMs > 0 ? std::max(1, static_cast<int>(deadline.remainingTime())) : givenMs);
+        schema = askForSchema(remainingMs());
+    }
+    // Each dot can be the one between the target and the function.
+    struct Try
+    {
+        QJsonObject schema;
+        QString target;
+        QString fn;
+    };
+    std::optional<Try> best; // the one whose error helps most
+    while (canMoveDot && schema && (isTargetMissing(*schema) || !isErrorFrame(*schema))
+           && functionsNamed(*schema, fn).isEmpty()) {
+        if (!best || (isErrorFrame(best->schema) && !isErrorFrame(*schema))) {
+            best = Try{*schema, target, fn};
+        }
+        const qsizetype dot = target.lastIndexOf(QLatin1Char('.'));
+        if (dot <= 0) {
+            schema = best->schema;
+            target = best->target;
+            fn = best->fn;
+            break;
+        }
+        fn = target.mid(dot + 1) + QLatin1Char('.') + fn;
+        target.truncate(dot);
+        schema = askForSchema(remainingMs());
     }
     if (!schema) {
         const int code = failClient(command, m_client);
@@ -107,14 +162,7 @@ int Caller::call(const QString& command, const QString& target, const QString& f
     if (isErrorFrame(*schema)) {
         return printServerError(command, *schema);
     }
-    QJsonArray forms;
-    const QJsonArray functions =
-        schema->value(QLatin1String(PhosphorIpc::Field::Result)).toObject().value(QLatin1String("functions")).toArray();
-    for (const QJsonValue& function : functions) {
-        if (function.toObject().value(QLatin1String("name")).toString() == fn) {
-            forms.append(function);
-        }
-    }
+    const QJsonArray forms = functionsNamed(*schema, fn);
     if (forms.isEmpty()) {
         // As the server answers a call to it.
         return printServerError(

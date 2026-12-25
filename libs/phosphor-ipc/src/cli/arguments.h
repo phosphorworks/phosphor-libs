@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include <QChar>
 #include <QJsonArray>
 #include <QList>
 #include <QString>
@@ -35,6 +36,19 @@ struct CallWords
 // Seconds from 0 to a day, fractions allowed, as milliseconds. 0 is no limit.
 // Nothing for another word, and `*error` tells why.
 [[nodiscard]] std::optional<int> parseTimeout(const QString& word, QString* error);
+
+// The words of a line, without their quotes.
+struct LineWords
+{
+    QStringList words;
+    // Whether the last word goes up to the end of the line. Else a space
+    // follows it, or there is none.
+    bool endsInWord = false;
+    // The quote that has no end, or null.
+    QChar openQuote;
+};
+// Reads the line as splitLine() does, also when a quote has no end.
+[[nodiscard]] LineWords readLineWords(const QString& line);
 
 // Splits a line of a batch into words, as a shell does: '...' keeps each
 // character, "..." keeps all but a \ before a " or a \, and a \ outside of them

@@ -32,7 +32,7 @@ int runLine(Caller& caller, const QString& command, QStringList words, Output ou
         if (!splitDotted(words.value(1), &target, &fn)) {
             return failUsage(command, QStringLiteral("call expects <target>.<fn>"));
         }
-        return caller.call(command, target, fn, words.mid(2), output);
+        return caller.callWord(command, words.at(1), words.mid(2), output);
     }
     const QString target = words.value(0);
     const QString fn = words.value(1);

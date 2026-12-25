@@ -206,7 +206,7 @@ std::optional<int> parseTimeout(const QString& word, QString* error)
     return std::max(1, static_cast<int>(std::lround(seconds * 1000)));
 }
 
-std::optional<QStringList> splitLine(const QString& line, QString* error)
+LineWords readLineWords(const QString& line)
 {
     QStringList words;
     QString word;
@@ -238,14 +238,20 @@ std::optional<QStringList> splitLine(const QString& line, QString* error)
             word.append(c);
         }
     }
-    if (!quote.isNull()) {
-        *error = QStringLiteral("a %1 has no end").arg(quote);
-        return std::nullopt;
-    }
     if (inWord) {
         words.append(word);
     }
-    return words;
+    return {words, inWord, quote};
+}
+
+std::optional<QStringList> splitLine(const QString& line, QString* error)
+{
+    const LineWords read = readLineWords(line);
+    if (!read.openQuote.isNull()) {
+        *error = QStringLiteral("a %1 has no end").arg(read.openQuote);
+        return std::nullopt;
+    }
+    return read.words;
 }
 
 std::optional<CallWords> parseCallWords(const QStringList& words, QString* error)
