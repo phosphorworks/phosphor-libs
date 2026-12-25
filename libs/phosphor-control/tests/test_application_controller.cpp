@@ -1866,6 +1866,17 @@ private Q_SLOTS:
         QCOMPARE(requested.first().first().toString(), QStringLiteral("Could not save the layout."));
     }
 
+    /// A write outside a save has its own signal, and is not a save.
+    void filesWrittenOutsideASaveAreAnnounced()
+    {
+        ApplicationController controller;
+        QSignalSpy written(&controller, &ApplicationController::filesWritten);
+        QSignalSpy applied(&controller, &ApplicationController::applyAllComplete);
+        controller.notifyFilesWritten();
+        QCOMPARE(written.count(), 1);
+        QCOMPARE(applied.count(), 0);
+    }
+
     void noticesStayInTheirOrderUntilTheyAreDestroyed()
     {
         ApplicationController controller;

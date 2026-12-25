@@ -930,6 +930,11 @@ void ApplicationController::notify(const QString& text)
     Q_EMIT notificationRequested(text);
 }
 
+void ApplicationController::notifyFilesWritten()
+{
+    Q_EMIT filesWritten();
+}
+
 bool ApplicationController::addNotice(Notice* notice)
 {
     if (!notice) {
