@@ -303,6 +303,12 @@ public:
     /// ModuleContext::application().
     Q_INVOKABLE void notify(const QString& text);
 
+    /// Say that a module wrote files of its settings outside a save, for
+    /// example to restore the defaults or to import a file. Emits
+    /// filesWritten. Call it after the files are complete on disk. A save
+    /// needs no call, because applyAllComplete announces it.
+    Q_INVOKABLE void notifyFilesWritten();
+
     /// Show @p notice in the window while its text is not empty
     /// (SettingsAppWindow puts a banner above the page), in the order of the
     /// calls. Returns false, with a warning, for a null notice, one added
@@ -432,6 +438,10 @@ Q_SIGNALS:
     void dirtyPagesChanged();
     /// notify() asked to show @p text.
     void notificationRequested(const QString& text);
+    /// A module wrote files of its settings outside a save
+    /// (notifyFilesWritten). A host whose program does not watch its files
+    /// tells the program to read them, as after applyAllComplete.
+    void filesWritten();
     void noticesChanged();
     void unsavedChangesMessageChanged();
     /// A page got, lost or changed its switch (setPageToggle).
