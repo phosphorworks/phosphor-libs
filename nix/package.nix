@@ -21,7 +21,10 @@
   dbus,
   libarchive,
   pipewire,
+  bashInteractive,
+  fish,
   git,
+  zsh,
   src,
   version,
   withTests ? true,
@@ -111,9 +114,13 @@ stdenv.mkDerivation {
   # dbus-run-session gives each test a private session bus
   # (cmake/PhosphorTestIsolation.cmake).
   # git: phosphor-packages' tests fetch from Git repositories that they make.
+  # The shells: phosphor-ipc tests its completion scripts in each one.
   nativeCheckInputs = [
+    bashInteractive
     dbus
+    fish
     git
+    zsh
   ];
 
   cmakeFlags = [

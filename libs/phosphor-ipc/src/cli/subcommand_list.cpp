@@ -3,72 +3,69 @@
 
 #include "subcommands.h"
 
-#include "client.h"
-
-#include <PhosphorIpc/IpcProtocol.h>
+#include "inspector.h"
+#include "schematext.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLatin1String>
 #include <QString>
 #include <QStringList>
 #include <QTextStream>
+
+#include <optional>
+#include <utility>
 
 namespace PhosphorIpcCli {
 
 int runList(const QStringList& args, const QString& socketPath, const Output& output)
 {
-    QTextStream out(stdout);
-    QTextStream err(stderr);
     const QString command = QStringLiteral("list");
-
-    if (!args.isEmpty()) {
-        return failUsage(command, QStringLiteral("takes no arguments"));
+    bool showsFunctions = false;
+    for (const QString& word : args) {
+        if (word != QLatin1String("--all")) {
+            return failUsage(command, QStringLiteral("takes only --all, got '%1'").arg(word));
+        }
+        showsFunctions = true;
     }
     if (!output.field.isEmpty()) {
         return failUsage(command, QStringLiteral("prints names, which have no --field"));
     }
 
-    Client client;
-    if (!client.connectTo(socketPath)) {
-        return failClient(command, client);
+    Inspector inspector(socketPath);
+    const std::optional<QStringList> targets = inspector.targets();
+    if (!targets) {
+        return inspector.fail(command);
     }
-
-    QJsonObject req;
-    req.insert(QLatin1String(PhosphorIpc::Field::Type), QLatin1String(PhosphorIpc::RequestType::List));
-    req.insert(QLatin1String(PhosphorIpc::Field::Id), 1);
-
-    const auto resp = client.request(req);
-    if (!resp.has_value()) {
-        return failClient(command, client);
-    }
-    if (isErrorFrame(*resp)) {
-        return printServerError(command, *resp);
-    }
-    const QJsonArray names = resp->value(QLatin1String(PhosphorIpc::Field::Result)).toArray();
-    QStringList sorted;
-    sorted.reserve(names.size());
-    for (const QJsonValue& v : names) {
-        if (!v.isString()) {
-            // Server contract is string[]; non-string entries are a
-            // protocol violation, log to stderr but keep going so a
-            // partial list still surfaces.
-            err << programName() << " list: ignoring non-string entry in result array\n";
+    // Target names come from server-side QString registrations
+    // and are theoretically attacker-controlled in adversarial
+    // setups. Use the strict single-line variant so a name
+    // containing a stray newline can't break the line-per-
+    // target output framing. The same for the names of the functions.
+    QStringList lines;
+    for (const QString& target : *targets) {
+        if (!showsFunctions) {
+            lines.append(sanitiseForSingleLine(target));
             continue;
         }
-        sorted.append(v.toString());
+        const std::optional<QJsonObject> schema = inspector.schema(target);
+        if (!schema) {
+            if (inspector.isTargetMissing()) {
+                continue; // it went away after the list
+            }
+            return inspector.fail(command);
+        }
+        const QJsonArray functions = schema->value(QLatin1String("functions")).toArray();
+        for (const QJsonValue& function : functions) {
+            lines.append(sanitiseForSingleLine(target + QLatin1Char('.') + signature(function.toObject())));
+        }
     }
     if (output.quiet) {
         return ExitSuccess;
     }
-    // Stable output regardless of QHash insertion order.
-    sorted.sort();
-    for (const QString& name : sorted) {
-        // Target names come from server-side QString registrations
-        // and are theoretically attacker-controlled in adversarial
-        // setups. Use the strict single-line variant so a name
-        // containing a stray newline can't break the line-per-
-        // target output framing.
-        out << sanitiseForSingleLine(name) << "\n";
+    QTextStream out(stdout);
+    for (const QString& line : std::as_const(lines)) {
+        out << line << "\n";
     }
     return isWritten(out) ? ExitSuccess : failOutput(command);
 }

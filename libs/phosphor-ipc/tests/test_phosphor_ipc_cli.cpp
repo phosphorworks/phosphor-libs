@@ -6,6 +6,7 @@
 // of this process answers it. The test waits with the event loop running,
 // so that the router can answer.
 
+#include "ipcclitesthelpers.h"
 #include "ipctesthelpers.h"
 
 #include <PhosphorIpc/IpcAccess.h>
@@ -26,7 +27,6 @@
 #include <QLocalSocket>
 #include <QObject>
 #include <QProcess>
-#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -47,7 +47,9 @@
 #include <unistd.h>
 
 using namespace PhosphorIpc;
+using PhosphorIpcTests::Result;
 using PhosphorIpcTests::RouterFixture;
+using PhosphorIpcTests::runCli;
 
 namespace {
 
@@ -323,42 +325,6 @@ private:
 
     QLocalServer m_server;
 };
-
-struct Result
-{
-    int exitCode = -1;
-    QString out;
-    QString err;
-};
-
-// Runs the fixture with `args`, with IPC_CLI_TEST_SOCKET set to `socket`
-// (unset when empty) and XDG_RUNTIME_DIR set to `runtime`. `onStart` gets the
-// process, whose input is empty without it.
-Result runCli(const QStringList& args, const QString& socket, const QString& runtime,
-              const std::function<void(QProcess&)>& onStart = &QProcess::closeWriteChannel)
-{
-    QProcess process;
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.remove(QStringLiteral("IPC_CLI_TEST_SOCKET"));
-    if (!socket.isEmpty()) {
-        env.insert(QStringLiteral("IPC_CLI_TEST_SOCKET"), socket);
-    }
-    env.insert(QStringLiteral("XDG_RUNTIME_DIR"), runtime);
-    process.setProcessEnvironment(env);
-    QSignalSpy finished(&process, &QProcess::finished);
-    process.start(QStringLiteral(PHOSPHOR_IPC_CLI_FIXTURE), args);
-    if (!process.waitForStarted(5000)) {
-        return {};
-    }
-    onStart(process);
-    if (process.state() != QProcess::NotRunning && !finished.wait(10000)) {
-        process.kill();
-        process.waitForFinished();
-        return {};
-    }
-    return {process.exitCode(), QString::fromUtf8(process.readAllStandardOutput()),
-            QString::fromUtf8(process.readAllStandardError())};
-}
 
 // The same with `input` on stdin.
 Result runCliWith(const QByteArray& input, const QStringList& args, const RouterFixture& fixture)
@@ -644,7 +610,7 @@ private Q_SLOTS:
         // Names that no target has, and a target without a function.
         QCOMPARE(run("completion tool").exitCode, 2);
         QCOMPARE(run("tool").exitCode, 2);
-        QCOMPARE(run("list --all").exitCode, 2);
+        QCOMPARE(run("list --every").exitCode, 2);
         QCOMPARE(run("list tool").exitCode, 2);
     }
 
@@ -700,11 +666,6 @@ private Q_SLOTS:
         // The subcommand wins, and takes no arguments.
         QCOMPARE(runCli(words("list isOn"), fixture.sockPath, fixture.dir.path()).exitCode, 2);
         QCOMPARE(runCli(words("call list.isOn"), fixture.sockPath, fixture.dir.path()).exitCode, 0);
-        for (const char* const reserved : {"help", "completion"}) {
-            QCOMPARE(PhosphorIpcCli::runCommand(QStringLiteral("host ctl"), QString::fromLatin1(reserved),
-                                                {QStringLiteral("isOn")}, fixture.sockPath),
-                     2);
-        }
 
         // A program that switches two of them off.
         qputenv("IPC_CLI_TEST_DISABLED", "list,subscribe");

@@ -128,6 +128,16 @@ target_link_libraries(test_phosphor_ipc_cli PRIVATE PhosphorIpc::PhosphorIpcCli)
 # 40 seconds of time limits.
 set_tests_properties(test_phosphor_ipc_cli PROPERTIES TIMEOUT 240)
 
+# The help and the completion of the same program, also in the shells that
+# are installed.
+phosphoripc_add_test(test_phosphor_ipc_cli_help)
+target_compile_definitions(test_phosphor_ipc_cli_help
+    PRIVATE PHOSPHOR_IPC_CLI_FIXTURE="$<TARGET_FILE:phosphor_ipc_cli_fixture>"
+)
+add_dependencies(test_phosphor_ipc_cli_help phosphor_ipc_cli_fixture)
+target_link_libraries(test_phosphor_ipc_cli_help PRIVATE PhosphorIpc::PhosphorIpcCli)
+set_tests_properties(test_phosphor_ipc_cli_help PROPERTIES TIMEOUT 180)
+
 phosphoripc_add_test(test_phosphor_ipc_benchmark)
 set_property(TEST test_phosphor_ipc_benchmark APPEND PROPERTY LABELS "bench")
 

@@ -11,7 +11,18 @@
 #include <QString>
 #include <QStringList>
 
+#include <span>
+
 namespace PhosphorIpcCli {
+
+struct Subcommand
+{
+    const char* name;
+    // For a completion.
+    const char* description;
+};
+// The generic subcommands, in the order of the usage text.
+[[nodiscard]] std::span<const Subcommand> subcommands();
 
 // The exit codes. A program with exit codes of its own uses the same ones, so
 // that it can run these subcommands with no change to its codes.
@@ -100,6 +111,17 @@ int printServerError(const QString& command, const QJsonObject& error);
 [[nodiscard]] int runSchema(const QStringList& args, const QString& socketPath, const Output& output);
 [[nodiscard]] int runSubscribe(const QStringList& args, const QString& socketPath, const Output& output);
 [[nodiscard]] int runBatch(const QStringList& args, const QString& socketPath, const Output& output);
+// The help of a target, a function or an event.
+[[nodiscard]] int runHelp(const QStringList& args, const QString& socketPath, const Output& output);
+// The help of the function <target>.<fn>, for a call with --help.
+[[nodiscard]] int runWordHelp(const QString& word, const QString& socketPath, const Output& output);
+// The same for a target and a function in two words.
+[[nodiscard]] int runFunctionHelp(const QString& target, const QString& fn, const QString& socketPath,
+                                  const Output& output);
+// Prints the script for a shell, or answers that script. No candidate names a
+// subcommand of `disabledCommands`.
+[[nodiscard]] int runCompletion(const QStringList& args, const QString& socketPath, const Output& output,
+                                const QStringList& disabledCommands);
 
 // Makes calls, one after another, on one connection. It connects for the
 // first one, and again after the connection ended. runCall(), runBatch() and
@@ -113,10 +135,16 @@ public:
     // Returns the exit code. The messages start with `command`.
     [[nodiscard]] int call(const QString& command, const QString& target, const QString& fn, const QStringList& words,
                            const Output& output);
+    // The same for the one word <target>.<fn>. A name can have dots, so the
+    // target is the longest one that has the function. `word` passes splitDotted().
+    [[nodiscard]] int callWord(const QString& command, const QString& word, const QStringList& words,
+                               const Output& output);
     // Whether a call went out. It can have run.
     [[nodiscard]] bool hasSentCall() const;
 
 private:
+    [[nodiscard]] int run(const QString& command, QString target, QString fn, bool canMoveDot, const QStringList& words,
+                          const Output& output);
     [[nodiscard]] QJsonObject nextRequest(QLatin1StringView type, const QString& target);
 
     const QString m_socketPath;

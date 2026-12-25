@@ -30,8 +30,8 @@ The library owns these parts:
   `IpcTarget` instances find it in `componentComplete`.
 
 - **`PhosphorIpcCli`** is the client for the command line, as a library of its own. It has the subcommands `call`,
-  `list`, `schema`, `subscribe` and `batch`. Each app has a small program of its own that names its socket, such as
-  `examplectl` for an app named `example`. See [Command-line program](#command-line-program).
+  `list`, `schema`, `subscribe`, `batch`, `help` and `completion`. Each app has a small program of its own that names
+  its socket, such as `examplectl` for an app named `example`. See [Command-line program](#command-line-program).
 
 ### CMake targets
 
@@ -530,6 +530,8 @@ myappctl call theme.setMode dark
 myappctl audio changeVolume -5
 myappctl pkg install foo --timeout 0    # waits for a deferred answer
 myappctl list
+myappctl list --all                     # each function with its arguments
+myappctl help theme.setMode             # or: myappctl theme setMode --help
 myappctl schema theme | jq
 myappctl theme status --field mode      # prints one member of the result
 myappctl subscribe theme.modeChanged    # stays connected, streams events
@@ -547,8 +549,8 @@ The program reads the schema of the target before it calls the function:
 | Large numbers | An argument of the type `integer` outside the range of `qint64` is a usage error. Where the schema has no type, a value of only digits outside that range is one too. From 2^53 on, an `integer` argument takes only digits, not `1e16`. An argument of the type `number` takes the nearest double. So does a larger number inside a JSON array or object. |
 | Types | The schema gives the type, so the name `3` stays text. Where the schema has no type, a value that is JSON goes as JSON. `--string NAME=VALUE` always sends text. |
 | Words with `-` | A number is never an option. After `--`, no word is an option. |
-| Dotted names | `call` and `subscribe` split at the last dot, so the name of a target can have dots. |
-| Names of subcommands | A subcommand wins over a target with the same name. `help` and `completion` are reserved. |
+| Dotted names | The names of targets and functions can have dots. `call` and `help` take the longest target that has the function. `subscribe` splits at the last dot. |
+| Names of subcommands | A subcommand wins over a target with the same name. |
 | Text of the server | Control characters come out as an escape, so that they cannot change the terminal. |
 
 | Exit code | Meaning |
@@ -571,8 +573,70 @@ These options are for every subcommand:
 | Option | Effect |
 | --- | --- |
 | `--compact` | JSON on one line. Without it, a JSON result has indents. |
-| `--field PATH` | Prints a part of the result. `items.0.name` is the member `name` of the first entry of `items`. A path with no value is an error with exit code 1. The path cannot name a member that has a dot in its name. `list` does not take it. |
+| `--field PATH` | Prints a part of the result. `items.0.name` is the member `name` of the first entry of `items`. A path with no value is an error with exit code 1. The path cannot name a member that has a dot in its name. `list`, `help` and `completion` do not take it. |
 | `--quiet` | Prints only errors. The exit code tells the rest. |
+
+#### Help and completion
+
+These subcommands print what the schema of the running server says. They call no function.
+
+| Command | Output |
+| --- | --- |
+| `list --all` | One line for each function, such as `theme.setMode <mode> [save]`. A call can leave out an argument in brackets. |
+| `help TARGET`, `TARGET --help` | The functions and events of the target, with their descriptions. |
+| `help TARGET.NAME` | The description, arguments, result and errors of a function, or the arguments of an event. |
+| `call TARGET.FUNCTION --help`, `TARGET FUNCTION --help` | The same for the function. The function does not run. |
+| `help` | The usage text. It needs no server. |
+| `completion bash`, `completion zsh`, `completion fish` | The script that completes the program in the shell. It needs no server. |
+
+The descriptions, the allowed values and the ranges come from the function table (see
+[Functions and access](#functions-and-access)). Without a table, the help shows only names and types.
+
+The script asks the program for the words at each Tab. It completes the subcommands, targets, functions, events,
+options, argument names and allowed values of the running server. Without a server, only the subcommands and the
+options are left. The program has at most one second for its answer.
+
+A package installs the output of `completion` for each shell. This build step needs no server:
+
+```cmake
+foreach(shell bash zsh fish)
+    add_custom_command(OUTPUT myappctl.${shell}
+        COMMAND myappctl completion ${shell} > myappctl.${shell}
+        DEPENDS myappctl VERBATIM)
+endforeach()
+add_custom_target(myappctl_completions ALL DEPENDS myappctl.bash myappctl.zsh myappctl.fish)
+```
+
+| Shell | Install as |
+| --- | --- |
+| bash | `share/bash-completion/completions/myappctl` |
+| zsh | `share/zsh/site-functions/_myappctl` |
+| fish 4 or later | `share/fish/vendor_completions.d/myappctl.fish` |
+
+Debian and Ubuntu packages use `share/zsh/vendor-completions/_myappctl` for zsh.
+
+To try a script, run `source <(myappctl completion bash)`, the same with `zsh`, or
+`myappctl completion fish | source`. In zsh, run `autoload -U compinit; compinit` first, if your configuration does not.
+
+A host such as `example ctl` has no script of its own, because a shell completes a program and not a word after it. The
+completion of the host can ask for the candidates:
+
+```
+example ctl completion --candidates zsh -- call theme.
+```
+
+The words after `--` are those after `example ctl`, without their quotes. The last one is the word at the cursor, which
+can be empty. The answer to a host leaves out `completion` and `--version`. Each line of the answer has three parts with
+tabs between them:
+
+| Part | Content |
+| --- | --- |
+| Kind | `word` for a whole word, `part` for a word that goes on, or `files` when the shell completes a file name |
+| Value | The word. For `files`, the start of the word before the file name, such as `--socket=` |
+| Description | One line, or nothing |
+
+A host that has these names itself puts `help` and `completion` in the disabled subcommands. `--help` after a
+target, a function or a subcommand goes away with `help`.
 
 #### Events
 

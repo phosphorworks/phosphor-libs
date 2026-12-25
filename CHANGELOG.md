@@ -21,6 +21,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-ipc: `PhosphorIpcCli` takes `TARGET FUNCTION VALUE...` as a short form of `call`, values without names, and
   `--string NAME=VALUE`. `runCommand()` and `Program::disabledCommands` can switch a subcommand off.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- phosphor-ipc: `PhosphorIpcCli` has the subcommands `help` and `completion`, and `list --all`. `help TARGET.FUNCTION`
+  and `--help` after a function print its description, arguments, result and errors from the schema. `completion`
+  prints a script for bash, zsh or fish, which completes targets, functions, argument names and allowed values from
+  the running server. `call` also finds a function with a dot in its name.
+  ([workspace#208](https://github.com/phosphorworks/workspace/issues/208))
 - phosphor-ipc: `PhosphorIpcCli` takes `--compact`, `--field PATH` and `--quiet` for the output. `subscribe` takes
   several events and `TARGET.*`, and the options `--count`, `--timeout`, `--initial` and `--reconnect`. The new
   subcommand `batch` reads one call from each line of its input. `IpcEventInfo::query` (`query` in QML and in the

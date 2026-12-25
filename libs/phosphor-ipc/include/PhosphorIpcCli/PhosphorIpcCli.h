@@ -17,16 +17,18 @@
 //   TARGET FUNCTION [VALUE...] [--arg NAME=VALUE] [--string NAME=VALUE]
 //       [--timeout SECONDS]
 //   call <target>.<fn>, with the same words after it
-//   list
+//   list [--all]
 //   schema <target>
 //   subscribe <target>.<event>... [--count N] [--timeout SECONDS] [--initial]
 //       [--reconnect]
 //   batch [--keep-going]
+//   help [<target>[.<name>]]
+//   completion bash|zsh|fish
 //
 // The first form calls a function too. A subcommand wins over a target with
-// the same name, so no target has the name of one. "help" and "completion"
-// are reserved for later subcommands. The schema of the target gives the
-// names and the types of the arguments.
+// the same name, so no target has the name of one. The schema of the target
+// gives the names and the types of the arguments, and the text of the help.
+// --help after a target or a function is the help of it, and calls nothing.
 //
 // --compact, --field PATH and --quiet say what each of them prints. batch reads
 // one call from each line of stdin.
@@ -48,7 +50,7 @@ struct Program
     // How defaultSocket finds the path, for --help.
     QString socketHelp;
     // Subcommands that the program does not have. A target cannot use such a
-    // name either.
+    // name either. --help after another word goes away with "help".
     QStringList disabledCommands;
 };
 
@@ -72,7 +74,7 @@ struct Program
 [[nodiscard]] PHOSPHORIPCCLI_EXPORT int run(const Program& program, int argc, char** argv);
 
 // Whether `command` is one of the generic subcommands: call, list, schema,
-// subscribe or batch.
+// subscribe, batch, help or completion.
 [[nodiscard]] PHOSPHORIPCCLI_EXPORT bool isCommand(const QString& command);
 
 // Runs one generic subcommand, or the call `command` FUNCTION, in a program that parses its own command line
@@ -80,7 +82,8 @@ struct Program
 // the words after the command. A --socket among them overrides `socketPath`.
 // The messages start with `programName`, for example "example ctl". The
 // exit codes are those of run(). 2 for a command in `disabledCommands`, which
-// the program does itself or does not have.
+// the program does itself or does not have. "completion" has no script for a
+// `programName` of two words, but answers the script of the host (README.md).
 [[nodiscard]] PHOSPHORIPCCLI_EXPORT int runCommand(const QString& programName, const QString& command,
                                                    const QStringList& args, const QString& socketPath,
                                                    const QStringList& disabledCommands = {});

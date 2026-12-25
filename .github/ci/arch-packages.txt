@@ -29,3 +29,7 @@ mesa
 libarchive
 # phosphor-audio captures desktop monitor audio through libpipewire.
 libpipewire
+
+# phosphor-ipc tests its completion scripts in each shell.
+fish
+zsh

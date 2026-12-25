@@ -32,3 +32,7 @@ mesa-libEGL
 libarchive-devel
 # phosphor-audio captures desktop monitor audio through libpipewire.
 pipewire-devel
+
+# phosphor-ipc tests its completion scripts in each shell.
+fish
+zsh
