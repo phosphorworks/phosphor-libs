@@ -9,7 +9,8 @@ include(CMakeFindDependencyMacro)
 # names what it uses, and only Qml needs QtQml on the machine:
 #
 #   Core  PhosphorIpc::PhosphorIpcCore, the router and the client
-#   Cli   PhosphorIpc::PhosphorIpcCli, the command-line client
+#   Cli   PhosphorIpc::PhosphorIpcCli, the command-line client, and its build
+#         tool PhosphorIpc::phosphor-ipc-reference
 #   Qml   PhosphorIpc::PhosphorIpc and PhosphorIpc::PhosphorIpcQml
 #
 # Every target exists in each case. Without the component Qml, the targets

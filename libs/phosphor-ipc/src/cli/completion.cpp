@@ -6,7 +6,8 @@
 #include "arguments.h"
 #include "inspector.h"
 #include "schematext.h"
-#include "subcommands.h"
+#include "text.h"
+#include "usage.h"
 
 #include <PhosphorIpcCli/PhosphorIpcCli.h>
 

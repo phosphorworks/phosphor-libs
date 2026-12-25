@@ -41,6 +41,7 @@ The library owns these parts:
 | `PhosphorIpc::PhosphorIpc` | `IpcTarget` and `IpcEngine`. It passes the core on, so it stands for both | The core, `Qt6::Qml` |
 | `PhosphorIpc::PhosphorIpcQml` | The QML module `Phosphor.Ipc`, which registers `IpcTarget` | `PhosphorIpc::PhosphorIpc` |
 | `PhosphorIpc::PhosphorIpcCli` | The client for the command line | The core |
+| `PhosphorIpc::phosphor-ipc-reference` | The build tool that makes the [reference pages](#reference-pages) of a program | `Qt6::Core` |
 
 A program without a QML engine links the core. The header `PhosphorIpc/PhosphorIpc.h` includes all headers, so it
 needs `PhosphorIpc::PhosphorIpc`.
@@ -100,6 +101,7 @@ compositor exports the path as `PHOSPHOR_SOCKET` to its clients.
 | `PhosphorIpc::IpcEngine` | Bridge between an `IpcRouter` that the application owns and the `IpcTarget` instances in QML. |
 | `PhosphorIpcCli::run` | Runs the command-line client for a `PhosphorIpcCli::Program`: its name, its version and how it finds its socket. `programForApp()` makes the program of an app. |
 | `PhosphorIpc::IpcSchemaGenerator` | Converts a `QMetaObject` to a JSON Schema. The schema response uses it, and the CLI uses it to validate arguments on the client side. |
+| `IpcSchemaFile.h` | Writes the schemas of all targets to a file, and compares them with it. See [Reference pages](#reference-pages). |
 | `PhosphorIpc::IpcCallContext` | Mixin for a C++ target. `sendErrorReply(code, message, detail)` fails the running wire call, as `QDBusContext` does for D-Bus. `isReduced()` tells whether the access check reduced it. `deferReply()` gives the answer to an `IpcPendingReply` for later. `connectionId()` names the client connection that made the call, and `connectionPid()` names the process that opened it. |
 | `IpcAccess.h` | The function table (`IpcFunctionInfo`, `IpcLockClass`), the event table (`IpcEventInfo`) and the types of the access check (`IpcCallInfo`, `IpcAccess`). See [Functions and access](#functions-and-access). |
 | `PhosphorIpc::SingleInstanceSocket` | Makes one process the only instance of a program, and gives it the arguments of each later start. See [One instance of a program](#one-instance-of-a-program). |
@@ -637,6 +639,108 @@ tabs between them:
 
 A host that has these names itself puts `help` and `completion` in the disabled subcommands. `--help` after a
 target, a function or a subcommand goes away with `help`.
+
+#### Reference pages
+
+`phosphor-ipc-reference` is a build tool. It makes the Markdown page of a program for `docs/` and its man page. Both
+have the usage, each function and event, the exit codes and the environment. The tool reads two files of the app's
+repository, so a build needs no running program and no display:
+
+| File | Content | Who writes it |
+| --- | --- | --- |
+| `myappctl.schemas.json` | The schemas of all targets | A test of the app, with `IpcSchemaFile` |
+| `myappctl.program.json` | The name, the summary and the other text of the program | You |
+
+The tables of an app belong to its live targets, and the types of the arguments come from their C++ or QML
+declarations. The client program has neither. A tool that links them would link the whole app. A test of the app
+already registers every target without a display, so the test writes the schemas:
+
+```cpp
+#include <PhosphorIpc/IpcSchemaFile.h>
+
+void TestIpc::schemaFile()
+{
+    QList<QJsonObject> schemas;
+    const QStringList targets = router.listTargets();
+    for (const QString& target : targets) {
+        schemas.append(router.schemaFor(target));
+    }
+    const QString path = QStringLiteral(MYAPP_SOURCE_DIR "/docs/myappctl.schemas.json");
+    if (qEnvironmentVariableIsSet("MYAPP_WRITE_SCHEMAS")) {
+        QVERIFY(PhosphorIpc::IpcSchemaFile::write(path, schemas));
+    }
+    const auto same = PhosphorIpc::IpcSchemaFile::check(path, schemas);
+    QVERIFY2(same, qPrintable(same.error_or(QString())));
+}
+```
+
+The program file has these members. An unknown member is an error:
+
+```json
+{
+    "name": "myappctl",
+    "title": "myappctl reference",
+    "summary": "control a running MyApp",
+    "introduction": "This page lists the commands of `myappctl` and the functions of MyApp. It is for the writers of scripts.",
+    "project": "MyApp",
+    "copyright": "2026 MyApp Team",
+    "license": "GPL-3.0-or-later",
+    "description": ["`myappctl` talks to the socket of a running MyApp."],
+    "environment": [{"name": "MYAPP_SOCKET", "description": "The path of the socket."}],
+    "exitCodes": [{"code": 5, "description": "MyApp is too old."}],
+    "disabledCommands": ["batch"],
+    "sections": [
+        {"title": "Examples", "content": [{"text": "Set the mode:"}, {"code": ["myappctl theme setMode dark"]}]}
+    ],
+    "seeAlso": [{"man": "myapp(1)"}, {"title": "Sessions", "link": "session.md"}]
+}
+```
+
+| Member | Rule |
+| --- | --- |
+| `name`, `title`, `summary`, `introduction`, `project`, `copyright`, `license` | Required. `title` and `introduction` are for the Markdown page, `summary` and `project` for the man page. |
+| `exitCodes` | They add to the exit codes of the client, or replace the text of one. |
+| `disabledCommands` | The same as `Program::disabledCommands`. Without `subscribe`, the events are not on the page. |
+| `sections` | They come after the environment, in this order. Each entry of `content` is a `text` or the lines of a `code`. |
+| `seeAlso` | `man` is for the man page. `title` with `link` is for the Markdown page. |
+
+A text of the two files is plain text, and the tool escapes it. A part between two backticks becomes code. The page has
+no date, version or path, so each build gives the same page. The commands, the options and the exit codes of the client
+come from phosphor-ipc. Write the page again after you move to another version of the library.
+
+```cmake
+include(GNUInstallDirs)
+set(program ${CMAKE_CURRENT_SOURCE_DIR}/myappctl.program.json)
+set(schemas ${PROJECT_SOURCE_DIR}/docs/myappctl.schemas.json)
+set(page ${PROJECT_SOURCE_DIR}/docs/myappctl.md)
+
+# The man page, in each build.
+add_custom_command(OUTPUT myappctl.1
+    COMMAND PhosphorIpc::phosphor-ipc-reference man ${program} ${schemas} --output myappctl.1
+    DEPENDS PhosphorIpc::phosphor-ipc-reference ${program} ${schemas} VERBATIM)
+add_custom_target(myappctl_man ALL DEPENDS myappctl.1)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/myappctl.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+
+# The page in the repository: `cmake --build build --target myappctl_page` writes it.
+add_custom_target(myappctl_page
+    COMMAND PhosphorIpc::phosphor-ipc-reference markdown ${program} ${schemas} --output ${page} VERBATIM)
+# The test fails when the page is not that of the two files.
+add_test(NAME myappctl_page
+    COMMAND PhosphorIpc::phosphor-ipc-reference markdown ${program} ${schemas} --check ${page})
+```
+
+After a change of a function, build the test, write the schemas with it, and then write the page:
+
+```
+cmake --build build
+MYAPP_WRITE_SCHEMAS=1 ctest --test-dir build -R test_ipc
+cmake --build build --target myappctl_page
+```
+
+Two tests keep the page right. The test of the app fails when the schemas are not those of the program. The test
+`myappctl_page` fails when the page is old. The tool runs in the build, so a cross build needs an emulator
+(`CMAKE_CROSSCOMPILING_EMULATOR`), as for the completion scripts. The tool exits with 1 for a page that differs and for
+a wrong file, and with 2 for a wrong command line.
 
 #### Events
 

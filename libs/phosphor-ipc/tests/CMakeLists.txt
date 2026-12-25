@@ -138,6 +138,15 @@ add_dependencies(test_phosphor_ipc_cli_help phosphor_ipc_cli_fixture)
 target_link_libraries(test_phosphor_ipc_cli_help PRIVATE PhosphorIpc::PhosphorIpcCli)
 set_tests_properties(test_phosphor_ipc_cli_help PROPERTIES TIMEOUT 180)
 
+# The build tool that makes the reference page and the man page of a program.
+phosphoripc_add_test(test_phosphor_ipc_reference)
+target_compile_definitions(test_phosphor_ipc_reference
+    PRIVATE PHOSPHOR_IPC_REFERENCE_TOOL="$<TARGET_FILE:phosphor-ipc-reference>"
+)
+add_dependencies(test_phosphor_ipc_reference phosphor-ipc-reference)
+# About 60 runs of the tool and of groff, which a sanitizer makes slow.
+set_tests_properties(test_phosphor_ipc_reference PROPERTIES TIMEOUT 120)
+
 phosphoripc_add_test(test_phosphor_ipc_benchmark)
 set_property(TEST test_phosphor_ipc_benchmark APPEND PROPERTY LABELS "bench")
 

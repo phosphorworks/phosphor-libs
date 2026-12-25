@@ -7,6 +7,7 @@
 #include <QJsonValue>
 #include <QLatin1StringView>
 #include <QString>
+#include <QStringList>
 #include <QTextStream>
 
 // What a schema (PhosphorIpc::IpcSchemaGenerator) says, as text for people.
@@ -25,6 +26,18 @@ namespace PhosphorIpcCli {
 
 // The value as a word of the command line: text without quotes, else JSON.
 [[nodiscard]] QString valueWord(const QJsonValue& value);
+
+// The text of a member on one line, safe for a terminal.
+[[nodiscard]] QString textOf(const QJsonObject& object, const char* key);
+// The name of a function, an event, an argument or a field. "?" without one.
+[[nodiscard]] QString nameOf(const QJsonObject& object);
+// "string", "array of string" or "any value".
+[[nodiscard]] QString typeText(const QJsonObject& schema);
+// What the schema says about an argument or a field, its name and its
+// description aside: "integer in px; from 1 to 9; default 4".
+[[nodiscard]] QString paramFacts(const QJsonObject& param);
+// A sentence each for the effect, the lock class and the time of a function.
+[[nodiscard]] QStringList functionNotes(const QJsonObject& function);
 
 // Each writes one part of the help. The text of the server is safe for a
 // terminal. `program` is the name of the running program.

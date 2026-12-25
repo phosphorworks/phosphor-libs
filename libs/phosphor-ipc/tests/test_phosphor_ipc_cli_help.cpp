@@ -436,6 +436,44 @@ private Q_SLOTS:
         }
     }
 
+    void usageText()
+    {
+        HelpFixture fixture;
+        QVERIFY(fixture.start());
+        const auto usage = [&fixture] {
+            return runCli({QStringLiteral("--help")}, fixture.sockPath, fixture.dir.path()).out;
+        };
+        const QString all = usage();
+        for (const char* const part :
+             {"\nControls the test router.\n\nTARGET FUNCTION invokes a function on a target",
+              "\nSubcommands:\n  call <target>.<fn> [VALUE...] [options]\n      The same as TARGET FUNCTION.\n  list ",
+              "\n  schema <target>\n      ", "\n  batch [--keep-going]\n      ", "\n  help [<target>[.<name>]]\n      ",
+              "\nOptions of a call:\n  --arg NAME=VALUE, -a NAME=VALUE  Give an argument by its name.\n",
+              "\n  --help, -h                       Describe the function. It does not run.\n",
+              "\nOptions of subscribe:\n  --count N          End after N events.\n",
+              "\nOptions of the output:\n  --compact     Print JSON on one line.\n",
+              "\nOther options:\n  --socket PATH, -s PATH  Talk to the socket at PATH.\n",
+              "\nExit codes:\n  0  Success, also when a function returns false.\n  1  ", "\n  4  No answer in time."}) {
+            QVERIFY2(all.contains(QLatin1String(part)),
+                     qPrintable(QLatin1String(part) + QStringLiteral("\n--\n") + all));
+        }
+        const QStringList lines = all.split(QLatin1Char('\n'));
+        for (const QString& line : lines) {
+            QVERIFY2(line.size() <= 80 && !line.endsWith(QLatin1Char(' ')), qPrintable(line));
+        }
+
+        qputenv("IPC_CLI_TEST_DISABLED", "help,subscribe");
+        const auto reset = qScopeGuard([] {
+            qunsetenv("IPC_CLI_TEST_DISABLED");
+        });
+        // "--help" as the first word stays.
+        const QString some = usage();
+        QVERIFY(some.contains(QStringLiteral("\n  batch [--keep-going]\n")));
+        QVERIFY2(!some.contains(QStringLiteral("subscribe")), qPrintable(some));
+        QVERIFY2(!some.contains(QStringLiteral("--help")), qPrintable(some));
+        QVERIFY2(!some.contains(QStringLiteral("  help ")), qPrintable(some));
+    }
+
     // "a.b.c" can be the function b.c of the target a.
     void functionsWithDotsInTheirNames()
     {

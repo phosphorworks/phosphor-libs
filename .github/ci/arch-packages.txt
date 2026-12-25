@@ -33,3 +33,5 @@ libpipewire
 # phosphor-ipc tests its completion scripts in each shell.
 fish
 zsh
+# It also reads its man pages with groff.
+groff

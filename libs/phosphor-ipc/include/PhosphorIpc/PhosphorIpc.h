@@ -15,6 +15,7 @@
 #include <PhosphorIpc/IpcProtocol.h>
 #include <PhosphorIpc/IpcReconnectingClient.h>
 #include <PhosphorIpc/IpcRouter.h>
+#include <PhosphorIpc/IpcSchemaFile.h>
 #include <PhosphorIpc/IpcSchemaGenerator.h>
 #include <PhosphorIpc/IpcTarget.h>
 #include <PhosphorIpc/SingleInstanceSocket.h>

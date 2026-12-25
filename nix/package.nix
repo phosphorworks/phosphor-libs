@@ -23,6 +23,7 @@
   pipewire,
   bashInteractive,
   fish,
+  groff,
   git,
   zsh,
   src,
@@ -115,11 +116,13 @@ stdenv.mkDerivation {
   # (cmake/PhosphorTestIsolation.cmake).
   # git: phosphor-packages' tests fetch from Git repositories that they make.
   # The shells: phosphor-ipc tests its completion scripts in each one.
+  # groff: phosphor-ipc reads its man pages with it.
   nativeCheckInputs = [
     bashInteractive
     dbus
     fish
     git
+    groff
     zsh
   ];
 

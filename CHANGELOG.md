@@ -28,6 +28,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   prints a script for bash, zsh or fish, which completes targets, functions, argument names and allowed values from
   the running server. `call` also finds a function with a dot in its name.
   ([workspace#208](https://github.com/phosphorworks/workspace/issues/208))
+- phosphor-ipc: add the build tool `phosphor-ipc-reference`, which makes the reference page and the man page of a program
+  of `PhosphorIpcCli`. It reads the schemas from a file that a test of the app writes with the new `IpcSchemaFile`. A
+  build thus needs no running program. The usage text lists the exit codes one per line.
+  ([workspace#208](https://github.com/phosphorworks/workspace/issues/208))
 - phosphor-ipc: `PhosphorIpcCli` takes `--compact`, `--field PATH` and `--quiet` for the output. `subscribe` takes
   several events and `TARGET.*`, and the options `--count`, `--timeout`, `--initial` and `--reconnect`. The new
   subcommand `batch` reads one call from each line of its input. `IpcEventInfo::query` (`query` in QML and in the

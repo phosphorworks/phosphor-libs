@@ -88,6 +88,7 @@ set(phosphoripccore_public_HDRS
     include/PhosphorIpc/IpcReconnectingClient.h
     include/PhosphorIpc/IpcRouter.h
     include/PhosphorIpc/IpcProtocol.h
+    include/PhosphorIpc/IpcSchemaFile.h
     include/PhosphorIpc/IpcSchemaGenerator.h
     include/PhosphorIpc/SingleInstanceSocket.h
     include/PhosphorIpc/UniqueFd.h
@@ -111,6 +112,7 @@ add_library(PhosphorIpcCore SHARED
     src/ipcrouter.cpp
     src/ipcrouterdetail.h
     src/ipcrouterdispatch.cpp
+    src/ipcschemafile.cpp
     src/ipcschemagenerator.cpp
     src/singleinstancesocket.cpp
 )
@@ -218,6 +220,10 @@ add_library(PhosphorIpcCli SHARED
     src/cli/subcommand_subscribe.cpp
     src/cli/subcommands.h
     src/cli/subcommands_common.cpp
+    src/cli/text.cpp
+    src/cli/text.h
+    src/cli/usage.cpp
+    src/cli/usage.h
 )
 
 add_library(PhosphorIpc::PhosphorIpcCli ALIAS PhosphorIpcCli)
@@ -251,6 +257,37 @@ set_target_properties(PhosphorIpcCli PROPERTIES
     VISIBILITY_INLINES_HIDDEN ON
     UNITY_BUILD OFF
 )
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Reference pages
+# ═══════════════════════════════════════════════════════════════════════════════
+#
+# phosphor-ipc-reference makes the reference page and the man page of a program
+# of PhosphorIpcCli, in the build of its app (README.md). It compiles the
+# sources that it shares with the client and does not link the library, so it
+# runs on QtCore alone, and a changed source rebuilds it and then the pages.
+add_executable(phosphor-ipc-reference
+    tools/phosphor-ipc-reference/main.cpp
+    src/cli/manwriter.cpp
+    src/cli/markdownwriter.cpp
+    src/cli/pagewriter.h
+    src/cli/prose.h
+    src/cli/reference.cpp
+    src/cli/reference.h
+    src/cli/schematext.cpp
+    src/cli/text.cpp
+    src/cli/usage.cpp
+)
+add_executable(PhosphorIpc::phosphor-ipc-reference ALIAS phosphor-ipc-reference)
+target_include_directories(phosphor-ipc-reference PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/cli
+    # phosphoripccli_export.h
+    ${CMAKE_CURRENT_BINARY_DIR}
+)
+target_compile_features(phosphor-ipc-reference PRIVATE cxx_std_23)
+target_link_libraries(phosphor-ipc-reference PRIVATE Qt6::Core)
+set_target_properties(phosphor-ipc-reference PROPERTIES UNITY_BUILD OFF)
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # QML module registrar
@@ -323,6 +360,10 @@ if(NOT DEFINED KDE_INSTALL_BINDIR)
     include(GNUInstallDirs)
     set(KDE_INSTALL_BINDIR ${CMAKE_INSTALL_BINDIR})
 endif()
+if(NOT DEFINED KDE_INSTALL_LIBEXECDIR)
+    include(GNUInstallDirs)
+    set(KDE_INSTALL_LIBEXECDIR ${CMAKE_INSTALL_LIBEXECDIR})
+endif()
 
 if(NOT COMMAND phosphor_install_targets)
     include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/PhosphorSuite.cmake")
@@ -331,6 +372,10 @@ phosphor_install_targets(TARGETS PhosphorIpcCore EXPORT PhosphorIpcTargets)
 phosphor_install_targets(TARGETS PhosphorIpc EXPORT PhosphorIpcTargets)
 phosphor_install_targets(TARGETS PhosphorIpcCli EXPORT PhosphorIpcTargets)
 phosphor_install_static_qml_module(PhosphorIpcQml EXPORT PhosphorIpcTargets)
+# A tool of the build, which no program runs.
+phosphor_install_devel(TARGETS phosphor-ipc-reference EXPORT PhosphorIpcTargets
+    RUNTIME DESTINATION ${KDE_INSTALL_LIBEXECDIR}/phosphor
+)
 
 phosphor_install_devel(FILES ${phosphoripccore_public_HDRS} ${phosphoripc_public_HDRS}
         ${CMAKE_CURRENT_BINARY_DIR}/PhosphorIpc/phosphoripccore_export.h
