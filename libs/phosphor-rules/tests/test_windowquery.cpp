@@ -3,7 +3,10 @@
 
 #include <PhosphorRules/WindowQuery.h>
 
+#include <QSet>
 #include <QTest>
+
+#include <vector>
 
 using namespace PhosphorRules;
 using PhosphorProtocol::WindowType;
@@ -165,6 +168,86 @@ private Q_SLOTS:
         q.windowTag = QStringLiteral("region-editor");
         QCOMPARE(q.valueForField(Field::WindowTag)->toString(), QStringLiteral("region-editor"));
         QVERIFY(q.hasWindow());
+    }
+
+    void testValueForField_eachFieldReadsItsOwnMember()
+    {
+        // Two bool fields with the same value hide a swap. Each case sets one
+        // member and reads every field: only the field of that member changes.
+        struct Case
+        {
+            Field field;
+            WindowQuery query;
+            QVariant expected;
+        };
+        const auto with = [](auto member, const auto& value) {
+            WindowQuery q;
+            q.*member = value;
+            return q;
+        };
+        const QString text = QStringLiteral("text");
+        const std::vector<Case> cases = {
+            {Field::AppId, with(&WindowQuery::appId, text), text},
+            {Field::WindowClass, with(&WindowQuery::windowClass, text), text},
+            {Field::DesktopFile, with(&WindowQuery::desktopFile, text), text},
+            {Field::WindowRole, with(&WindowQuery::windowRole, text), text},
+            {Field::Title, with(&WindowQuery::title, text), text},
+            {Field::Pid, with(&WindowQuery::pid, 7), 7},
+            {Field::WindowType, with(&WindowQuery::windowType, WindowType::Dialog),
+             static_cast<int>(WindowType::Dialog)},
+            {Field::IsSticky, with(&WindowQuery::isSticky, true), true},
+            {Field::IsFullscreen, with(&WindowQuery::isFullscreen, true), true},
+            {Field::IsMinimized, with(&WindowQuery::isMinimized, true), true},
+            {Field::ScreenId, with(&WindowQuery::screenId, text), text},
+            {Field::VirtualDesktop, with(&WindowQuery::virtualDesktop, 7), 7},
+            {Field::Activity, with(&WindowQuery::activity, text), text},
+            {Field::ScreenOrientation, with(&WindowQuery::screenOrientation, text), text},
+            {Field::ColorScheme, with(&WindowQuery::colorScheme, text), text},
+            {Field::ScreenWidth, with(&WindowQuery::screenWidth, 7), 7},
+            {Field::ScreenHeight, with(&WindowQuery::screenHeight, 7), 7},
+            {Field::ScreenAspectRatio, with(&WindowQuery::screenAspectRatio, text), text},
+            {Field::IsMaximized, with(&WindowQuery::isMaximized, true), true},
+            {Field::IsFocused, with(&WindowQuery::isFocused, true), true},
+            {Field::IsTransient, with(&WindowQuery::isTransient, true), true},
+            {Field::IsNotification, with(&WindowQuery::isNotification, true), true},
+            {Field::Width, with(&WindowQuery::width, 7), 7},
+            {Field::Height, with(&WindowQuery::height, 7), 7},
+            {Field::KeepAbove, with(&WindowQuery::keepAbove, true), true},
+            {Field::KeepBelow, with(&WindowQuery::keepBelow, true), true},
+            {Field::SkipTaskbar, with(&WindowQuery::skipTaskbar, true), true},
+            {Field::SkipPager, with(&WindowQuery::skipPager, true), true},
+            {Field::SkipSwitcher, with(&WindowQuery::skipSwitcher, true), true},
+            {Field::IsModal, with(&WindowQuery::isModal, true), true},
+            {Field::HasDecoration, with(&WindowQuery::hasDecoration, true), true},
+            {Field::IsResizable, with(&WindowQuery::isResizable, true), true},
+            {Field::IsMovable, with(&WindowQuery::isMovable, true), true},
+            {Field::IsMaximizable, with(&WindowQuery::isMaximizable, true), true},
+            {Field::PositionX, with(&WindowQuery::positionX, 7), 7},
+            {Field::PositionY, with(&WindowQuery::positionY, 7), 7},
+            {Field::CaptionNormal, with(&WindowQuery::captionNormal, text), text},
+            {Field::WindowTag, with(&WindowQuery::windowTag, text), text},
+        };
+
+        const WindowQuery empty;
+        QSet<Field> covered;
+        for (const Case& c : cases) {
+            covered.insert(c.field);
+            for (const Case& other : cases) {
+                const std::optional<QVariant> value = c.query.valueForField(other.field);
+                const QByteArray where =
+                    fieldToString(c.field).toUtf8() + " set, " + fieldToString(other.field).toUtf8() + " read";
+                if (other.field != c.field) {
+                    QVERIFY2(value == empty.valueForField(other.field), where.constData());
+                    continue;
+                }
+                QVERIFY2(value.has_value(), where.constData());
+                // QVariant compares a bool with an int by value, so the type needs its own check.
+                QCOMPARE(value->typeId(), c.expected.typeId());
+                QCOMPARE(*value, c.expected);
+            }
+        }
+        // A new built-in field needs a case here.
+        QCOMPARE(covered.size(), qsizetype(BuiltinFieldCount));
     }
 
     void testValueForField_screenShapeFields()
