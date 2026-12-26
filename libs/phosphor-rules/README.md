@@ -125,6 +125,18 @@ every registered scope to flag an action that a co-located terminal action cance
 migration is the job of the config layer, never of the library. A malformed rule, or an action of a registered type
 whose params its descriptor rejects, is dropped with a logged diagnostic, and the set still loads.
 
+`RuleStore` is stricter, because a user can edit its file by hand. A rule with a mistake keeps the version that the
+store read or wrote before. When there is none, the store leaves the whole rule out. All other rules count. A save
+writes the wrong entry back unchanged, until the user corrects it or the program changes or removes that rule. The store
+finds the version from before by `id`, so an entry with a broken `id` has none. A key that a rule does not have is no
+mistake, and the next save drops it.
+
+`RuleStore::mistakes()` gives one translated reason for each wrong rule, for
+`PhosphorFsLoader::settingsFileMessage()`. It also tells whether the version from before counts. `RuleSet::mistakes()`
+gives the reasons for a document that no store read. The words are in the translation context `RuleText`. The library
+has no catalog for them. A host that translates its texts adds `src/matchexpression.cpp`, `src/rule.cpp`,
+`src/ruleaction.cpp` and `src/ruleentries.cpp` to the sources of its own catalog.
+
 An action of a type that the process did not register is kept as it is, with a warning, and written back unchanged.
 No evaluator resolves it. Thus a process that registers only part of a vocabulary cannot delete the rest from the
 file.

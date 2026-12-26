@@ -549,6 +549,25 @@ QString settingsFileMessage(const QString& path, const SettingsFileMistake& mist
     return Text::tr("%1, line %2: %3. %4").arg(name, QString::number(mistake.line), mistake.reason, end);
 }
 
+namespace {
+
+/// What the program does about wrong values.
+QString fallbackText(SettingsFallback fallback, bool isOne)
+{
+    switch (fallback) {
+    case SettingsFallback::Current:
+        return isOne ? Text::tr("Keeping the current value.") : Text::tr("Keeping the current values.");
+    case SettingsFallback::LeftOut:
+        //: An entry of a list, such as a rule.
+        return isOne ? Text::tr("Leaving it out.") : Text::tr("Leaving them out.");
+    case SettingsFallback::Defaults:
+        break;
+    }
+    return isOne ? Text::tr("Using the default.") : Text::tr("Using the defaults.");
+}
+
+} // namespace
+
 QString settingsFileMessage(const QString& path, const QStringList& reasons, SettingsFallback fallback)
 {
     if (reasons.isEmpty()) {
@@ -557,19 +576,13 @@ QString settingsFileMessage(const QString& path, const QStringList& reasons, Set
     const QString name = QFileInfo(path).fileName();
     if (reasons.size() == 1) {
         //: %1 is a file name, %2 the reason, %3 what the program does ("Keeping the current value.")
-        return Text::tr("%1: %2. %3", "wrong value")
-            .arg(name, reasons.constFirst(),
-                 fallback == SettingsFallback::Current ? Text::tr("Keeping the current value.")
-                                                       : Text::tr("Using the default."));
+        return Text::tr("%1: %2. %3", "wrong value").arg(name, reasons.constFirst(), fallbackText(fallback, true));
     }
     // A program without a translation shows the source text, which has no plural forms.
     const int others = int(reasons.size() - 1);
     const QString more = others == 1 ? Text::tr("1 more mistake.") : Text::tr("%n more mistakes.", nullptr, others);
     //: %1 is a file name, %2 the first reason, %3 "2 more mistakes.", %4 what the program does
-    return Text::tr("%1: %2. %3 %4")
-        .arg(name, reasons.constFirst(), more,
-             fallback == SettingsFallback::Current ? Text::tr("Keeping the current values.")
-                                                   : Text::tr("Using the defaults."));
+    return Text::tr("%1: %2. %3 %4").arg(name, reasons.constFirst(), more, fallbackText(fallback, false));
 }
 
 } // namespace PhosphorFsLoader

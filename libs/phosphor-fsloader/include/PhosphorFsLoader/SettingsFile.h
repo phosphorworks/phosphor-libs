@@ -31,6 +31,9 @@ enum class SettingsFallback : unsigned char {
     Current,
     /// The defaults, because the program starts and has no settings from before.
     Defaults,
+    /// Nothing. The program starts and leaves the faulty entry of a list out, which has no default. It has a text only
+    /// for wrong values.
+    LeftOut,
 };
 
 /**

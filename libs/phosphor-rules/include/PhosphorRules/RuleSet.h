@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QUuid>
 
 #include <optional>
@@ -96,6 +97,14 @@ public:
     /// individual rules are dropped with a logged diagnostic — the set still
     /// loads. The loaded set's revision is reset to 0.
     static std::optional<RuleSet> fromJson(const QJsonObject& obj);
+
+    /// The mistakes in the content of a rules file, for a message to the user:
+    /// "in the rule \"Browser\", priority must be a whole number". Each of
+    /// them is a translated text without a period, as
+    /// PhosphorFsLoader::settingsFileMessage() takes it. @ref RuleStore keeps
+    /// or leaves out each rule that has one. When the version or the list of
+    /// the rules is wrong, that is the only one.
+    static QStringList mistakes(const QJsonObject& document);
 
     /// Load from @p path (an explicit file path — the library never derives
     /// config locations). Returns nullopt on a missing/unreadable file,

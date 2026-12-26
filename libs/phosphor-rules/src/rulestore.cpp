@@ -5,6 +5,7 @@
 
 #include <PhosphorFsLoader/FileLock.h>
 
+#include "ruleentries.h"
 #include "rulelogging.h"
 
 #include <QDir>
@@ -16,6 +17,10 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSet>
+
+#include <algorithm>
+#include <iterator>
+#include <utility>
 
 namespace PhosphorRules {
 
@@ -35,7 +40,7 @@ enum class DiskRead {
     Unreadable,
 };
 
-DiskRead readRulesDocument(const QString& path, QJsonObject& outRoot, RuleSet& outSet)
+DiskRead readRulesDocument(const QString& path, QJsonObject& outRoot, QList<RuleEntry>& outEntries)
 {
     QFile file(path);
     if (!file.exists()) {
@@ -65,14 +70,133 @@ DiskRead readRulesDocument(const QString& path, QJsonObject& outRoot, RuleSet& o
     }
 
     const QJsonObject rootObj = doc.object();
-    auto parsed = RuleSet::fromJson(rootObj);
-    if (!parsed) {
+    if (const QString mistake = documentMistake(rootObj); !mistake.isEmpty()) {
+        qCWarning(lcRule).noquote() << "RuleStore: refusing" << path << ":" << mistake;
         return DiskRead::Unreadable;
     }
 
     outRoot = rootObj;
-    outSet = std::move(*parsed);
+    outEntries = readRuleEntries(rootObj.value(kKeyRules).toArray());
     return DiskRead::Ok;
+}
+
+const Rule* findRule(const QList<Rule>& rules, const QUuid& id)
+{
+    const auto it = std::ranges::find(rules, id, &Rule::id);
+    return it == rules.cend() ? nullptr : &*it;
+}
+
+/// The rules of a file. An entry with a mistake has its version of @p before,
+/// or none.
+struct FileRules
+{
+    QList<Rule> rules;
+    /// The index of the entries whose rule comes from before, by their id.
+    QHash<QUuid, qsizetype> kept;
+
+    bool keeps(const QUuid& id, qsizetype index) const
+    {
+        return kept.value(id, -1) == index;
+    }
+};
+
+FileRules rulesOfFile(const QList<RuleEntry>& entries, const QList<Rule>& before)
+{
+    QSet<QUuid> used;
+    for (const RuleEntry& entry : entries) {
+        if (entry.rule) {
+            used.insert(entry.id);
+        }
+    }
+    FileRules result;
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        const RuleEntry& entry = entries.at(i);
+        if (entry.rule) {
+            result.rules.append(*entry.rule);
+            continue;
+        }
+        const Rule* const old = entry.id.isNull() || used.contains(entry.id) ? nullptr : findRule(before, entry.id);
+        // The version from before can be from a time when this process did not
+        // know the action yet, so that nothing checked it.
+        if (old && Rule::parse(old->toJson())) {
+            used.insert(entry.id);
+            result.rules.append(*old);
+            result.kept.insert(entry.id, i);
+        }
+    }
+    return result;
+}
+
+QList<RuleMistake> mistakesOf(const QList<RuleEntry>& entries, const FileRules& file)
+{
+    QList<RuleMistake> mistakes;
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        const RuleEntry& entry = entries.at(i);
+        if (!entry.rule) {
+            mistakes.append({.reason = entry.mistake, .keepsRule = file.keeps(entry.id, i)});
+        }
+    }
+    return mistakes;
+}
+
+/// The list for the file: @p merged, and each entry with a mistake as the user
+/// wrote it. The program replaces such an entry when it changed the rule from
+/// the version in @p base, and drops it when it removed the rule.
+QJsonArray entriesForFile(const QList<Rule>& merged, const QList<RuleEntry>& entries, const FileRules& file,
+                          const QList<Rule>& base, const QList<Rule>& ours)
+{
+    struct Item
+    {
+        QUuid id;
+        // The index of an entry that no rule in memory has.
+        qsizetype entry = -1;
+        QJsonValue value;
+    };
+    QList<Item> items;
+    items.reserve(merged.size());
+    for (const Rule& rule : merged) {
+        const Rule* const old = file.kept.contains(rule.id) ? findRule(file.rules, rule.id) : nullptr;
+        items.append({.id = rule.id,
+                      .value = old && *old == rule ? entries.at(file.kept.value(rule.id)).source : rule.toJson()});
+    }
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        const RuleEntry& entry = entries.at(i);
+        if (entry.rule || file.keeps(entry.id, i)) {
+            continue;
+        }
+        if (!entry.id.isNull()) {
+            // A rule can be absent because the store refused it: this process
+            // knows its action only since a later registration. The user did not
+            // remove that one. A removal of such a rule before the next load
+            // leaves the entry too, as nothing tells the two apart here.
+            const Rule* const old = findRule(base, entry.id);
+            const bool isRemoved = old && !findRule(ours, entry.id) && Rule::parse(old->toJson());
+            // Another entry of the file has the rule. Else the program made it.
+            const bool isInFile = findRule(file.rules, entry.id);
+            if (isRemoved || (!isInFile && findRule(merged, entry.id))) {
+                continue;
+            }
+        }
+        // After the entry that it follows in the file.
+        qsizetype at = 0;
+        for (qsizetype before = i - 1; before >= 0 && at == 0; --before) {
+            const RuleEntry& neighbor = entries.at(before);
+            // Only this entry stands for the rule. Another one with its id has an item of its own.
+            const bool hasRule = neighbor.rule || file.keeps(neighbor.id, before);
+            const auto it = std::ranges::find_if(items, [&](const Item& item) {
+                return hasRule ? item.entry < 0 && item.id == neighbor.id : item.entry == before;
+            });
+            if (it != items.end()) {
+                at = std::distance(items.begin(), it) + 1;
+            }
+        }
+        items.insert(at, {.id = entry.id, .entry = i, .value = entry.source});
+    }
+    QJsonArray result;
+    for (const Item& item : std::as_const(items)) {
+        result.append(item.value);
+    }
+    return result;
 }
 
 bool writeRulesAtomically(const QString& path, const QJsonObject& root)
@@ -347,13 +471,14 @@ void RuleStore::load()
     }
 
     QJsonObject rawRoot;
-    RuleSet loaded;
-    const DiskRead read = readRulesDocument(m_filePath, rawRoot, loaded);
+    QList<RuleEntry> entries;
+    const DiskRead read = readRulesDocument(m_filePath, rawRoot, entries);
     m_blankFile = (read == DiskRead::Blank);
 
     RuleSet candidate;
     switch (read) {
     case DiskRead::Missing:
+        m_mistakes.clear();
         if (!m_ruleSet.isEmpty() || !m_baseRules.isEmpty()) {
             // A temporarily missing file on reload (for example a non-atomic
             // replace window) must not wipe an already-loaded rule set. Clear
@@ -383,7 +508,7 @@ void RuleStore::load()
                            << ", revision:" << m_ruleSet.revision() << ") and refusing writes until repaired.";
         return;
     case DiskRead::Blank:
-        if (!m_ruleSet.isEmpty() || !m_baseRules.isEmpty() || m_loadFailed) {
+        if (!m_ruleSet.isEmpty() || !m_baseRules.isEmpty() || !m_mistakes.isEmpty() || m_loadFailed) {
             // Editor in-place truncation over a previously populated store or
             // after a prior load failure: keep the prior rules and refuse
             // destructive saves until the file holds valid JSON again.
@@ -400,8 +525,21 @@ void RuleStore::load()
         break;
     case DiskRead::Ok:
         m_loadFailed = false;
-        candidate = std::move(loaded);
-        m_baseRules = candidate.rules();
+        for (const RuleEntry& entry : std::as_const(entries)) {
+            if (entry.rule) {
+                logValidationIssues(*entry.rule);
+            } else {
+                qCWarning(lcRule).noquote() << "RuleStore: a mistake in" << m_filePath << ":" << entry.mistake;
+            }
+        }
+        // The version from before is the one of the last load or save. Memory can
+        // have a change that no save wrote.
+        {
+            const FileRules file = rulesOfFile(entries, m_baseRules);
+            m_mistakes = mistakesOf(entries, file);
+            m_baseRules = file.rules;
+        }
+        candidate.setRules(m_baseRules);
         qCInfo(lcRule) << "RuleStore: loaded" << candidate.count() << "rules from" << m_filePath;
         break;
     }
@@ -445,7 +583,7 @@ bool RuleStore::saveUnchanged()
     if (m_persisted) {
         // The file can be broken, empty or gone since the last load or save.
         QJsonObject root;
-        RuleSet stored;
+        QList<RuleEntry> stored;
         const DiskRead read = readRulesDocument(m_filePath, root, stored);
         m_persisted = read == DiskRead::Ok || (read != DiskRead::Unreadable && m_ruleSet.isEmpty());
     }
@@ -478,8 +616,8 @@ bool RuleStore::writeRules(const QList<Rule>& rules)
     }
 
     QJsonObject diskRoot;
-    RuleSet diskSet;
-    const DiskRead read = readRulesDocument(m_filePath, diskRoot, diskSet);
+    QList<RuleEntry> diskEntries;
+    const DiskRead read = readRulesDocument(m_filePath, diskRoot, diskEntries);
     if (read == DiskRead::Unreadable) {
         m_loadFailed = true;
         m_persisted = false;
@@ -487,7 +625,7 @@ bool RuleStore::writeRules(const QList<Rule>& rules)
         qCWarning(lcRule) << "RuleStore: refusing to overwrite unreadable" << m_filePath;
         return false;
     }
-    if (read == DiskRead::Blank && !m_baseRules.isEmpty()) {
+    if (read == DiskRead::Blank && (!m_baseRules.isEmpty() || !m_mistakes.isEmpty())) {
         m_loadFailed = true;
         m_persisted = false;
         m_blankFile = true;
@@ -495,17 +633,15 @@ bool RuleStore::writeRules(const QList<Rule>& rules)
         return false;
     }
 
-    const QList<Rule> merged = (read == DiskRead::Ok) ? mergeRules(m_baseRules, rules, diskSet.rules()) : rules;
+    const FileRules disk = rulesOfFile(diskEntries, m_baseRules);
+    const QList<Rule> merged = (read == DiskRead::Ok) ? mergeRules(m_baseRules, rules, disk.rules) : rules;
 
     // Preserve any unknown top-level JSON fields from disk while rewriting the
     // canonical `_version` and `rules` entries.
     QJsonObject outRoot = (read == DiskRead::Ok) ? diskRoot : QJsonObject{};
-    QJsonArray rulesArray;
-    for (const Rule& rule : merged) {
-        rulesArray.append(rule.toJson());
-    }
     outRoot.insert(kKeyVersion, RuleSet::SchemaVersion);
-    outRoot.insert(kKeyRules, rulesArray);
+    const QJsonArray outRules = entriesForFile(merged, diskEntries, disk, m_baseRules, rules);
+    outRoot.insert(kKeyRules, outRules);
 
     if (!writeRulesAtomically(m_filePath, outRoot)) {
         qCWarning(lcRule) << "RuleStore: failed to save" << m_filePath;
@@ -516,6 +652,8 @@ bool RuleStore::writeRules(const QList<Rule>& rules)
     // that the merge took from the file, so subsequent saves before a reload
     // still preserve concurrent disk entries.
     m_baseRules = rules;
+    const QList<RuleEntry> written = readRuleEntries(outRules);
+    m_mistakes = mistakesOf(written, rulesOfFile(written, m_baseRules));
     m_blankFile = false;
     qCDebug(lcRule) << "RuleStore: saved" << merged.size() << "rules to" << m_filePath;
     return true;

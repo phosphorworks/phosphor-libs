@@ -21,12 +21,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
 
 #include <atomic>
+#include <memory>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -54,6 +56,31 @@ private:
         // A distinct screenId yields a distinct context tuple AND a distinct
         // deterministic id.
         return TestHelpers::screenRule(screenId);
+    }
+
+    static Rule named(const QString& screenId, const QString& name)
+    {
+        Rule rule = makeRule(screenId);
+        rule.name = name;
+        return rule;
+    }
+
+    static QJsonObject document(const QJsonArray& rules)
+    {
+        return {{QStringLiteral("_version"), RuleSet::SchemaVersion}, {QStringLiteral("rules"), rules}};
+    }
+
+    static void writeRules(const QTemporaryDir& dir, const QJsonArray& rules)
+    {
+        writeRaw(dir, QString::fromUtf8(QJsonDocument(document(rules)).toJson()));
+    }
+
+    static QJsonArray readRules(const QTemporaryDir& dir)
+    {
+        QFile file(storePathIn(dir));
+        return file.open(QIODevice::ReadOnly)
+            ? QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("rules")).toArray()
+            : QJsonArray{QStringLiteral("cannot open")};
     }
 
     static void writeRaw(const QTemporaryDir& dir, const QString& json)
@@ -999,6 +1026,442 @@ private Q_SLOTS:
         QVERIFY(!store.loadFailed());
         QCOMPARE(store.count(), 1);
         QVERIFY(store.contains(r1.id));
+    }
+
+    // ─── A rule with a mistake ───────────────────────────────────────────
+
+    /// Each mistake refuses the whole rule and tells its reason.
+    void theReasonOfAMistake_data()
+    {
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<QJsonValue>("value");
+        QTest::addColumn<QString>("reason");
+        const auto match = [](const char* json) {
+            return QJsonValue(QJsonDocument::fromJson(json).object());
+        };
+        const auto actions = [](const char* json) {
+            return QJsonValue(QJsonDocument::fromJson(json).array());
+        };
+        QTest::newRow("id") << "id" << QJsonValue(QStringLiteral("x")) << "id must be a UUID";
+        QTest::newRow("name") << "name" << QJsonValue(5) << "name must be a text";
+        QTest::newRow("enabled") << "enabled" << QJsonValue(QStringLiteral("yes")) << "enabled must be true or false";
+        QTest::newRow("priority text") << "priority" << QJsonValue(QStringLiteral("5"))
+                                       << "priority must be a whole number";
+        QTest::newRow("priority fraction") << "priority" << QJsonValue(1.5) << "priority must be a whole number";
+        QTest::newRow("no match") << "match" << QJsonValue(QJsonValue::Undefined) << "match must be between { and }";
+        QTest::newRow("two groups") << "match" << match(R"({"all": [], "any": []})")
+                                    << "all and any cannot be in the same place";
+        QTest::newRow("group and field") << "match" << match(R"({"none": [], "op": "equals"})")
+                                         << "none and op cannot be in the same place";
+        QTest::newRow("group") << "match" << match(R"({"all": 5})") << "all must be a list";
+        QTest::newRow("entry of a group")
+            << "match" << match(R"({"any": [5]})") << "each entry of any must be between { and }";
+        QTest::newRow("no field") << "match" << match(R"({"any": [{}]})") << "field is missing in match";
+        QTest::newRow("no operator") << "match" << match(R"({"field": "appId"})")
+                                     << "op is missing for the field \"appId\"";
+        QTest::newRow("operator") << "match" << match(R"({"field": "appId", "op": "is", "value": "a"})")
+                                  << "the operator \"is\" is unknown";
+        QTest::newRow("no value") << "match" << match(R"({"field": "appId", "op": "equals"})")
+                                  << "value is missing for the field \"appId\"";
+        QTest::newRow("value") << "match" << match(R"({"field": "appId", "op": "regex", "value": "*"})")
+                               << "the operator or the value for the field \"appId\" is not possible";
+        QTest::newRow("field type") << "match" << match(R"({"field": 5})") << "field must be a text";
+        QTest::newRow("bool") << "match" << match(R"({"field": "isMinimized", "op": "equals", "value": "no"})")
+                              << "the operator or the value for the field \"isMinimized\" is not possible";
+        QTest::newRow("enum") << "match"
+                              << match(R"({"all": [{"field": "windowType", "op": "equals", "value": "dialog"}]})")
+                              << "the operator or the value for the field \"windowType\" is not possible";
+        QTest::newRow("list as a text") << "match"
+                                        << match(R"({"field": "title", "op": "equals", "value": ["a", "b"]})")
+                                        << "the operator or the value for the field \"title\" is not possible";
+        QTest::newRow("null as a text") << "match"
+                                        << match(R"({"field": "windowClass", "op": "equals", "value": null})")
+                                        << "the operator or the value for the field \"windowClass\" is not possible";
+        QTest::newRow("no actions") << "actions" << QJsonValue(QJsonValue::Undefined) << "actions must be a list";
+        QTest::newRow("empty actions") << "actions" << actions("[]") << "actions must have an entry";
+        QTest::newRow("action") << "actions" << actions("[5]") << "each entry of actions must be between { and }";
+        QTest::newRow("no type") << "actions" << actions("[{}]") << "type is missing in an action";
+        QTest::newRow("setting") << "actions" << actions(R"([{"type": "setEngineMode", "mode": "a", "mod": 1}])")
+                                 << "the action \"setEngineMode\" has no setting \"mod\"";
+        QTest::newRow("value of an action") << "actions" << actions(R"([{"type": "float"}, {"type": "setEngineMode"}])")
+                                            << "a value of the action \"setEngineMode\" is missing or not possible";
+    }
+    void theReasonOfAMistake()
+    {
+        QFETCH(QString, key);
+        QFETCH(QJsonValue, value);
+        QFETCH(QString, reason);
+        QTemporaryDir dir;
+        const Rule good = makeRule(QStringLiteral("DP-1"));
+        QJsonObject wrong = named(QStringLiteral("DP-2"), QStringLiteral("Browser")).toJson();
+        value.isUndefined() ? wrong.remove(key) : void(wrong.insert(key, value));
+        const QString text = QStringLiteral("in the rule \"Browser\", ") + reason;
+        const QString numbered = QStringLiteral("in rule 2, ") + reason;
+        QCOMPARE(RuleSet::mistakes(document({good.toJson(), wrong})),
+                 QStringList{key == QLatin1String("name") ? numbered : text});
+        writeRules(dir, {good.toJson(), wrong});
+        RuleStore store(storePathIn(dir));
+        QVERIFY(!store.loadFailed());
+        QCOMPARE(store.ruleSet().rules(), QList<Rule>{good});
+        QCOMPARE(store.mistakes(), (QList<RuleMistake>{{key == QLatin1String("name") ? numbered : text, false}}));
+        // A save of another rule leaves the entry as it is, in its place.
+        const Rule added = makeRule(QStringLiteral("DP-3"));
+        QVERIFY(store.addRule(added));
+        QCOMPARE(readRules(dir), (QJsonArray{good.toJson(), wrong, added.toJson()}));
+        QCOMPARE(RuleStore(storePathIn(dir)).ruleSet().rules(), (QList<Rule>{good, added}));
+    }
+
+    void noMistake()
+    {
+        const QJsonObject rule = makeRule(QStringLiteral("DP-1")).toJson();
+        QCOMPARE(RuleSet::mistakes(document({rule})), QStringList());
+        QCOMPARE(RuleSet::mistakes({{QStringLiteral("_version"), 4}}), QStringList());
+        // An action of a part that this process does not have is no mistake.
+        QJsonObject other = rule;
+        other.insert(QStringLiteral("actions"), QJsonArray{QJsonObject{{QStringLiteral("type"), QStringLiteral("x")}}});
+        QCOMPARE(RuleSet::mistakes(document({other})), QStringList());
+        // The same for a field.
+        other = rule;
+        other.insert(QStringLiteral("match"),
+                     QJsonObject{{QStringLiteral("field"), QStringLiteral("x")},
+                                 {QStringLiteral("op"), QStringLiteral("equals")},
+                                 {QStringLiteral("value"), 1}});
+        QCOMPARE(RuleSet::mistakes(document({other})), QStringList());
+        QCOMPARE(RuleSet::mistakes({{QStringLiteral("_version"), 3}}),
+                 QStringList{QStringLiteral("_version must be 4")});
+        QCOMPARE(RuleSet::mistakes({{QStringLiteral("_version"), 4}, {QStringLiteral("rules"), 5}}),
+                 QStringList{QStringLiteral("rules must be a list")});
+        QCOMPARE(RuleSet::mistakes(document({5, rule, rule})),
+                 (QStringList{QStringLiteral("in rule 1, the text must be between { and }"),
+                              QStringLiteral("in the rule \"DP-1\", id is the same as in another rule")}));
+    }
+
+    /// The version from before stays, and the other changes of the same save count.
+    void aMistakeKeepsTheRuleFromBefore()
+    {
+        QTemporaryDir dir;
+        const Rule one = makeRule(QStringLiteral("DP-1"));
+        const Rule two = makeRule(QStringLiteral("DP-2"));
+        writeRules(dir, {one.toJson(), two.toJson()});
+        RuleStore store(storePathIn(dir));
+        QSignalSpy spy(&store, &RuleStore::rulesChanged);
+        QJsonObject wrong = one.toJson();
+        wrong.insert(QStringLiteral("priority"), QStringLiteral("high"));
+        wrong.insert(QStringLiteral("name"), QStringLiteral("Other"));
+        Rule changed = two;
+        changed.enabled = false;
+        writeRules(dir, {wrong, changed.toJson()});
+        store.load();
+        QCOMPARE(store.ruleSet().rules(), (QList<Rule>{one, changed}));
+        QCOMPARE(spy.count(), 1);
+        const RuleMistake kept{QStringLiteral("in the rule \"Other\", priority must be a whole number"), true};
+        QCOMPARE(store.mistakes(), QList<RuleMistake>{kept});
+        store.load();
+        QCOMPARE(spy.count(), 1);
+
+        // Another writer, which started with the mistake, keeps the entry too.
+        RuleStore other(storePathIn(dir));
+        QCOMPARE(other.ruleSet().rules(), QList<Rule>{changed});
+        const Rule three = makeRule(QStringLiteral("DP-3"));
+        QVERIFY(other.addRule(three));
+        QCOMPARE(readRules(dir), (QJsonArray{wrong, changed.toJson(), three.toJson()}));
+        store.load();
+        QCOMPARE(store.ruleSet().rules(), (QList<Rule>{one, changed, three}));
+
+        // A save for another reason, also before the program read the mistake.
+        QVERIFY(store.setRuleEnabled(two.id, true));
+        QCOMPARE(readRules(dir), (QJsonArray{wrong, two.toJson(), three.toJson()}));
+        wrong.insert(QStringLiteral("priority"), QStringLiteral("higher"));
+        writeRules(dir, {wrong, two.toJson(), three.toJson()});
+        QVERIFY(store.commitAllRules({three, one, two}));
+        QCOMPARE(readRules(dir), (QJsonArray{three.toJson(), wrong, two.toJson()}));
+
+        // The user corrects it.
+        Rule corrected = one;
+        corrected.priority = one.priority + 7;
+        writeRules(dir, {corrected.toJson(), two.toJson()});
+        store.load();
+        QCOMPARE(store.ruleSet().rules(), (QList<Rule>{corrected, two}));
+    }
+
+    /// A change of the rule in the program takes the place of the entry, and a removal removes it.
+    void aChangeOfTheProgramReplacesTheMistake()
+    {
+        QTemporaryDir dir;
+        const Rule one = makeRule(QStringLiteral("DP-1"));
+        const Rule two = makeRule(QStringLiteral("DP-2"));
+        QJsonObject wrong = one.toJson();
+        wrong.insert(QStringLiteral("actions"), 5);
+        const auto withMistake = [&] {
+            writeRules(dir, {one.toJson(), two.toJson()});
+            auto store = std::make_unique<RuleStore>(storePathIn(dir));
+            writeRules(dir, {wrong, two.toJson()});
+            store->load();
+            return store;
+        };
+        auto store = withMistake();
+        QVERIFY(store->setRulePriority(one.id, one.priority + 3));
+        Rule changed = one;
+        changed.priority += 3;
+        QCOMPARE(readRules(dir), (QJsonArray{changed.toJson(), two.toJson()}));
+
+        store = withMistake();
+        QVERIFY(store->removeRule(one.id));
+        QCOMPARE(readRules(dir), QJsonArray{two.toJson()});
+
+        // The program makes the rule that the start left out.
+        writeRules(dir, {wrong, two.toJson()});
+        store = std::make_unique<RuleStore>(storePathIn(dir));
+        QCOMPARE(store->ruleSet().rules(), QList<Rule>{two});
+        QVERIFY(store->addRule(one));
+        QCOMPARE(readRules(dir), (QJsonArray{two.toJson(), one.toJson()}));
+    }
+
+    void twoEntriesWithOneId()
+    {
+        QTemporaryDir dir;
+        const Rule one = makeRule(QStringLiteral("DP-1"));
+        Rule second = one;
+        second.name = QStringLiteral("Second");
+        QJsonObject wrong = one.toJson();
+        wrong.insert(QStringLiteral("enabled"), 1);
+        writeRules(dir, {one.toJson()});
+        RuleStore store(storePathIn(dir));
+        // The good entry counts, also after a wrong one.
+        writeRules(dir, {wrong, second.toJson(), one.toJson()});
+        store.load();
+        QCOMPARE(store.ruleSet().rules(), QList<Rule>{second});
+        const Rule two = makeRule(QStringLiteral("DP-2"));
+        QVERIFY(store.addRule(two));
+        QCOMPARE(readRules(dir), (QJsonArray{wrong, second.toJson(), one.toJson(), two.toJson()}));
+        // Without this, the next read would bring the removed rule back.
+        QVERIFY(store.removeRule(one.id));
+        QCOMPARE(readRules(dir), QJsonArray{two.toJson()});
+    }
+
+    /// The store can read the file before a part of the program registers its actions.
+    void aRuleThatNothingCheckedIsNotKept()
+    {
+        QTemporaryDir dir;
+        const QString type = QStringLiteral("lateAction");
+        QJsonObject rule = makeRule(QStringLiteral("DP-1")).toJson();
+        rule.insert(QStringLiteral("actions"), QJsonArray{QJsonObject{{QStringLiteral("type"), type}}});
+        writeRules(dir, {rule});
+        RuleStore store(storePathIn(dir));
+        QCOMPARE(store.count(), 1);
+        const auto unregister = qScopeGuard([&type] {
+            ActionRegistry::instance().unregisterAction(type);
+        });
+        ActionRegistry::instance().registerAction({.type = type,
+                                                   .slotFor =
+                                                       [](const QJsonObject&) {
+                                                           return QStringLiteral("late");
+                                                       },
+                                                   .validate =
+                                                       [](const QJsonObject& params) {
+                                                           return params.contains(QLatin1String("value"));
+                                                       }});
+        // A save before the next load refuses the rule and leaves its entry in the file.
+        const Rule two = makeRule(QStringLiteral("DP-2"));
+        QList<Rule> all = store.ruleSet().rules();
+        all.append(two);
+        QVERIFY(store.setAllRules(all));
+        QCOMPARE(store.ruleSet().rules(), QList<Rule>{two});
+        QCOMPARE(readRules(dir), (QJsonArray{rule, two.toJson()}));
+        writeRules(dir, {rule});
+        store.load();
+        QCOMPARE(store.count(), 0);
+        QVERIFY(store.addRule(makeRule(QStringLiteral("DP-2"))));
+        QCOMPARE(readRules(dir).at(0), QJsonValue(rule));
+    }
+
+    /// No rule can be read, so nothing changes and no save removes the file.
+    void aListThatIsNoList()
+    {
+        QTemporaryDir dir;
+        const Rule one = makeRule(QStringLiteral("DP-1"));
+        writeRules(dir, {one.toJson()});
+        RuleStore store(storePathIn(dir));
+        writeRaw(dir, QStringLiteral(R"({"_version": 4, "rules": {}})"));
+        store.load();
+        QVERIFY(store.loadFailed());
+        QCOMPARE(store.ruleSet().rules(), QList<Rule>{one});
+        QVERIFY(!store.commitAllRules({}));
+    }
+
+    /// Each wrong entry stays after its neighbor, also after a second save.
+    void theOrderOfWrongEntries()
+    {
+        QTemporaryDir dir;
+        const Rule one = makeRule(QStringLiteral("DP-1"));
+        const Rule two = makeRule(QStringLiteral("DP-2"));
+        const auto wrong = [](Rule rule, const QString& name) {
+            rule.name = name;
+            QJsonObject object = rule.toJson();
+            object.insert(QStringLiteral("enabled"), 1);
+            return object;
+        };
+        const QJsonObject other = wrong(makeRule(QStringLiteral("DP-3")), QStringLiteral("other"));
+        const QJsonObject first = wrong(one, QStringLiteral("a"));
+        const QJsonObject second = wrong(one, QStringLiteral("b"));
+        const auto check = [&](RuleStore& store, const QJsonArray& before) {
+            QVERIFY(store.addRule(two));
+            QJsonArray withTwo = before;
+            withTwo.append(two.toJson());
+            QCOMPARE(readRules(dir), withTwo);
+            QVERIFY(store.removeRule(two.id));
+            QCOMPARE(readRules(dir), before);
+        };
+        const QJsonArray good{5, one.toJson(), first, other, second, second, 6};
+        writeRules(dir, good);
+        RuleStore store(storePathIn(dir));
+        check(store, good);
+        // The first wrong entry has the version from before.
+        const QJsonArray kept{first, first, second, other};
+        writeRules(dir, kept);
+        store.load();
+        QCOMPARE(store.ruleSet().rules(), QList<Rule>{one});
+        QList<bool> keeps;
+        for (const RuleMistake& mistake : store.mistakes()) {
+            keeps.append(mistake.keepsRule);
+        }
+        QCOMPARE(keeps, (QList<bool>{true, false, false, false}));
+        check(store, kept);
+    }
+
+    /// A new wrong rule, and one whose id the user broke, have no version from before.
+    void aWrongRuleWithoutAVersionFromBefore()
+    {
+        QTemporaryDir dir;
+        const Rule one = makeRule(QStringLiteral("DP-1"));
+        const Rule two = makeRule(QStringLiteral("DP-2"));
+        writeRules(dir, {one.toJson(), two.toJson()});
+        RuleStore store(storePathIn(dir));
+        QJsonObject noId = one.toJson();
+        noId.insert(QStringLiteral("id"), QStringLiteral("broken"));
+        QJsonObject added = makeRule(QStringLiteral("DP-3")).toJson();
+        added.insert(QStringLiteral("actions"), QJsonArray());
+        writeRules(dir, {noId, two.toJson(), added});
+        store.load();
+        QCOMPARE(store.ruleSet().rules(), QList<Rule>{two});
+        QCOMPARE(store.mistakes().size(), 2);
+        QVERIFY(!store.mistakes().at(0).keepsRule);
+        QVERIFY(!store.mistakes().at(1).keepsRule);
+        QVERIFY(store.setRuleEnabled(two.id, false));
+        QCOMPARE(readRules(dir).at(0), QJsonValue(noId));
+        QCOMPARE(readRules(dir).at(2), QJsonValue(added));
+        QCOMPARE(store.mistakes().size(), 2);
+        writeRules(dir, {two.toJson()});
+        store.load();
+        QVERIFY(store.mistakes().isEmpty());
+    }
+
+    /// One program removes the rule while its entry is wrong. The other one must not bring it back.
+    void aRemovedWrongRuleStaysRemoved()
+    {
+        QTemporaryDir dir;
+        const Rule one = makeRule(QStringLiteral("DP-1"));
+        const Rule two = makeRule(QStringLiteral("DP-2"));
+        writeRules(dir, {one.toJson(), two.toJson()});
+        RuleStore store(storePathIn(dir));
+        RuleStore other(storePathIn(dir));
+        QJsonObject wrong = one.toJson();
+        wrong.insert(QStringLiteral("enabled"), 1);
+        writeRules(dir, {wrong, two.toJson()});
+        store.load();
+        QVERIFY(store.removeRule(one.id));
+        QVERIFY(other.setRuleEnabled(two.id, false));
+        Rule changed = two;
+        changed.enabled = false;
+        QCOMPARE(readRules(dir), QJsonArray{changed.toJson()});
+    }
+
+    /// The editor empties the file before it writes it, so the text of the user is not gone yet.
+    void anEmptyFileAfterOnlyWrongRules()
+    {
+        QTemporaryDir dir;
+        writeRules(dir, {5});
+        RuleStore store(storePathIn(dir));
+        QCOMPARE(store.count(), 0);
+        writeRaw(dir, QString());
+        QVERIFY(!store.commitAllRules({makeRule(QStringLiteral("DP-1"))}));
+        QCOMPARE(QFileInfo(storePathIn(dir)).size(), 0);
+        store.load();
+        QVERIFY(store.loadFailed());
+    }
+
+    void aFailedSaveKeepsTheMistake()
+    {
+        if (::geteuid() == 0) {
+            QSKIP("root writes into a read-only folder");
+        }
+        QTemporaryDir dir;
+        const Rule one = makeRule(QStringLiteral("DP-1"));
+        const Rule two = makeRule(QStringLiteral("DP-2"));
+        writeRules(dir, {one.toJson()});
+        RuleStore store(storePathIn(dir));
+        QJsonObject wrong = one.toJson();
+        wrong.insert(QStringLiteral("enabled"), 1);
+        writeRules(dir, {wrong});
+        store.load();
+        const QList<RuleMistake> mistakes = store.mistakes();
+        QCOMPARE(mistakes.size(), 1);
+        // With the lock file in place, the write is the step that fails.
+        QFile lock(storePathIn(dir) + QStringLiteral(".lock"));
+        QVERIFY(lock.open(QIODevice::WriteOnly));
+        lock.close();
+        const auto allowed = QFile::permissions(dir.path());
+        QVERIFY(QFile::setPermissions(dir.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        const bool isWritten = store.commitAllRules({one, two});
+        QVERIFY(QFile::setPermissions(dir.path(), allowed));
+        QVERIFY(!isWritten);
+        QCOMPARE(readRules(dir), QJsonArray{wrong});
+        QCOMPARE(store.ruleSet().rules(), QList<Rule>{one});
+        QCOMPARE(store.mistakes(), mistakes);
+        QVERIFY(store.commitAllRules({one, two}));
+        QCOMPARE(readRules(dir), (QJsonArray{wrong, two.toJson()}));
+    }
+
+    /// The next read would refuse it.
+    void aParamThatTheActionDoesNotHave()
+    {
+        QTemporaryDir dir;
+        RuleStore store(storePathIn(dir));
+        Rule rule = makeRule(QStringLiteral("DP-1"));
+        rule.actions[0].params.insert(QStringLiteral("mod"), 1);
+        QVERIFY(!rule.isValid());
+        QVERIFY(!store.addRule(rule));
+        // The same for a value that the evaluation would read as false.
+        rule = makeRule(QStringLiteral("DP-1"));
+        rule.match = MatchExpression::makeLeaf(Field::IsMinimized, Operator::Equals, QStringLiteral("no"));
+        QVERIFY(!store.addRule(rule));
+        rule.match = MatchExpression::makeLeaf(Field::IsMinimized, Operator::Equals, QStringLiteral("True"));
+        QVERIFY(store.addRule(rule));
+        store.load();
+        QCOMPARE(store.count(), 1);
+    }
+
+    /// The other readers of a rule stay as they were.
+    void theLenientLoader()
+    {
+        const Rule rule = makeRule(QStringLiteral("DP-1"));
+        QJsonObject object = rule.toJson();
+        object.insert(QStringLiteral("enabled"), QStringLiteral("no"));
+        object.insert(QStringLiteral("priority"), 1.5);
+        QJsonArray actions = object.value(QStringLiteral("actions")).toArray();
+        actions.prepend(5);
+        actions.prepend(QJsonObject{{QStringLiteral("type"), QStringLiteral("setEngineMode")}});
+        object.insert(QStringLiteral("actions"), actions);
+        QVERIFY(!Rule::parse(object));
+        const auto loaded = Rule::fromJson(object);
+        QVERIFY(loaded);
+        QVERIFY(loaded->enabled);
+        QCOMPARE(loaded->priority, 0);
+        QCOMPARE(loaded->actions, rule.actions);
+        const QJsonObject wrongValue{{QStringLiteral("field"), QStringLiteral("isMinimized")},
+                                     {QStringLiteral("op"), QStringLiteral("equals")},
+                                     {QStringLiteral("value"), QStringLiteral("no")}};
+        QVERIFY(MatchExpression::fromJson(wrongValue));
     }
 };
 

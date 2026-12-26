@@ -7,6 +7,7 @@
 #include <QJsonValue>
 
 #include "rulelogging.h"
+#include "rulestext.h"
 
 #include <algorithm>
 
@@ -48,14 +49,23 @@ QJsonObject RuleAction::toJson() const
 
 std::optional<RuleAction> RuleAction::fromJson(const QJsonObject& obj)
 {
-    const QString type = obj.value(kKeyType).toString();
-    if (type.isEmpty()) {
-        qCWarning(lcRule) << "Action object has no `type` — dropping action.";
+    auto parsed = parse(obj);
+    if (!parsed) {
+        qCWarning(lcRule).noquote() << "RuleAction: dropping the action:" << parsed.error();
         return std::nullopt;
     }
-    if (!ActionRegistry::instance().isRegistered(type)) {
-        qCWarning(lcRule) << "Action type is not registered — dropping action. type:" << type;
-        return std::nullopt;
+    return *std::move(parsed);
+}
+
+std::expected<RuleAction, QString> RuleAction::parse(const QJsonObject& obj)
+{
+    const QString type = obj.value(kKeyType).toString();
+    if (type.isEmpty()) {
+        return std::unexpected(RuleText::tr("type is missing in an action"));
+    }
+    const auto descriptor = ActionRegistry::instance().descriptor(type);
+    if (!descriptor) {
+        return std::unexpected(RuleText::tr("the action \"%1\" is unknown").arg(type));
     }
     RuleAction action;
     action.type = type;
@@ -67,28 +77,12 @@ std::optional<RuleAction> RuleAction::fromJson(const QJsonObject& obj)
     // a stale-schema payload; silently retaining it would let a misspelled
     // key sit inertly in the rule store forever. A descriptor with an empty
     // `allowedKeys` set opts out (free-form params).
-    const auto descriptor = ActionRegistry::instance().descriptor(type);
-    if (descriptor && !descriptor->allowedKeys.isEmpty()) {
-        // Iterate via const-iterator rather than `keys()` to avoid the
-        // per-call QStringList allocation `QJsonObject::keys()` does.
-        // The per-key `allowedKeys.contains(...)` lookup is O(M) over a
-        // QStringList — acceptable at the built-in scale (M ≤ 3 allowed
-        // keys × K ≤ 3 params = 9 string compares per action load) and
-        // faster in practice than the QSet alternative at these sizes.
-        // If a future descriptor grows allowedKeys beyond a handful,
-        // switch the field type to QSet<QString> in ActionDescriptor.
-        for (auto it = action.params.constBegin(); it != action.params.constEnd(); ++it) {
-            if (!descriptor->allowedKeys.contains(it.key())) {
-                qCWarning(lcRule) << "Action params carry an unexpected key — dropping action. type:" << type
-                                  << "key:" << it.key();
-                return std::nullopt;
-            }
-        }
+    if (const auto key = ActionRegistry::instance().undeclaredParam(action)) {
+        return std::unexpected(RuleText::tr("the action \"%1\" has no setting \"%2\"").arg(type, *key));
     }
 
     if (!ActionRegistry::instance().validate(action)) {
-        qCWarning(lcRule) << "Action params failed descriptor validation — dropping action. type:" << type;
-        return std::nullopt;
+        return std::unexpected(RuleText::tr("a value of the action \"%1\" is missing or not possible").arg(type));
     }
     return action;
 }
@@ -143,6 +137,20 @@ bool ActionRegistry::isTerminal(const RuleAction& action) const
 {
     const auto it = m_descriptors.constFind(action.type);
     return it != m_descriptors.constEnd() && it->terminal;
+}
+
+std::optional<QString> ActionRegistry::undeclaredParam(const RuleAction& action) const
+{
+    const auto it = m_descriptors.constFind(action.type);
+    if (it == m_descriptors.constEnd() || it->allowedKeys.isEmpty()) {
+        return std::nullopt;
+    }
+    for (auto param = action.params.constBegin(); param != action.params.constEnd(); ++param) {
+        if (!it->allowedKeys.contains(param.key())) {
+            return param.key();
+        }
+    }
+    return std::nullopt;
 }
 
 bool ActionRegistry::validate(const RuleAction& action) const

@@ -9,6 +9,7 @@
 #include <QJsonValue>
 #include <QSaveFile>
 
+#include "ruleentries.h"
 #include "rulelogging.h"
 
 namespace PhosphorRules {
@@ -162,22 +163,27 @@ std::optional<RuleSet> RuleSet::fromJson(const QJsonObject& obj)
             qCWarning(lcRule) << "RuleSet::fromJson: dropping rule with a duplicate id:" << rule->id.toString();
             continue;
         }
-        // Semantic compatibility check — distinct from `Rule::fromJson`'s
-        // structural validation. The rule is kept even on issue: a hand-edited
-        // store can legitimately carry an action/match mismatch the user wants
-        // to see (and fix from the settings UI) rather than have silently
-        // dropped. Settings re-runs the same check to badge the offending rule.
-        for (const ValidationIssue& issue : rule->validationIssues()) {
-            qCWarning(lcRule).nospace() << "RuleSet::fromJson: rule has a validation issue — keeping the rule. id: "
-                                        << rule->id.toString() << " action index: " << issue.actionIndex
-                                        << " action type: " << issue.actionType << " message: " << issue.message;
-        }
+        logValidationIssues(*rule);
         set.m_idIndex.insert(rule->id, static_cast<int>(set.m_rules.size()));
         set.m_rules.append(*rule);
     }
     // A freshly loaded set starts at revision 0 — the load is the baseline.
     set.m_revision = 0;
     return set;
+}
+
+QStringList RuleSet::mistakes(const QJsonObject& document)
+{
+    if (const QString mistake = documentMistake(document); !mistake.isEmpty()) {
+        return {mistake};
+    }
+    QStringList mistakes;
+    for (const RuleEntry& entry : readRuleEntries(document.value(kKeyRules).toArray())) {
+        if (!entry.rule) {
+            mistakes.append(entry.mistake);
+        }
+    }
+    return mistakes;
 }
 
 std::optional<RuleSet> RuleSet::loadFromFile(const QString& path)

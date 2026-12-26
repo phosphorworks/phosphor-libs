@@ -8,6 +8,7 @@
 #include <QJsonValue>
 
 #include "rulelogging.h"
+#include "rulestext.h"
 
 #include <algorithm>
 
@@ -26,12 +27,51 @@ constexpr QLatin1StringView kKeyType{"type"};
 
 } // namespace
 
+namespace {
+
+/// The field of a leaf whose value has a type that the evaluation would read as
+/// false, 0 or an empty text. MatchExpression::isValid() checks the numbers.
+std::optional<QString> fieldWithWrongValue(const MatchExpression& match)
+{
+    if (match.isOpaque()) {
+        return std::nullopt;
+    }
+    if (match.kind() != MatchExpression::Kind::Leaf) {
+        for (const MatchExpression& child : match.children()) {
+            if (auto field = fieldWithWrongValue(child)) {
+                return field;
+            }
+        }
+        return std::nullopt;
+    }
+    const auto& predicate = match.predicate();
+    const std::optional<FieldType> type = fieldType(predicate.field);
+    const QString text = predicate.value.toString();
+    bool isRight = true;
+    if (type == FieldType::Bool) {
+        // The words and numbers that toBool() reads as the user means them.
+        isRight = predicate.value.metaType().id() == QMetaType::Bool
+            || QStringList{QStringLiteral("true"), QStringLiteral("false"), QStringLiteral("0"), QStringLiteral("1")}
+                   .contains(text, Qt::CaseInsensitive);
+    } else if (type == FieldType::Enum) {
+        predicate.value.toInt(&isRight);
+        isRight = isRight && predicate.value.toDouble() == predicate.value.toInt();
+    } else if (type == FieldType::String) {
+        // A number has a text. A list, an object and null have none.
+        isRight = !text.isEmpty() || predicate.value.metaType().id() == QMetaType::QString;
+    }
+    return isRight ? std::nullopt : std::optional(fieldToString(predicate.field));
+}
+
+} // namespace
+
 bool Rule::isValid() const
 {
     if (id.isNull()) {
         return false;
     }
-    if (!match.isValid()) {
+    // The strict loader refuses such a value, so a store must not write one.
+    if (!match.isValid() || fieldWithWrongValue(match)) {
         return false;
     }
     // Reject zero-action rules — `Rule::fromJson` already drops them
@@ -51,7 +91,8 @@ bool Rule::isValid() const
         }
         // An action of an unregistered type is opaque: the rule keeps it and
         // writes it back, and no evaluator resolves it (see fromJson).
-        if (registry.isRegistered(action.type) && !registry.validate(action)) {
+        // The loader refuses an undeclared param, so a store must not write one.
+        if (registry.isRegistered(action.type) && (!registry.validate(action) || registry.undeclaredParam(action))) {
             return false;
         }
     }
@@ -197,14 +238,33 @@ QJsonObject Rule::toJson() const
     return o;
 }
 
-std::optional<Rule> Rule::fromJson(const QJsonObject& obj)
+namespace {
+
+/// An action of an unregistered type, as it is. This process may register only
+/// part of the vocabulary; dropping the action here would delete it from the
+/// file at the next save.
+std::optional<RuleAction> opaqueAction(const QJsonObject& obj, const QUuid& ruleId)
+{
+    const QString type = obj.value(kKeyType).toString();
+    if (type.isEmpty() || ActionRegistry::instance().isRegistered(type)) {
+        return std::nullopt;
+    }
+    qCWarning(lcRule) << "Rule action type is not registered — keeping it unresolved. type:" << type
+                      << "rule id:" << ruleId.toString();
+    RuleAction opaque;
+    opaque.type = type;
+    opaque.params = obj;
+    opaque.params.remove(kKeyType);
+    return opaque;
+}
+
+/// The fields and the match, without the actions.
+std::expected<Rule, QString> ruleWithoutActions(const QJsonObject& obj)
 {
     Rule rule;
-
     rule.id = QUuid::fromString(obj.value(kKeyId).toString());
     if (rule.id.isNull()) {
-        qCWarning(lcRule) << "Rule has a missing/invalid id — dropping rule. name:" << obj.value(kKeyName).toString();
-        return std::nullopt;
+        return std::unexpected(RuleText::tr("id must be a UUID"));
     }
     rule.name = obj.value(kKeyName).toString();
     // `enabled` defaults to true when absent — a rule with no flag is on.
@@ -214,52 +274,100 @@ std::optional<Rule> Rule::fromJson(const QJsonObject& obj)
 
     const QJsonValue matchValue = obj.value(kKeyMatch);
     if (!matchValue.isObject()) {
-        qCWarning(lcRule) << "Rule has a non-object `match` — dropping rule. id:" << rule.id.toString();
-        return std::nullopt;
+        return std::unexpected(RuleText::tr("match must be between { and }"));
     }
-    const auto match = MatchExpression::fromJson(matchValue.toObject());
+    auto match = MatchExpression::parse(matchValue.toObject());
     if (!match) {
-        qCWarning(lcRule) << "Rule has a malformed `match` expression — dropping rule. id:" << rule.id.toString();
+        return std::unexpected(match.error());
+    }
+    rule.match = *std::move(match);
+    return rule;
+}
+
+} // namespace
+
+std::optional<Rule> Rule::fromJson(const QJsonObject& obj)
+{
+    auto rule = ruleWithoutActions(obj);
+    if (!rule) {
+        qCWarning(lcRule).noquote() << "Rule: dropping the rule" << obj.value(kKeyId).toString()
+                                    << obj.value(kKeyName).toString() << ":" << rule.error();
         return std::nullopt;
     }
-    rule.match = *match;
 
     // Individual malformed actions are dropped (with a diagnostic) rather
     // than dropping the whole rule — a rule may still be partly useful.
-    const QJsonValue actionsValue = obj.value(kKeyActions);
-    if (actionsValue.isArray()) {
-        for (const QJsonValue& v : actionsValue.toArray()) {
-            if (!v.isObject()) {
-                qCWarning(lcRule) << "Rule action is not an object — dropping action. rule id:" << rule.id.toString();
-                continue;
-            }
-            const QJsonObject actionObject = v.toObject();
-            const QString type = actionObject.value(kKeyType).toString();
-            if (!type.isEmpty() && !ActionRegistry::instance().isRegistered(type)) {
-                // Keep it as it is. This process may register only part of the
-                // vocabulary; dropping the action here would delete it from
-                // the file at the next save.
-                qCWarning(lcRule) << "Rule action type is not registered — keeping it unresolved. type:" << type
-                                  << "rule id:" << rule.id.toString();
-                RuleAction opaque;
-                opaque.type = type;
-                opaque.params = actionObject;
-                opaque.params.remove(kKeyType);
-                rule.actions.append(opaque);
-                continue;
-            }
-            const auto action = RuleAction::fromJson(actionObject);
-            if (!action) {
-                continue;
-            }
-            rule.actions.append(*action);
+    for (const QJsonValue& v : obj.value(kKeyActions).toArray()) {
+        if (!v.isObject()) {
+            qCWarning(lcRule) << "Rule action is not an object — dropping action. rule id:" << rule->id.toString();
+            continue;
+        }
+        auto action = opaqueAction(v.toObject(), rule->id);
+        if (!action) {
+            action = RuleAction::fromJson(v.toObject());
+        }
+        if (action) {
+            rule->actions.append(*action);
         }
     }
     // A rule with zero loadable actions is inert — drop it so the set stays
     // free of dead weight, mirroring the strict-loader discipline.
-    if (rule.actions.isEmpty()) {
-        qCWarning(lcRule) << "Rule has no valid actions — dropping rule. id:" << rule.id.toString();
+    if (rule->actions.isEmpty()) {
+        qCWarning(lcRule) << "Rule has no valid actions — dropping rule. id:" << rule->id.toString();
         return std::nullopt;
+    }
+    return *std::move(rule);
+}
+
+std::expected<Rule, QString> Rule::parse(const QJsonObject& obj)
+{
+    auto rule = ruleWithoutActions(obj);
+    if (!rule) {
+        return rule;
+    }
+    const auto isWrong = [&obj](QLatin1StringView key, QJsonValue::Type type) {
+        const QJsonValue value = obj.value(key);
+        return !value.isUndefined() && value.type() != type;
+    };
+    if (isWrong(kKeyName, QJsonValue::String)) {
+        return std::unexpected(RuleText::tr("%1 must be a text").arg(kKeyName));
+    }
+    for (const QLatin1StringView flag : {kKeyEnabled, kKeyManaged}) {
+        if (isWrong(flag, QJsonValue::Bool)) {
+            return std::unexpected(RuleText::tr("%1 must be true or false").arg(flag));
+        }
+    }
+    // toInt() gives the default for a fraction and for a number outside of int.
+    const QJsonValue priority = obj.value(kKeyPriority);
+    if (!priority.isUndefined() && priority.toInt(0) != priority.toInt(1)) {
+        return std::unexpected(RuleText::tr("%1 must be a whole number").arg(kKeyPriority));
+    }
+
+    if (const auto field = fieldWithWrongValue(rule->match)) {
+        return std::unexpected(
+            RuleText::tr("the operator or the value for the field \"%1\" is not possible").arg(*field));
+    }
+
+    const QJsonValue actions = obj.value(kKeyActions);
+    if (!actions.isArray()) {
+        return std::unexpected(RuleText::tr("%1 must be a list").arg(kKeyActions));
+    }
+    for (const QJsonValue& v : actions.toArray()) {
+        if (!v.isObject()) {
+            return std::unexpected(RuleText::tr("each entry of %1 must be between { and }").arg(kKeyActions));
+        }
+        if (auto opaque = opaqueAction(v.toObject(), rule->id)) {
+            rule->actions.append(*std::move(opaque));
+            continue;
+        }
+        auto action = RuleAction::parse(v.toObject());
+        if (!action) {
+            return std::unexpected(action.error());
+        }
+        rule->actions.append(*std::move(action));
+    }
+    if (rule->actions.isEmpty()) {
+        return std::unexpected(RuleText::tr("%1 must have an entry").arg(kKeyActions));
     }
     return rule;
 }
