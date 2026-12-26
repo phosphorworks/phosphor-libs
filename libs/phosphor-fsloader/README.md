@@ -45,7 +45,10 @@ That loader owns the `WatchedDirectorySet` and the strategy, and gives the funct
 | Type | Purpose |
 |------|---------|
 | `PhosphorFsLoader::WatchedDirectorySet`           | Base mechanism: watcher, debounce, parent watch, guard against a rescan during a rescan |
-| `PhosphorFsLoader::WatchedFileSet`                | Watches an explicit list of files, some possibly missing, and reports only the files whose fingerprint (inode, size, mtime ns) changed |
+| `PhosphorFsLoader::WatchedFileSet`                | Watches an explicit list of files, some possibly missing, and reports only the files whose fingerprint (inode, size, mtime ns, owner, permissions) changed |
+| `PhosphorFsLoader::SettingsFileWatcher`           | Follows one JSON settings file: gives a good file at once, and a mistake only after the file did not change for 1 second. It also tells when the file is gone |
+| `PhosphorFsLoader::readSettingsFile`              | Reads the JSON object of a settings file, or gives the line and the reason of the first mistake. `parseSettings` does the same for bytes |
+| `PhosphorFsLoader::settingsFileMessage`           | The text of the message about a faulty settings file, the same in each program |
 | `PhosphorFsLoader::FileLock`                      | RAII POSIX `flock` advisory lock on a `<path>.lock` sidecar (mode `0600`) that serializes multi-writer atomic saves across processes and threads |
 | `PhosphorFsLoader::IScanStrategy`                 | The policy to enumerate, parse and commit |
 | `PhosphorFsLoader::DirectoryLoader`               | Specialization for flat `*.json` files, driven by a sink |
@@ -134,6 +137,29 @@ connect(files, &PhosphorFsLoader::WatchedFileSet::filesChanged, this,
         [this](const QStringList& changed) { reload(changed); });
 files->setPaths({configPath, themePath});   // reconciles; call again when the theme changes
 ```
+
+Follow a settings file that a user edits by hand, and tell the user about each faulty save:
+
+```cpp
+#include <PhosphorFsLoader/SettingsFileWatcher.h>
+
+using namespace PhosphorFsLoader;
+auto* watcher = new SettingsFileWatcher(path, this);   // before the first read of the file
+connect(watcher, &SettingsFileWatcher::settingsRead, this, &Store::apply);   // sets m_hasSettings
+connect(watcher, &SettingsFileWatcher::mistakeFound, this, [this, path](const SettingsFileMistake& mistake) {
+    const auto fallback = m_hasSettings ? SettingsFallback::Current : SettingsFallback::Defaults;
+    notify(settingsFileMessageTitle(), settingsFileMessage(path, mistake, fallback));
+});
+watcher->setHeld(isSessionLocked);   // a mistake comes after the unlock, if it is still there
+if (const auto settings = readSettingsFile(path)) {
+    apply(*settings);
+} else if (QFile::exists(path)) {
+    watcher->recheck();   // a mistake at the start: the same wait
+}
+```
+
+The words of the message are in the translation context `PhosphorFsLoader::SettingsFile`. The library has no catalog for
+them. A host that translates its texts adds `src/settingsfile.cpp` to the sources of its own catalog.
 
 Read an asset that a pack declares, and do not let the path go outside the pack:
 
@@ -251,8 +277,8 @@ The sections below give a summary.
 - **Single files report by fingerprint.** `WatchedFileSet` watches each file and every directory on the way to it,
   from `/` down. Thus it sees creation, deletion and replacement by rename wherever they occur. A directory event
   alone proves nothing. Thus after the debounce, it runs `stat()` on each path, and reports only the paths whose
-  identity or content stamp changed. An unrelated write next to a watched file, or in one of its ancestors, emits
-  nothing.
+  identity, content stamp, owner or permissions changed. An unrelated write next to a watched file, or in one of its
+  ancestors, emits nothing.
 - **Watches follow identity, not path strings.** An inotify watch stays on the inode that its path named when the
   watch was added. Qt's directory watch does not report its own rename. Thus a symlinked directory that is retargeted
   (Home Manager, stow, chezmoi), or a parent replaced by rename, would leave every watch below it on the old tree.

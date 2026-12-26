@@ -191,6 +191,8 @@ set(phosphorfsloader_SRCS
     src/metadatapackscanstrategy.cpp
     src/releasenotes.cpp
     src/schemavalidator.cpp
+    src/settingsfile.cpp
+    src/settingsfilewatcher.cpp
     src/watcheddirectoryset.cpp
     src/watchedfileset.cpp
 )
@@ -208,6 +210,8 @@ set(phosphorfsloader_public_HDRS
     include/PhosphorFsLoader/ParsedEntry.h
     include/PhosphorFsLoader/ReleaseNotes.h
     include/PhosphorFsLoader/SchemaValidator.h
+    include/PhosphorFsLoader/SettingsFile.h
+    include/PhosphorFsLoader/SettingsFileWatcher.h
     include/PhosphorFsLoader/WatchedDirectorySet.h
     include/PhosphorFsLoader/WatchedFileSet.h
 )
