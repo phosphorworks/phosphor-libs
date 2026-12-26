@@ -330,7 +330,7 @@ std::expected<Rule, QString> Rule::parse(const QJsonObject& obj)
         return !value.isUndefined() && value.type() != type;
     };
     if (isWrong(kKeyName, QJsonValue::String)) {
-        return std::unexpected(RuleText::tr("%1 must be a text").arg(kKeyName));
+        return std::unexpected(RuleText::tr("%1 must be text").arg(kKeyName));
     }
     for (const QLatin1StringView flag : {kKeyEnabled, kKeyManaged}) {
         if (isWrong(flag, QJsonValue::Bool)) {
