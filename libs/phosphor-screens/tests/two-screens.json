@@ -3,7 +3,7 @@
         "SPDX-FileCopyrightText: 2026 Phosphor Works Team",
         "SPDX-License-Identifier: LGPL-2.1-or-later",
         "",
-        "Offscreen-QPA screen configuration for ps_test_dbusscreenadaptor, ps_test_screens_benchmark, and ps_test_screens_dod.",
+        "Offscreen-QPA screen configuration for ps_test_screens_benchmark and ps_test_screens_dod.",
         "",
         "ps_test_manager_lifecycle is deliberately NOT wired to this fixture:",
         "giving it named screens un-skips four functions of which three then",

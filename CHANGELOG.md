@@ -214,6 +214,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Removed
 
+- **Breaking:** phosphor-screens: remove `DBusScreenAdaptor` (`DBusScreenAdaptor.h`). `PhosphorScreens` keeps
+  `PlasmaPanelSource` and `ScreenResolver`, and now links `Qt6::DBus` privately.
+  ([workspace#209](https://github.com/phosphorworks/workspace/issues/209))
+- **Breaking:** phosphor-compositor: remove `DBusPlacementTransport` (`DBusPlacementTransport.h`). Compositor hosts
+  implement `IPlacementTransport` over their own IPC transport or an in-process adapter.
+  ([workspace#209](https://github.com/phosphorworks/workspace/issues/209))
 - **Breaking:** phosphor-shortcuts: remove `BackendHint::DBusTrigger` and `DBusTriggerBackend`
   (`org.Phosphor.Shortcuts.TriggerAction`). `createBackend(BackendHint::Auto)` now returns `nullptr` when no session
   bus is available or neither KGlobalAccel nor the XDG Desktop Portal is registered.
@@ -266,10 +272,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   They take only their size from the small font of the desktop, and are never larger than the normal text.
 - The embedded install (`phosphor_install_embedded`) installs the notices and data of a static library that the app
   links. Before, it dropped them with no message, so an app could ship a library without its license.
-- phosphor-screens: `DBusScreenAdaptor` no longer handles a screen that changes or goes away after the adaptor is gone.
-  It wrote to freed memory then, and a program could crash at its exit.
-- phosphor-screens: `DBusScreenAdaptor` no longer announces a screen again that came, got virtual screens and went away
-  in one turn of the event loop.
 - The test isolation (`cmake/PhosphorTestIsolation.cmake`) gives each test an `XDG_DATA_DIRS` of its own sandbox.
   Before, a test could load data that a package installed, such as scripted algorithms, and pass locally but fail
   in CI.

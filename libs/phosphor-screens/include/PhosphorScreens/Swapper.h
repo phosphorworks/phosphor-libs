@@ -14,11 +14,9 @@ class IConfigStore;
 /**
  * @brief Canonical direction tokens accepted by VirtualScreenSwapper.
  *
- * Lower-case ASCII matches the D-Bus wire format used by the Phosphor
- * `org.phosphor_works.Placement.Screen.swapVirtualScreenInDirection` method, so the
- * adaptor can pass through the user's string verbatim. New callers should
- * prefer constructing direction strings via these constants instead of
- * hand-rolled string literals.
+ * Lower-case ASCII matches the wire format, so callers pass direction strings
+ * from IPC or user input without change. Prefer these constants over raw
+ * string literals.
  */
 namespace Direction {
 inline constexpr QLatin1StringView Left{"left"};
@@ -47,7 +45,7 @@ class PHOSPHORSCREENSCORE_EXPORT VirtualScreenSwapper
 public:
     /// Structured outcome for swap/rotate operations. Lets callers
     /// distinguish "geometry changed" from each rejection reason so the
-    /// OSD / D-Bus layer can emit specific failure feedback instead of a
+    /// OSD and IPC layers can emit specific failure feedback instead of a
     /// generic boolean.
     enum class Result {
         Ok, ///< Mutation applied and committed via IConfigStore::save.
@@ -67,10 +65,9 @@ public:
         /// was ever handed to the store — the caller's input is the problem.
         SwapFailed,
         SettingsRejected, ///< IConfigStore::save rejected the mutated config.
-        /// Adaptor / caller didn't wire an IConfigStore* — distinct from
-        /// SettingsRejected so the consumer can tell "store said no" apart
-        /// from "no store to talk to". DBusScreenAdaptor's swap/rotate
-        /// methods surface this when m_configStore is null.
+        /// The caller passes a null IConfigStore*. This is distinct from
+        /// SettingsRejected, so the consumer can tell a store rejection apart
+        /// from a missing store.
         NoConfigStore,
     };
 
@@ -91,7 +88,7 @@ public:
     Result rotate(const QString& physicalScreenId, bool clockwise);
 
     /// Translate a Result to a stable string token suitable for OSD
-    /// reasons and D-Bus logs. Empty string for Ok.
+    /// reasons and IPC logs. Empty string for Ok.
     static QString reasonString(Result result);
 
 private:

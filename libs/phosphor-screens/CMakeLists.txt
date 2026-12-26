@@ -19,9 +19,9 @@
 #                               Consumers that drive a ScreenManager (the
 #                               daemon, snap/tile engines, placement) link this.
 #   PhosphorScreens::PhosphorScreens
-#                             — adds the D-Bus surface: DBusScreenAdaptor,
-#                               the Plasma panel source, and the resolver.
-#                               Depends on ::Runtime + Qt6::DBus.
+#                             — adds the D-Bus clients: the Plasma panel source
+#                               and the resolver.
+#                               Depends on ::Runtime + Qt6::DBus (private).
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -266,11 +266,10 @@ target_link_libraries(PhosphorScreensRuntime
 _phosphorscreens_target_defaults(PhosphorScreensRuntime)
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# PhosphorScreens — D-Bus adaptor + Plasma panel source + resolver
+# PhosphorScreens — Plasma panel source + resolver
 # ═══════════════════════════════════════════════════════════════════════════════
 
 set(phosphorscreens_public_HDRS
-    include/PhosphorScreens/DBusScreenAdaptor.h
     include/PhosphorScreens/PhosphorScreens.h
     include/PhosphorScreens/PlasmaPanelSource.h
     include/PhosphorScreens/Resolver.h
@@ -278,7 +277,6 @@ set(phosphorscreens_public_HDRS
 
 add_library(PhosphorScreens SHARED
     ${phosphorscreens_public_HDRS}
-    src/dbusscreenadaptor.cpp
     src/plasmapanelsource.cpp
     src/resolver.cpp
 )
@@ -302,11 +300,12 @@ target_include_directories(PhosphorScreens
 
 target_link_libraries(PhosphorScreens
     PUBLIC
-        # DBusScreenAdaptor holds a ScreenManager* and connects its signals,
-        # so the umbrella needs Runtime (which re-exports Core).
+        # Umbrella target re-exports Runtime (which re-exports Core) so
+        # consumers of PhosphorScreens.h get the full public surface.
         PhosphorScreens::Runtime
-        Qt6::DBus  # QDBusAbstractAdaptor in DBusScreenAdaptor.h public surface
         PhosphorProtocol::Types  # Service::* constants in Resolver.h
+    PRIVATE
+        Qt6::DBus  # PlasmaPanelSource and ScreenResolver D-Bus clients
 )
 
 _phosphorscreens_target_defaults(PhosphorScreens)

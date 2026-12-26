@@ -113,11 +113,9 @@ VirtualScreenSwapper::Result VirtualScreenSwapper::swapInDirection(const QString
     }
 
     // Release-build pair of the ctor's Q_ASSERT(store). The class is exported
-    // with a public constructor, so an out-of-tree consumer can reach it with a
-    // null store; in-tree DBusScreenAdaptor already checks m_configStore before
-    // constructing us. NoConfigStore is the enum's own documented answer for
-    // "no store to talk to" — the adaptor surfaces it today, and this makes the
-    // swapper itself answer the same way instead of dereferencing.
+    // with a public constructor, so a caller can reach it with a null store.
+    // NoConfigStore is the enum's documented answer for "no store to talk to",
+    // preventing a null dereference in release builds.
     if (!m_store) {
         return Result::NoConfigStore;
     }

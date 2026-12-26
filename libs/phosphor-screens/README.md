@@ -3,8 +3,8 @@
 
 # phosphor-screens
 
-phosphor-screens tracks physical and virtual screen topology and panel reservations. It also supplies the canonical
-`org.phosphor_works.Placement.Screen` D-Bus surface.
+phosphor-screens tracks physical and virtual screen topology and panel reservations. It also supplies a D-Bus client for
+Plasma panel queries and a screen-ID resolver.
 
 ## Responsibility
 
@@ -14,8 +14,8 @@ The library maps a cursor position to the screen ID that the next event goes to.
 - User-defined virtual sub-regions in each physical screen.
 - Panel reservations from taskbars, docks and status bars, which take part of the usable geometry.
 
-It exposes all of them on the canonical `org.phosphor_works.Placement.Screen` D-Bus interface, so downstream
-consumers stay compositor-agnostic.
+It keeps topology state and panel queries compositor-agnostic, and resolves cursor positions against a placement service
+or Qt fallback.
 
 ## Key types
 
@@ -26,8 +26,7 @@ consumers stay compositor-agnostic.
 | `PhosphorScreens::IPanelSource`       | Pluggable panel-reservation source for each desktop (Plasma, GNOME, wlr). |
 | `PhosphorScreens::PlasmaPanelSource`  | Bundled `IPanelSource` for `org.kde.plasmashell` reservations. |
 | `PhosphorScreens::VirtualScreenDef`   | One rectangular sub-region of a physical screen with its own screen ID. |
-| `PhosphorScreens::VirtualScreenSwapper` | Directional virtual-screen swaps (`left`, `right`, `up`, `down`) and rotation, written through an `IConfigStore`. `DBusScreenAdaptor` exposes them on D-Bus. |
-| `PhosphorScreens::DBusScreenAdaptor`  | Canonical `org.phosphor_works.Placement.Screen` D-Bus surface. |
+| `PhosphorScreens::VirtualScreenSwapper` | Directional virtual-screen swaps (`left`, `right`, `up`, `down`) and rotation, written through an `IConfigStore`. |
 | `PhosphorScreens::IConfigStore`       | Persisted virtual-screen configuration. `InMemoryConfigStore` is the default for tests. |
 
 ## Use
@@ -62,7 +61,7 @@ The library has three targets, so that the screen-topology core does not bring Q
 |--------------|-------|-----------|
 | `PhosphorScreens::Core`            | `Qt6::Core` + `Qt6::Gui` + `PhosphorIdentity::PhosphorIdentity` (+ `PhosphorGeometry` privately) | POD-only consumers (for example phosphor-overlay) that need the topology types and identity, but never touch the bus or the live manager. |
 | `PhosphorScreens::Runtime`         | `::Core` + `Qt6::Core` + `Qt6::Gui` (+ `PhosphorWayland` privately) | Consumers that need the live `ScreenManager` (physical-screen tracking through Wayland): the daemon, the snap and tile engines, placement and zones. |
-| `PhosphorScreens::PhosphorScreens` | `::Runtime` + `Qt6::DBus` + `PhosphorProtocol::Types` | The daemon and anything that needs the D-Bus surface (`DBusScreenAdaptor`, `PlasmaPanelSource`, `ScreenResolver`). |
+| `PhosphorScreens::PhosphorScreens` | `::Runtime` + `PhosphorProtocol::Types` (+ `Qt6::DBus` privately) | Consumers that need the D-Bus clients (`PlasmaPanelSource`, `ScreenResolver`). |
 
 ## Design notes
 
@@ -72,17 +71,15 @@ The library has three targets, so that the screen-topology core does not bring Q
   `org.gnome.Mutter`, and sway and Hyprland through wlr-foreign-toplevel. The manager core stays compositor-agnostic,
   because it delegates to an `IPanelSource` that the consumer owns.
 - **Direction tokens match the wire format.** `Direction::Left` / `Right` / `Up` / `Down` are lower-case ASCII
-  strings. The D-Bus `swapVirtualScreenInDirection` method accepts the same strings. Thus adaptors can pass user
-  strings through without change.
+  strings. Callers pass direction strings from IPC or user input without change.
 - **Flat topology caches for hot queries.** `ScreenManager` builds a contiguous Structure-of-Arrays topology table
   lazily from tracked outputs, virtual-screen configs, available rects, and pixel sizes. Steady-state queries
   (`effectiveScreenAt()`, `screenGeometry()`, `screenAvailableGeometry()`, `physicalEdgesFor()`, `physicalScreenFor()`,
   and `pixelSize()`) allocate no heap memory. `VirtualScreenConfig::rotateRegions()` and `VirtualScreenSwapper` use
   stack buffers up to 16 virtual screens and spill to heap storage past that limit.
-- **The D-Bus surface is a separate target.** `DBusScreenAdaptor`, the Plasma panel source and the resolver are in
-  `PhosphorScreens`. The live `ScreenManager` is in `PhosphorScreens::Runtime`, and the POD topology types are in
-  `PhosphorScreens::Core`. A snap or tiling engine links `::Runtime` and does not pull in QtDBus to reason about
-  screens.
+- **The D-Bus clients are in a separate target.** `PlasmaPanelSource` and `ScreenResolver` live in `PhosphorScreens`.
+  The live `ScreenManager` is in `PhosphorScreens::Runtime`, and the POD topology types are in `PhosphorScreens::Core`.
+  A snap or tiling engine links `::Runtime` and does not pull in QtDBus to reason about screens.
 
 ## Dependencies
 
@@ -90,7 +87,7 @@ The library has three targets, so that the screen-topology core does not bring Q
 |--------|--------------|
 | `PhosphorScreens::Core` | `QtCore`, `QtGui`, [`phosphor-identity`](../phosphor-identity/README.md) (`VirtualScreenId` format helpers), `phosphor-geometry` (private) |
 | `PhosphorScreens::Runtime` | Also `phosphor-wayland` (private) for the live `ScreenManager` |
-| `PhosphorScreens` | Also `QtDBus` and `PhosphorProtocol::Types` (for the `org.phosphor_works.Placement.Screen` service constants) |
+| `PhosphorScreens` | Also `QtDBus` (private) and `PhosphorProtocol::Types` (for the `org.phosphor_works.Placement.Screen` service constants) |
 
 ## See also
 

@@ -83,10 +83,9 @@ struct TransportReply
 /// Abstract asynchronous transport between a compositor host and the placement
 /// engine runtime.
 ///
-/// Out-of-process compositor plugins use DBusPlacementTransport over the
-/// session D-Bus (all calls asynchronous, never using synchronous
-/// QDBusInterface). An in-process compositor implements the same boundary
-/// directly against the engine runtime's services.
+/// Out-of-process compositor plugins implement this interface over an IPC
+/// transport and keep every call asynchronous. An in-process compositor
+/// implements the same boundary directly against the engine runtime's services.
 ///
 /// Ordering contract (critical for shared handler state machines):
 ///   - Signals emitted by the runtime during a call (for example beginDrag or

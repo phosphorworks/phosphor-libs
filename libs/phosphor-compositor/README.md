@@ -17,7 +17,7 @@ A compositor host performs these steps:
 
 1. Link `PhosphorCompositor::PhosphorCompositor`.
 2. Implement `IHost` to expose generational `WindowId` and `OutputId` handles, flat snapshots, and geometry commands.
-3. Provide an `IPlacementTransport` implementation (`DBusPlacementTransport` over D-Bus, or an in-process adapter).
+3. Provide an `IPlacementTransport` implementation (an IPC transport client or an in-process adapter).
 4. Wire the shared handlers (`PlacementDragTracker`, `PlacementSnapAssistHandler`, `PlacementSnapHandler`,
    `PlacementScreenChangeHandler`, `PlacementTilingHandler`, and `DecorationManager`) to the host and transport.
 
@@ -30,7 +30,6 @@ animations with `phosphor-rendering`, `phosphor-shaders`, and `phosphor-animatio
 | --- | --- |
 | `IHost` / `IHostObserver` / `HostTypes` | Typed compositor host interface with generational `WindowId` and `OutputId` handles and flat window and output snapshots. |
 | `IPlacementTransport` / `TransportReply` | Asynchronous transport boundary between a compositor host and the placement runtime. |
-| `DBusPlacementTransport` | Session-bus D-Bus implementation of `IPlacementTransport` for out-of-process compositor hosts. |
 | `PlacementDragTracker` / `IPlacementDragObserver` | Host-agnostic interactive window drag tracker over `IHost` with monotonic-clock throttling and revert detection. |
 | `PlacementSnapAssistHandler` | Host-agnostic Snap Assist continuation handler over `IHost` and `IPlacementTransport`. |
 | `PlacementSnapHandler` | Host-agnostic snap-mode handler for focus-follows-mouse, pre-snap geometry, cancel, arrival parks, and minimize-float. |
@@ -66,8 +65,8 @@ void wireHost(MyHost& host, PhosphorCompositor::IPlacementTransport& transport)
 ## Architecture
 
 ```
-Placement Runtime (daemon over D-Bus or embedded in-process)
-    ↕ IPlacementTransport (DBusPlacementTransport or in-process adapter)
+Placement Runtime (daemon over IPC or embedded in-process)
+    ↕ IPlacementTransport (IPC transport client or in-process adapter)
 Shared Placement Handlers and Decision Helpers (this library)
     ↓ calls and observes
 IHost (implemented by each compositor host)
