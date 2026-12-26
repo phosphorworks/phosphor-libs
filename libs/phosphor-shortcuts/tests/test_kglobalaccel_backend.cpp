@@ -5,8 +5,8 @@
 // daemon. Guarded by PHOSPHORSHORTCUTS_KGLOBALACCEL_TESTS=1 following the
 // same three-valued-verdict pattern as the GPU-gated tests:
 //   1. Env gate unset            → QSKIP (default; CI and plain ctest runs).
-//   2. Gate set, no live daemon  → QSKIP with reason (the factory fell back
-//      or read-back cannot engage).
+//   2. Gate set, no live daemon  → QSKIP with reason (built without
+//      KF6::GlobalAccel, or read-back cannot engage).
 //   3. Gate set, daemon reachable → real assertions run.
 //
 // Shortcuts registered here are transient (persistent=false) where the case
@@ -95,7 +95,9 @@ private Q_SLOTS:
         }
 
         const auto backend = createBackend(BackendHint::KGlobalAccel, nullptr);
-        QVERIFY(backend != nullptr);
+        if (!backend) {
+            QSKIP("PhosphorShortcuts was built without KF6::GlobalAccel");
+        }
 
         const QString id = QStringLiteral("pz.test.kga.readback");
         const QKeySequence first(QStringLiteral("Meta+Shift+F35"));
@@ -107,10 +109,9 @@ private Q_SLOTS:
 
         const std::optional<QStringList> afterRegister = backend->currentTriggers(id);
         if (!afterRegister.has_value() || afterRegister->isEmpty()) {
-            // The KGlobalAccel hint fell through (lib built without it) or
-            // no daemon answered the grab — nothing meaningful to assert.
+            // No daemon answered the grab, so live read-back cannot run.
             backend->unregisterShortcut(id);
-            QSKIP("kglobalaccel daemon unavailable in this session — live read-back not exercisable");
+            QSKIP("kglobalaccel daemon unavailable in this session. Live read-back cannot run.");
         }
         QVERIFY(afterRegister->contains(first.toString(QKeySequence::PortableText)));
 
@@ -137,7 +138,9 @@ private Q_SLOTS:
             QSKIP("Set PHOSPHORSHORTCUTS_KGLOBALACCEL_TESTS=1 to run against a live kglobalaccel daemon");
         }
         const auto backend = createBackend(BackendHint::KGlobalAccel, nullptr);
-        QVERIFY(backend != nullptr);
+        if (!backend) {
+            QSKIP("PhosphorShortcuts was built without KF6::GlobalAccel");
+        }
         const QString id = QStringLiteral("pz.test.kga.park");
         const QKeySequence seq(QStringLiteral("Meta+Shift+F33"));
         RecordCleanup cleanup{backend.get(), id};
@@ -166,7 +169,9 @@ private Q_SLOTS:
             QSKIP("Set PHOSPHORSHORTCUTS_KGLOBALACCEL_TESTS=1 to run against a live kglobalaccel daemon");
         }
         const auto backend = createBackend(BackendHint::KGlobalAccel, nullptr);
-        QVERIFY(backend != nullptr);
+        if (!backend) {
+            QSKIP("PhosphorShortcuts was built without KF6::GlobalAccel");
+        }
         const QString id = QStringLiteral("pz.test.kga.store");
         const QKeySequence original(QStringLiteral("Meta+Shift+F32"));
         const QKeySequence changed(QStringLiteral("Meta+Shift+F31"));
@@ -195,7 +200,9 @@ private Q_SLOTS:
             QSKIP("Set PHOSPHORSHORTCUTS_KGLOBALACCEL_TESTS=1 to run against a live kglobalaccel daemon");
         }
         const auto backend = createBackend(BackendHint::KGlobalAccel, nullptr);
-        QVERIFY(backend != nullptr);
+        if (!backend) {
+            QSKIP("PhosphorShortcuts was built without KF6::GlobalAccel");
+        }
         const QString id = QStringLiteral("pz.test.kga.foreign");
         RecordCleanup cleanup{backend.get(), id};
         if (!registerLive(*backend, id, QKeySequence(QStringLiteral("Meta+Shift+F30")), /*persistent=*/false)) {
@@ -216,7 +223,9 @@ private Q_SLOTS:
             QSKIP("Set PHOSPHORSHORTCUTS_KGLOBALACCEL_TESTS=1 to run against a live kglobalaccel daemon");
         }
         const auto backend = createBackend(BackendHint::KGlobalAccel, nullptr);
-        QVERIFY(backend != nullptr);
+        if (!backend) {
+            QSKIP("PhosphorShortcuts was built without KF6::GlobalAccel");
+        }
         const QString id = QStringLiteral("pz.test.kga.forget");
         RecordCleanup cleanup{backend.get(), id};
         if (!registerLive(*backend, id, QKeySequence(QStringLiteral("Meta+Shift+F28")), /*persistent=*/true)) {

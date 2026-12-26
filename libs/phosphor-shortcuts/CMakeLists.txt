@@ -3,7 +3,7 @@
 #
 # PhosphorShortcuts — domain-free global shortcut library for Qt6 Wayland
 #
-# Pluggable backends (KGlobalAccel, XDG Portal GlobalShortcuts, D-Bus trigger),
+# Pluggable backends (KGlobalAccel, XDG Portal GlobalShortcuts),
 # consumer-facing Registry with stable string ids, and a reserved extension
 # point for a future standalone Phosphor WM grabber. Built standalone or as a
 # subdirectory of Phosphor.
@@ -39,9 +39,9 @@ include(GenerateExportHeader)
 # Options
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# KGlobalAccel support is optional: when OFF (or when KF6::GlobalAccel isn't
-# found) the library still builds and ships the Portal + DBusTrigger backends.
-# Consumers on non-KDE desktops don't need to pull KF6 in.
+# KGlobalAccel support is optional. When OFF (or when KF6::GlobalAccel is not
+# found), the library builds with the Portal backend only. Consumers on non-KDE
+# desktops do not need KF6.
 option(PHOSPHORSHORTCUTS_USE_KGLOBALACCEL
     "Build the KGlobalAccel backend (requires KF6::GlobalAccel)"
     ON)
@@ -82,7 +82,6 @@ set(phosphorshortcuts_SRCS
     src/registry.cpp
     src/factory.cpp
     src/globalshortcutblock.cpp
-    src/dbustriggerbackend.cpp
     src/portalbackend.cpp
     src/shortcutslogging.cpp
 )

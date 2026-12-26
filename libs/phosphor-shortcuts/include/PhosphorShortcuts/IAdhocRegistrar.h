@@ -55,8 +55,8 @@ public:
      * Idempotent — unknown ids are silently ignored.
      *
      * Subject to the per-backend release semantics documented on
-     * IBackend::unregisterShortcut (Portal cannot release a single id;
-     * KGlobalAccel and DBusTrigger release cleanly).
+     * IBackend::unregisterShortcut. KGlobalAccel releases cleanly, while
+     * Portal cannot release a single id.
      */
     virtual void unregisterAdhocShortcut(const QString& id) = 0;
 

@@ -18,8 +18,8 @@ namespace PhosphorShortcuts {
  * Pluggable global shortcut backend.
  *
  * Implementations bridge to a specific binding mechanism: KGlobalAccel
- * (KDE), XDG Desktop Portal GlobalShortcuts, D-Bus trigger fallback, or a
- * future compositor-native grabber.
+ * (KDE), XDG Desktop Portal GlobalShortcuts, or a future compositor-native
+ * grabber.
  *
  * Shortcuts are addressed by stable string id. The library does not expose
  * QAction in this interface on purpose — QAction is kept as an implementation
@@ -52,8 +52,7 @@ public:
      *                    this via setDefaultShortcut so System Settings'
      *                    "Reset to default" resets to the correct value.
      *                    Portal backends use this as `preferred_trigger`
-     *                    (advisory — the compositor assigns the actual key).
-     *                    DBusTrigger ignores it entirely.
+     *                    (advisory, because the compositor assigns the actual key).
      * @param currentSeq  The key sequence to actually grab now. Usually the
      *                    user's customized value read from config; equals
      *                    defaultSeq on a fresh install. May be empty (no grab).
@@ -134,8 +133,7 @@ public:
      *
      * The default implementation forwards to unregisterShortcut(), which is
      * the right answer for backends that keep no user-owned record of their
-     * own (Portal grabs live for the session, the D-Bus fallback has no
-     * grabs at all). KGlobalAccelBackend overrides it.
+     * own (Portal grabs live for the session). KGlobalAccelBackend overrides it.
      */
     virtual void suspendShortcut(const QString& id)
     {
@@ -154,7 +152,7 @@ public:
      * unregisterShortcut() for an empty @p seq) instead.
      *
      * The default does nothing, which is right for backends with no record
-     * that outlives a registration (Portal, the D-Bus fallback).
+     * that outlives a registration (such as Portal).
      */
     virtual void storeShortcut(const QString& id, const QKeySequence& seq)
     {
@@ -202,10 +200,9 @@ public:
 
     /**
      * Whether an id with an empty current sequence must still be registered.
-     * False for the key-grabbing backends, where registering nothing is the
-     * stale-grab hazard of discussion #155, so Registry keeps such an id out
-     * of the backend. True for the D-Bus trigger fallback, which grabs no
-     * keys and can only fire ids it has been told about.
+     * False for key-grabbing backends, where registering an empty sequence
+     * creates a stale grab, so Registry keeps such an id out of the backend.
+     * A custom backend that grabs no keys can override this to return true.
      */
     virtual bool registersUnboundIds() const
     {
@@ -249,8 +246,8 @@ public:
      * Folding the first two into one empty list made a cleared binding
      * display as its stale stored value.
      *
-     * The default implementation reports nullopt (correct for the D-Bus
-     * trigger fallback, which has no key grabs at all).
+     * The default implementation reports nullopt for backends that cannot
+     * read back effective triggers.
      */
     virtual std::optional<QStringList> currentTriggers(const QString& id) const
     {

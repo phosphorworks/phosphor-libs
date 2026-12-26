@@ -410,9 +410,8 @@ QStringList Registry::effectiveTriggers(const QString& id) const
             return *fromBackend;
         }
     }
-    // Backend can't report (Portal before a described Response, DBusTrigger,
-    // or backend gone) — our own current sequence is the best available
-    // answer.
+    // Backend cannot report (Portal before a described Response, or backend
+    // gone). Use our own current sequence as the best available answer.
     const QKeySequence& currentSeq = m_bindings.at(idx).currentSeq;
     if (currentSeq.isEmpty()) {
         return {};
