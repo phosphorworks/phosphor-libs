@@ -127,15 +127,6 @@ private:
         return m_at + ahead < m_text.size() ? m_text.at(m_at + ahead) : '\0';
     }
 
-    /// The first character after the spaces from @p at, or 0 at the end.
-    char nextPart(qsizetype at) const
-    {
-        while (at < m_text.size() && isSpace(m_text.at(at))) {
-            ++at;
-        }
-        return at < m_text.size() ? m_text.at(at) : '\0';
-    }
-
     void skipSpace()
     {
         while (m_at < m_text.size() && isSpace(m_text.at(m_at))) {
@@ -215,6 +206,37 @@ private:
     SettingsFileMistake extraEnd(qsizetype offset)
     {
         return mistake(offset, Text::tr("there is an extra %1").arg(QLatin1Char(m_text.at(offset))));
+    }
+
+    /// How many brackets of this kind have no end in the whole text. Less than 0: some closing ones are too many.
+    /// Brackets in strings do not count.
+    qsizetype openCount(char closing) const
+    {
+        const char opening = closing == '}' ? '{' : '[';
+        qsizetype count = 0;
+        bool isInString = false;
+        for (qsizetype i = 0; i < m_text.size(); ++i) {
+            const char c = m_text.at(i);
+            if (c == '"') {
+                isInString = !isInString;
+            } else if (isInString) {
+                i += c == '\\' ? 1 : 0;
+            } else if (c == opening) {
+                ++count;
+            } else if (c == closing) {
+                --count;
+            }
+        }
+        return count;
+    }
+
+    /// The next part is a closing bracket, but not the one that the open object or list needs. It is one too many only
+    /// when the text has too many of its kind and enough of the needed one. Else the needed one is missing, because
+    /// nobody must remove a bracket that the text needs.
+    SettingsFileMistake wrongEnd()
+    {
+        const bool isExtra = openCount(peek()) < 0 && openCount(m_open.back()) <= 0;
+        return isExtra ? extraEnd(m_at) : missingEnd();
     }
 
     SettingsFileMistake afterTheEnd()
@@ -341,7 +363,7 @@ private:
             return extraComma(m_at);
         }
         if (c == ']') {
-            return missingEnd();
+            return wrongEnd();
         }
         if (c == ':') {
             return mistake(m_at, Text::tr("a name is missing"));
@@ -383,7 +405,7 @@ private:
             if (c == ',') {
                 return extraComma(m_at);
             }
-            return m_expected == Expected::Item ? extraComma(m_lastEnd) : missingEnd();
+            return m_expected == Expected::Item ? extraComma(m_lastEnd) : wrongEnd();
         }
         if (c == '\'' || c == '#') {
             return mistake(m_at, Text::tr("a text must be in double quotation marks"));
@@ -429,10 +451,7 @@ private:
             return std::nullopt;
         }
         if (isClosing(c)) {
-            // The same bracket two times, as in [1, 2]], is one too many. But in {"a": [{"x": 1}}, the last } closes
-            // the outer object, and the ] is missing. In {"a": [{"x": 1}}]}, that ] follows.
-            const bool isNeeded = m_open.contains(c) && nextPart(m_at + 1) != m_open.back();
-            return m_text.at(m_lastEnd) == c && !isNeeded ? extraEnd(m_at) : missingEnd();
+            return wrongEnd();
         }
         // The line where the comma goes, which is not the line of the next part.
         return missingAfterLast(Text::tr("a comma is missing"));

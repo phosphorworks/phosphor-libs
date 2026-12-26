@@ -23,9 +23,11 @@ using namespace PhosphorFsLoader;
 namespace SettingsFileTest {
 
 constexpr int kDebounceMs = 20;
-/// Much longer than the debounce, so that a test can write again before it ends.
-constexpr int kMistakeDelayMs = 400;
-constexpr int kQuietMs = 700;
+constexpr int kMistakeDelayMs = 100;
+/// Longer than the debounce and the mistake delay together.
+constexpr int kQuietMs = 300;
+/// A delay that does not end while a test writes again. waitForALateMistake() makes it short after that.
+constexpr int kLongDelayMs = 5000;
 
 const QByteArray kGood = QByteArrayLiteral("{\"gap\": 8}");
 const QByteArray kFaulty = QByteArrayLiteral("{\"gap\": }");
@@ -55,6 +57,14 @@ struct Watched
     {
         watcher->setDebounceInterval(kDebounceMs);
         watcher->setMistakeDelay(kMistakeDelayMs);
+    }
+
+    /// Waits until a delay that still runs would have told its mistake.
+    void waitForALateMistake()
+    {
+        // This starts a running delay again with the new time, and starts no other one.
+        watcher->setMistakeDelay(kMistakeDelayMs);
+        QTest::qWait(kQuietMs);
     }
 
     QTemporaryDir dir;
@@ -160,6 +170,11 @@ private Q_SLOTS:
         row("extra ] in the file", "{\"a\": [1, 2]],\n\"b\": 1}", 1, "there is an extra ]");
         row("extra } in the file", "{\"a\": {\"x\": 1}},\n\"b\": 2\n}", 1, "there is an extra }");
         row("list of objects without its end", "{\"a\": [{\"x\": 1}, {\"y\": 2}}", 1, "a closing ] is missing");
+        row("extra ] before the end of an object", "{\"a\": {\"b\": [1]]}}", 1, "there is an extra ]");
+        row("extra ] in an empty object", "{\"a\": {]}}", 1, "there is an extra ]");
+        row("extra } in an empty list", "{\"a\": [}]}", 1, "there is an extra }");
+        row("two ends in the wrong order", "{\"a\": [1}]", 1, "a closing ] is missing");
+        row("brackets in a text", "{\"a\": [\"]]\\\"]\", 1}", 1, "a closing ] is missing");
         row("object in a list without its end", "{\"a\": [{\"b\": [1]]}", 1, "a closing } is missing");
         row("name of an object without its closing mark", "{\"gaps: {\"inner\": 8}}", 1,
             "a closing quotation mark is missing");
@@ -200,6 +215,32 @@ private Q_SLOTS:
         QVERIFY(!settings.has_value());
         QCOMPARE(settings.error().reason, reason);
         QCOMPARE(settings.error().line, line);
+    }
+
+    // A wrong reason tells the user to remove a bracket that is needed, or to add one that is too many.
+    void eachBracketThatIsMissingOrTooMany()
+    {
+        const QByteArray text = QByteArrayLiteral("{\"a\": [{\"b\": [[{\"c\": {\"d\": [2, \"]}\"]}}]]}]}");
+        QVERIFY(parseSettings(text).has_value());
+        const qsizetype inText = text.indexOf("]}\"");
+        for (qsizetype at = 0; at < text.size(); ++at) {
+            const char c = text.at(at);
+            if ((c != '}' && c != ']') || at == inText || at == inText + 1) {
+                continue;
+            }
+            QByteArray without = text;
+            without.remove(at, 1);
+            const auto missing = parseSettings(without);
+            QVERIFY2(!missing.has_value(), without.constData());
+            QVERIFY2(missing.error().reason == QStringLiteral("a closing %1 is missing").arg(QLatin1Char(c)),
+                     qPrintable(QString::fromUtf8(without) + missing.error().reason));
+            QByteArray twice = text;
+            twice.insert(at, c);
+            const auto extra = parseSettings(twice);
+            QVERIFY2(!extra.has_value(), twice.constData());
+            QVERIFY2(extra.error().reason == QStringLiteral("there is an extra %1").arg(QLatin1Char(c)),
+                     qPrintable(QString::fromUtf8(twice) + extra.error().reason));
+        }
     }
 
     void manyBracketsGiveAReason()
@@ -314,13 +355,13 @@ private Q_SLOTS:
         QFETCH(QByteArray, half);
         Watched w;
         QVERIFY(w.isReady);
-        w.watcher->setMistakeDelay(2000);
+        w.watcher->setMistakeDelay(kLongDelayMs);
         QVERIFY(writeInPlace(w.path, half));
         // Longer than the debounce, so that the watcher reads the half file.
         QTest::qWait(kDebounceMs * 5);
         QVERIFY(writeInPlace(w.path, "{\"gap\": 14}"));
         QTRY_COMPARE(w.good.count(), 1);
-        QTest::qWait(2300);
+        w.waitForALateMistake();
         QCOMPARE(w.good.count(), 1);
         QCOMPARE(w.mistakes.count(), 0);
     }
@@ -341,27 +382,28 @@ private Q_SLOTS:
         QFETCH(int, mistakes);
         // On a machine that stops the test for long, the first mistake can come before the save. Then try again.
         std::optional<Watched> watched;
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 10; ++i) {
             watched.emplace();
             QVERIFY(watched->isReady);
-            watched->watcher->setDebounceInterval(1500);
-            watched->watcher->setMistakeDelay(4000);
+            watched->watcher->setDebounceInterval(200);
+            watched->watcher->setMistakeDelay(500);
             QVERIFY(replaceByRename(watched->path, kFaulty));
-            // The watcher reads the file after 1.5 s, and the delay ends after 5.5 s. The debounce of the next save
-            // ends after 6 s.
-            QTest::qWait(4500);
+            // The watcher reads the file after 200 ms, and the delay ends after 700 ms. The debounce of the next save
+            // ends after 780 ms.
+            QTest::qWait(580);
             if (watched->mistakes.isEmpty()) {
                 break;
             }
         }
         Watched& w = *watched;
         QVERIFY(replaceByRename(w.path, save));
-        QTest::qWait(1250);
+        QTest::qWait(170);
         QCOMPARE(w.mistakes.count(), 0);
         if (save.isEmpty()) {
             QVERIFY(replaceByRename(w.path, kGood));
         }
-        QTest::qWait(6000);
+        QTRY_COMPARE(w.mistakes.count() + w.good.count(), 1);
+        w.waitForALateMistake();
         QCOMPARE(w.mistakes.count(), mistakes);
         QCOMPARE(w.good.count(), 1 - mistakes);
         if (mistakes > 0) {
@@ -421,12 +463,12 @@ private Q_SLOTS:
         QVERIFY(writeInPlace(w.path, kGood));
         QTRY_COMPARE(w.good.count(), 1);
         // A save that removes the file first.
-        w.watcher->setMistakeDelay(2000);
+        w.watcher->setMistakeDelay(kLongDelayMs);
         QVERIFY(QFile::remove(w.path));
         QTest::qWait(kDebounceMs * 5);
         QVERIFY(writeInPlace(w.path, kGood));
         QTRY_COMPARE(w.good.count(), 2);
-        QTest::qWait(2300);
+        w.waitForALateMistake();
         QCOMPARE(w.removed.count(), 1);
     }
 
@@ -485,14 +527,14 @@ private Q_SLOTS:
     {
         Watched w;
         QVERIFY(w.isReady);
-        w.watcher->setDebounceInterval(1500);
-        w.watcher->setMistakeDelay(4000);
+        w.watcher->setDebounceInterval(200);
+        w.watcher->setMistakeDelay(500);
         connect(w.watcher.get(), &SettingsFileWatcher::settingsRead, w.watcher.get(), [&w] {
             w.watcher->deleteLater();
             w.watcher.release();
         });
         QVERIFY(replaceByRename(w.path, kFaulty));
-        QTest::qWait(4500);
+        QTest::qWait(580);
         QVERIFY(replaceByRename(w.path, kGood));
         QTRY_VERIFY(!w.watcher);
         QCOMPARE(w.good.count(), 1);
@@ -503,11 +545,11 @@ private Q_SLOTS:
     {
         Watched w;
         QVERIFY(w.isReady);
-        w.watcher->setMistakeDelay(1000);
+        w.watcher->setMistakeDelay(kLongDelayMs);
         QVERIFY(replaceByRename(w.path, kFaulty));
         QTest::qWait(kDebounceMs * 5);
         w.watcher->setHeld(true);
-        QTest::qWait(1300);
+        w.waitForALateMistake();
         QCOMPARE(w.mistakes.count(), 0);
         w.watcher->setHeld(false);
         QTRY_COMPARE(w.mistakes.count(), 1);
