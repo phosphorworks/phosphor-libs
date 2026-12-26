@@ -1103,7 +1103,8 @@ private Q_SLOTS:
         RuleStore store(storePathIn(dir));
         QVERIFY(!store.loadFailed());
         QCOMPARE(store.ruleSet().rules(), QList<Rule>{good});
-        QCOMPARE(store.mistakes(), (QList<RuleMistake>{{key == QLatin1String("name") ? numbered : text, false}}));
+        QCOMPARE(store.mistakes(),
+                 (QList<RuleMistake>{{key == QLatin1String("name") ? numbered : text, false, wrong}}));
         // A save of another rule leaves the entry as it is, in its place.
         const Rule added = makeRule(QStringLiteral("DP-3"));
         QVERIFY(store.addRule(added));
@@ -1154,7 +1155,7 @@ private Q_SLOTS:
         store.load();
         QCOMPARE(store.ruleSet().rules(), (QList<Rule>{one, changed}));
         QCOMPARE(spy.count(), 1);
-        const RuleMistake kept{QStringLiteral("in the rule \"Other\", priority must be a whole number"), true};
+        const RuleMistake kept{QStringLiteral("in the rule \"Other\", priority must be a whole number"), true, wrong};
         QCOMPARE(store.mistakes(), QList<RuleMistake>{kept});
         store.load();
         QCOMPARE(spy.count(), 1);
@@ -1354,6 +1355,65 @@ private Q_SLOTS:
         writeRules(dir, {two.toJson()});
         store.load();
         QVERIFY(store.mistakes().isEmpty());
+    }
+
+    /// A host tells the mistakes before it loads the file. The store has the same mistakes after that.
+    void aCheckOfADocumentChangesNothing()
+    {
+        QTemporaryDir dir;
+        const Rule one = makeRule(QStringLiteral("DP-1"));
+        writeRules(dir, {one.toJson()});
+        RuleStore store(storePathIn(dir));
+        QSignalSpy changed(&store, &RuleStore::rulesChanged);
+        QJsonObject wrong = one.toJson();
+        wrong.insert(QStringLiteral("actions"), QJsonArray());
+        QJsonObject added = makeRule(QStringLiteral("DP-2")).toJson();
+        added.insert(QStringLiteral("actions"), QJsonArray());
+        const QJsonObject document{{QStringLiteral("_version"), RuleSet::SchemaVersion},
+                                   {QStringLiteral("rules"), QJsonArray{wrong, added}}};
+        const QList<RuleMistake> found = store.mistakesIn(document).value_or(QList<RuleMistake>());
+        QCOMPARE(found.size(), 2);
+        QCOMPARE(found.at(1).source, QJsonValue(added));
+        QVERIFY(found.at(0).keepsRule);
+        QVERIFY(!found.at(1).keepsRule);
+        QVERIFY(store.mistakes().isEmpty());
+        QCOMPARE(changed.count(), 0);
+
+        writeRules(dir, {wrong, added});
+        store.load();
+        QCOMPARE(store.mistakes(), found);
+        QVERIFY(store.mistakesIn(document) == found);
+
+        // The store refuses these as a whole.
+        const auto refused = [&store](QJsonObject root, const char* name, const QJsonValue& value) {
+            root.insert(QLatin1StringView(name), value);
+            return store.mistakesIn(root).error_or(QString());
+        };
+        QCOMPARE(refused(document, "rules", QJsonObject()), QStringLiteral("rules must be a list"));
+        QCOMPARE(refused(document, "rules", QJsonValue::Null), QStringLiteral("rules must be a list"));
+        QVERIFY(refused(document, "_version", 1).startsWith(QStringLiteral("_version must be ")));
+        // Without the list, there are no rules.
+        QVERIFY(store.mistakesIn({{QStringLiteral("_version"), RuleSet::SchemaVersion}}) == QList<RuleMistake>());
+    }
+
+    /// A host tells its own save from one of the user.
+    void theWrittenDocumentIsTheFile()
+    {
+        QTemporaryDir dir;
+        const Rule one = makeRule(QStringLiteral("DP-1"));
+        QJsonObject wrong = makeRule(QStringLiteral("DP-2")).toJson();
+        wrong.insert(QStringLiteral("actions"), QJsonArray());
+        writeRules(dir, {one.toJson(), wrong});
+        RuleStore store(storePathIn(dir));
+        QVERIFY(store.takeWrittenDocument().isEmpty());
+        QVERIFY(store.setRuleEnabled(one.id, false));
+        const QJsonObject written = store.takeWrittenDocument();
+        QCOMPARE(written.value(QStringLiteral("rules")).toArray(), readRules(dir));
+        QCOMPARE(written.value(QStringLiteral("rules")).toArray().at(1), QJsonValue(wrong));
+        QVERIFY(store.takeWrittenDocument().isEmpty());
+        // A choice that changes nothing writes nothing.
+        QVERIFY(store.setRuleEnabled(one.id, false));
+        QVERIFY(store.takeWrittenDocument().isEmpty());
     }
 
     /// One program removes the rule while its entry is wrong. The other one must not bring it back.

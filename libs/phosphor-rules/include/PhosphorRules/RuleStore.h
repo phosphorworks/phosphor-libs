@@ -3,9 +3,14 @@
 
 #pragma once
 
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QList>
 #include <QObject>
 #include <QString>
 #include <QUuid>
+
+#include <expected>
 
 #include "RuleSet.h"
 #include "phosphorrules_export.h"
@@ -20,6 +25,9 @@ struct RuleMistake
     /// True when the version from before counts. Else the store left the entry
     /// out: PhosphorFsLoader::SettingsFallback::LeftOut.
     bool keepsRule = false;
+    /// The entry as the file has it. The reason of a rule without a name has
+    /// the number of the entry, which a save can change.
+    QJsonValue source;
 
     bool operator==(const RuleMistake&) const = default;
 };
@@ -133,6 +141,19 @@ public:
         return m_mistakes;
     }
 
+    /// The mistakes that `load()` finds in @p document, the content of the
+    /// file, or the reason why it refuses the whole document. This changes
+    /// nothing, so a host that applies several files together can tell the
+    /// mistakes before it loads the rules. `load()` also refuses a file of more
+    /// than 8 MiB, which this cannot see.
+    [[nodiscard]] std::expected<QList<RuleMistake>, QString> mistakesIn(const QJsonObject& document) const;
+
+    /// The document that the last save wrote. Empty before the first save and
+    /// after each call. A host that follows the file compares it with the
+    /// content of the file: a wrong rule that the user knows, and that a save
+    /// of this store left in the file, needs no second message.
+    [[nodiscard]] QJsonObject takeWrittenDocument();
+
     // ─── Persistence ──────────────────────────────────────────────────────
 
     /// (Re)load from disk. A missing file on an empty store is not an error,
@@ -227,6 +248,7 @@ private:
     RuleSet m_ruleSet;
     QList<Rule> m_baseRules;
     QList<RuleMistake> m_mistakes;
+    QJsonObject m_writtenDocument;
     bool m_loadFailed = false;
     bool m_blankFile = false;
     // The file has the rules in memory.

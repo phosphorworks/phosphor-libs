@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-rules: `RuleStore::mistakesIn()` gives the mistakes of a document, or the reason why the store refuses it. It
+  changes nothing. `RuleStore::takeWrittenDocument()` gives what the last save wrote, so that a host can tell its own
+  save from one of the user. `RuleMistake::source` has the wrong entry.
+  ([workspace#251](https://github.com/phosphorworks/workspace/issues/251))
 - phosphor-rules: `RuleStore::mistakes()` gives the reason for each wrong rule in its file, with the name of the rule and
   whether the version from before counts. `RuleSet::mistakes()` gives the reasons for a document.
   `Rule::parse()`, `MatchExpression::parse()` and `RuleAction::parse()` give the reason of one failure, and

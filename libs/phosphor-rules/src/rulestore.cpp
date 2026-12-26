@@ -133,7 +133,7 @@ QList<RuleMistake> mistakesOf(const QList<RuleEntry>& entries, const FileRules& 
     for (qsizetype i = 0; i < entries.size(); ++i) {
         const RuleEntry& entry = entries.at(i);
         if (!entry.rule) {
-            mistakes.append({.reason = entry.mistake, .keepsRule = file.keeps(entry.id, i)});
+            mistakes.append({.reason = entry.mistake, .keepsRule = file.keeps(entry.id, i), .source = entry.source});
         }
     }
     return mistakes;
@@ -654,9 +654,24 @@ bool RuleStore::writeRules(const QList<Rule>& rules)
     m_baseRules = rules;
     const QList<RuleEntry> written = readRuleEntries(outRules);
     m_mistakes = mistakesOf(written, rulesOfFile(written, m_baseRules));
+    m_writtenDocument = outRoot;
     m_blankFile = false;
     qCDebug(lcRule) << "RuleStore: saved" << merged.size() << "rules to" << m_filePath;
     return true;
+}
+
+std::expected<QList<RuleMistake>, QString> RuleStore::mistakesIn(const QJsonObject& document) const
+{
+    if (const QString refusal = documentMistake(document); !refusal.isEmpty()) {
+        return std::unexpected(refusal);
+    }
+    const QList<RuleEntry> entries = readRuleEntries(document.value(QLatin1StringView("rules")).toArray());
+    return mistakesOf(entries, rulesOfFile(entries, m_baseRules));
+}
+
+QJsonObject RuleStore::takeWrittenDocument()
+{
+    return std::exchange(m_writtenDocument, {});
 }
 
 bool RuleStore::setAllRules(const QList<Rule>& rules)
