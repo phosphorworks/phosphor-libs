@@ -543,7 +543,7 @@ std::expected<MatchExpression, QString> MatchExpression::parseAtDepth(const QJso
     // with an empty attribute" rule.
     for (const QLatin1StringView key : {kKeyField, kKeyOp}) {
         if (obj.contains(key) && !obj.value(key).isString()) {
-            return std::unexpected(RuleText::tr("%1 must be a text").arg(key));
+            return std::unexpected(RuleText::tr("%1 must be text").arg(key));
         }
     }
     const QString fieldName = obj.value(kKeyField).toString();

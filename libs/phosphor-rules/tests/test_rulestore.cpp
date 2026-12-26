@@ -1043,7 +1043,7 @@ private Q_SLOTS:
             return QJsonValue(QJsonDocument::fromJson(json).array());
         };
         QTest::newRow("id") << "id" << QJsonValue(QStringLiteral("x")) << "id must be a UUID";
-        QTest::newRow("name") << "name" << QJsonValue(5) << "name must be a text";
+        QTest::newRow("name") << "name" << QJsonValue(5) << "name must be text";
         QTest::newRow("enabled") << "enabled" << QJsonValue(QStringLiteral("yes")) << "enabled must be true or false";
         QTest::newRow("priority text") << "priority" << QJsonValue(QStringLiteral("5"))
                                        << "priority must be a whole number";
@@ -1065,7 +1065,7 @@ private Q_SLOTS:
                                   << "value is missing for the field \"appId\"";
         QTest::newRow("value") << "match" << match(R"({"field": "appId", "op": "regex", "value": "*"})")
                                << "the operator or the value for the field \"appId\" is not possible";
-        QTest::newRow("field type") << "match" << match(R"({"field": 5})") << "field must be a text";
+        QTest::newRow("field type") << "match" << match(R"({"field": 5})") << "field must be text";
         QTest::newRow("bool") << "match" << match(R"({"field": "isMinimized", "op": "equals", "value": "no"})")
                               << "the operator or the value for the field \"isMinimized\" is not possible";
         QTest::newRow("enum") << "match"
