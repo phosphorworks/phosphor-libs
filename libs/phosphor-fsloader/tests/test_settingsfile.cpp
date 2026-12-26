@@ -300,11 +300,16 @@ private Q_SLOTS:
                  QStringLiteral("appearance.json: gap must be a whole number from 0 to 200. Using the default."));
         const QStringList several{gap, QStringLiteral("b"), QStringLiteral("c")};
         QCOMPARE(settingsFileMessage(path, several, SettingsFallback::Current),
-                 QStringLiteral("appearance.json: gap must be a whole number from 0 to 200 and 2 more. Keeping the "
-                                "current values."));
+                 QStringLiteral("appearance.json: gap must be a whole number from 0 to 200. 2 more mistakes. Keeping "
+                                "the current values."));
         QCOMPARE(settingsFileMessage(path, several, SettingsFallback::Defaults),
-                 QStringLiteral("appearance.json: gap must be a whole number from 0 to 200 and 2 more. Using the "
+                 QStringLiteral("appearance.json: gap must be a whole number from 0 to 200. 2 more mistakes. Using the "
                                 "defaults."));
+        // The number is not a part of a list in the reason. The singular is right without a translation too.
+        const QStringList two{QStringLiteral("edge must be one of: top, bottom"), gap};
+        QCOMPARE(settingsFileMessage(path, two, SettingsFallback::Current),
+                 QStringLiteral("appearance.json: edge must be one of: top, bottom. 1 more mistake. Keeping the "
+                                "current values."));
         QVERIFY(settingsFileMessage(path, QStringList(), SettingsFallback::Current).isEmpty());
         // A marker in a reason stays as it is.
         QCOMPARE(settingsFileMessage(path, QStringList{QStringLiteral("format must hold %1 or %2")},

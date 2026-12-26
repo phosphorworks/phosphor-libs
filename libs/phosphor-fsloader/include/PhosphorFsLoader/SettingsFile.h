@@ -59,8 +59,9 @@ readSettingsFile(const QString& path);
 
 /// The text of a message about wrong values in a file that can be read:
 /// "appearance.json: gap must be a whole number from 0 to 200. Keeping the current value."
-/// @p reasons holds one reason for each wrong value, without a period. The text gives the first one and the number of
-/// the others. It is empty when @p reasons is empty.
+/// For several wrong values, it gives the first reason and the number of the others:
+/// "appearance.json: edge must be one of: top, bottom. 2 more mistakes. Keeping the current values."
+/// @p reasons holds one reason for each wrong value, without a period. The text is empty when @p reasons is empty.
 [[nodiscard]] PHOSPHORFSLOADER_EXPORT QString settingsFileMessage(const QString& path, const QStringList& reasons,
                                                                   SettingsFallback fallback);
 
