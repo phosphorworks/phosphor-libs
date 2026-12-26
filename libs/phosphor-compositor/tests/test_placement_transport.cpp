@@ -1,26 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-#include <PhosphorCompositor/DBusPlacementTransport.h>
 #include <PhosphorCompositor/IPlacementTransport.h>
 
-#include <PhosphorProtocol/ServiceConstants.h>
-
 #include <QCoreApplication>
-#include <QDBusAbstractAdaptor>
-#include <QDBusConnection>
-#include <QDBusConnectionInterface>
 #include <QDBusVariant>
 #include <QMetaObject>
 #include <QMetaType>
 #include <QObject>
 #include <QPointer>
-#include <QScopeGuard>
 #include <QString>
 #include <QStringList>
 #include <QTest>
 #include <QVariant>
-#include <QVariantMap>
 
 #include <functional>
 #include <memory>
@@ -143,81 +135,10 @@ public Q_SLOTS:
             events->append(QStringLiteral("signal:") + name + QLatin1Char(':') + payload);
         }
     }
-
-    void onSingleString(const QString& payload)
-    {
-        if (events) {
-            events->append(QStringLiteral("dbusSignal:") + payload);
-        }
-    }
-};
-
-class DummyScrollingAdaptor final : public QDBusAbstractAdaptor
-{
-    Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "org.phosphor_works.Placement.Scrolling")
-    Q_PROPERTY(QStringList managedScreens READ managedScreens)
-
-public:
-    explicit DummyScrollingAdaptor(QObject* parent)
-        : QDBusAbstractAdaptor(parent)
-    {
-    }
-
-    QStringList managedScreens() const
-    {
-        return {QStringLiteral("DP-1"), QStringLiteral("HDMI-A-1")};
-    }
-
-    int fireAndForgetCount = 0;
-
-public Q_SLOTS:
-    QString echo(const QString& value)
-    {
-        return value;
-    }
-
-    QVariantMap echoMap()
-    {
-        return {{QStringLiteral("low"), 10}, {QStringLiteral("extent"), 640}};
-    }
-
-    void recordNote(const QString& /*note*/)
-    {
-        ++fireAndForgetCount;
-    }
-
-    void triggerNotice(const QString& payload)
-    {
-        Q_EMIT noticeEmitted(payload);
-    }
-
-Q_SIGNALS:
-    void noticeEmitted(const QString& payload);
-};
-
-class DummySettingsAdaptor final : public QDBusAbstractAdaptor
-{
-    Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "org.phosphor_works.Placement.Settings")
-
-public:
-    explicit DummySettingsAdaptor(QObject* parent)
-        : QDBusAbstractAdaptor(parent)
-    {
-    }
-
-public Q_SLOTS:
-    QDBusVariant getSetting(const QString& name)
-    {
-        return QDBusVariant(QVariant(name + QStringLiteral(":42")));
-    }
 };
 
 } // namespace TestPlacementTransportSupport
 
-using TestPlacementTransportSupport::DummyScrollingAdaptor;
-using TestPlacementTransportSupport::DummySettingsAdaptor;
 using TestPlacementTransportSupport::MockQueuedTransport;
 using TestPlacementTransportSupport::SignalRecorder;
 
@@ -400,197 +321,6 @@ private Q_SLOTS:
         unknownMethod.ok = false;
         unknownMethod.errorName = QStringLiteral("org.freedesktop.DBus.Error.UnknownMethod");
         QVERIFY(unknownMethod.isUnknownMethod());
-    }
-
-    void dbusTransportEndToEndAndLifetimeSafety()
-    {
-        QDBusConnection bus = QDBusConnection::sessionBus();
-        if (!bus.isConnected() || !bus.interface()) {
-            QSKIP("Isolated session D-Bus is not connected");
-        }
-        if (bus.interface()->isServiceRegistered(PhosphorProtocol::Service::Name)) {
-            QSKIP("Placement service is already registered on this session bus");
-        }
-
-        QObject dummyTarget;
-        auto* scrollingAdaptor = new DummyScrollingAdaptor(&dummyTarget);
-        new DummySettingsAdaptor(&dummyTarget);
-
-        QVERIFY(bus.registerService(PhosphorProtocol::Service::Name));
-        const auto serviceCleanup = qScopeGuard([&bus]() {
-            bus.unregisterService(PhosphorProtocol::Service::Name);
-        });
-        QVERIFY(bus.registerObject(PhosphorProtocol::Service::ObjectPath, &dummyTarget));
-        const auto objectCleanup = qScopeGuard([&bus]() {
-            bus.unregisterObject(PhosphorProtocol::Service::ObjectPath);
-        });
-
-        QObject ctx;
-        DBusPlacementTransport transport(&ctx);
-
-        // 1. Valid method round trip and QDBusArgument QVariantMap demarshalling.
-        bool okDone = false;
-        TransportReply okReply;
-        transport.callAsync(&ctx, PhosphorProtocol::Service::Interface::Scrolling, QStringLiteral("echo"),
-                            {QStringLiteral("hello")}, [&](const TransportReply& reply) {
-                                okDone = true;
-                                okReply = reply;
-                            });
-        QVERIFY(QTest::qWaitFor(
-            [&]() {
-                return okDone;
-            },
-            5000));
-        QVERIFY(okReply.ok);
-        QCOMPARE(okReply.count(), 1);
-        QCOMPARE(okReply.argAt<QString>(0), QStringLiteral("hello"));
-
-        bool mapDone = false;
-        TransportReply mapReply;
-        transport.callAsync(&ctx, PhosphorProtocol::Service::Interface::Scrolling, QStringLiteral("echoMap"), {},
-                            [&](const TransportReply& reply) {
-                                mapDone = true;
-                                mapReply = reply;
-                            });
-        QVERIFY(QTest::qWaitFor(
-            [&]() {
-                return mapDone;
-            },
-            5000));
-        QVERIFY(mapReply.ok);
-        const QVariantMap decodedMap = mapReply.argAt<QVariantMap>(0);
-        QCOMPARE(decodedMap.value(QStringLiteral("low")).toInt(), 10);
-        QCOMPARE(decodedMap.value(QStringLiteral("extent")).toInt(), 640);
-
-        // 2. Nonexistent method yields UnknownMethod.
-        bool errDone = false;
-        TransportReply errReply;
-        transport.callAsync(&ctx, PhosphorProtocol::Service::Interface::Scrolling, QStringLiteral("noSuchMethod"), {},
-                            [&](const TransportReply& reply) {
-                                errDone = true;
-                                errReply = reply;
-                            });
-        QVERIFY(QTest::qWaitFor(
-            [&]() {
-                return errDone;
-            },
-            5000));
-        QVERIFY(!errReply.ok);
-        QVERIFY(errReply.isUnknownMethod());
-        QCOMPARE(errReply.errorName, QStringLiteral("org.freedesktop.DBus.Error.UnknownMethod"));
-        QVERIFY(!errReply.errorMessage.isEmpty());
-
-        // 3. getPropertyAsync over real D-Bus unwraps QDBusVariant.
-        bool propDone = false;
-        TransportReply propReply;
-        transport.getPropertyAsync(&ctx, PhosphorProtocol::Service::Interface::Scrolling,
-                                   QStringLiteral("managedScreens"), [&](const TransportReply& reply) {
-                                       propDone = true;
-                                       propReply = reply;
-                                   });
-        QVERIFY(QTest::qWaitFor(
-            [&]() {
-                return propDone;
-            },
-            5000));
-        QVERIFY(propReply.ok);
-        QCOMPARE(propReply.argAt<QStringList>(0), QStringList({QStringLiteral("DP-1"), QStringLiteral("HDMI-A-1")}));
-
-        // 4. loadSettingAsync over real D-Bus and safe empty callback no-op.
-        bool settingDone = false;
-        QString settingVal;
-        transport.loadSettingAsync(&ctx, QStringLiteral("gapSize"), [&](const QVariant& v) {
-            settingDone = true;
-            settingVal = v.toString();
-        });
-        transport.loadSettingAsync(&ctx, QStringLiteral("ignoredEmpty"), {});
-        QVERIFY(QTest::qWaitFor(
-            [&]() {
-                return settingDone;
-            },
-            5000));
-        QCOMPARE(settingVal, QStringLiteral("gapSize:42"));
-
-        // 5. connectSignal and disconnectSignal over real D-Bus.
-        QStringList signalEvents;
-        SignalRecorder recorder;
-        recorder.events = &signalEvents;
-        QVERIFY(transport.connectSignal(PhosphorProtocol::Service::Interface::Scrolling,
-                                        QStringLiteral("noticeEmitted"), &recorder, SLOT(onSingleString(QString))));
-        transport.sendOneWay(PhosphorProtocol::Service::Interface::Scrolling, QStringLiteral("triggerNotice"),
-                             {QStringLiteral("first")});
-        QVERIFY(QTest::qWaitFor(
-            [&]() {
-                return signalEvents.size() == 1;
-            },
-            5000));
-        QCOMPARE(signalEvents.at(0), QStringLiteral("dbusSignal:first"));
-        transport.disconnectSignal(PhosphorProtocol::Service::Interface::Scrolling, QStringLiteral("noticeEmitted"),
-                                   &recorder, SLOT(onSingleString(QString)));
-
-        // 6. Unowned transport (owner == nullptr, context == nullptr) delivers
-        //    callAsync, callFireAndForget, and loadSettingAsync without null-receiver failure.
-        DBusPlacementTransport unownedTransport;
-        bool unownedDone = false;
-        QString unownedEcho;
-        unownedTransport.callAsync(nullptr, PhosphorProtocol::Service::Interface::Scrolling, QStringLiteral("echo"),
-                                   {QStringLiteral("unowned")}, [&](const TransportReply& reply) {
-                                       unownedDone = true;
-                                       unownedEcho = reply.argAt<QString>(0);
-                                   });
-        unownedTransport.callFireAndForget(nullptr, PhosphorProtocol::Service::Interface::Scrolling,
-                                           QStringLiteral("recordNote"), {QStringLiteral("ping")},
-                                           QStringLiteral("unowned-note"));
-        bool unownedSettingDone = false;
-        QString unownedSetting;
-        unownedTransport.loadSettingAsync(nullptr, QStringLiteral("borderWidth"), [&](const QVariant& v) {
-            unownedSettingDone = true;
-            unownedSetting = v.toString();
-        });
-        QVERIFY(QTest::qWaitFor(
-            [&]() {
-                return unownedDone && unownedSettingDone && scrollingAdaptor->fireAndForgetCount == 1;
-            },
-            5000));
-        QCOMPARE(unownedEcho, QStringLiteral("unowned"));
-        QCOMPARE(unownedSetting, QStringLiteral("borderWidth:42"));
-
-        // 7. Destroyed context suppresses real D-Bus callback, and destroyed owner
-        //    safely drops calls with context == nullptr.
-        auto tempCtx = std::make_unique<QObject>();
-        bool deadCtxCalled = false;
-        transport.callAsync(tempCtx.get(), PhosphorProtocol::Service::Interface::Scrolling, QStringLiteral("echo"),
-                            {QStringLiteral("dropped")}, [&](const TransportReply&) {
-                                deadCtxCalled = true;
-                            });
-        tempCtx.reset();
-
-        auto tempOwner = std::make_unique<QObject>();
-        DBusPlacementTransport deadOwnerTransport(tempOwner.get());
-        tempOwner.reset();
-        bool deadOwnerCalled = false;
-        deadOwnerTransport.callAsync(nullptr, PhosphorProtocol::Service::Interface::Scrolling, QStringLiteral("echo"),
-                                     {QStringLiteral("dropped")}, [&](const TransportReply&) {
-                                         deadOwnerCalled = true;
-                                     });
-        deadOwnerTransport.callFireAndForget(nullptr, PhosphorProtocol::Service::Interface::Scrolling,
-                                             QStringLiteral("recordNote"), {QStringLiteral("dropped")});
-
-        // Drive one real round trip on the live transport to ensure any stray
-        // replies for the destroyed context/owner have already settled.
-        bool fenceDone = false;
-        transport.callAsync(&ctx, PhosphorProtocol::Service::Interface::Scrolling, QStringLiteral("echo"),
-                            {QStringLiteral("fence")}, [&](const TransportReply&) {
-                                fenceDone = true;
-                            });
-        QVERIFY(QTest::qWaitFor(
-            [&]() {
-                return fenceDone;
-            },
-            5000));
-        QVERIFY(!deadCtxCalled);
-        QVERIFY(!deadOwnerCalled);
-        QCOMPARE(scrollingAdaptor->fireAndForgetCount, 1);
     }
 };
 

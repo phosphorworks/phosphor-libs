@@ -9,7 +9,6 @@
 // include this for convenience or pick individual headers for smaller
 // compile-time footprint.
 
-#include <PhosphorScreens/DBusScreenAdaptor.h>
 #include <PhosphorScreens/IConfigStore.h>
 #include <PhosphorScreens/IPanelSource.h>
 #include <PhosphorScreens/InMemoryConfigStore.h>

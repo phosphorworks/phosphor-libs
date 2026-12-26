@@ -3,7 +3,7 @@
 #
 # PhosphorCompositor: compositor placement host SDK.
 #
-# Provides IHost, IPlacementTransport, DBusPlacementTransport, shared placement
+# Provides IHost, IPlacementTransport, shared placement
 # handlers, DecorationManager, SnapAssistFilter, TriggerParser, and pure
 # placement decision helpers.
 
@@ -49,7 +49,6 @@ include(GenerateExportHeader)
 set(CMAKE_AUTOMOC ON)
 
 add_library(PhosphorCompositor SHARED
-    include/PhosphorCompositor/DBusPlacementTransport.h
     include/PhosphorCompositor/HostTypes.h
     include/PhosphorCompositor/IHost.h
     include/PhosphorCompositor/IPlacementTransport.h
@@ -84,7 +83,6 @@ add_library(PhosphorCompositor SHARED
     include/PhosphorCompositor/WindowContextHold.h
     include/PhosphorCompositor/WindowFlagEdges.h
     include/PhosphorCompositor/WindowScreenDecisions.h
-    src/DBusPlacementTransport.cpp
     src/DecorationManager.cpp
     src/PlacementDragTracker.cpp
     src/PlacementScreenChangeHandler.cpp

@@ -79,7 +79,6 @@ ps_add_test(ps_test_reservationsplit test_reservationsplit.cpp)
 # Header-only helper that lives in the library's private src/ dir.
 target_include_directories(ps_test_reservationsplit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 ps_add_test(ps_test_plasma_panel_source test_plasma_panel_source.cpp)
-ps_add_test(ps_test_dbusscreenadaptor test_dbusscreenadaptor.cpp)
 ps_add_test(ps_test_screens_benchmark test_screens_benchmark.cpp FakePhysicalScreenSource.cpp FakePhysicalScreenSource.h)
 set_property(TEST ps_test_screens_benchmark APPEND PROPERTY LABELS "bench")
 ps_add_test(ps_test_screens_dod test_screens_dod.cpp FakePhysicalScreenSource.cpp FakePhysicalScreenSource.h)
@@ -95,12 +94,10 @@ target_link_libraries(ps_test_screenmanager_geometry PRIVATE PhosphorScreens::Ru
 target_link_libraries(ps_test_screens_benchmark PRIVATE PhosphorScreens::Runtime)
 target_link_libraries(ps_test_screens_dod PRIVATE PhosphorScreens::Runtime)
 
-# These exercise the D-Bus surface (DBusScreenAdaptor, PlasmaPanelSource,
-# Resolver), so they link the full PhosphorScreens target rather than the
-# QtDBus-free core. PhosphorScreens carries Qt6::DBus PUBLIC.
+# These exercise the D-Bus clients (PlasmaPanelSource, Resolver), so they link
+# the full PhosphorScreens target rather than the QtDBus-free core.
 target_link_libraries(ps_test_resolver PRIVATE PhosphorScreens::PhosphorScreens)
-target_link_libraries(ps_test_plasma_panel_source PRIVATE PhosphorScreens::PhosphorScreens)
-target_link_libraries(ps_test_dbusscreenadaptor PRIVATE PhosphorScreens::PhosphorScreens)
+target_link_libraries(ps_test_plasma_panel_source PRIVATE PhosphorScreens::PhosphorScreens Qt6::DBus)
 
 # Two named outputs for the tests that cannot observe anything with one.
 #
@@ -119,10 +116,8 @@ target_link_libraries(ps_test_dbusscreenadaptor PRIVATE PhosphorScreens::Phospho
 # pre-existing gap rather than a regression; left skipping until someone
 # settles the manager's behavior rather than shipping a red suite.
 # No if(TEST ...) guard: see the note in phosphor-layer/tests/CMakeLists.txt.
-# ps_test_dbusscreenadaptor, ps_test_screens_benchmark and ps_test_screens_dod
+# ps_test_screens_benchmark and ps_test_screens_dod
 # are registered unconditionally above.
-phosphor_append_test_environment(ps_test_dbusscreenadaptor
-    "QT_QPA_PLATFORM=offscreen:configfile=${CMAKE_CURRENT_SOURCE_DIR}/two-screens.json")
 phosphor_append_test_environment(ps_test_screens_benchmark
     "QT_QPA_PLATFORM=offscreen:configfile=${CMAKE_CURRENT_SOURCE_DIR}/two-screens.json")
 phosphor_append_test_environment(ps_test_screens_dod
