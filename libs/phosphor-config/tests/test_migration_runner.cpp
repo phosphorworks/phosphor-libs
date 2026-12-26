@@ -145,12 +145,11 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(m_path));
     }
 
-    void runOnFile_whitespaceOnlyFileIsAFreshInstall()
+    void runOnFile_leavesAWhitespaceOnlyFileAlone()
     {
-        // JsonBackend reads a white-space-only file as an empty document
-        // and does not count it as a failed load. The runner has to agree:
-        // succeed, and leave the file alone exactly as for a missing one,
-        // rather than calling it invalid JSON.
+        // There is nothing to migrate in it. The runner succeeds and leaves
+        // the file alone, as for a missing one, rather than calling it
+        // invalid JSON. The backend then refuses to write over it.
         const QByteArray blank("  \n\t\n");
         {
             QFile f(m_path);
@@ -174,9 +173,8 @@ private Q_SLOTS:
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), blank);
 
-        // The backend's view of the same file, which the runner now matches.
         JsonBackend backend(m_path);
-        QVERIFY(!backend.loadFailed());
+        QVERIFY(backend.loadFailed());
         QVERIFY(backend.blankFile());
     }
 

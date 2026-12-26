@@ -233,6 +233,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-config, phosphor-rules: `JsonBackend` and `RuleStore` do not write over a file that is empty or holds only
+  white space, also when they start on it. Before, a program that started on such a file wrote only its own change into
+  it. Another program that still ran with the settings then lost them. A missing file accepts writes as before.
+  ([workspace#251](https://github.com/phosphorworks/workspace/issues/251))
 - phosphor-wayland: `ForeignToplevelManager` lists the windows that are open when the program starts. Before, the
   integration bound `zwlr_foreign_toplevel_manager_v1` when Qt started. The first events came before the manager
   listened, so a shell that started again did not know the open windows.

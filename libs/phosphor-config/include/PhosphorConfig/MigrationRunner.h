@@ -37,9 +37,9 @@ public:
 
     /// Read the file at @p jsonPath, run the chain, and, if the version
     /// advanced, atomically write the result back. Returns @c true on
-    /// success, when nothing needs to migrate, or on a fresh install (a file
-    /// that does not exist or holds only white space, which @c JsonBackend
-    /// reads as an empty document). Neither is rewritten. Returns @c false on
+    /// success, when nothing needs to migrate, or when there is nothing to
+    /// migrate: a file that does not exist, or one that is empty or holds only
+    /// white space. Neither is rewritten. Returns @c false on
     /// open, parse, lock, or write errors.
     ///
     /// Probes the file unlocked first so missing, blank, and already-migrated

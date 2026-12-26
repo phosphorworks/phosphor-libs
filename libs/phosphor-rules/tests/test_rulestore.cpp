@@ -687,6 +687,61 @@ private Q_SLOTS:
 
     // ─── Truncation & corruption guards ───────────────────────────────────
 
+    void testBlankAtStart_refusesSave_data()
+    {
+        QTest::addColumn<QString>("content");
+        QTest::newRow("empty") << QString();
+        QTest::newRow("white space") << QStringLiteral(" \n\t\n");
+    }
+
+    /// Another process can still run with the rules that the file held. A save
+    /// of a store that started on the empty file would replace them.
+    void testBlankAtStart_refusesSave()
+    {
+        QFETCH(QString, content);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const Rule rule = makeRule(QStringLiteral("DP-1"));
+        RuleStore running(storePathIn(dir));
+        QVERIFY(running.addRule(rule));
+        writeRaw(dir, content);
+
+        RuleStore started(storePathIn(dir));
+        QVERIFY(started.blankFile());
+        QVERIFY(started.loadFailed());
+        QVERIFY(!started.commitAllRules({makeRule(QStringLiteral("DP-2"))}));
+        QVERIFY(!started.save());
+        QFile file(storePathIn(dir));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), content.toUtf8());
+        file.close();
+        running.load();
+        QVERIFY(running.contains(rule.id));
+
+        // A deleted file is a new start, and accepts saves.
+        QVERIFY(QFile::remove(storePathIn(dir)));
+        started.load();
+        QVERIFY(!started.loadFailed());
+        QVERIFY(started.commitAllRules({rule}));
+        QCOMPARE(RuleStore(storePathIn(dir)).count(), 1);
+    }
+
+    /// A store that found no file and has no rules does not save over a file
+    /// that became empty since then.
+    void testBlankAfterAMissingFile_refusesSave()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        RuleStore store(storePathIn(dir));
+        writeRaw(dir, QString());
+        QVERIFY(!store.commitAllRules({}));
+        QVERIFY(store.loadFailed());
+        QVERIFY(!store.commitAllRules({makeRule(QStringLiteral("DP-1"))}));
+        QVERIFY(store.blankFile());
+        QVERIFY(store.loadFailed());
+        QCOMPARE(QFileInfo(storePathIn(dir)).size(), 0);
+    }
+
     void testBlankTruncation_preservesPriorRulesAndRefusesSave()
     {
         QTemporaryDir dir;

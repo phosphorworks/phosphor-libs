@@ -508,21 +508,16 @@ void RuleStore::load()
                            << ", revision:" << m_ruleSet.revision() << ") and refusing writes until repaired.";
         return;
     case DiskRead::Blank:
-        if (!m_ruleSet.isEmpty() || !m_baseRules.isEmpty() || !m_mistakes.isEmpty() || m_loadFailed) {
-            // Editor in-place truncation over a previously populated store or
-            // after a prior load failure: keep the prior rules and refuse
-            // destructive saves until the file holds valid JSON again.
-            m_loadFailed = true;
-            m_persisted = false;
-            qCWarning(lcRule) << "RuleStore:" << m_filePath
-                              << "is empty, keeping the prior rule set (count:" << m_ruleSet.count()
-                              << ") and refusing writes until valid JSON returns.";
-            return;
-        }
-        m_loadFailed = false;
-        m_baseRules.clear();
-        qCInfo(lcRule) << "RuleStore: blank" << m_filePath << "with no prior rules, starting empty";
-        break;
+        // An editor that saves in place empties the file before it writes, and
+        // a crash can leave it empty. Another process can still run with the
+        // rules of before, so an empty file refuses saves also when this store
+        // read no rules yet.
+        m_loadFailed = true;
+        m_persisted = false;
+        qCWarning(lcRule) << "RuleStore:" << m_filePath
+                          << "is empty, keeping the prior rule set (count:" << m_ruleSet.count()
+                          << ") and refusing writes until valid JSON returns.";
+        return;
     case DiskRead::Ok:
         m_loadFailed = false;
         for (const RuleEntry& entry : std::as_const(entries)) {
@@ -585,7 +580,7 @@ bool RuleStore::saveUnchanged()
         QJsonObject root;
         QList<RuleEntry> stored;
         const DiskRead read = readRulesDocument(m_filePath, root, stored);
-        m_persisted = read == DiskRead::Ok || (read != DiskRead::Unreadable && m_ruleSet.isEmpty());
+        m_persisted = read == DiskRead::Ok || (read == DiskRead::Missing && m_ruleSet.isEmpty());
     }
     if (!m_persisted && !save()) {
         return false;
@@ -625,7 +620,7 @@ bool RuleStore::writeRules(const QList<Rule>& rules)
         qCWarning(lcRule) << "RuleStore: refusing to overwrite unreadable" << m_filePath;
         return false;
     }
-    if (read == DiskRead::Blank && (!m_baseRules.isEmpty() || !m_mistakes.isEmpty())) {
+    if (read == DiskRead::Blank) {
         m_loadFailed = true;
         m_persisted = false;
         m_blankFile = true;
