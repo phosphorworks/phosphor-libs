@@ -305,6 +305,11 @@ private Q_SLOTS:
         QCOMPARE(settingsFileMessage(path, several, SettingsFallback::Defaults),
                  QStringLiteral("appearance.json: gap must be a whole number from 0 to 200. 2 more mistakes. Using the "
                                 "defaults."));
+        QCOMPARE(settingsFileMessage(path, QStringList{gap}, SettingsFallback::LeftOut),
+                 QStringLiteral("appearance.json: gap must be a whole number from 0 to 200. Leaving it out."));
+        QCOMPARE(settingsFileMessage(path, several, SettingsFallback::LeftOut),
+                 QStringLiteral("appearance.json: gap must be a whole number from 0 to 200. 2 more mistakes. Leaving "
+                                "them out."));
         // The number is not a part of a list in the reason. The singular is right without a translation too.
         const QStringList two{QStringLiteral("edge must be one of: top, bottom"), gap};
         QCOMPARE(settingsFileMessage(path, two, SettingsFallback::Current),

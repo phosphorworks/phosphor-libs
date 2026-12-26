@@ -10,6 +10,7 @@
 #include <QString>
 #include <QVariant>
 
+#include <expected>
 #include <memory>
 #include <optional>
 
@@ -201,6 +202,10 @@ public:
     /// it; only a malicious or corrupt store can.
     static std::optional<MatchExpression> fromJson(const QJsonObject& obj);
 
+    /// As @ref fromJson, with the translated reason of a failure for a message
+    /// to the user: "the operator \"is\" is unknown".
+    static std::expected<MatchExpression, QString> parse(const QJsonObject& obj);
+
     /// Hard cap on the JSON parser's recursion depth. A composite at depth
     /// N may contain children at depth N + 1 — the cap rejects any tree whose
     /// composite nesting would exceed this limit.
@@ -236,10 +241,10 @@ private:
     // every construction path so evaluate() never has to compile.
     void ensureRegex();
 
-    /// Internal: depth-tracked JSON parser. The public @ref fromJson is the
+    /// Internal: depth-tracked JSON parser. The public @ref parse is the
     /// depth=0 entry point; composites recurse through here so a pathological
     /// tree is rejected before it blows the stack.
-    static std::optional<MatchExpression> fromJsonAtDepth(const QJsonObject& obj, int depth);
+    static std::expected<MatchExpression, QString> parseAtDepth(const QJsonObject& obj, int depth);
 };
 
 } // namespace PhosphorRules

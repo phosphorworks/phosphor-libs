@@ -9,6 +9,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <expected>
 #include <functional>
 #include <optional>
 
@@ -79,6 +80,10 @@ struct PHOSPHORRULES_EXPORT RuleAction
     /// Strict loader — validates against the ActionRegistry; returns nullopt
     /// for an unregistered type or params that fail descriptor validation.
     static std::optional<RuleAction> fromJson(const QJsonObject& obj);
+
+    /// As @ref fromJson, with the translated reason of a failure for a message
+    /// to the user.
+    static std::expected<RuleAction, QString> parse(const QJsonObject& obj);
 };
 
 /**
@@ -270,6 +275,10 @@ public:
 
     /// True if @p action passes its descriptor's validation.
     bool validate(const RuleAction& action) const;
+
+    /// The first param of @p action that its descriptor does not declare. Empty
+    /// for an unregistered type and for a descriptor with free-form params.
+    std::optional<QString> undeclaredParam(const RuleAction& action) const;
 
     /// The evaluation domain @p action contributes to, or @c ActionDomain::Window
     /// for an unregistered type (the conservative default — window evaluation

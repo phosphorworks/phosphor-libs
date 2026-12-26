@@ -8,6 +8,7 @@
 #include <QString>
 #include <QUuid>
 
+#include <expected>
 #include <optional>
 
 #include "MatchExpression.h"
@@ -110,9 +111,10 @@ struct PHOSPHORRULES_EXPORT Rule
     bool managed = false;
 
     /// True if the rule has a non-null id, a valid match expression, at least
-    /// one action, and every action of a registered type validates against
-    /// the registry. An action of an unregistered type is opaque: it does not
-    /// make the rule invalid (see fromJson).
+    /// one action, and every action of a registered type validates against the
+    /// registry and has only params that its descriptor declares. An action of
+    /// an unregistered type is opaque: it does not make the rule invalid (see
+    /// fromJson).
     bool isValid() const;
 
     /// True if any of this rule's actions is terminal.
@@ -160,6 +162,13 @@ struct PHOSPHORRULES_EXPORT Rule
     /// the vocabulary then writes the rest back unchanged, instead of
     /// deleting it. No evaluator resolves such an action.
     static std::optional<Rule> fromJson(const QJsonObject& obj);
+
+    /// The strict loader of a file that a user can edit. Each mistake refuses
+    /// the whole rule, also one that @ref fromJson leaves out or replaces with
+    /// a default. An action of an unregistered type and a key that a rule does
+    /// not have are no mistakes. The error is the translated reason for a
+    /// message to the user, without the name of the rule.
+    static std::expected<Rule, QString> parse(const QJsonObject& obj);
 };
 
 } // namespace PhosphorRules

@@ -14,6 +14,7 @@
 #include <limits>
 
 #include "rulelogging.h"
+#include "rulestext.h"
 #include "windowquery_internal.h"
 
 namespace PhosphorRules {
@@ -470,10 +471,20 @@ QJsonObject MatchExpression::toJson() const
 
 std::optional<MatchExpression> MatchExpression::fromJson(const QJsonObject& obj)
 {
-    return fromJsonAtDepth(obj, 0);
+    auto parsed = parse(obj);
+    if (!parsed) {
+        qCWarning(lcRule).noquote() << "MatchExpression: dropping the expression:" << parsed.error();
+        return std::nullopt;
+    }
+    return *std::move(parsed);
 }
 
-std::optional<MatchExpression> MatchExpression::fromJsonAtDepth(const QJsonObject& obj, int depth)
+std::expected<MatchExpression, QString> MatchExpression::parse(const QJsonObject& obj)
+{
+    return parseAtDepth(obj, 0);
+}
+
+std::expected<MatchExpression, QString> MatchExpression::parseAtDepth(const QJsonObject& obj, int depth)
 {
     // Hard cap on composite nesting. A hand-authored rule never approaches
     // 32 levels — only a malicious or corrupt store does. Reject the whole
@@ -481,84 +492,84 @@ std::optional<MatchExpression> MatchExpression::fromJsonAtDepth(const QJsonObjec
     // cap on the rule store does NOT protect against this: a few KB of
     // nested `{"all":[…]}` already exceeds any reasonable stack budget).
     if (depth > kMaxParseDepth) {
-        qCWarning(lcRule) << "Match expression exceeds the parse-depth cap of" << kMaxParseDepth
-                          << "— refusing to parse.";
-        return std::nullopt;
+        return std::unexpected(RuleText::tr("match has too many levels"));
     }
 
     // Composite — exactly one of all/any/none must be present and an array.
-    const auto loadComposite = [depth](const QJsonValue& arrayValue, Kind kind) -> std::optional<MatchExpression> {
-        if (!arrayValue.isArray()) {
-            qCWarning(lcRule) << "Composite match node has a non-array body — dropping expression.";
-            return std::nullopt;
+    QList<QLatin1StringView> composites;
+    for (const QLatin1StringView key : {kKeyAll, kKeyAny, kKeyNone}) {
+        if (obj.contains(key)) {
+            composites.append(key);
+        }
+    }
+    if (composites.size() > 1) {
+        return std::unexpected(
+            RuleText::tr("%1 and %2 cannot be in the same place").arg(composites.at(0), composites.at(1)));
+    }
+    if (!composites.isEmpty()) {
+        const QLatin1StringView key = composites.constFirst();
+        // Strict-key discipline — a composite must not also carry leaf keys
+        // (`field`/`op`/`value`). A hand-edited or stale-schema object like
+        // `{"all":[…], "field":"appId"}` would otherwise silently behave as a
+        // composite while the leaf keys are dropped — masking the authoring
+        // mistake. RuleAction::parse uses the same strict-key shape; this
+        // loader mirrors it.
+        for (const QLatin1StringView leafKey : {kKeyField, kKeyOp, kKeyValue}) {
+            if (obj.contains(leafKey)) {
+                return std::unexpected(RuleText::tr("%1 and %2 cannot be in the same place").arg(key, leafKey));
+            }
+        }
+        const QJsonValue body = obj.value(key);
+        if (!body.isArray()) {
+            return std::unexpected(RuleText::tr("%1 must be a list").arg(key));
         }
         QList<MatchExpression> children;
-        for (const QJsonValue& v : arrayValue.toArray()) {
+        for (const QJsonValue& v : body.toArray()) {
             if (!v.isObject()) {
-                qCWarning(lcRule) << "Composite child is not an object — dropping expression.";
-                return std::nullopt;
+                return std::unexpected(RuleText::tr("each entry of %1 must be between { and }").arg(key));
             }
-            const auto child = MatchExpression::fromJsonAtDepth(v.toObject(), depth + 1);
+            auto child = parseAtDepth(v.toObject(), depth + 1);
             if (!child) {
-                return std::nullopt;
+                return child;
             }
-            children.append(*child);
+            children.append(*std::move(child));
         }
-        switch (kind) {
-        case Kind::All:
-            return MatchExpression::makeAll(children);
-        case Kind::Any:
-            return MatchExpression::makeAny(children);
-        case Kind::None:
-            return MatchExpression::makeNone(children);
-        case Kind::Leaf:
-            break;
+        return key == kKeyAll ? makeAll(children) : key == kKeyAny ? makeAny(children) : makeNone(children);
+    }
+
+    // Leaf — must carry a valid field + operator, and a value: every leaf
+    // operator compares against one. An absent value must not become an empty
+    // string or zero, which would produce a surprising "matches everything
+    // with an empty attribute" rule.
+    for (const QLatin1StringView key : {kKeyField, kKeyOp}) {
+        if (obj.contains(key) && !obj.value(key).isString()) {
+            return std::unexpected(RuleText::tr("%1 must be a text").arg(key));
         }
-        return std::nullopt;
-    };
-
-    const bool hasAll = obj.contains(kKeyAll);
-    const bool hasAny = obj.contains(kKeyAny);
-    const bool hasNone = obj.contains(kKeyNone);
-    const int compositeCount = (hasAll ? 1 : 0) + (hasAny ? 1 : 0) + (hasNone ? 1 : 0);
-
-    if (compositeCount > 1) {
-        qCWarning(lcRule) << "Match node carries more than one composite key — dropping expression.";
-        return std::nullopt;
     }
-    // Strict-key discipline — a composite must not also carry leaf keys
-    // (`field`/`op`/`value`). A hand-edited or stale-schema object like
-    // `{"all":[…], "field":"appId"}` would otherwise silently behave as a
-    // composite while the leaf keys are dropped — masking the authoring
-    // mistake. RuleAction::fromJson uses the same strict-key shape; this
-    // loader mirrors it.
-    if (compositeCount == 1 && (obj.contains(kKeyField) || obj.contains(kKeyOp) || obj.contains(kKeyValue))) {
-        qCWarning(lcRule)
-            << "Match node mixes a composite key with leaf keys (`field`/`op`/`value`) — dropping expression.";
-        return std::nullopt;
+    const QString fieldName = obj.value(kKeyField).toString();
+    if (fieldName.isEmpty()) {
+        return std::unexpected(RuleText::tr("field is missing in match"));
     }
-    if (hasAll) {
-        return loadComposite(obj.value(kKeyAll), Kind::All);
+    const QString opName = obj.value(kKeyOp).toString();
+    if (opName.isEmpty()) {
+        return std::unexpected(RuleText::tr("op is missing for the field \"%1\"").arg(fieldName));
     }
-    if (hasAny) {
-        return loadComposite(obj.value(kKeyAny), Kind::Any);
+    const auto field = fieldFromString(fieldName);
+    const auto op = operatorFromString(opName);
+    if (!op) {
+        return std::unexpected(RuleText::tr("the operator \"%1\" is unknown").arg(opName));
     }
-    if (hasNone) {
-        return loadComposite(obj.value(kKeyNone), Kind::None);
+    if (!obj.contains(kKeyValue)) {
+        return std::unexpected(RuleText::tr("value is missing for the field \"%1\"").arg(fieldName));
     }
-
-    // Leaf — must carry a valid field + operator.
-    const auto field = fieldFromString(obj.value(kKeyField).toString());
-    const auto op = operatorFromString(obj.value(kKeyOp).toString());
     // A field that this process does not know, with a known operator and a
     // value, is the field of a vocabulary that the process did not register.
     // Keep the leaf as it is, so a save writes it back, and let the expression
     // never match here (see the class doc).
-    if (!field && op && obj.value(kKeyField).isString() && !obj.value(kKeyField).toString().isEmpty()
-        && obj.contains(kKeyValue)) {
+    if (!field) {
         qCWarning(lcRule) << "Leaf match predicate names a field that is not registered — keeping it, it never"
                              " matches in this process. field:"
-                          << obj.value(kKeyField).toString();
+                          << fieldName;
         MatchExpression opaque;
         opaque.m_kind = Kind::Leaf;
         opaque.m_opaque = obj;
@@ -567,26 +578,10 @@ std::optional<MatchExpression> MatchExpression::fromJsonAtDepth(const QJsonObjec
         opaque.m_predicate.field = static_cast<Field>(-1);
         return opaque;
     }
-    if (!field || !op) {
-        qCWarning(lcRule) << "Leaf match predicate has an unknown field/operator — dropping expression. field:"
-                          << obj.value(kKeyField).toString() << "op:" << obj.value(kKeyOp).toString();
-        return std::nullopt;
-    }
-    // Every leaf operator compares against a value — a leaf with no `value`
-    // key is structurally incomplete. Drop it rather than silently treating
-    // the absent value as an empty string / zero, which would produce a
-    // surprising "matches everything with an empty attribute" rule.
-    if (!obj.contains(kKeyValue)) {
-        qCWarning(lcRule) << "Leaf match predicate has no `value` key — dropping expression. field:"
-                          << fieldToString(*field) << "op:" << operatorToString(*op);
-        return std::nullopt;
-    }
     MatchExpression leaf = makeLeaf(*field, *op, obj.value(kKeyValue).toVariant());
     if (!leaf.isValid()) {
-        qCWarning(lcRule) << "Leaf match predicate is structurally invalid (field/operator mismatch or bad"
-                             " regex) — dropping expression. field:"
-                          << fieldToString(*field) << "op:" << operatorToString(*op);
-        return std::nullopt;
+        return std::unexpected(
+            RuleText::tr("the operator or the value for the field \"%1\" is not possible").arg(fieldName));
     }
     return leaf;
 }

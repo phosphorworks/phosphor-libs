@@ -103,9 +103,12 @@ set(phosphorrules_SRCS
     src/matchexpression.cpp
     src/ruleaction.cpp
     src/rule.cpp
+    src/ruleentries.cpp
+    src/ruleentries.h
     src/ruleset.cpp
     src/compiledruletable.cpp
     src/ruleevaluator.cpp
+    src/rulestext.h
     src/rulestore.cpp
     src/rulestorewatcher.cpp
 )

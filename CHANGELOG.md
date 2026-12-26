@@ -12,6 +12,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-rules: `RuleStore::mistakes()` gives the reason for each wrong rule in its file, with the name of the rule and
+  whether the version from before counts. `RuleSet::mistakes()` gives the reasons for a document.
+  `Rule::parse()`, `MatchExpression::parse()` and `RuleAction::parse()` give the reason of one failure, and
+  `ActionRegistry::undeclaredParam()` finds a param that an action does not declare.
+  ([workspace#251](https://github.com/phosphorworks/workspace/issues/251))
+- phosphor-fsloader: `SettingsFallback::LeftOut` ends the message about a wrong entry of a list with "Leaving it out.".
+  ([workspace#251](https://github.com/phosphorworks/workspace/issues/251))
 - phosphor-fsloader: add `SettingsFileWatcher`, `readSettingsFile()`, `parseSettings()` and `settingsFileMessage()`. A
   program can follow a JSON settings file that a user edits by hand, and can tell the line and the reason of a mistake.
   The words are the same in each program. The watcher reports a mistake only after the file did not change for 1 second,
@@ -143,6 +150,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-rules: a wrong rule in the file of `RuleStore` keeps its version from before, and all other rules count. When
+  there is no version from before, the store leaves the whole rule out. Before, one wrong action went away alone, and a
+  flag with a wrong type got its default. A save no longer drops the wrong entry from the file. A file whose `rules` is
+  not a list changes nothing, and no save replaces it.
+  `Rule::isValid()` refuses an action with a param that the action does not declare. It also refuses a match with a value
+  of the wrong type for its field, such as a word for a field that is true or false.
+  ([workspace#251](https://github.com/phosphorworks/workspace/issues/251))
 - **Breaking:** phosphor-ipc: `PhosphorIpcCli` exits with 3 when there is no connection, and with 4 when no answer comes
   in time. Both were 1. It reads the schema before a call, so the names of the arguments count and the schema gives
   their types. `call` and `subscribe` split the name at the last dot. A call waits for the `timeoutMs` of the function.

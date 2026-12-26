@@ -12,6 +12,18 @@
 
 namespace PhosphorRules {
 
+/// A mistake in one rule of the file of a @ref RuleStore.
+struct RuleMistake
+{
+    /// As a text of @ref RuleSet::mistakes().
+    QString reason;
+    /// True when the version from before counts. Else the store left the entry
+    /// out: PhosphorFsLoader::SettingsFallback::LeftOut.
+    bool keepsRule = false;
+
+    bool operator==(const RuleMistake&) const = default;
+};
+
 /**
  * @brief Persistent store for the unified Rule set.
  *
@@ -29,9 +41,15 @@ namespace PhosphorRules {
  *
  * Loader robustness follows the @ref RuleSet contract: a missing file
  * yields an empty set (a fresh install or a config that never had any rules),
- * malformed individual rules are dropped with a logged diagnostic, and an
- * unreadable or mid-save truncated file preserves the prior in-memory set and
+ * and an unreadable or mid-save truncated file preserves the prior in-memory set and
  * refuses destructive saves until a clean reload.
+ *
+ * A rule with a mistake (see @ref Rule::parse) keeps the version from before
+ * when this store read or wrote one with the same id. Else the store leaves the
+ * rule out. All other rules count. A save writes the wrong entry back as the
+ * user wrote it, until the user corrects it, or this store changes or removes
+ * that rule. When the file has a good entry with the same id too, the wrong one
+ * stays also after a change. @ref mistakes() gives the reasons for a message.
  *
  * Every save serializes through an advisory file lock, re-reads the current
  * on-disk file, performs a 3-way merge by rule ID against the snapshot from
@@ -90,7 +108,7 @@ public:
     }
 
     /// True when the most recent load or save encountered an unreadable file
-    /// (open error, size cap, parse error, wrong version) or a blank file over
+    /// (open error, size cap, parse error, wrong version, no list of rules) or a blank file over
     /// a previously non-empty rule set. While true, @ref save() refuses to
     /// overwrite disk until a subsequent @ref load() reads a valid file (or
     /// observes a missing file).
@@ -104,6 +122,15 @@ public:
     bool blankFile() const
     {
         return m_blankFile;
+    }
+
+    /// The wrong rules that the last @ref load() or save found or left in the
+    /// file. A file that cannot be read does not change them, and a missing one
+    /// clears them. A host that follows the file itself calls @ref load()
+    /// first. That call also drops a change in memory that no save wrote.
+    QList<RuleMistake> mistakes() const
+    {
+        return m_mistakes;
     }
 
     // ─── Persistence ──────────────────────────────────────────────────────
@@ -199,6 +226,7 @@ private:
     QString m_filePath;
     RuleSet m_ruleSet;
     QList<Rule> m_baseRules;
+    QList<RuleMistake> m_mistakes;
     bool m_loadFailed = false;
     bool m_blankFile = false;
     // The file has the rules in memory.
