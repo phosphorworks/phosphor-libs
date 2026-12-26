@@ -134,10 +134,10 @@ public:
     };
 
     /// Construct a backend backed by @p filePath. The file is loaded now,
-    /// or with @p load Deferred at the first reload. A missing file, or one
-    /// that holds only white space, starts with an empty root object and
-    /// accepts writes. An unreadable one (open failure, parse error, a
-    /// non-object root) also starts empty but reports @c loadFailed() and
+    /// or with @p load Deferred at the first reload. A missing file starts with
+    /// an empty root object and accepts writes. An unreadable one (open failure,
+    /// parse error, a non-object root) and one that holds only white space (see
+    /// @c blankFile()) also start empty but report @c loadFailed() and
     /// refuses writes (unless @c setOverwriteUnreadable), with a warning
     /// logged. A flush also refuses when the file no longer reads, unless
     /// @c setOverwriteUnreadable is set.
@@ -158,27 +158,26 @@ public:
                              const QJsonValue& defaultValue = {}) override;
     bool groupHasKey(const QString& groupName, const QString& key) override;
     /// Reloads the file. The overlay is kept and keeps winning over the
-    /// reloaded values. On an unreadable file, or a blank file after a prior
-    /// load held settings (such as an editor truncating in place before
-    /// writing), the root falls back to the last document this backend read or
-    /// wrote successfully (empty if none), and @c loadFailed() turns on until
-    /// a later reparse reads the file cleanly or the file is deleted.
+    /// reloaded values. On an unreadable file or a blank one (such as an editor
+    /// truncating in place before writing), the root falls back to the last
+    /// document this backend read or wrote successfully (empty if none), and
+    /// @c loadFailed() turns on until a later reparse reads the file cleanly or
+    /// the file is deleted.
     void reparseConfiguration() override;
     /// Reloads the file as @c reparseConfiguration does, for a caller that
     /// reports problems itself: nothing is logged, and the reason the file
     /// could not be read is returned (empty when it could). A blank file also
-    /// returns an empty string while setting @c blankFile() (and @c loadFailed()
-    /// when prior settings existed or a prior load had failed), so callers
-    /// should check @c blankFile() and @c loadFailed() as well. A clean read
+    /// returns an empty string while setting @c blankFile() and @c loadFailed(),
+    /// so callers should check @c blankFile() and @c loadFailed() as well. A clean read
     /// ends the refusal that an earlier unreadable load or flush set, and takes
     /// the file's stamp, so the next flush compares against this read.
     QString reload();
     bool loadFailed() const override;
-    /// The most recent load found a file of only white space. When no prior
-    /// settings existed (a fresh `touch` or a document holding only the version
-    /// stamp), it reads as empty and accepts writes. When a prior load held
-    /// settings, the backend keeps @c lastGoodRoot and turns @c loadFailed()
-    /// on so a flush cannot overwrite an editor's in-place save.
+    /// The most recent load found a file that is empty or holds only white
+    /// space. The backend keeps the last document that it read and turns
+    /// @c loadFailed() on, also at the start. Another process can still run with
+    /// the settings that the file held, and a write would replace them. A user
+    /// who wants a new start deletes the file.
     bool blankFile() const;
     /// The SHA-256 of the bytes that the most recent load found in the file, as
     /// lowercase hexadecimal digits. A process that wrote the file can compare

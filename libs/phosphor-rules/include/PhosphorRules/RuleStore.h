@@ -116,8 +116,8 @@ public:
     }
 
     /// True when the most recent load or save encountered an unreadable file
-    /// (open error, size cap, parse error, wrong version, no list of rules) or a blank file over
-    /// a previously non-empty rule set. While true, @ref save() refuses to
+    /// (open error, size cap, parse error, wrong version, no list of rules) or a blank one, also
+    /// when the store held no rules yet. While true, @ref save() refuses to
     /// overwrite disk until a subsequent @ref load() reads a valid file (or
     /// observes a missing file).
     bool loadFailed() const
@@ -125,8 +125,8 @@ public:
         return m_loadFailed;
     }
 
-    /// True when the most recent @ref load() observed an empty or
-    /// whitespace-only file.
+    /// True when the most recent @ref load() or refused save observed an empty
+    /// or whitespace-only file.
     bool blankFile() const
     {
         return m_blankFile;

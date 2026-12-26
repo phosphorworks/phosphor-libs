@@ -567,11 +567,11 @@ private Q_SLOTS:
         QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":2},"K":{"k":2}})"));
     }
 
-    /// A file that another process emptied after prior settings existed, as an
+    /// A file that another process emptied after the load, as an
     /// editor that saves in place does before it writes, refuses the flush so
     /// the in-place save is not clobbered. With setOverwriteUnreadable(true),
     /// the flush writes and preserves unchanged keys from lastGoodRoot.
-    void commit_overABlankFileRefusesWhenPriorSettingsExist()
+    void commit_overABlankFileRefuses()
     {
         QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":1}})")));
         JsonBackend b(m_path);
@@ -1011,13 +1011,121 @@ private Q_SLOTS:
         QVERIFY(!b.loadFailed());
     }
 
-    /// A file that holds only white space (a `touch`) holds nothing a write
-    /// could lose, so it reads as empty and accepts writes.
-    void whiteSpaceFile_readsAsEmpty()
+    void blankFileAtStart_refusesWrites_data()
+    {
+        QTest::addColumn<QByteArray>("bytes");
+        QTest::newRow("empty") << QByteArray();
+        QTest::newRow("white space") << QByteArray(" \n\t\n");
+    }
+
+    /// Another process can still run with the settings that the file held. A
+    /// write of a process that started on the empty file would replace them
+    /// with its own few keys, and the other process would then lose the rest.
+    void blankFileAtStart_refusesWrites()
+    {
+        QFETCH(QByteArray, bytes);
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"k":"saved","n":42}})")));
+        JsonBackend running(m_path);
+        QVERIFY(writeFile(m_path, bytes));
+
+        JsonBackend started(m_path);
+        QVERIFY(started.blankFile());
+        QVERIFY(started.loadFailed());
+        QCOMPARE(started.jsonRootSnapshot(), QJsonObject());
+        started.group(QStringLiteral("G"))->writeString(QStringLiteral("k"), QStringLiteral("other"));
+        QVERIFY(!started.commit());
+        QCOMPARE(readFile(m_path), bytes);
+        running.reparseConfiguration();
+        QCOMPARE(running.jsonRootSnapshot(), object(R"({"G":{"k":"saved","n":42}})"));
+
+        // A deleted file is a new start, and accepts writes.
+        QVERIFY(QFile::remove(m_path));
+        QCOMPARE(started.reload(), QString());
+        QVERIFY(!started.loadFailed());
+        started.group(QStringLiteral("G"))->writeString(QStringLiteral("k"), QStringLiteral("new"));
+        QVERIFY(started.commit());
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"k":"new"}})"));
+    }
+
+    /// A file that becomes empty after a start with no file refuses writes too.
+    void blankFileAfterAMissingOne_refusesWrites()
+    {
+        JsonBackend b(m_path);
+        QVERIFY(writeFile(m_path, QByteArray("\n")));
+        b.group(QStringLiteral("G"))->writeInt(QStringLiteral("a"), 1);
+        QVERIFY(!b.commit());
+        QVERIFY(b.loadFailed());
+        QVERIFY(b.blankFile());
+        QCOMPARE(readFile(m_path), QByteArray("\n"));
+    }
+
+    /// A migration of a backend that found no file does not write into a file
+    /// that became empty since then.
+    void applyMigration_refusesABlankFileAfterAMissingOne()
+    {
+        JsonBackend b(m_path);
+        QVERIFY(writeFile(m_path, QByteArray("\n")));
+        Schema schema;
+        schema.version = 2;
+        schema.migrations = {
+            {1,
+             [](QJsonObject& root) {
+                 root[QStringLiteral("_version")] = 2;
+             }},
+        };
+        QVERIFY(!b.applyMigration(schema));
+        QVERIFY(b.blankFile());
+        QCOMPARE(readFile(m_path), QByteArray("\n"));
+    }
+
+    /// An overwriting backend that started on a file with nothing to read
+    /// keeps what another process wrote there since then.
+    void overwriteUnreadable_mergesAFileThatReadsAgain()
+    {
+        for (const QByteArray& start : {QByteArray(), QByteArrayLiteral("{broken")}) {
+            QVERIFY(writeFile(m_path, start));
+            JsonBackend b(m_path);
+            b.setOverwriteUnreadable(true);
+            QVERIFY(b.loadFailed());
+            QVERIFY(writeFile(m_path, QByteArray(R"({"H":{"k":1}})")));
+            b.group(QStringLiteral("G"))->writeInt(QStringLiteral("a"), 2);
+            QVERIFY(b.commit());
+            QVERIFY(!b.loadFailed());
+            QVERIFY(!b.blankFile());
+            QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":2},"H":{"k":1}})"));
+        }
+    }
+
+    void applyMigration_takesAFileThatReadsAgain()
+    {
+        Schema schema;
+        schema.version = 2;
+        schema.versionKey = QStringLiteral("_version");
+        schema.migrations = {{1, [](QJsonObject& root) {
+                                  root.insert(QStringLiteral("migrated"), true);
+                                  root.insert(QStringLiteral("_version"), 2);
+                              }}};
+        for (const QByteArray& start : {QByteArray(), QByteArrayLiteral("{broken")}) {
+            QVERIFY(writeFile(m_path, start));
+            JsonBackend b(m_path);
+            b.setOverwriteUnreadable(true);
+            QVERIFY(b.loadFailed());
+            QVERIFY(writeFile(m_path, QByteArray(R"({"_version":1,"H":{"k":1}})")));
+            QVERIFY(b.applyMigration(schema));
+            QVERIFY(!b.loadFailed());
+            QVERIFY(!b.blankFile());
+            QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(),
+                     object(R"({"_version":2,"migrated":true,"H":{"k":1}})"));
+        }
+    }
+
+    /// A program that owns its file alone takes an empty one as a new start.
+    void whiteSpaceFile_ofAnOverwritingBackend()
     {
         QVERIFY(writeFile(m_path, QByteArray(" \n\t\n")));
         JsonBackend b(m_path);
-        QVERIFY(!b.loadFailed());
+        b.setOverwriteUnreadable(true);
+        QVERIFY(b.blankFile());
         {
             auto g = b.group(QStringLiteral("G"));
             g->writeString(QStringLiteral("k"), QStringLiteral("v"));
@@ -1392,9 +1500,9 @@ private Q_SLOTS:
         QCOMPARE(b.jsonRootSnapshot(), QJsonObject());
     }
 
-    /// A file that held only the version stamp held no settings. Truncating it
-    /// to whitespace reads as empty and keeps writes allowed.
-    void reload_blankAfterVersionOnly_readsAsEmpty()
+    /// A file that held only the version stamp refuses writes too, once it is
+    /// empty: another process can have saved settings into it since then.
+    void reload_blankAfterVersionOnly_refusesWrites()
     {
         QVERIFY(writeFile(m_path, QByteArray(R"({"_version":3})")));
         JsonBackend b(m_path);
@@ -1404,15 +1512,15 @@ private Q_SLOTS:
         QVERIFY(writeFile(m_path, QByteArray("\n")));
         QCOMPARE(b.reload(), QString());
         QVERIFY(b.blankFile());
-        QVERIFY(!b.loadFailed());
-        QCOMPARE(b.jsonRootSnapshot(), QJsonObject());
+        QVERIFY(b.loadFailed());
+        QCOMPARE(b.jsonRootSnapshot(), object(R"({"_version":3})"));
 
         {
             auto g = b.group(QStringLiteral("G"));
             g->writeInt(QStringLiteral("a"), 7);
         }
-        QVERIFY(b.commit());
-        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":7},"_version":3})"));
+        QVERIFY(!b.commit());
+        QCOMPARE(readFile(m_path), QByteArray("\n"));
     }
 
     /// Unknown user keys (top-level scalars, top-level objects, and nested
@@ -1601,8 +1709,7 @@ private Q_SLOTS:
     }
 
     /// Unknown top-level and nested user keys survive applyMigration() intact,
-    /// and applyMigration() refuses to overwrite a mid-save blank file when
-    /// prior settings existed.
+    /// and applyMigration() refuses to overwrite a blank file.
     void applyMigration_preservesUnknownKeysAndRefusesBlankFile()
     {
         QVERIFY(writeFile(

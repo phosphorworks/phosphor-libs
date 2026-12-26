@@ -143,11 +143,11 @@ A later `reparseConfiguration()` or `reload()` that reads the file cleanly clear
 reload for a caller that reports problems itself. It logs nothing and returns the reason that the file was not
 readable.
 
-A file that holds only white space reads as an empty document when no prior settings existed and no prior load failed.
-`blankFile()` tells such a file from a file that holds `{}`. When a file becomes blank after prior settings existed or
-after a failed load, the backend keeps its last readable document. It also sets `blankFile()` and `loadFailed()`, and
-refuses flushes and migrations until a clean reload. This protects an editor that empties the file before writing in
-place. `reload()` returns an empty string for a blank file, so callers check `blankFile()` and `loadFailed()` as well.
+For a file that is empty or holds only white space, the backend keeps its last readable document, which is empty at the
+start. It sets `blankFile()` and `loadFailed()`, and refuses flushes and migrations until a clean reload. This protects
+an editor that empties the file before it writes in place, and another program that still runs with the settings of
+before. A user who wants a new start deletes the file. `reload()` returns an empty string for a blank file, so callers
+check `blankFile()` and `loadFailed()` as well.
 
 `loadedFileHash()` is the SHA-256 of the bytes that the last load read. A program that wrote the file compares it with
 the hash of its own bytes to know that this backend read them.

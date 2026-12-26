@@ -379,12 +379,11 @@ void removeAtPath(QJsonObject& root, const QStringList& segments)
 namespace {
 
 /// What a read of the backing file found. Missing is a first run (or a
-/// deliberate delete) and is not a failure, and neither is a file that holds
-/// only white space (a `touch`), which reads as an empty document: there is
-/// nothing in it that a write could lose. Unreadable covers an open failure,
-/// a parse error and a non-object root alike. Blank is that white-space
-/// file, told apart so that a caller can tell a file just emptied by an
-/// editor that saves in place from one that holds an empty object.
+/// deliberate delete) and is not a failure. Unreadable covers an open failure,
+/// a parse error and a non-object root alike. Blank is a file that is empty or
+/// holds only white space, which refuses writes too. It is told apart so that
+/// a caller can name the reason, and so that an overwriting flush keeps the
+/// last readable document under an editor that saves in place.
 enum class DiskRead {
     Missing,
     Ok,
@@ -441,20 +440,6 @@ DiskRead readDocument(const QString& path, QJsonObject& out, const char* consequ
     }
     out = doc.object();
     return DiskRead::Ok;
-}
-
-/// True when @p root holds settings beyond an empty document or a bare
-/// schema version stamp. Used to tell an editor's mid-save truncation apart
-/// from a file that never held settings.
-bool hasPriorSettings(const QJsonObject& root, const QString& versionStampKey)
-{
-    if (root.isEmpty()) {
-        return false;
-    }
-    if (!versionStampKey.isEmpty() && root.size() == 1 && root.contains(versionStampKey)) {
-        return false;
-    }
-    return true;
 }
 
 /// The file as it should be after this process's changes: @p theirs, which
@@ -621,9 +606,9 @@ struct JsonBackend::Data
     bool dirty = false;
     /// The most recent load, or the check a flush makes when the file has
     /// changed since, found a file it could not read (open failure, parse
-    /// error, non-object root). Writes are refused while it is set, because
-    /// d->root is then a stand-in rather than what disk holds, and a
-    /// whole-document flush would overwrite the user's file with it.
+    /// error, non-object root) or an empty one. Writes are refused while it
+    /// is set, because d->root is then a stand-in rather than what disk holds,
+    /// and a whole-document flush would overwrite the user's file with it.
     bool loadFailed = false;
     /// Load::Deferred and no load yet: d->root is not the file, so writes
     /// are refused, as for an unreadable file, but with no file to blame.
@@ -1229,28 +1214,19 @@ void JsonBackend::loadFromDisk(QString* problem)
         d->root = d->lastGoodRoot;
         d->loadFailed = true;
         break;
-    case DiskRead::Blank: {
-        // An editor that saves in place truncates the file before writing.
-        // If a prior load held real settings (anything beyond an empty object
-        // or a bare version stamp), or if a prior load already failed (such as
-        // a corrupt file at startup), keep lastGoodRoot and loadFailed so a
-        // subsequent flush refuses to overwrite the mid-save file. A fresh
-        // empty file with no prior settings starts empty and accepts writes.
-        const bool hadPriorSettings = hasPriorSettings(d->lastGoodRoot, d->versionStampKey);
-        if (hadPriorSettings || d->loadFailed) {
-            if (!problem) {
-                qWarning("PhosphorConfig::JsonBackend: %s is empty, keeping the last readable state",
-                         qPrintable(d->filePath));
-            }
-            d->root = d->lastGoodRoot;
-            d->loadFailed = true;
-        } else {
-            d->root = QJsonObject();
-            d->lastGoodRoot = QJsonObject();
-            d->loadFailed = false;
+    case DiskRead::Blank:
+        // An editor that saves in place empties the file before it writes, and
+        // a crash can leave the file empty. Another process can still run with
+        // the settings of before. A flush of this process would hold only its
+        // own changes, and the other process would then lose the rest. So an
+        // empty file refuses writes also when this process read no settings yet.
+        if (!problem) {
+            qWarning("PhosphorConfig::JsonBackend: %s is empty, keeping the last readable state",
+                     qPrintable(d->filePath));
         }
+        d->root = d->lastGoodRoot;
+        d->loadFailed = true;
         break;
-    }
     case DiskRead::Ok:
         d->root = std::move(doc);
         d->lastGoodRoot = d->root;
@@ -1489,7 +1465,7 @@ bool JsonBackend::flushNow()
                  qPrintable(d->filePath));
         return false;
     }
-    if (read == DiskRead::Blank && !d->overwriteUnreadable && hasPriorSettings(d->lastGoodRoot, d->versionStampKey)) {
+    if (read == DiskRead::Blank && !d->overwriteUnreadable) {
         d->loadFailed = true;
         d->blank = true;
         qWarning("PhosphorConfig::JsonBackend: refusing to write %s because it is empty", qPrintable(d->filePath));
@@ -1497,10 +1473,11 @@ bool JsonBackend::flushNow()
     }
 
     QJsonObject merged;
-    if (read == DiskRead::Unreadable || d->loadFailed) {
-        // setOverwriteUnreadable over a file that does not read, now or at
-        // the last load. Nothing in the file is worth keeping, so the
-        // document replaces it whole.
+    if (read == DiskRead::Unreadable || (d->loadFailed && read == DiskRead::Missing)) {
+        // setOverwriteUnreadable over a file that does not read, or that is
+        // gone since a load that failed. Nothing in the file is worth keeping,
+        // so the document replaces it whole. A file that reads again can hold
+        // the settings of another process, so it is merged below.
         merged = d->root;
     } else {
         if (read == DiskRead::Blank) {
@@ -1530,6 +1507,8 @@ bool JsonBackend::flushNow()
             d->base = d->root;
             d->lastGoodRoot = theirs;
             d->dirty = false;
+            d->loadFailed = false;
+            d->blank = false;
             return true;
         }
     }
@@ -1549,6 +1528,8 @@ bool JsonBackend::flushNow()
     d->base = d->root;
     d->lastGoodRoot = merged;
     d->dirty = false;
+    d->loadFailed = false;
+    d->blank = false;
     return true;
 }
 
@@ -1942,7 +1923,8 @@ bool JsonBackend::applyMigration(const Schema& schema)
     auto readSnapshotForMigration = [&]() -> std::optional<QJsonObject> {
         QJsonObject snap = d->root;
         snapshotHash = d->loadedHash;
-        if (!d->dirty && !d->loadFailed) {
+        // A failed load gets this far only when the backend can overwrite the file.
+        if (!d->dirty) {
             QJsonObject current;
             QByteArray currentHash;
             switch (readDocument(d->filePath, current, "not migrating it", nullptr, &currentHash)) {
@@ -1954,12 +1936,16 @@ bool JsonBackend::applyMigration(const Schema& schema)
                 }
                 break;
             case DiskRead::Missing:
+                if (d->loadFailed) {
+                    break;
+                }
+                [[fallthrough]];
             case DiskRead::Ok:
                 snap = current;
                 snapshotHash = currentHash;
                 break;
             case DiskRead::Blank:
-                if (!d->overwriteUnreadable && hasPriorSettings(d->lastGoodRoot, d->versionStampKey)) {
+                if (!d->overwriteUnreadable) {
                     d->loadFailed = true;
                     d->blank = true;
                     qWarning("PhosphorConfig::JsonBackend::applyMigration: refusing to migrate %s because it is empty",
@@ -1988,7 +1974,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
         // version stamp. When the versions already agree, leave the document
         // untouched.
         const int probeVersion = runner.readVersion(*probe);
-        if (!d->dirty && !d->loadFailed && runner.readVersion(d->root) != probeVersion) {
+        if (!d->dirty && runner.readVersion(d->root) != probeVersion) {
             if (d->activeGroupCount != 0) {
                 qWarning(
                     "PhosphorConfig::JsonBackend::applyMigration: not adopting migrated %s because %d group "
@@ -2001,6 +1987,8 @@ bool JsonBackend::applyMigration(const Schema& schema)
             d->lastGoodRoot = d->root;
             d->base = d->root;
             d->loadedHash = snapshotHash;
+            d->loadFailed = false;
+            d->blank = false;
         }
         return true;
     }
@@ -2040,6 +2028,8 @@ bool JsonBackend::applyMigration(const Schema& schema)
             d->lastGoodRoot = d->root;
             d->base = d->root;
             d->loadedHash = snapshotHash;
+            d->loadFailed = false;
+            d->blank = false;
         }
         return true;
     }
@@ -2061,6 +2051,8 @@ bool JsonBackend::applyMigration(const Schema& schema)
     d->lastGoodRoot = d->root;
     d->base = d->root;
     d->loadedHash = snapshotHash;
+    d->loadFailed = false;
+    d->blank = false;
     return true;
 }
 
