@@ -48,8 +48,9 @@ class IdentityWatches;
  *     parent or grandparent directory replaced by rename, a dangling link
  *     whose target appears and a missing directory that is created are all
  *     followed this way.
- *   • Each path carries a fingerprint (existence, device, inode, size and
- *     modification time to the nanosecond). After the debounce, one
+ *   • Each path carries a fingerprint (existence, device, inode, size,
+ *     modification time to the nanosecond, owner and permissions, because a
+ *     file that could not be opened can become readable). After the debounce, one
  *     `filesChanged` carries exactly the paths whose fingerprint moved. A
  *     write to an unrelated file beside a watched one, or anything created,
  *     renamed or deleted in an ancestor directory, wakes the watcher but
@@ -116,6 +117,10 @@ public:
     void setDebounceInterval(int ms);
     int debounceInterval() const;
 
+    /// Do not wait for the end of the debounce: emit `filesChanged` now if a
+    /// file changed. The end of the debounce then does not report it again.
+    void checkNow();
+
     /// Test-only: every path the underlying watcher currently holds (files
     /// and directories together, in physical form), sorted. Lets a test pin
     /// that `setPaths` reconciles instead of accumulating, and which ancestors
@@ -128,12 +133,13 @@ Q_SIGNALS:
      *
      * @p paths lists, in `paths()` order, every watched path whose
      * fingerprint differs from the last one observed: created, deleted,
-     * replaced, or edited in place. Never emitted with an empty list.
+     * replaced, edited in place, or given another owner or other
+     * permissions. Never emitted with an empty list.
      */
     void filesChanged(const QStringList& paths);
 
 private:
-    /// Identity and content stamp for one path. `exists == false` compares
+    /// Identity, content stamp, owner and permissions of one path. `exists == false` compares
     /// equal to any other missing state, so a path that stays absent never
     /// reports.
     struct Fingerprint
@@ -144,6 +150,9 @@ private:
         qint64 size = 0;
         qint64 mtimeSec = 0;
         qint64 mtimeNsec = 0;
+        quint32 mode = 0;
+        quint32 uid = 0;
+        quint32 gid = 0;
 
         bool operator==(const Fingerprint&) const = default;
     };

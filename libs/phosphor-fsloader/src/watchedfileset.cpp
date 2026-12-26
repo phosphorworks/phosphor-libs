@@ -122,6 +122,17 @@ int WatchedFileSet::debounceInterval() const
     return m_debounceTimer.interval();
 }
 
+void WatchedFileSet::checkNow()
+{
+    // It installs watches and rewrites the fingerprints, as setPaths() does.
+    if (thread() != QThread::currentThread()) {
+        Q_ASSERT_X(false, "WatchedFileSet::checkNow", "GUI-thread only — see class docs");
+        qCWarning(lcFileSet) << "checkNow called off the owning thread; refusing";
+        return;
+    }
+    onDebounceElapsed();
+}
+
 QStringList WatchedFileSet::watchedPathsForTest() const
 {
     QStringList watched = m_watcher->files() + m_watcher->directories();
@@ -145,6 +156,9 @@ WatchedFileSet::Fingerprint WatchedFileSet::fingerprintOf(const QString& path)
     fp.size = static_cast<qint64>(st.st_size);
     fp.mtimeSec = static_cast<qint64>(st.st_mtim.tv_sec);
     fp.mtimeNsec = static_cast<qint64>(st.st_mtim.tv_nsec);
+    fp.mode = static_cast<quint32>(st.st_mode);
+    fp.uid = static_cast<quint32>(st.st_uid);
+    fp.gid = static_cast<quint32>(st.st_gid);
     return fp;
 }
 
