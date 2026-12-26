@@ -562,9 +562,12 @@ QString settingsFileMessage(const QString& path, const QStringList& reasons, Set
                  fallback == SettingsFallback::Current ? Text::tr("Keeping the current value.")
                                                        : Text::tr("Using the default."));
     }
-    //: %1 is a file name, %2 the first reason, %3 "and 2 more", %4 what the program does
-    return Text::tr("%1: %2 %3. %4")
-        .arg(name, reasons.constFirst(), Text::tr("and %n more", nullptr, int(reasons.size() - 1)),
+    // A program without a translation shows the source text, which has no plural forms.
+    const int others = int(reasons.size() - 1);
+    const QString more = others == 1 ? Text::tr("1 more mistake.") : Text::tr("%n more mistakes.", nullptr, others);
+    //: %1 is a file name, %2 the first reason, %3 "2 more mistakes.", %4 what the program does
+    return Text::tr("%1: %2. %3 %4")
+        .arg(name, reasons.constFirst(), more,
              fallback == SettingsFallback::Current ? Text::tr("Keeping the current values.")
                                                    : Text::tr("Using the defaults."));
 }
