@@ -454,6 +454,28 @@ private Q_SLOTS:
         QCOMPARE(w.mistakes.count(), 1);
     }
 
+    void aRecheckAfterASaveGivesItOneTime()
+    {
+        Watched w;
+        QVERIFY(w.isReady);
+        // recheck() comes before the debounce of the save ends.
+        w.watcher->setDebounceInterval(kQuietMs);
+        w.watcher->setMistakeDelay(0);
+        QVERIFY(replaceByRename(w.path, "{\"gap\": 12}"));
+        w.watcher->recheck();
+        QCOMPARE(w.good.count(), 1);
+        QTest::qWait(kQuietMs * 2);
+        QCOMPARE(w.good.count(), 1);
+        QVERIFY(replaceByRename(w.path, kFaulty));
+        w.watcher->recheck();
+        QTRY_COMPARE(w.mistakes.count(), 1);
+        QTest::qWait(kQuietMs * 2);
+        QCOMPARE(w.mistakes.count(), 1);
+        // Without a change of the file, it still handles the file.
+        w.watcher->recheck();
+        QTRY_COMPARE(w.mistakes.count(), 2);
+    }
+
     void aFileThatStaysEmptyIsAMistake()
     {
         Watched w;

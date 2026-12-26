@@ -13,7 +13,7 @@ SettingsFileWatcher::SettingsFileWatcher(const QString& path, QObject* parent)
     m_mistakeTimer.setSingleShot(true);
     m_mistakeTimer.setInterval(DefaultMistakeDelayMs);
     connect(&m_mistakeTimer, &QTimer::timeout, this, &SettingsFileWatcher::onMistakeDelayElapsed);
-    connect(&m_files, &WatchedFileSet::filesChanged, this, &SettingsFileWatcher::recheck);
+    connect(&m_files, &WatchedFileSet::filesChanged, this, &SettingsFileWatcher::onFileChanged);
     m_files.setPaths({path});
 }
 
@@ -63,6 +63,18 @@ void SettingsFileWatcher::setDebounceInterval(int ms)
 
 void SettingsFileWatcher::recheck()
 {
+    // A save that the watch did not tell yet goes through onFileChanged() here, and the debounce does not tell it
+    // again.
+    m_isTold = false;
+    m_files.checkNow();
+    if (!m_isTold) {
+        onFileChanged();
+    }
+}
+
+void SettingsFileWatcher::onFileChanged()
+{
+    m_isTold = true;
     m_isUnread = true;
     if (!m_isHeld) {
         read();

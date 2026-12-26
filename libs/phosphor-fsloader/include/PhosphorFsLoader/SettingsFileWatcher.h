@@ -71,6 +71,7 @@ Q_SIGNALS:
     void fileRemoved();
 
 private:
+    void onFileChanged();
     void read();
     void onMistakeDelayElapsed();
 
@@ -80,6 +81,8 @@ private:
     bool m_isHeld = false;
     /// The file changed, and no signal told it yet.
     bool m_isUnread = false;
+    /// onFileChanged() ran since recheck() cleared this. Only recheck() reads it.
+    bool m_isTold = false;
 };
 
 } // namespace PhosphorFsLoader
