@@ -4,14 +4,14 @@
 # phosphor-shortcuts
 
 phosphor-shortcuts registers global shortcuts through one API over pluggable backends. The backends are
-KGlobalAccel (Plasma-native), the XDG Portal (`xdg-desktop-portal.GlobalShortcuts`) and an ad-hoc D-Bus fallback.
+KGlobalAccel (Plasma-native) and the XDG Portal (`xdg-desktop-portal.GlobalShortcuts`).
 
 ## Responsibility
 
 A shortcut such as "Super+1 snaps to zone 1" must register a global shortcut from a userspace process. On Plasma,
-this goes through KGlobalAccel. On generic Wayland compositors that support the portal, it goes through
-`org.freedesktop.portal.GlobalShortcuts`. Compositors with neither have no standard. For them, the ad-hoc D-Bus
-fallback lets a compositor script or the compositor dispatch the shortcut.
+this goes through KGlobalAccel. On Wayland compositors that support the portal, it goes through
+`org.freedesktop.portal.GlobalShortcuts`. When neither service is available on the session bus,
+`createBackend(BackendHint::Auto)` returns `nullptr`.
 
 The consumer does not need to know which backend is active. `phosphor-shortcuts` supplies these parts:
 
@@ -29,7 +29,7 @@ The consumer does not need to know which backend is active. `phosphor-shortcuts`
 | Type | Purpose |
 |------|---------|
 | `PhosphorShortcuts::Registry`        | Front end: `bind()` a shortcut id and callback |
-| `PhosphorShortcuts::IBackend`        | Abstract backend. Shipped implementations: KGlobalAccel, XDG-Portal, D-Bus |
+| `PhosphorShortcuts::IBackend`        | Abstract backend. Shipped implementations: KGlobalAccel, XDG-Portal |
 | `PhosphorShortcutsIntegration::IAdhocRegistrar` | Short-lived registrations that skip persistent storage. The consumer implements it |
 | `PhosphorShortcuts::createBackend`   | Selects the correct backend for the running environment |
 
@@ -43,7 +43,10 @@ The consumer does not need to know which backend is active. `phosphor-shortcuts`
 
 using namespace PhosphorShortcuts;
 
-auto backend = createBackend();  // picks KGlobalAccel on Plasma
+auto backend = createBackend();  // picks KGlobalAccel on Plasma, or nullptr when unavailable
+if (!backend) {
+    return;
+}
 Registry registry(backend.get());
 
 registry.bind(
@@ -67,15 +70,15 @@ adhoc.bind(id, seq, desc, cb, /*persistent*/ false);
 ## Design notes
 
 - **Callers do not include KGlobalAccel directly.** Callers never see the Plasma-specific API. Thus the whole suite
-  compiles without KF6 when the library is built with the portal and D-Bus backends only.
+  compiles without KF6 when the library builds with the portal backend only.
 - **`IAdhocRegistrar` is a separate interface.** Binds that must never appear in the user's persistent shortcut
   editor go through a different API. Thus the backend persists only the binds that ask for it.
-- **`createBackend(BackendHint::Auto)`** probes at runtime. The first preference is KGlobalAccel (fastest, native
-  Plasma integration), then the portal, and last D-Bus.
+- **`createBackend(BackendHint::Auto)`** probes at runtime. The first preference is KGlobalAccel (native Plasma
+  integration), then the portal. It returns `nullptr` when neither service is registered on the session bus.
 
 ## Dependencies
 
 - `QtCore`, `QtGui` (for `QKeySequence`), `QtDBus`
 - **Optional**: `KF6::GlobalAccel` (Plasma backend), compiled in
   when `-DPHOSPHORSHORTCUTS_USE_KGLOBALACCEL=ON` (the default) and CMake finds KF6GlobalAccel. Without it, the
-  library builds the Portal and DBusTrigger backends only.
+  library builds the Portal backend only.

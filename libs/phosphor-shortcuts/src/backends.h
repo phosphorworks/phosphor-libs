@@ -22,35 +22,6 @@ class QDBusMessage;
 
 namespace PhosphorShortcuts {
 
-// ─── D-Bus trigger fallback ──────────────────────────────────────────────────
-
-class DBusTriggerBackend : public IBackend
-{
-    Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "org.Phosphor.Shortcuts")
-public:
-    explicit DBusTriggerBackend(QObject* parent = nullptr);
-
-    void registerShortcut(const QString& id, const QKeySequence& defaultSeq, const QKeySequence& currentSeq,
-                          const QString& description, bool persistent) override;
-    void updateShortcut(const QString& id, const QKeySequence& defaultSeq, const QKeySequence& newTrigger) override;
-    void unregisterShortcut(const QString& id) override;
-    void flush() override;
-    /// True: this backend grabs no keys, so an unbound id is exactly as
-    /// triggerable over D-Bus as a bound one, and it can only fire ids it has
-    /// been told about.
-    bool registersUnboundIds() const override
-    {
-        return true;
-    }
-
-public Q_SLOTS:
-    Q_SCRIPTABLE void TriggerAction(const QString& id);
-
-private:
-    QHash<QString, QString> m_descriptions;
-};
-
 // ─── XDG Desktop Portal GlobalShortcuts ──────────────────────────────────────
 
 class PortalBackend : public IBackend

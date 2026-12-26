@@ -161,7 +161,7 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
 | `phosphor-service-idle` | ext-idle-notify-v1 idle monitoring and inhibition |
 | `phosphor-shaders` | Shader-domain primitives (`BaseUniforms`, `IUniformExtension`, `ShaderRegistry`) |
 | `phosphor-shell-patterns` | UI-pattern recipes on `PhosphorLayer::Role` |
-| `phosphor-shortcuts` | Global shortcut backends (KGlobalAccel, portal, D-Bus trigger) and registry |
+| `phosphor-shortcuts` | Global shortcut backends (KGlobalAccel, portal) and registry |
 | `phosphor-surface` | Surface-shader packs (contract, effect, registry, pack location) |
 | `phosphor-surface-quick` | Qt Quick consumer of surface packs (`SurfaceShaderItem`, `org.phosphor.surface`) |
 | `phosphor-surfaces` | Managed layer-shell surface lifecycle (keep-alive, scopes) |

@@ -24,9 +24,9 @@ namespace PhosphorShortcuts {
  * touchpad and touchscreen gesture shortcuts and its Alt+click and Alt+wheel
  * window actions, which stay live. A component that registers or
  * re-registers a shortcut while the block is in place grabs that key again.
- * The XDG portal and the D-Bus trigger fallback have no equivalent at all, so
- * on those a chord that is already taken cannot be recorded, and a recorder
- * should say so rather than wait for a press that never arrives.
+ * The XDG portal has no equivalent, so on Portal a chord that is already
+ * taken cannot be recorded. A recorder should inform the user instead of
+ * waiting for a press that never arrives.
  *
  * The block belongs to nobody. kglobalacceld keeps no record of who asked,
  * counts nothing, and does not watch the caller, so a later unblock from any

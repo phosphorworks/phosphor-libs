@@ -14,21 +14,17 @@ namespace PhosphorShortcuts {
 
 namespace {
 
+#ifdef PHOSPHORSHORTCUTS_HAVE_KGLOBALACCEL
 const QString kKGlobalAccelService = QStringLiteral("org.kde.kglobalaccel");
+#endif
 const QString kPortalService = QStringLiteral("org.freedesktop.portal.Desktop");
-
-std::unique_ptr<IBackend> makeDBusTrigger(QObject* parent)
-{
-    qCInfo(lcPhosphorShortcuts) << "Selected backend: DBusTrigger";
-    return std::make_unique<DBusTriggerBackend>(parent);
-}
 
 std::unique_ptr<IBackend> autoSelect(QObject* parent)
 {
     auto* bus = QDBusConnection::sessionBus().interface();
     if (!bus) {
-        qCInfo(lcPhosphorShortcuts) << "No D-Bus session bus — falling back to DBusTrigger";
-        return makeDBusTrigger(parent);
+        qCInfo(lcPhosphorShortcuts) << "No D-Bus session bus is available. No shortcut backend selected.";
+        return nullptr;
     }
 
 #ifdef PHOSPHORSHORTCUTS_HAVE_KGLOBALACCEL
@@ -38,18 +34,24 @@ std::unique_ptr<IBackend> autoSelect(QObject* parent)
     }
 #endif
 
-    // Trust isServiceRegistered — constructing a QDBusInterface here would
-    // issue a synchronous Introspect call, stalling daemon startup by a
-    // full D-Bus round-trip when the portal is slow. If the service is
-    // registered but the GlobalShortcuts interface is missing, PortalBackend
-    // will detect that via its CreateSession reply and latch m_sessionFailed,
-    // keeping ready() firing so consumers don't hang.
+    // Trust isServiceRegistered. Constructing a QDBusInterface here issues a
+    // synchronous Introspect call, which stalls startup by a D-Bus round-trip
+    // when the portal is slow. If the service is registered without the
+    // GlobalShortcuts interface, PortalBackend detects that in its
+    // CreateSession reply and latches m_sessionFailed, so ready() still fires.
     if (bus->isServiceRegistered(kPortalService)) {
         qCInfo(lcPhosphorShortcuts) << "Selected backend: Portal";
         return std::make_unique<PortalBackend>(parent);
     }
 
-    return makeDBusTrigger(parent);
+#ifdef PHOSPHORSHORTCUTS_HAVE_KGLOBALACCEL
+    qCInfo(lcPhosphorShortcuts) << "Neither KGlobalAccel nor the XDG Desktop Portal is registered on the session bus."
+                                << "No shortcut backend selected.";
+#else
+    qCInfo(lcPhosphorShortcuts) << "The XDG Desktop Portal is not registered on the session bus."
+                                << "No shortcut backend selected.";
+#endif
+    return nullptr;
 }
 
 } // namespace
@@ -64,29 +66,27 @@ std::unique_ptr<IBackend> createBackend(BackendHint hint, QObject* parent)
         return std::make_unique<KGlobalAccelBackend>(parent);
 #else
         qCWarning(lcPhosphorShortcuts)
-            << "KGlobalAccel backend requested but library built without KF6::GlobalAccel — using DBusTrigger";
-        return makeDBusTrigger(parent);
+            << "KGlobalAccel backend requested, but phosphor-shortcuts was built without KF6::GlobalAccel."
+            << "Returning nullptr.";
+        return nullptr;
 #endif
     case BackendHint::Portal:
         return std::make_unique<PortalBackend>(parent);
-    case BackendHint::DBusTrigger:
-        return makeDBusTrigger(parent);
     case BackendHint::Native:
-        // Deliberately a hard nullptr (no fallback): a caller that asked
-        // specifically for Native opted in to a not-yet-implemented backend,
-        // and silently swapping in DBusTrigger would mask a misconfiguration.
-        // Null-check the return value; docs on BackendHint::Native call this
-        // out.
+        // Native is reserved for a future compositor grabber. Return nullptr
+        // instead of substituting another backend so misconfiguration is
+        // visible.
         qCCritical(lcPhosphorShortcuts)
-            << "Native backend is reserved for a future INativeGrabber implementation and is not available yet —"
-            << "createBackend(Native) returns nullptr. Callers that want automatic fallback should pass Auto.";
+            << "Native backend is not implemented yet. createBackend(BackendHint::Native) returns nullptr."
+            << "Pass BackendHint::Auto for automatic selection.";
         return nullptr;
     }
-    // Adding a new BackendHint without a corresponding case above is a
-    // compile-time error under -Wswitch / -Wswitch-enum (Qt6 builds with
-    // both); this Q_UNREACHABLE is a runtime backstop for builds that
-    // suppress those warnings.
-    Q_UNREACHABLE();
+    // Adding a new BackendHint without a case above fails to compile under
+    // -Wswitch and -Wswitch-enum. Guard invalid enum values at run time.
+    Q_ASSERT_X(false, "PhosphorShortcuts::createBackend", "Unknown BackendHint");
+    qCWarning(lcPhosphorShortcuts) << "Unknown BackendHint value" << static_cast<int>(hint)
+                                   << "passed to createBackend(). Returning nullptr.";
+    return nullptr;
 }
 
 } // namespace PhosphorShortcuts

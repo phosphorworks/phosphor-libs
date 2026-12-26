@@ -194,6 +194,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Removed
 
+- **Breaking:** phosphor-shortcuts: remove `BackendHint::DBusTrigger` and `DBusTriggerBackend`
+  (`org.Phosphor.Shortcuts.TriggerAction`). `createBackend(BackendHint::Auto)` now returns `nullptr` when no session
+  bus is available or neither KGlobalAccel nor the XDG Desktop Portal is registered.
+  `createBackend(BackendHint::KGlobalAccel)` also returns `nullptr` when built without `KF6::GlobalAccel`.
+  ([workspace#209](https://github.com/phosphorworks/workspace/issues/209))
 - **Breaking:** phosphor-registry: remove `IOSDFactory` (`IOSDFactory.h`). No surface used it.
 
 ### Fixed

@@ -1058,8 +1058,8 @@ private Q_SLOTS:
 
     void unboundIds_reachABackendThatRegistersThem()
     {
-        // The D-Bus trigger fallback grabs no keys and can only fire ids it
-        // was told about, so an unbound id must still be registered there.
+        // A custom backend that grabs no keys can override registersUnboundIds()
+        // to receive ids with an empty sequence.
         FakeBackend backend;
         backend.registersUnbound = true;
         Registry registry(&backend);

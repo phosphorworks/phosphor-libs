@@ -49,6 +49,10 @@ function(phosphorshortcuts_add_test name)
 endfunction()
 
 phosphorshortcuts_add_test(test_registry)
+phosphorshortcuts_add_test(test_factory)
+if(_phosphorshortcuts_have_kglobalaccel)
+    target_compile_definitions(test_factory PRIVATE PHOSPHORSHORTCUTS_HAVE_KGLOBALACCEL)
+endif()
 # GlobalShortcutBlock against a stand-in org.kde.kglobalaccel the test
 # registers on the private bus (it skips where a real one owns the name).
 phosphorshortcuts_add_test(test_globalshortcutblock)
