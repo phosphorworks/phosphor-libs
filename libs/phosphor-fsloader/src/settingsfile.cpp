@@ -57,7 +57,7 @@ public:
                 return atEnd();
             }
             if (isComment()) {
-                return commentMistake();
+                return isInOpenString() ? missingMark(m_lastString.start) : commentMistake();
             }
             if (isNoBreakSpace(m_at)) {
                 return noBreakSpaceMistake();
@@ -127,6 +127,15 @@ private:
         return m_at + ahead < m_text.size() ? m_text.at(m_at + ahead) : '\0';
     }
 
+    /// The first character after the spaces from @p at, or 0 at the end.
+    char nextPart(qsizetype at) const
+    {
+        while (at < m_text.size() && isSpace(m_text.at(at))) {
+            ++at;
+        }
+        return at < m_text.size() ? m_text.at(at) : '\0';
+    }
+
     void skipSpace()
     {
         while (m_at < m_text.size() && isSpace(m_text.at(m_at))) {
@@ -159,15 +168,22 @@ private:
         return peek() == '#' || (peek() == '/' && (peek(1) == '/' || peek(1) == '*'));
     }
 
-    /// "#fff", "#ffff", "#3daee9" or "#ff3daee9". Another word after the mark is a comment, also "#disabled".
+    /// A word such as "#3daee9" that is alone up to the next part or the end of the line, also with a wrong number
+    /// of digits. "#disabled" and "#add more" are comments.
     bool isColor() const
     {
         qsizetype digits = 0;
         while (std::isxdigit(static_cast<unsigned char>(peek(1 + digits)))) {
             ++digits;
         }
-        return !std::isalnum(static_cast<unsigned char>(peek(1 + digits)))
-            && (digits == 3 || digits == 4 || digits == 6 || digits == 8);
+        if (digits < 3 || digits > 8) {
+            return false;
+        }
+        const auto rest = QByteArrayView(m_text).sliced(m_at + 1 + digits);
+        const auto next = std::ranges::find_if_not(rest, [](char c) {
+            return c == ' ' || c == '\t';
+        });
+        return next == rest.end() || QByteArrayView(",:}]\"/#\r\n").contains(*next);
     }
 
     bool isNoBreakSpace(qsizetype at) const
@@ -214,20 +230,30 @@ private:
         return isLast ? extraComma(m_at) : extraEnd(m_lastEnd);
     }
 
-    /// The mistake is a part that is missing after the last one. In {"font: "Noto"} the string "font: " ends at the
-    /// first mark of the next string, so its own closing mark is missing.
+    /// The next part touches the last string, which ends as a string without its closing mark does. In
+    /// {"font: "Noto"} the string "font: " ends at the first mark of the next string.
+    bool isAfterOpenString() const
+    {
+        if (m_lastString.end != m_lastEnd + 1 || m_at != m_lastString.end) {
+            return false;
+        }
+        const auto content =
+            QByteArrayView(m_text).sliced(m_lastString.start + 1, m_lastString.end - m_lastString.start - 2).trimmed();
+        return !content.isEmpty() && QByteArrayView(":,{[").contains(content.back());
+    }
+
+    /// The # or // after the last string is the start of the next string, as in {"accent: "#3daee9"}, and no comment.
+    bool isInOpenString() const
+    {
+        const auto rest = QByteArrayView(m_text).sliced(m_at);
+        const auto lineEnd = rest.indexOf('\n');
+        return isAfterOpenString() && rest.first(lineEnd < 0 ? rest.size() : lineEnd).contains('"');
+    }
+
+    /// The mistake is a part that is missing after the last one.
     SettingsFileMistake missingAfterLast(const QString& reason)
     {
-        const bool isAfterString = m_lastString.end == m_lastEnd + 1 && m_at == m_lastString.end;
-        if (isAfterString) {
-            const auto content = QByteArrayView(m_text)
-                                     .sliced(m_lastString.start + 1, m_lastString.end - m_lastString.start - 2)
-                                     .trimmed();
-            if (content.endsWith(':') || content.endsWith(',')) {
-                return missingMark(m_lastString.start);
-            }
-        }
-        return mistake(m_lastEnd, reason);
+        return isAfterOpenString() ? missingMark(m_lastString.start) : mistake(m_lastEnd, reason);
     }
 
     SettingsFileMistake missingMark(qsizetype start)
@@ -403,8 +429,10 @@ private:
             return std::nullopt;
         }
         if (isClosing(c)) {
-            // The same bracket two times, as in [1, 2]], is one too many.
-            return m_text.at(m_lastEnd) == c ? extraEnd(m_at) : missingEnd();
+            // The same bracket two times, as in [1, 2]], is one too many. But in {"a": [{"x": 1}}, the last } closes
+            // the outer object, and the ] is missing. In {"a": [{"x": 1}}]}, that ] follows.
+            const bool isNeeded = m_open.contains(c) && nextPart(m_at + 1) != m_open.back();
+            return m_text.at(m_lastEnd) == c && !isNeeded ? extraEnd(m_at) : missingEnd();
         }
         // The line where the comma goes, which is not the line of the next part.
         return missingAfterLast(Text::tr("a comma is missing"));

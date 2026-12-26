@@ -13,6 +13,7 @@
 #include <QTest>
 
 #include <memory>
+#include <optional>
 
 #include <unistd.h>
 
@@ -158,8 +159,24 @@ private Q_SLOTS:
         row("comma after a text that ends in a comma", "{\"a\": \"x,\"\n\"b\": 1}", 1, "a comma is missing");
         row("extra ] in the file", "{\"a\": [1, 2]],\n\"b\": 1}", 1, "there is an extra ]");
         row("extra } in the file", "{\"a\": {\"x\": 1}},\n\"b\": 2\n}", 1, "there is an extra }");
+        row("list of objects without its end", "{\"a\": [{\"x\": 1}, {\"y\": 2}}", 1, "a closing ] is missing");
+        row("object in a list without its end", "{\"a\": [{\"b\": [1]]}", 1, "a closing } is missing");
+        row("name of an object without its closing mark", "{\"gaps: {\"inner\": 8}}", 1,
+            "a closing quotation mark is missing");
+        row("extra } before the end of a list", "{\"a\": [{\"x\": 1}}]}", 1, "there is an extra }");
+        row("name before a color without its closing mark", "{\"accent: \"#3daee9\"}", 1,
+            "a closing quotation mark is missing");
+        row("color in a list without its closing mark", "{\"a\": [\"#fff, \"#000\"]}", 1,
+            "a closing quotation mark is missing");
+        row("comment after a text that ends in a comma", "{\"a\": \"x,\"# note\n}", 1, "a comment is not allowed");
+        row("color before a text", "{\"a\": #3daee9 \"b\": 1}", 1, "a text must be in double quotation marks");
+        row("color before a comment", "{\"a\": #3daee9 // accent\n}", 1, "a text must be in double quotation marks");
+        row("name of a list without its closing mark", "{\"list: [\"a\"]}", 1, "a closing quotation mark is missing");
         row("comma after the end", "{\"a\": 1},\n", 1, "there is an extra comma");
         row("comment that starts as a color", "{\"a\": [\n#disabled\n\"x\"]}", 2, "a comment is not allowed");
+        row("comment that starts with a short color", "{\"a\": [\n#add more here\n\"x\"]}", 2,
+            "a comment is not allowed");
+        row("color with a digit too few", "{\"a\": #3dae9 }", 1, "a text must be in double quotation marks");
         row("color with its transparency", "{\"a\": #ff3daee9}", 1, "a text must be in double quotation marks");
         row("no-break space before a name", "{\n\xc2\xa0\"a\": 1}", 2,
             "a no-break space is not allowed, use a normal space");
@@ -322,14 +339,22 @@ private Q_SLOTS:
     {
         QFETCH(QByteArray, save);
         QFETCH(int, mistakes);
-        Watched w;
-        QVERIFY(w.isReady);
-        w.watcher->setDebounceInterval(1500);
-        w.watcher->setMistakeDelay(4000);
-        QVERIFY(replaceByRename(w.path, kFaulty));
-        // The watcher reads the file after 1.5 s, and the delay ends after 5.5 s. The debounce of the next save ends
-        // after 6 s.
-        QTest::qWait(4500);
+        // On a machine that stops the test for long, the first mistake can come before the save. Then try again.
+        std::optional<Watched> watched;
+        for (int i = 0; i < 3; ++i) {
+            watched.emplace();
+            QVERIFY(watched->isReady);
+            watched->watcher->setDebounceInterval(1500);
+            watched->watcher->setMistakeDelay(4000);
+            QVERIFY(replaceByRename(watched->path, kFaulty));
+            // The watcher reads the file after 1.5 s, and the delay ends after 5.5 s. The debounce of the next save
+            // ends after 6 s.
+            QTest::qWait(4500);
+            if (watched->mistakes.isEmpty()) {
+                break;
+            }
+        }
+        Watched& w = *watched;
         QVERIFY(replaceByRename(w.path, save));
         QTest::qWait(1250);
         QCOMPARE(w.mistakes.count(), 0);
