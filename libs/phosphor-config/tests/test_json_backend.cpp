@@ -6,6 +6,7 @@
 #include <PhosphorConfig/Schema.h>
 
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -15,8 +16,10 @@
 #include <QTest>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <optional>
+#include <sys/file.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -1828,6 +1831,62 @@ private Q_SLOTS:
         QVERIFY(writeFile(m_path, QByteArray("{\"G\":{\"v\":\"a\r\nb\"}}\r\n")));
         JsonBackend b(m_path);
         QCOMPARE(b.group(QStringLiteral("G"))->readString(QStringLiteral("v")), QStringLiteral("a\nb"));
+    }
+
+    void commit_waitsOnlyAsLongAsTheCallerAllows()
+    {
+        using namespace std::chrono_literals;
+        const QByteArray before("{\"G\":{\"v\":1}}");
+        QVERIFY(writeFile(m_path, before));
+        JsonBackend b(m_path);
+        QCOMPARE(b.lockTimeout(), 5000ms);
+        b.setLockTimeout(-5ms);
+        QCOMPARE(b.lockTimeout(), 0ms);
+        b.setLockTimeout(50ms);
+        b.group(QStringLiteral("G"))->writeInt(QStringLiteral("v"), 2);
+
+        QFile lock(m_path + QStringLiteral(".lock"));
+        QVERIFY(lock.open(QIODevice::ReadWrite));
+        QCOMPARE(::flock(lock.handle(), LOCK_EX | LOCK_NB), 0);
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(!b.commit());
+        const qint64 waited = timer.elapsed();
+        QVERIFY2(waited >= 50 && waited < 2000, qPrintable(QString::number(waited)));
+        QVERIFY(b.lockTimedOut());
+        QVERIFY(b.isDirty());
+        QCOMPARE(readFile(m_path), before);
+
+        lock.close();
+        QVERIFY(b.commit());
+        QVERIFY(!b.lockTimedOut());
+        QCOMPARE(JsonBackend(m_path).group(QStringLiteral("G"))->readInt(QStringLiteral("v")), 2);
+
+        // A deferred write tries again after the other holder is gone.
+        QVERIFY(lock.open(QIODevice::ReadWrite));
+        QCOMPARE(::flock(lock.handle(), LOCK_EX | LOCK_NB), 0);
+        b.setLockTimeout(0ms);
+        b.setSyncPolicy(JsonBackend::SyncPolicy::Deferred, 10);
+        b.group(QStringLiteral("G"))->writeInt(QStringLiteral("v"), 3);
+        QVERIFY(b.sync());
+        QTRY_VERIFY(b.lockTimedOut());
+        lock.close();
+        QTRY_VERIFY(!b.isDirty());
+        QCOMPARE(JsonBackend(m_path).group(QStringLiteral("G"))->readInt(QStringLiteral("v")), 3);
+        b.setSyncPolicy(JsonBackend::SyncPolicy::Synchronous);
+
+        // The lock is not the reason of the next failure.
+        QVERIFY(lock.open(QIODevice::ReadWrite));
+        QCOMPARE(::flock(lock.handle(), LOCK_EX | LOCK_NB), 0);
+        b.group(QStringLiteral("G"))->writeInt(QStringLiteral("v"), 4);
+        QVERIFY(!b.commit());
+        QVERIFY(b.lockTimedOut());
+        lock.close();
+        QVERIFY(writeFile(m_path, "{ not json"));
+        QVERIFY(!b.reload().isEmpty());
+        b.group(QStringLiteral("G"))->writeInt(QStringLiteral("v"), 5);
+        QVERIFY(!b.commit());
+        QVERIFY(!b.lockTimedOut());
     }
 
 private:

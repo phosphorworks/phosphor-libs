@@ -123,6 +123,12 @@ flush keeps a key that another process changed in the meantime, unless the backe
 | Array, string, number, boolean | Replaced whole. |
 | Schema version (`setVersionStamp()`) | A file that another process migrated to another version is refused. The backend stays dirty until a reload. |
 
+The flush waits up to 5 seconds while another process or thread holds the lock. This blocks the calling thread, so a
+program that must not stand still sets a shorter time with `setLockTimeout()`. When the time is over, the flush fails,
+`lockTimedOut()` is true, and the backend stays dirty. A deferred `sync()` then tries again. Set the time before a
+`Store` takes the backend, because its constructor migrates the file. `MigrationRunner::runOnFile()` always waits up to
+5 seconds.
+
 The flush does not change the in-memory document. To read the change of the other process, reload. `applyMigration()`
 and `MigrationRunner::runOnFile()` also serialize migrations under the same advisory file lock when a migration step
 applies.
