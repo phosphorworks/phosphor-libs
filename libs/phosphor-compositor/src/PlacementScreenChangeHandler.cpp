@@ -14,6 +14,8 @@
 #include <QStringView>
 #include <QVarLengthArray>
 
+#include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace PhosphorCompositor {
@@ -176,6 +178,8 @@ void PlacementScreenChangeHandler::captureEvacuees(OutputId outputId, const QStr
     if (auto outSnap = m_host->outputSnapshot(outputId); outSnap.has_value()) {
         outputName = outSnap->name;
     }
+    // The host tells of the change after the output is gone, so without a running one this belongs to the next.
+    const std::uint64_t change = m_pendingScreenChange ? m_change : m_change + 1;
 
     const QVector<WindowId> order = m_host->stackingOrder();
     QVector<WindowSnapshot> snapshots;
@@ -188,18 +192,30 @@ void PlacementScreenChangeHandler::captureEvacuees(OutputId outputId, const QStr
         if (snap.outputId != outputId && physicalScreenKeyView(snap.screenId) != QStringView(physKey)) {
             continue;
         }
+        // Each departure sets the state again, because the user can have changed the window since the last one. It does
+        // not when the compositor and not the user put the window here: this change brought it back, or the window came
+        // from another output that went away in this change or in one that no report has told of.
+        const auto baseIt = m_baseline.constFind(snap.id);
+        const bool isBroughtBack = m_pendingScreenChange && !m_touchedInDebounce.contains(snap.id)
+            && baseIt != m_baseline.constEnd() && physicalScreenKeyView(baseIt->screenId) != QStringView(physKey);
         auto& perScreen = m_evacuees[snap.id];
-        if (!perScreen.contains(physKey)) {
-            EvacueeRecord rec;
-            rec.stableId = snap.stableId;
-            rec.outputName = outputName;
-            rec.screenId = physKey;
-            rec.frame = snap.frameGeometry.toRect();
-            rec.maximizeMode = encodeMaximize(snap.state);
-            rec.fullscreen = hasState(snap.state, WindowStateFlags::Fullscreen);
-            rec.classified = false;
-            perScreen.insert(physKey, std::move(rec));
+        const auto old = perScreen.constFind(physKey);
+        if (std::ranges::contains(perScreen, change, &EvacueeRecord::change)
+            || (isBroughtBack
+                && (old != perScreen.constEnd()
+                    || std::ranges::contains(perScreen, false, &EvacueeRecord::classified)))) {
+            continue;
         }
+        EvacueeRecord rec;
+        rec.stableId = snap.stableId;
+        // An output that is off gives no name.
+        rec.outputName = outputName.isEmpty() && old != perScreen.constEnd() ? old->outputName : outputName;
+        rec.screenId = physKey;
+        rec.frame = snap.frameGeometry.toRect();
+        rec.maximizeMode = encodeMaximize(snap.state);
+        rec.fullscreen = hasState(snap.state, WindowStateFlags::Fullscreen);
+        rec.change = change;
+        perScreen.insert(physKey, std::move(rec));
     }
 }
 
@@ -388,22 +404,17 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
 
         if (hasEvac) {
             const QStringView snapPhys = physicalScreenKeyView(snap.screenId);
+            // The state of the last departure is new to the engine, so it goes first. Then comes the output that the
+            // window is on, and last the smallest id, so that the result does not depend on the order in the hash.
             const EvacueeRecord* chosen = nullptr;
-            if (const auto s0It = evacIt->constFind(detail::nonOwningString(snapPhys)); s0It != evacIt->constEnd()) {
-                chosen = &s0It.value();
-            } else {
-                // Deterministic fallback: prefer an unclassified record, breaking ties by screenId.
-                for (auto it = evacIt->constBegin(); it != evacIt->constEnd(); ++it) {
-                    const EvacueeRecord& cand = it.value();
-                    if (!chosen) {
-                        chosen = &cand;
-                        continue;
-                    }
-                    if (!cand.classified && chosen->classified) {
-                        chosen = &cand;
-                    } else if (cand.classified == chosen->classified && cand.screenId < chosen->screenId) {
-                        chosen = &cand;
-                    }
+            const auto rank = [&](const EvacueeRecord& record) {
+                const QStringView screen(record.screenId);
+                return std::tuple(record.classified || containsView(connectedPhysicalIds, screen), screen != snapPhys,
+                                  record.classified, screen);
+            };
+            for (const EvacueeRecord& record : *evacIt) {
+                if (!chosen || rank(record) < rank(*chosen)) {
+                    chosen = &record;
                 }
             }
             if (chosen) {
@@ -464,13 +475,12 @@ void PlacementScreenChangeHandler::noteParkDropped(const QString& stableWindowId
     if (stableWindowId.isEmpty() || outputScreenId.isEmpty()) {
         return;
     }
-    const QStringView physKeyView = physicalScreenKeyView(outputScreenId);
-    const QString physKey = detail::nonOwningString(physKeyView);
+    const QStringView physKey = physicalScreenKeyView(outputScreenId);
     for (auto it = m_evacuees.begin(); it != m_evacuees.end();) {
-        auto recIt = it->find(physKey);
-        if (recIt != it->end() && recIt->stableId == stableWindowId) {
-            it->erase(recIt);
-        }
+        it->removeIf([&](QHash<QString, EvacueeRecord>::iterator entry) {
+            return entry->stableId == stableWindowId
+                && (QStringView(entry.key()) == physKey || entry->outputName == outputScreenId);
+        });
         if (it->isEmpty()) {
             it = m_evacuees.erase(it);
         } else {
@@ -481,6 +491,7 @@ void PlacementScreenChangeHandler::noteParkDropped(const QString& stableWindowId
 
 void PlacementScreenChangeHandler::takeBaseline()
 {
+    ++m_change;
     m_baseline.clear();
     m_touchedInDebounce.clear();
     if (!m_host) {
@@ -557,10 +568,11 @@ void PlacementScreenChangeHandler::sendSettleReport()
     }
 
     const std::uint64_t expectedGen = m_generation;
+    const std::uint64_t reportedChange = m_change;
     ++m_settlesInFlight;
     m_transport->callAsync(m_replyGuard.get(), PhosphorProtocol::Service::Interface::WindowTracking,
                            QStringLiteral("reportOutputSettle"), {QVariant::fromValue(rows)},
-                           [this, expectedGen, crossings = std::move(crossings),
+                           [this, expectedGen, reportedChange, crossings = std::move(crossings),
                             sources = std::move(sources)](const TransportReply& reply) {
                                if (m_generation != expectedGen) {
                                    return;
@@ -617,6 +629,11 @@ void PlacementScreenChangeHandler::sendSettleReport()
                                    for (auto winIt = m_evacuees.begin(); winIt != m_evacuees.end();) {
                                        auto& perScreen = winIt.value();
                                        for (auto recIt = perScreen.begin(); recIt != perScreen.end();) {
+                                           if (recIt->change > reportedChange) {
+                                               // The output went away again after the report.
+                                               ++recIt;
+                                               continue;
+                                           }
                                            if (pruneConnectedForWindow.contains(recIt->stableId)
                                                && containsView(connectedPhysicalIds, QStringView(recIt.key()))) {
                                                recIt = perScreen.erase(recIt);

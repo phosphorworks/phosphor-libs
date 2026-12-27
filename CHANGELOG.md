@@ -237,6 +237,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-compositor: `PlacementScreenChangeHandler` tells the state of a window at the last departure of its output.
+  Before, it told that of the first one, for as long as the window waited for the output. When a window has a state for
+  two outputs, that of the last change goes first. An engine needs this to keep the place of a window when the output
+  goes away a second time.
+- phosphor-compositor: `PlacementScreenChangeHandler::noteParkDropped()` also takes the name of the output, which the
+  settle rows give as its uuid. Before, the old state of a window stayed after its place ended.
 - phosphor-compositor: `PlacementScreenChangeHandler` does not report a window that was on no output before a change of
   the outputs. Before, it told that the window left an output that went away. The engine then made the window float on
   an output that tiles.
