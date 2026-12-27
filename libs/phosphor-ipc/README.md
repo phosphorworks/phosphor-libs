@@ -496,9 +496,10 @@ goes before the event loop runs causes no signal. The router's destructor sends 
 
 `stop()` closes each connection immediately and drops the data that it did not write yet. Answers written just before
 the call never arrive. `stop(IpcRouter::StopMode::Flush)` delivers them first. The router stops listening and forgets
-its connections immediately, as `stop()` does. Each connection closes when the client has read what the router wrote
-to it. A client that does not read within the timeout (`DefaultFlushTimeoutMs`, 5 seconds, or the second argument)
-loses the rest. The delivery does not need the router, so you can destroy the router immediately after the call.
+its connections immediately, as `stop()` does. The call writes what each client can take at once, so it also works after
+the event loop of the program ended. The rest needs the event loop, and the connection closes when all is written. A
+client that does not read within the timeout (`DefaultFlushTimeoutMs`, 5 seconds, or the second argument) loses the
+rest. The delivery does not need the router, so you can destroy the router immediately after the call.
 
 ### Command-line program
 

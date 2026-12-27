@@ -233,6 +233,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-ipc: `IpcRouter::stop(IpcRouter::StopMode::Flush)` writes what each client can take before it returns. A
+  program that stops its router after its event loop ended then delivers its last answers. Before, each turn of the
+  event loop wrote only one block, and without a turn nothing went out.
+  ([workspace#201](https://github.com/phosphorworks/workspace/issues/201))
 - phosphor-config, phosphor-rules: `JsonBackend` and `RuleStore` do not write over a file that is empty or holds only
   white space, also when they start on it. Before, a program that started on such a file wrote only its own change into
   it. Another program that still ran with the settings then lost them. A missing file accepts writes as before.

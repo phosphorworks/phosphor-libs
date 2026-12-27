@@ -186,13 +186,16 @@ public:
     // stop() in `mode`. The router stops listening and forgets every
     // connection at once, as stop() does: connectionClosed follows for
     // each, from the event loop, and sendEvent() and pending replies find
-    // them closed. With StopMode::Flush, a connection that still has bytes
-    // to write closes once the client has taken them, or is aborted when
-    // `flushTimeoutMs` pass first (a client that stopped reading). The
-    // output limit bounds what is waiting, and the router reads nothing
-    // more from the connection meanwhile. The delivery goes on from the
-    // event loop and does not need the router: it is fine to destroy the
-    // router right after this call.
+    // them closed. StopMode::Flush writes what each client can take at once
+    // before it returns, so a program can call it after its event loop
+    // ended. A connection that still has bytes to write closes once the
+    // client has taken them, or is aborted when `flushTimeoutMs` pass first
+    // (a client that stopped reading). The output limit bounds what is
+    // waiting, and the router reads nothing more from the connection
+    // meanwhile. That delivery goes on from the event loop and does not
+    // need the router: it is fine to destroy the router right after this
+    // call. Without an event loop, what a client cannot take at once is lost
+    // when the program exits, and the timeout does not run.
     void stop(StopMode mode, int flushTimeoutMs = DefaultFlushTimeoutMs);
 
     // The socket path that start() bound. Empty if start() has not

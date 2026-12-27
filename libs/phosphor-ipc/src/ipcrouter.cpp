@@ -1489,6 +1489,10 @@ void IpcRouter::flushAndClose(QLocalSocket* socket, int flushTimeoutMs)
         socket->abort();
         retire();
     });
+    // Writes all that the client can take now, so a program whose event
+    // loop has ended delivers it too. One turn of the event loop writes one
+    // block only.
+    socket->flush();
     // Closes at once (with disconnected) when nothing waits, and otherwise
     // once the write buffer has drained.
     socket->disconnectFromServer();
