@@ -469,6 +469,10 @@ void RuleStore::load()
     if (m_filePath.isEmpty()) {
         return;
     }
+    if (!maySave() && m_hasHeldRules) {
+        return;
+    }
+    m_hasHeldRules = false;
 
     QJsonObject rawRoot;
     QList<RuleEntry> entries;
@@ -567,8 +571,19 @@ void RuleStore::announce(bool persisted)
     Q_EMIT rulesChanged(persisted);
 }
 
+void RuleStore::setSaveCondition(std::function<bool()> condition)
+{
+    m_saveCondition = std::move(condition);
+}
+
+bool RuleStore::maySave() const
+{
+    return !m_saveCondition || m_saveCondition();
+}
+
 bool RuleStore::save()
 {
+    m_hasHeldRules = !maySave();
     m_persisted = writeRules(m_ruleSet.rules());
     return m_persisted;
 }
@@ -594,6 +609,10 @@ bool RuleStore::saveUnchanged()
 bool RuleStore::writeRules(const QList<Rule>& rules)
 {
     if (m_filePath.isEmpty()) {
+        return false;
+    }
+    if (!maySave()) {
+        qCWarning(lcRule) << "RuleStore: not writing" << m_filePath << "yet, because its conversion is still due";
         return false;
     }
     if (m_loadFailed) {

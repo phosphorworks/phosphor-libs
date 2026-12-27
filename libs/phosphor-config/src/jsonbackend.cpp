@@ -618,6 +618,40 @@ struct JsonBackend::Data
     bool blank = false;
     /// See loadedFileHash.
     QByteArray loadedHash;
+    /// See setConversionCheck and setRequiresCurrentVersion.
+    std::function<bool(const QJsonObject&)> isConversionDue;
+    bool requiresCurrentVersion = false;
+    /// See waitsForConversion.
+    mutable bool waitsForConversion = false;
+    /// readDocument() of @c filePath. A file whose conversion is due is Unreadable.
+    DiskRead read(QJsonObject& out, const char* consequence, QString* problem = nullptr,
+                  QByteArray* contentHash = nullptr) const
+    {
+        const DiskRead result = readDocument(filePath, out, consequence, problem, contentHash);
+        QString reason;
+        if (result == DiskRead::Ok && requiresCurrentVersion && isOld(out)) {
+            reason = QStringLiteral("%1 has an old schema version and is not migrated yet").arg(filePath);
+        } else if ((result == DiskRead::Ok || result == DiskRead::Missing) && isConversionDue && isConversionDue(out)) {
+            reason = QStringLiteral("the conversion of older settings into %1 is still due").arg(filePath);
+        }
+        waitsForConversion = !reason.isEmpty();
+        if (!waitsForConversion) {
+            return result;
+        }
+        if (problem) {
+            *problem = reason;
+        } else {
+            qWarning("PhosphorConfig::JsonBackend: %s — %s", qPrintable(reason), consequence);
+        }
+        return DiskRead::Unreadable;
+    }
+    /// Whether @p content has an older version than the stamp. See needsMigration for a document without a version.
+    bool isOld(const QJsonObject& content) const
+    {
+        return !versionStampKey.isEmpty() && !content.isEmpty()
+            && content.value(versionStampKey).toInt(needsMigration(content) ? 1 : versionStampValue)
+            < versionStampValue;
+    }
     /// setOverwriteUnreadable: a failed load does not block writes.
     bool overwriteUnreadable = false;
     /// See setLockTimeout and lockTimedOut.
@@ -1242,7 +1276,7 @@ void JsonBackend::loadFromDisk(QString* problem)
     // deliberate delete), and starting empty with writes allowed is correct.
     d->notLoaded = false;
     QJsonObject doc;
-    const DiskRead read = readDocument(d->filePath, doc, "keeping the last readable state", problem, &d->loadedHash);
+    const DiskRead read = d->read(doc, "keeping the last readable state", problem, &d->loadedHash);
     d->blank = read == DiskRead::Blank;
     switch (read) {
     case DiskRead::Missing:
@@ -1283,6 +1317,33 @@ void JsonBackend::loadFromDisk(QString* problem)
 void JsonBackend::setOverwriteUnreadable(bool overwrite)
 {
     d->overwriteUnreadable = overwrite;
+}
+
+void JsonBackend::setConversionCheck(std::function<bool(const QJsonObject& document)> isDue)
+{
+    d->isConversionDue = std::move(isDue);
+    loadAgainWithRules();
+}
+
+void JsonBackend::setRequiresCurrentVersion(bool required)
+{
+    d->requiresCurrentVersion = required;
+    loadAgainWithRules();
+}
+
+void JsonBackend::loadAgainWithRules()
+{
+    if (d->notLoaded || d->dirty) {
+        return;
+    }
+    // The load before the rule can have taken a document that the rule refuses.
+    d->lastGoodRoot = QJsonObject();
+    loadFromDisk();
+}
+
+bool JsonBackend::waitsForConversion() const
+{
+    return d->waitsForConversion;
 }
 
 bool JsonBackend::loadFailed() const
@@ -1498,8 +1559,7 @@ bool JsonBackend::flushNow()
     // reparse first.
     QJsonObject theirs;
     QString unreadable;
-    const DiskRead read =
-        readDocument(d->filePath, theirs, "not overwriting it", d->overwriteUnreadable ? &unreadable : nullptr);
+    const DiskRead read = d->read(theirs, "not overwriting it", d->overwriteUnreadable ? &unreadable : nullptr);
     if (read == DiskRead::Unreadable && !d->overwriteUnreadable) {
         d->loadFailed = true;
         d->blank = false;
@@ -1978,6 +2038,14 @@ bool JsonBackend::applyMigration(const Schema& schema)
             qPrintable(d->filePath));
         return false;
     }
+    // With an unsaved edit, the document is not read again below. A file that waits for its conversion refuses here.
+    if (d->dirty && !d->overwriteUnreadable) {
+        QJsonObject current;
+        if (d->read(current, "not migrating it") == DiskRead::Unreadable && d->waitsForConversion) {
+            d->loadFailed = true;
+            return false;
+        }
+    }
     // A migration rewrites the whole document, so it starts from the file as
     // it is now. Another process can have changed it since the load. A file
     // broken since then is refused, as flushNow refuses it. With an unsaved
@@ -1997,7 +2065,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
         if (!d->dirty) {
             QJsonObject current;
             QByteArray currentHash;
-            switch (readDocument(d->filePath, current, "not migrating it", nullptr, &currentHash)) {
+            switch (d->read(current, "not migrating it", nullptr, &currentHash)) {
             case DiskRead::Unreadable:
                 if (!d->overwriteUnreadable) {
                     d->loadFailed = true;

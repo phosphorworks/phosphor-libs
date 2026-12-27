@@ -109,6 +109,35 @@ private:
     }
 
 private Q_SLOTS:
+    /// The conversion that makes rules.json is still due. The store writes no file that looks like its result.
+    void testSaveCondition_keepsTheFileAway()
+    {
+        QTemporaryDir dir;
+        const QString path = storePathIn(dir);
+        bool isDue = true;
+        RuleStore store(path);
+        store.setSaveCondition([&isDue] {
+            return !isDue;
+        });
+        QVERIFY(!store.maySave());
+        (void)store.addRule(makeRule(QStringLiteral("DP-1")));
+        QCOMPARE(store.count(), 1);
+        QVERIFY(!store.save());
+        QVERIFY(!QFile::exists(path));
+        isDue = false;
+        QVERIFY(store.save());
+        QVERIFY(QFile::exists(path));
+
+        // A load does not take the rules of memory away while no save can write them.
+        isDue = true;
+        (void)store.addRule(makeRule(QStringLiteral("DP-2")));
+        store.load();
+        QCOMPARE(store.count(), 2);
+        isDue = false;
+        store.load();
+        QCOMPARE(store.count(), 1);
+    }
+
     void initTestCase()
     {
         TestVocabulary::registerTestVocabulary();
