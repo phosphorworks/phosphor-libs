@@ -39,7 +39,7 @@ It depends on Qt6::Core only.
 | `installTranslationCatalog(app, name, dirs)` | `Translations.h` | Installs the catalog `<name>_<locale>.qm` of the current locale from the first directory that has it, as a child of the application object |
 | `loadTranslations(app, appCatalogs, commonCatalogs)` | `Translations.h` | Installs the app's catalogs, then the shared ones. Call it for each application object |
 | `applyQmlRuntimeFixes()` | `QmlRuntime.h` | Turns off the incremental garbage collector of the QML engine below Qt 6.12.2 (QTBUG-152364), unless the user set `QV4_GC_TIMELIMIT`. Call it in `main()` before the first QML engine |
-| `moveTreeContents(from, to)` | `TreeMove.h` | Moves the files of a tree into a new place, and keeps the files that are already there |
+| `moveTreeContents(from, to, last)` | `TreeMove.h` | Moves the files of a tree into a new place, and keeps the files that are already there. The optional file `last` moves only after all others did |
 
 ## Use
 

@@ -198,6 +198,31 @@ public:
     /// save. Off by default: a file a user may edit by hand is protected.
     void setOverwriteUnreadable(bool overwrite);
 
+    /// Let @p isDue decide at each read whether the conversion of older settings
+    /// into @c filePath() is still due. It gets the document of the file, or an
+    /// empty one when the file does not exist. While it returns true, the
+    /// backend counts as one whose load failed (@c loadFailed()) and refuses
+    /// writes, because a write would hide the old settings from the next start.
+    /// A reload after the conversion ends this. Not asked for a file that
+    /// cannot be read. Set it before the first change. The backend reads the
+    /// file again.
+    void setConversionCheck(std::function<bool(const QJsonObject& document)> isDue);
+
+    /// Let a file of an older schema version than the one of
+    /// @c setVersionStamp count as one whose load failed. For a program that
+    /// migrates the file itself before it opens the backend: an old file then
+    /// means that the migration failed. The backend shows no settings of the
+    /// old shape and refuses writes, so the next start finds the file as it
+    /// was. A reload after the migration ends this. Not for a backend whose
+    /// @c Store migrates the file, because @c applyMigration() refuses too.
+    /// Off by default. Set it after the version stamp and before the first
+    /// change. The backend reads the file again.
+    void setRequiresCurrentVersion(bool required);
+
+    /// Whether the last read of the file refused it for one of the two rules
+    /// above. @c loadFailed() is then set too, but the file is not faulty.
+    bool waitsForConversion() const;
+
     /// How long a flush and @c applyMigration() wait while another process or
     /// thread holds the lock of the file. The wait blocks the calling thread,
     /// so a program that must not stand still gives a short time. Zero tries
@@ -402,6 +427,7 @@ private:
     /// @p problem, when given, gets the reason for an unreadable file instead
     /// of the log.
     void loadFromDisk(QString* problem = nullptr);
+    void loadAgainWithRules();
     void markDirty();
     /// Synchronous inner flush used by @c sync() (Synchronous policy),
     /// @c flushPending(), the deferred-sync timer callback, and the

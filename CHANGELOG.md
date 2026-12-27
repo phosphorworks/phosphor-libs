@@ -12,6 +12,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-paths: `moveTreeContents()` returns whether each file moved. Its new parameter `last` names a file that moves
+  after all others, so its existence tells that the move is complete. The new parameter `others` names the other trees
+  of the same move, so a link into one of them follows it.
+- phosphor-config: `JsonBackend::setConversionCheck()` lets a program say that the conversion of older settings into
+  the file is still due. `setRequiresCurrentVersion()` does the same for a file of an old schema version. While the
+  conversion is due, the backend refuses to write, so a save does not hide or change the settings of the user.
+  `waitsForConversion()` tells this state from a faulty file.
+- phosphor-rules: `RuleStore::setSaveCondition()` lets a program stop the saves of the rules, for example while the
+  conversion that makes the file is still due. The rules stay in memory until then.
 - phosphor-config: `JsonBackend::setLockTimeout()` sets how long a write waits while another program holds the lock of
   the file, and `lockTimedOut()` tells that this was the reason of a failure. The default stays 5 seconds.
   phosphor-fsloader: add `FileLock::timedOut()`.
@@ -237,6 +246,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-paths: `moveTreeContents()` moves each symbolic link as a link, also one to a directory or to nothing. The
+  link keeps its target, or points to the moved one when the target is in the same tree.
 - phosphor-compositor: `PlacementScreenChangeHandler` tells the state of a window at the last departure of its output.
   Before, it told that of the first one, for as long as the window waited for the output. When a window has a state for
   two outputs, that of the last change goes first. An engine needs this to keep the place of a window when the output

@@ -11,6 +11,7 @@
 #include <QUuid>
 
 #include <expected>
+#include <functional>
 
 #include "RuleSet.h"
 #include "phosphorrules_export.h"
@@ -223,6 +224,17 @@ public:
     /// unchanged list in @ref setAllRules.
     bool setRulePriority(const QUuid& id, int priority);
 
+    /// Let @p condition decide before each save whether this store may write.
+    /// Each load asks it too.
+    /// While it returns false, a save fails and the rules stay in memory only.
+    /// A load() then keeps them, so call load() when the condition is true again.
+    /// For a program whose rules come from a conversion that is still due: a
+    /// file that this store makes would look like the result of it.
+    void setSaveCondition(std::function<bool()> condition);
+    /// Whether the condition of @ref setSaveCondition lets a save write. Files
+    /// that belong to the rules follow it too.
+    bool maySave() const;
+
 Q_SIGNALS:
     /// Emitted whenever the in-memory rule set changes (load or any mutator).
     /// It is also emitted with @c true when a load or a mutator finds that the
@@ -246,6 +258,9 @@ private:
 
     QString m_filePath;
     RuleSet m_ruleSet;
+    std::function<bool()> m_saveCondition;
+    /// Whether memory has rules that the condition kept out of the file.
+    bool m_hasHeldRules = false;
     QList<Rule> m_baseRules;
     QList<RuleMistake> m_mistakes;
     QJsonObject m_writtenDocument;
