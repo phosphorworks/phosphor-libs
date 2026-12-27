@@ -243,6 +243,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   goes away a second time.
 - phosphor-compositor: `PlacementScreenChangeHandler::noteParkDropped()` also takes the name of the output, which the
   settle rows give as its uuid. Before, the old state of a window stayed after its place ended.
+- phosphor-config: a save after a failed migration no longer marks the old settings file as current. Before, a program
+  that could not migrate its file, for example because another program held the lock, wrote the new version into it with
+  the next save. The settings of the old version were then never migrated, and the program used its defaults for them.
+  The file now stays without a version, and the next start migrates it.
 - phosphor-compositor: `PlacementScreenChangeHandler` does not report a window that was on no output before a change of
   the outputs. Before, it told that the window left an output that went away. The engine then made the window float on
   an output that tiles.

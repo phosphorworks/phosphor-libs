@@ -635,6 +635,42 @@ struct JsonBackend::Data
     QString versionStampKey;
     int versionStampValue = 0;
 
+    /// Whether @p content, which the file holds, can be from an old schema
+    /// version. A document without a version is version 1 (see
+    /// MigrationRunner::readVersion()), so a stamp of a newer version would
+    /// stop its migration for good. When this backend knew the file with the
+    /// current version, only the key went away, for example in an edit by hand.
+    bool needsMigration(const QJsonObject& content) const
+    {
+        return versionStampValue > 1 && !content.isEmpty() && !content.contains(versionStampKey) && !knewCurrentVersion;
+    }
+    void setBase()
+    {
+        base = root;
+        knewCurrentVersion |= isCurrent(base);
+    }
+    bool isCurrent(const QJsonObject& document) const
+    {
+        return !versionStampKey.isEmpty() && document.value(versionStampKey).toInt() >= versionStampValue;
+    }
+    bool knewCurrentVersion = false;
+    /// Takes the version that the file has now into @c root. No change of the
+    /// document, so @c base must follow it.
+    void takeVersionOf(const QJsonObject& written)
+    {
+        if (!versionStampKey.isEmpty() && written.contains(versionStampKey) && !root.contains(versionStampKey)) {
+            root[versionStampKey] = written.value(versionStampKey);
+            ++rootVersion;
+            ++effectiveVersion;
+        }
+    }
+    void stamp(QJsonObject& document) const
+    {
+        if (!versionStampKey.isEmpty() && !document.contains(versionStampKey)) {
+            document[versionStampKey] = versionStampValue;
+        }
+    }
+
     /// Per-instance warn-once sink keyed by "<tag>:<key>". Scoped to the
     /// backend so each test (or each process-level backend instance) gets a
     /// fresh dedup cache — otherwise a warning emitted during one test
@@ -1237,7 +1273,7 @@ void JsonBackend::loadFromDisk(QString* problem)
         d->loadFailed = false;
         break;
     }
-    d->base = d->root;
+    d->setBase();
     ++d->rootVersion;
     ++d->effectiveVersion;
     d->storedCache.reset(d->rootVersion);
@@ -1479,12 +1515,14 @@ bool JsonBackend::flushNow()
     }
 
     QJsonObject merged;
+    bool isOld = false;
     if (read == DiskRead::Unreadable || (d->loadFailed && read == DiskRead::Missing)) {
         // setOverwriteUnreadable over a file that does not read, or that is
         // gone since a load that failed. Nothing in the file is worth keeping,
         // so the document replaces it whole. A file that reads again can hold
         // the settings of another process, so it is merged below.
         merged = d->root;
+        isOld = d->needsMigration(d->base);
     } else {
         if (read == DiskRead::Blank) {
             // An editor that saves in place empties the file before it
@@ -1493,7 +1531,8 @@ bool JsonBackend::flushNow()
             theirs = d->lastGoodRoot;
         } else if (!d->versionStampKey.isEmpty() && theirs.contains(d->versionStampKey)
                    && theirs.value(d->versionStampKey)
-                       != d->base.value(d->versionStampKey).toInt(d->versionStampValue)) {
+                       != d->base.value(d->versionStampKey)
+                              .toInt(d->needsMigration(d->base) ? 1 : d->versionStampValue)) {
             // Another process migrated the file to another schema version
             // since this backend read it. The keys of this process have the
             // shape of the old version, so they would not belong in it.
@@ -1510,19 +1549,21 @@ bool JsonBackend::flushNow()
         // stamp, so a file that has no stamp is not written for the stamp
         // alone.
         if (read != DiskRead::Blank && merged == theirs) {
-            d->base = d->root;
+            d->takeVersionOf(theirs);
+            d->setBase();
             d->lastGoodRoot = theirs;
             d->dirty = false;
             d->loadFailed = false;
             d->blank = false;
             return true;
         }
+        isOld = d->needsMigration(theirs);
     }
 
-    applyVersionStamp(d->root);
-    ++d->rootVersion;
-    ++d->effectiveVersion;
-    applyVersionStamp(merged);
+    // Without the stamp, the next start tries the migration again.
+    if (!isOld) {
+        d->stamp(merged);
+    }
 
     // writeJsonAtomically already logs on failure; leave dirty=true so the
     // next sync() retries. Propagate the failure up so callers can surface
@@ -1531,7 +1572,10 @@ bool JsonBackend::flushNow()
         return false;
     }
 
-    d->base = d->root;
+    // Only now, because the next try can find an old file, and the stamp must
+    // not look like a change of this process then.
+    d->takeVersionOf(merged);
+    d->setBase();
     d->lastGoodRoot = merged;
     d->dirty = false;
     d->loadFailed = false;
@@ -1858,6 +1902,7 @@ void JsonBackend::setVersionStamp(const QString& key, int version)
 {
     d->versionStampKey = key;
     d->versionStampValue = version;
+    d->knewCurrentVersion = d->isCurrent(d->base);
 }
 
 std::pair<QString, int> JsonBackend::versionStamp() const
@@ -1867,8 +1912,8 @@ std::pair<QString, int> JsonBackend::versionStamp() const
 
 void JsonBackend::applyVersionStamp(QJsonObject& root) const
 {
-    if (!d->versionStampKey.isEmpty() && !root.contains(d->versionStampKey)) {
-        root[d->versionStampKey] = d->versionStampValue;
+    if (!d->needsMigration(d->base)) {
+        d->stamp(root);
     }
 }
 
@@ -2010,7 +2055,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
             replaceRoot(std::move(*probe));
             clearDirty();
             d->lastGoodRoot = d->root;
-            d->base = d->root;
+            d->setBase();
             d->loadedHash = snapshotHash;
             d->loadFailed = false;
             d->blank = false;
@@ -2052,7 +2097,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
             replaceRoot(std::move(snapshot));
             clearDirty();
             d->lastGoodRoot = d->root;
-            d->base = d->root;
+            d->setBase();
             d->loadedHash = snapshotHash;
             d->loadFailed = false;
             d->blank = false;
@@ -2066,7 +2111,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
     if (!writeJsonAtomically(d->filePath, snapshot)) {
         qWarning(
             "PhosphorConfig::JsonBackend::applyMigration: failed to commit migrated config to %s — backend "
-            "continues with the unmigrated on-disk state until the next successful sync()",
+            "continues with the unmigrated on-disk state, and the next start tries again",
             qPrintable(d->filePath));
         return false;
     }
@@ -2075,7 +2120,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
     replaceRoot(std::move(snapshot));
     clearDirty();
     d->lastGoodRoot = d->root;
-    d->base = d->root;
+    d->setBase();
     d->loadedHash = snapshotHash;
     d->loadFailed = false;
     d->blank = false;

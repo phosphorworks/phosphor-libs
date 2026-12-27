@@ -121,7 +121,7 @@ flush keeps a key that another process changed in the meantime, unless the backe
 | --- | --- |
 | Object | Key by key, at every depth. A removed group loses only the keys that the backend knew. |
 | Array, string, number, boolean | Replaced whole. |
-| Schema version (`setVersionStamp()`) | A file that another process migrated to another version is refused. The backend stays dirty until a reload. |
+| Schema version (`setVersionStamp()`) | A file that another process migrated to another version is refused. The backend stays dirty until a reload. A file with settings but without a version is version 1. It gets no stamp of a newer version, so the next start can migrate it. |
 
 The flush waits up to 5 seconds while another process or thread holds the lock. This blocks the calling thread, so a
 program that must not stand still sets a shorter time with `setLockTimeout()`. When the time is over, the flush fails,
