@@ -1417,6 +1417,37 @@ private Q_SLOTS:
     }
 
     /// The program could not convert its file of an earlier format. No write creates a file that hides it.
+    /// A user makes a file by hand, with no version. The check knows that no migration failed on it, so a save stamps
+    /// it, and the next start does not migrate it as version 1.
+    void conversionCheck_speaksForAFileWithoutAVersion_data()
+    {
+        QTest::addColumn<bool>("isRequired");
+        QTest::addColumn<int>("version");
+        QTest::newRow("the check alone") << false << 3;
+        QTest::newRow("the current version is required") << true << 0;
+    }
+    void conversionCheck_speaksForAFileWithoutAVersion()
+    {
+        QFETCH(const bool, isRequired);
+        QFETCH(const int, version);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("config.json"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(R"({"A": {"k": 1}})") > 0);
+        file.close();
+        JsonBackend b(path);
+        b.setVersionStamp(QStringLiteral("_version"), 3);
+        b.setRequiresCurrentVersion(isRequired);
+        b.setConversionCheck([](const QJsonObject&) {
+            return false;
+        });
+        b.group(QStringLiteral("A"))->writeInt(QStringLiteral("k"), 2);
+        QCOMPARE(b.commit(), !isRequired);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        QCOMPARE(root.value(QStringLiteral("_version")).toInt(), version);
+        QCOMPARE(root.value(QStringLiteral("A")).toObject().value(QStringLiteral("k")).toInt(), isRequired ? 1 : 2);
+    }
     void conversionCheck_refusesWritesUntilTheConversion()
     {
         QTemporaryDir dir;

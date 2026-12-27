@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   the file is still due. `setRequiresCurrentVersion()` does the same for a file of an old schema version. While the
   conversion is due, the backend refuses to write, so a save does not hide or change the settings of the user.
   `waitsForConversion()` tells this state from a faulty file.
+  The check also speaks for a file without a version. When the conversion is not due, a save stamps the version, so a
+  file that a user made by hand is not migrated as version 1 at the next start.
 - phosphor-rules: `RuleStore::setSaveCondition()` lets a program stop the saves of the rules, for example while the
   conversion that makes the file is still due. The rules stay in memory until then.
 
