@@ -250,8 +250,10 @@ private Q_SLOTS:
     void nestedLoop_oversizeLineStillCloses();
     void stopInsideCall();
     void stopFlush_deliversWhatWasWritten();
+    void stopFlush_writesWithoutAnEventLoop();
     void stopFlush_outlivesTheRouter();
     void stopFlush_clientNotReading_boundedByTimeout();
+    void stopFlush_insideCall_socketOutlivesDispatch_data();
     void stopFlush_insideCall_socketOutlivesDispatch();
 };
 
@@ -1380,6 +1382,39 @@ void TestPhosphorIpcDeferred::stopFlush_deliversWhatWasWritten()
     QVERIFY(received.isEmpty());
 }
 
+void TestPhosphorIpcDeferred::stopFlush_writesWithoutAnEventLoop()
+{
+    // A program stops its router after its event loop ended. Several blocks
+    // of the write buffer wait then, and the kernel takes all of them.
+    RouterFixture fx;
+    QVERIFY(fx.valid());
+    JobTarget jobs;
+    QVERIFY(fx.router.registerTarget(QStringLiteral("jobs"), &jobs));
+    QVERIFY(fx.router.start(fx.sockPath));
+    QLocalSocket client;
+    QVERIFY(connectClient(client, fx.sockPath));
+    const quint64 id = connectionIdOf(client, 1);
+    QVERIFY(id != 0);
+    const QPointer<QLocalSocket> serverSide = serverSocketOf(fx.router);
+    QVERIFY(serverSide);
+
+    constexpr int Events = 4;
+    const QJsonArray part{QString(20 * 1024, QLatin1Char('x'))};
+    for (int i = 0; i < Events; ++i) {
+        QVERIFY(fx.router.sendEvent(id, QStringLiteral("jobs"), QStringLiteral("output"), part));
+    }
+    QVERIFY(serverSide->bytesToWrite() > 64 * 1024);
+    fx.router.stop(IpcRouter::StopMode::Flush);
+    QVERIFY(serverSide);
+    QCOMPARE(serverSide->bytesToWrite(), qint64(0));
+    QCOMPARE(serverSide->state(), QLocalSocket::UnconnectedState);
+
+    const QByteArray received = readUntilClosed(client);
+    QCOMPARE(received.count('\n'), Events);
+    QVERIFY(received.endsWith('\n'));
+    QTRY_VERIFY(serverSide.isNull());
+}
+
 void TestPhosphorIpcDeferred::stopFlush_outlivesTheRouter()
 {
     // More than the kernel takes at once, so the delivery spans many turns
@@ -1444,8 +1479,18 @@ void TestPhosphorIpcDeferred::stopFlush_clientNotReading_boundedByTimeout()
     QVERIFY(received.size() < Sent);
 }
 
+void TestPhosphorIpcDeferred::stopFlush_insideCall_socketOutlivesDispatch_data()
+{
+    QTest::addColumn<int>("size");
+    QTest::newRow("closes in stop()") << 4;
+    // More than the kernel takes at once.
+    QTest::newRow("closes in the nested loop") << 4 * 1024 * 1024;
+}
+
 void TestPhosphorIpcDeferred::stopFlush_insideCall_socketOutlivesDispatch()
 {
+    QFETCH(const int, size);
+    const QString last(size, QLatin1Char('x'));
     RouterFixture fx;
     QVERIFY(fx.valid());
     JobTarget jobs;
@@ -1459,14 +1504,20 @@ void TestPhosphorIpcDeferred::stopFlush_insideCall_socketOutlivesDispatch()
     const QPointer<QLocalSocket> serverSide = serverSocketOf(fx.router);
     QVERIFY(serverSide);
 
-    // The method writes its last event and stops the router, and a nested
-    // event loop then delivers the event and closes the socket while the
-    // dispatch on it is still on the stack. The socket lives until the
-    // dispatch unwinds, and the method's return value goes nowhere.
+    // The method writes its last event and stops the router. The socket
+    // closes in stop(), or in a nested event loop when the kernel does not
+    // take the event at once, while the dispatch on it is still on the
+    // stack. The socket lives until the dispatch unwinds, and the method's
+    // return value goes nowhere.
     bool aliveAfterLoop = false;
+    QLocalSocket::LocalSocketState stateAfterStop = QLocalSocket::ConnectedState;
     jobs.hook = [&] {
-        fx.router.sendEvent(id, QStringLiteral("jobs"), QStringLiteral("output"), QJsonArray{QStringLiteral("last")});
+        fx.router.sendEvent(id, QStringLiteral("jobs"), QStringLiteral("output"), QJsonArray{last});
         fx.router.stop(IpcRouter::StopMode::Flush);
+        stateAfterStop = serverSide->state();
+        (void)QTest::qWaitFor([&serverSide] {
+            return !serverSide || serverSide->state() == QLocalSocket::UnconnectedState;
+        });
         spinNestedLoop(200);
         aliveAfterLoop = !serverSide.isNull();
     };
@@ -1477,9 +1528,10 @@ void TestPhosphorIpcDeferred::stopFlush_insideCall_socketOutlivesDispatch()
     QCOMPARE(lines.size(), 2);
     const QJsonObject event = QJsonDocument::fromJson(lines.first()).object();
     QCOMPARE(typeOf(event), QStringLiteral("event"));
-    QCOMPARE(event.value(QStringLiteral("args")).toArray(), QJsonArray{QStringLiteral("last")});
+    QVERIFY(event.value(QStringLiteral("args")).toArray() == QJsonArray{last});
     QTRY_VERIFY(serverSide.isNull());
     QVERIFY(aliveAfterLoop);
+    QCOMPARE(stateAfterStop, size > 1024 * 1024 ? QLocalSocket::ClosingState : QLocalSocket::UnconnectedState);
     QTRY_COMPARE(closed.count(), 1);
     QCOMPARE(closed.first().first().value<quint64>(), id);
 }
