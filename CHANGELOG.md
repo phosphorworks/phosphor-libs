@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-config: a save after a failed migration no longer marks the old settings file as current. Before, a program
+  that could not migrate its file, for example because the disk was full, wrote the new version into it with the next
+  save. The settings of the old version were then never migrated, and the program used its defaults for them. The file
+  now stays without a version, and the next start migrates it.
 - phosphor-wayland: `ForeignToplevelManager` lists the windows that are open when the program starts. Before, the
   integration bound `zwlr_foreign_toplevel_manager_v1` when Qt started. The first events came before the manager
   listened, so a shell that started again did not know the open windows.

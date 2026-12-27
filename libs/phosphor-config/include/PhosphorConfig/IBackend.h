@@ -291,7 +291,8 @@ public:
 
     /// Install a "stamp on first sync" version annotation: if @p key is
     /// absent from the backend's root on the next flush, write
-    /// @p key = @p version. Backends without a stamp concept ignore the
+    /// @p key = @p version. Settings without a version that wait for their
+    /// migration get no stamp. Backends without a stamp concept ignore the
     /// call. Passing an empty key disables the stamp.
     virtual void setVersionStamp(const QString&, int)
     {

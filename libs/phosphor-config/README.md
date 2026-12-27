@@ -120,7 +120,7 @@ flush. Thus a flush keeps a key that another process changed in the meantime, un
 | --- | --- |
 | Object | Key by key, at every depth. A removed group loses only the keys that the backend knew. |
 | Array, string, number, boolean | Replaced whole. |
-| Schema version (`setVersionStamp()`) | A file that another process migrated to another version is refused. The backend stays dirty until a reload. |
+| Schema version (`setVersionStamp()`) | A file that another process migrated to another version is refused. The backend stays dirty until a reload. A file with settings but without a version is version 1. It gets no stamp of a newer version, so the next start can migrate it. |
 
 The flush does not change the in-memory document. To read the change of the other process, reload. `applyMigration()`
 reads the file again before it migrates, when the backend has no unsaved edit.

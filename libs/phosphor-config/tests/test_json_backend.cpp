@@ -5,6 +5,8 @@
 #include <PhosphorConfig/JsonBackend.h>
 #include <PhosphorConfig/Schema.h>
 
+#include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -13,6 +15,7 @@
 
 #include <memory>
 #include <optional>
+#include <unistd.h>
 
 namespace PhosphorConfig::tests {
 
@@ -610,20 +613,29 @@ private Q_SLOTS:
     }
 
     /// A backend with a version stamp over an unstamped file that another
-    /// process changed writes its edit, the change of the other process and
-    /// the stamp.
-    void commit_stampsAFileThatAnotherProcessChanged()
+    /// process changed writes its edit and the change of the other process.
+    /// The file is version 1, so only a stamp of 1 is true.
+    void commit_stampsNoNewerVersionOnAnOldFile_data()
     {
+        QTest::addColumn<int>("version");
+        QTest::addColumn<QByteArray>("written");
+        QTest::newRow("newer") << 3 << QByteArray(R"({"G":{"a":5,"b":2}})");
+        QTest::newRow("the first") << 1 << QByteArray(R"({"G":{"a":5,"b":2},"_version":1})");
+    }
+    void commit_stampsNoNewerVersionOnAnOldFile()
+    {
+        QFETCH(const int, version);
+        QFETCH(const QByteArray, written);
         QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":1}})")));
         JsonBackend b(m_path);
-        b.setVersionStamp(QStringLiteral("_version"), 3);
+        b.setVersionStamp(QStringLiteral("_version"), version);
         QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1,"b":2}})")));
         {
             auto g = b.group(QStringLiteral("G"));
             g->writeInt(QStringLiteral("a"), 5);
         }
         QVERIFY(b.commit());
-        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), object(R"({"G":{"a":5,"b":2},"_version":3})"));
+        QCOMPARE(QJsonDocument::fromJson(readFile(m_path)).object(), QJsonDocument::fromJson(written).object());
     }
 
     /// A file that another process migrated to another schema version since
@@ -647,13 +659,19 @@ private Q_SLOTS:
     }
 
     /// A backend that loaded an unstamped file refuses a file that another
-    /// process then migrated to a version other than its own.
+    /// process then migrated, because its own keys have the old shape.
+    void commit_refusesAMigratedFileOverAnUnstampedLoad_data()
+    {
+        QTest::addColumn<QByteArray>("migrated");
+        QTest::newRow("a newer version") << QByteArray(R"({"H":{"a":1},"_version":4})");
+        QTest::newRow("the version of this backend") << QByteArray(R"({"H":{"a":1},"_version":3})");
+    }
     void commit_refusesAMigratedFileOverAnUnstampedLoad()
     {
+        QFETCH(const QByteArray, migrated);
         QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1}})")));
         JsonBackend b(m_path);
         b.setVersionStamp(QStringLiteral("_version"), 3);
-        const QByteArray migrated(R"({"H":{"a":1},"_version":4})");
         QVERIFY(writeFile(m_path, migrated));
         {
             auto g = b.group(QStringLiteral("G"));
@@ -1314,6 +1332,138 @@ private Q_SLOTS:
             QVERIFY(!g->hasKey(QStringLiteral("b")));
         }
         QCOMPARE(b.jsonRootSnapshot(), object(R"({"G": {"a": 3}})"));
+    }
+
+    /// A migration that did not run runs at the next start, also when this
+    /// backend saved a setting in between.
+    void commit_afterAFailedMigrationLeavesTheFileOld_data()
+    {
+        QTest::addColumn<QByteArray>("change"); // Of the file, between the failure and the save.
+        QTest::newRow("same file") << QByteArray();
+        QTest::newRow("changed file") << QByteArray(R"({"old":1,"other":2})");
+        QTest::newRow("broken file") << QByteArray("{broken");
+    }
+    void commit_afterAFailedMigrationLeavesTheFileOld()
+    {
+        QFETCH(const QByteArray, change);
+        if (::geteuid() == 0) {
+            QSKIP("root can write into a read-only directory");
+        }
+        Schema schema;
+        schema.version = 2;
+        schema.versionKey = QStringLiteral("_version");
+        schema.migrations = {
+            {1,
+             [](QJsonObject& root) {
+                 root.insert(QStringLiteral("new"), root.take(QStringLiteral("old")));
+                 root.insert(QStringLiteral("_version"), 2);
+             }},
+        };
+        QVERIFY(writeFile(m_path, QByteArray(R"({"old":1})")));
+        {
+            JsonBackend b(m_path);
+            b.setOverwriteUnreadable(true);
+            b.setVersionStamp(schema.versionKey, schema.version);
+            QVERIFY(QFile::setPermissions(m_tmp->path(), QFile::ReadOwner | QFile::ExeOwner));
+            const bool isMigrated = b.applyMigration(schema);
+            QVERIFY(QFile::setPermissions(m_tmp->path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+            QVERIFY(!isMigrated);
+            if (!change.isEmpty()) {
+                QVERIFY(writeFile(m_path, change));
+            }
+            // An export of it needs the migration too.
+            QJsonObject exported = b.jsonRootSnapshot();
+            b.applyVersionStamp(exported);
+            QCOMPARE(exported, object(R"({"old":1})"));
+            for (const int value : {2, 3}) {
+                b.group(QStringLiteral("G"))->writeInt(QStringLiteral("a"), value);
+                QVERIFY(b.commit());
+                QVERIFY(!object(readFile(m_path).constData()).contains(schema.versionKey));
+            }
+        }
+        JsonBackend next(m_path);
+        QVERIFY(next.applyMigration(schema));
+        const QJsonObject root = object(readFile(m_path).constData());
+        QCOMPARE(root.value(QStringLiteral("new")), QJsonValue(1));
+        QCOMPARE(root.value(QStringLiteral("G")), QJsonValue(object(R"({"a":3})")));
+        QCOMPARE(root.value(schema.versionKey), QJsonValue(2));
+    }
+
+    /// A write that failed leaves no stamp behind for an old file that comes
+    /// after it.
+    void commit_afterAFailedWriteStampsNoOldFile()
+    {
+        if (::geteuid() == 0) {
+            QSKIP("root can write into a read-only directory");
+        }
+        QVERIFY(QDir().mkpath(m_path + QStringLiteral(".d")));
+        const QString dir = m_path + QStringLiteral(".d");
+        const QString path = dir + QStringLiteral("/config.json");
+        JsonBackend b(path);
+        b.setVersionStamp(QStringLiteral("_version"), 3);
+        b.group(QStringLiteral("G"))->writeInt(QStringLiteral("a"), 5);
+        QVERIFY(QFile::setPermissions(dir, QFile::ReadOwner | QFile::ExeOwner));
+        const bool isWritten = b.commit();
+        QVERIFY(QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(!isWritten);
+        QVERIFY(writeFile(path, QByteArray(R"({"old":1})")));
+        QVERIFY(b.commit());
+        QCOMPARE(object(readFile(path).constData()), object(R"({"old":1,"G":{"a":5}})"));
+    }
+
+    /// The backend knows the version that the file has after a flush, also
+    /// when the flush had nothing to write or another process gave the version.
+    void commit_takesTheVersionOfTheFile_data()
+    {
+        QTest::addColumn<QByteArray>("before");
+        QTest::addColumn<QByteArray>("theirs");
+        QTest::addColumn<int>("version");
+        QTest::newRow("nothing to write") << QByteArray() << QByteArray(R"({"G":{"a":1},"_version":3})") << 3;
+        QTest::newRow("an old version") << QByteArray(R"({"old":1})") << QByteArray(R"({"old":1,"_version":1})") << 1;
+    }
+    void commit_takesTheVersionOfTheFile()
+    {
+        QFETCH(const QByteArray, before);
+        QFETCH(const QByteArray, theirs);
+        QFETCH(const int, version);
+        if (!before.isEmpty()) {
+            QVERIFY(writeFile(m_path, before));
+        }
+        JsonBackend b(m_path);
+        b.setVersionStamp(QStringLiteral("_version"), 3);
+        b.group(QStringLiteral("G"))->writeInt(QStringLiteral("a"), 1);
+        QVERIFY(writeFile(m_path, theirs));
+        QVERIFY(b.commit());
+        QCOMPARE(b.jsonRootSnapshot().value(QStringLiteral("_version")).toInt(), version);
+        b.group(QStringLiteral("G"))->writeInt(QStringLiteral("b"), 2);
+        QVERIFY(b.commit());
+        const QJsonObject root = object(readFile(m_path).constData());
+        QCOMPARE(root.value(QStringLiteral("_version")).toInt(), version);
+        QCOMPARE(root.value(QStringLiteral("G")), QJsonValue(object(R"({"a":1,"b":2})")));
+    }
+
+    /// The user removes the version by hand while the program runs. The
+    /// settings are not old, so the version comes back, also when the program
+    /// read the file again before.
+    void commit_bringsARemovedVersionBack_data()
+    {
+        QTest::addColumn<bool>("isReadAgain");
+        QTest::newRow("no reload") << false;
+        QTest::newRow("reload") << true;
+    }
+    void commit_bringsARemovedVersionBack()
+    {
+        QFETCH(const bool, isReadAgain);
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1},"_version":3})")));
+        JsonBackend b(m_path);
+        b.setVersionStamp(QStringLiteral("_version"), 3);
+        QVERIFY(writeFile(m_path, QByteArray(R"({"G":{"a":1}})")));
+        if (isReadAgain) {
+            b.reparseConfiguration();
+        }
+        b.group(QStringLiteral("G"))->writeInt(QStringLiteral("a"), 2);
+        QVERIFY(b.commit());
+        QCOMPARE(object(readFile(m_path).constData()), object(R"({"G":{"a":2},"_version":3})"));
     }
 
 private:
