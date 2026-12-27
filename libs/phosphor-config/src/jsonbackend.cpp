@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -619,6 +620,9 @@ struct JsonBackend::Data
     QByteArray loadedHash;
     /// setOverwriteUnreadable: a failed load does not block writes.
     bool overwriteUnreadable = false;
+    /// See setLockTimeout and lockTimedOut.
+    std::chrono::milliseconds lockTimeout{PhosphorFsLoader::FileLock::DefaultTimeoutMs};
+    bool lockTimedOut = false;
     /// The document that the changes of this process are measured from:
     /// @c root as of the last load, flush or migration commit. A flush writes
     /// only what differs between it and @c root over the file as it is then
@@ -1417,6 +1421,7 @@ bool JsonBackend::sync()
 
 bool JsonBackend::flushNow()
 {
+    d->lockTimedOut = false;
     if (!d->dirty) {
         return true;
     }
@@ -1441,7 +1446,8 @@ bool JsonBackend::flushNow()
     // Serialize the entire read -> 3-way merge -> atomic write critical section
     // with an advisory file lock so concurrent writers never lose each other's
     // edits in the window between reading the disk file and committing QSaveFile.
-    const auto lock = PhosphorFsLoader::FileLock::acquire(d->filePath);
+    const auto lock = PhosphorFsLoader::FileLock::acquire(d->filePath, static_cast<int>(d->lockTimeout.count()));
+    d->lockTimedOut = lock.timedOut();
     if (!lock.isLocked()) {
         qWarning("PhosphorConfig::JsonBackend: failed to acquire lock for %s", qPrintable(d->filePath));
         return false;
@@ -1533,6 +1539,22 @@ bool JsonBackend::flushNow()
     return true;
 }
 
+void JsonBackend::setLockTimeout(std::chrono::milliseconds timeout)
+{
+    using std::chrono::milliseconds;
+    d->lockTimeout = std::clamp(timeout, milliseconds::zero(), milliseconds(std::numeric_limits<int>::max()));
+}
+
+std::chrono::milliseconds JsonBackend::lockTimeout() const
+{
+    return d->lockTimeout;
+}
+
+bool JsonBackend::lockTimedOut() const
+{
+    return d->lockTimedOut;
+}
+
 bool JsonBackend::commit()
 {
     return flushPending();
@@ -1587,8 +1609,10 @@ void JsonBackend::setSyncPolicy(SyncPolicy policy, int debounceMs)
         // outlives the timer by definition — there is no dangling-this
         // window. Still null-check flushNow's preconditions by going
         // through the existing entry point.
-        QObject::connect(timer, &QTimer::timeout, timer, [this]() {
-            flushNow();
+        QObject::connect(timer, &QTimer::timeout, timer, [this, timer]() {
+            if (!flushNow() && d->lockTimedOut) {
+                timer->start(); // sync() returned true, so nobody else tries again.
+            }
         });
     }
     d->syncDebounceTimer->setInterval(d->syncDebounceMs);
@@ -1893,6 +1917,7 @@ void JsonBackend::replaceRoot(QJsonObject root)
 
 bool JsonBackend::applyMigration(const Schema& schema)
 {
+    d->lockTimedOut = false;
     // No declared migrations is a valid "nothing to do" — return true so the
     // caller can't distinguish it from "ran but no step applied", matching
     // the IBackend contract that true means "backend supports migrations".
@@ -2002,7 +2027,8 @@ bool JsonBackend::applyMigration(const Schema& schema)
 
     // Serialize the read, migrate, and atomic write against concurrent writers
     // and re-check under the lock in case another process migrated first.
-    const auto lock = PhosphorFsLoader::FileLock::acquire(d->filePath);
+    const auto lock = PhosphorFsLoader::FileLock::acquire(d->filePath, static_cast<int>(d->lockTimeout.count()));
+    d->lockTimedOut = lock.timedOut();
     if (!lock.isLocked()) {
         qWarning("PhosphorConfig::JsonBackend::applyMigration: failed to acquire lock for %s", qPrintable(d->filePath));
         return false;

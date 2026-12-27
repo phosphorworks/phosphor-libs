@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-config: `JsonBackend::setLockTimeout()` sets how long a write waits while another program holds the lock of
+  the file, and `lockTimedOut()` tells that this was the reason of a failure. The default stays 5 seconds.
+  phosphor-fsloader: add `FileLock::timedOut()`.
+  ([workspace#203](https://github.com/phosphorworks/workspace/issues/203))
 - phosphor-rules: `RuleStore::mistakesIn()` gives the mistakes of a document, or the reason why the store refuses it. It
   changes nothing. `RuleStore::takeWrittenDocument()` gives what the last save wrote, so that a host can tell its own
   save from one of the user. `RuleMistake::source` has the wrong entry.

@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <chrono>
 #include <memory>
 
 QT_BEGIN_NAMESPACE
@@ -196,6 +197,24 @@ public:
     /// holds nothing worth protecting and refusing would only lose the next
     /// save. Off by default: a file a user may edit by hand is protected.
     void setOverwriteUnreadable(bool overwrite);
+
+    /// How long a flush and @c applyMigration() wait while another process or
+    /// thread holds the lock of the file. The wait blocks the calling thread,
+    /// so a program that must not stand still gives a short time. Zero tries
+    /// once. The default is @c PhosphorFsLoader::FileLock::DefaultTimeoutMs.
+    ///
+    /// Set it before a @c Store takes the backend, because its constructor
+    /// migrates the file. The write at destruction has the same limit, and an
+    /// edit that it cannot write is lost. Call @c flushPending() before, or set
+    /// a longer time.
+    void setLockTimeout(std::chrono::milliseconds timeout);
+    std::chrono::milliseconds lockTimeout() const;
+    /// Whether the last flush or @c applyMigration() failed because another
+    /// holder kept the lock until the time was over. After a flush, the changes
+    /// are still in this backend and a later flush can write them. A deferred
+    /// @c sync() tries again by itself. After @c applyMigration(), call that
+    /// again before any flush: a flush can stamp the file with the new version.
+    bool lockTimedOut() const;
     bool sync() override;
     /// Bypasses the Deferred sync policy's debounce so the return value is a
     /// real commit result under every policy. Equivalent to @c flushPending().
@@ -278,11 +297,10 @@ public:
     /// migrates the file as it is now, so a change that another process made
     /// since the load is migrated too, and a file broken since then is
     /// refused. When no step applies, the in-memory state does not change. Returns @c true unless the
-    /// atomic disk rewrite fails or is refused because @c loadFailed() is
-    /// set. In either case the backend stays at the unmigrated state, and the
-    /// chain runs again from the next Store built over a fresh load.
-    /// Consumers that need the "did migrations actually apply" bit should
-    /// check @c versionStamp() before and after, not this return value.
+    /// atomic disk rewrite fails, is refused because @c loadFailed() is
+    /// set, or does not get the lock (@c lockTimedOut()). In each case the backend stays at the unmigrated state, and
+    /// the chain runs again from the next Store built over a fresh load. Consumers that need the "did migrations
+    /// actually apply" bit should check @c versionStamp() before and after, not this return value.
     bool applyMigration(const Schema& schema) override;
 
     /// Atomically write @p root to @p filePath (temp file + rename via

@@ -61,6 +61,14 @@ public:
         return m_fd >= 0;
     }
 
+    /// Whether the last @c tryLock() gave up because other holders kept this
+    /// handle from the lock until the time was over. False after another
+    /// failure, such as a directory that is read-only.
+    bool timedOut() const noexcept
+    {
+        return m_timedOut;
+    }
+
     /// Path of the sidecar lock file (`<targetPath>.lock`), or empty if
     /// constructed with an empty target path.
     QString lockFilePath() const
@@ -76,6 +84,7 @@ private:
     QString m_lockPath;
     QByteArray m_encodedLockPath;
     int m_fd = -1;
+    bool m_timedOut = false;
 };
 
 } // namespace PhosphorFsLoader

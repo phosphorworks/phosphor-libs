@@ -60,6 +60,7 @@ FileLock::FileLock(FileLock&& other) noexcept
     : m_lockPath(std::move(other.m_lockPath))
     , m_encodedLockPath(std::move(other.m_encodedLockPath))
     , m_fd(std::exchange(other.m_fd, -1))
+    , m_timedOut(std::exchange(other.m_timedOut, false))
 {
 }
 
@@ -70,12 +71,14 @@ FileLock& FileLock::operator=(FileLock&& other) noexcept
         m_lockPath = std::move(other.m_lockPath);
         m_encodedLockPath = std::move(other.m_encodedLockPath);
         m_fd = std::exchange(other.m_fd, -1);
+        m_timedOut = std::exchange(other.m_timedOut, false);
     }
     return *this;
 }
 
 bool FileLock::tryLock(int timeoutMs)
 {
+    m_timedOut = false;
     if (m_fd >= 0) {
         return true;
     }
@@ -129,6 +132,7 @@ bool FileLock::tryLock(int timeoutMs)
             const auto now = std::chrono::steady_clock::now();
             if (now >= deadline) {
                 ::close(fd);
+                m_timedOut = true;
                 return false;
             }
             const auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
@@ -155,6 +159,7 @@ bool FileLock::tryLock(int timeoutMs)
         const auto now = std::chrono::steady_clock::now();
         if (now >= deadline) {
             if (zeroTimeoutInodeRetries >= kMaxZeroTimeoutInodeRetries) {
+                m_timedOut = true; // Each of these files had another holder just before.
                 return false;
             }
             ++zeroTimeoutInodeRetries;

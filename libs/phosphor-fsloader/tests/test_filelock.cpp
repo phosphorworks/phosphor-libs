@@ -199,6 +199,28 @@ private Q_SLOTS:
         QCOMPARE(sharedCounter, kThreads * kIterations);
         QVERIFY(!QFile::exists(target + QStringLiteral(".lock")));
     }
+
+    void testOnlyAnotherHolderCountsAsTimedOut()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString target = tmp.filePath(QStringLiteral("settings.json"));
+        FileLock holder(target);
+        QVERIFY(holder.tryLock(0));
+        QVERIFY(!holder.timedOut());
+        FileLock second(target);
+        QVERIFY(!second.tryLock(10));
+        QVERIFY(second.timedOut());
+        holder.unlock();
+        QVERIFY(second.tryLock(0));
+        QVERIFY(!second.timedOut());
+
+        // The lock file cannot open, because its path is a directory.
+        QVERIFY(QDir(tmp.path()).mkdir(QStringLiteral("other.json.lock")));
+        FileLock broken(tmp.filePath(QStringLiteral("other.json")));
+        QVERIFY(!broken.tryLock(10));
+        QVERIFY(!broken.timedOut());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestFileLock)
