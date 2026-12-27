@@ -339,6 +339,84 @@ public:
     }
 };
 
+/// A window on DP-1, which the test unplugs in the order of a compositor: the windows leave the output before the
+/// change is told.
+struct TwoOutputs
+{
+    MockHost host;
+    MockTransport transport;
+    RecordingScreenObserver observer;
+    const OutputId out1 = OutputId::pack(1, 1);
+    const OutputId out2 = OutputId::pack(2, 1);
+    WindowId window;
+    PlacementScreenChangeHandler handler{&host, &transport, &observer, 200};
+
+    TwoOutputs()
+    {
+        const auto w = makeWindow(1, QStringLiteral("a|1"), QStringLiteral("a"), QStringLiteral("DP-1"), out1,
+                                  QRectF(10, 20, 500, 500));
+        window = w.id;
+        host.order = {w.id};
+        host.windows.insert(w.id, w);
+        host.outputList = {output(out1, QStringLiteral("DP-1")), output(out2, QStringLiteral("HDMI-1"))};
+        PhosphorProtocol::OutputSettleVerdict floats;
+        floats.windowId = QStringLiteral("a|1");
+        floats.verdict = PhosphorProtocol::OutputSettleVerdict::EvacueeFloat;
+        floats.screenId = QStringLiteral("HDMI-1");
+        transport.repliesByMethod.insert(
+            QStringLiteral("reportOutputSettle"),
+            TransportReply{true, {QVariant::fromValue(PhosphorProtocol::OutputSettleVerdictList{floats})}, {}, {}});
+        host.addObserver(&handler);
+    }
+    ~TwoOutputs()
+    {
+        host.removeObserver(&handler);
+    }
+    static OutputSnapshot output(OutputId id, const QString& name)
+    {
+        OutputSnapshot o;
+        o.id = id;
+        o.screenId = name;
+        o.name = name;
+        return o;
+    }
+    void put(OutputId id, const QString& name)
+    {
+        host.windows[window].outputId = id;
+        host.windows[window].screenId = name;
+    }
+    void maximizeVertically()
+    {
+        host.windows[window].state = host.windows[window].state | WindowStateFlags::MaximizedVertical;
+        host.windows[window].frameGeometry = QRectF(0, 0, 500, 1080);
+    }
+    void unplug()
+    {
+        handler.captureEvacuees(out1, QStringLiteral("DP-1"));
+        put(out2, QStringLiteral("HDMI-1"));
+        host.outputList = {output(out2, QStringLiteral("HDMI-1"))};
+        handler.onOutputsChanged();
+    }
+    void turnOffTheOnlyOne(OutputId id, const QString& name)
+    {
+        handler.captureEvacuees(id, name);
+        put({}, {});
+        host.outputList.clear();
+        handler.onOutputsChanged();
+    }
+    bool settle()
+    {
+        host.fireAllTimers();
+        QCoreApplication::processEvents();
+        return !handler.isScreenChangeInProgress();
+    }
+    void plugIn()
+    {
+        host.outputList = {output(out1, QStringLiteral("DP-1")), output(out2, QStringLiteral("HDMI-1"))};
+        handler.onOutputsChanged();
+    }
+};
+
 } // namespace
 
 class TestPlacementHandlers : public QObject
@@ -821,6 +899,164 @@ private Q_SLOTS:
         QVERIFY(!handler.isScreenChangeInProgress());
 
         host.removeObserver(&handler);
+    }
+
+    // The output goes away two times, with the window on it. The settle reports the state of the second departure. When
+    // the output comes and goes in one screen change, the window is there by the compositor alone, and the older state
+    // stays.
+    void eachDepartureSetsTheStateAgain_data()
+    {
+        QTest::addColumn<bool>("startsWithAnotherChange");
+        QTest::addColumn<bool>("settlesBetween");
+        QTest::addColumn<bool>("isTouched");
+        QTest::addColumn<bool>("isOlderStateKept");
+        QTest::newRow("the user moved it back") << false << true << false << false;
+        QTest::newRow("the output came and went in one change") << false << false << false << true;
+        QTest::newRow("the user moved it back in that change") << false << false << true << false;
+        QTest::newRow("all in a change that ran already") << true << false << false << true;
+    }
+    void eachDepartureSetsTheStateAgain()
+    {
+        QFETCH(const bool, startsWithAnotherChange);
+        QFETCH(const bool, settlesBetween);
+        QFETCH(const bool, isTouched);
+        QFETCH(const bool, isOlderStateKept);
+        TwoOutputs f;
+        if (startsWithAnotherChange) {
+            f.handler.onOutputsChanged();
+        }
+        f.unplug();
+        if (!startsWithAnotherChange) {
+            QVERIFY(f.settle());
+        }
+        f.plugIn();
+        if (settlesBetween) {
+            QVERIFY(f.settle());
+        }
+        if (isTouched) {
+            f.handler.onWindowMoveResizeStarted(f.window, false, MoveResizeEdge::None);
+        }
+        f.put(f.out1, QStringLiteral("DP-1"));
+        f.maximizeVertically();
+        f.unplug();
+
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QVERIFY(rows.constFirst().hasS0);
+        QCOMPARE(rows.constFirst().s0MaximizeMode, isOlderStateKept ? 0 : 1);
+        QCOMPARE(rows.constFirst().s0Height, isOlderStateKept ? 500 : 1080);
+    }
+
+    // The window has a record for two outputs. One of them is back, and the window goes there when the other one
+    // leaves. The state is that of the output that leaves.
+    void theStateIsThatOfTheOutputThatLeaves()
+    {
+        TwoOutputs f;
+        const QString third = QStringLiteral("DP-3");
+        const OutputId out3 = OutputId::pack(3, 1);
+        const auto two = f.host.outputList;
+        const auto three = two + QList{TwoOutputs::output(out3, third)};
+        f.host.outputList = three;
+        f.put(out3, third);
+        f.handler.captureEvacuees(out3, third);
+        f.put(f.out1, QStringLiteral("DP-1"));
+        f.host.outputList = two;
+        f.handler.onOutputsChanged();
+        QVERIFY(f.settle());
+        f.host.outputList = three;
+        f.handler.onOutputsChanged();
+        QVERIFY(f.settle());
+
+        f.maximizeVertically();
+        f.handler.captureEvacuees(f.out1, QStringLiteral("DP-1"));
+        f.put(out3, third);
+        f.host.outputList = {TwoOutputs::output(f.out2, QStringLiteral("HDMI-1")), TwoOutputs::output(out3, third)};
+        f.handler.onOutputsChanged();
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.constFirst().s0ScreenId, QStringLiteral("DP-1"));
+        QCOMPARE(rows.constFirst().s0MaximizeMode, 1);
+    }
+
+    // Two outputs go away in one change. The window was on the first one, and the compositor put it on the second one.
+    // The state is that of the first one, where the window had its place.
+    void theStateIsThatOfTheOutputWithThePlace()
+    {
+        TwoOutputs f;
+        const QString third = QStringLiteral("AA-3");
+        const OutputId out3 = OutputId::pack(3, 1);
+        const auto output3 = TwoOutputs::output(out3, third);
+        f.host.outputList.append(output3);
+        f.handler.captureEvacuees(f.out1, QStringLiteral("DP-1"));
+        f.put(out3, third);
+        f.host.outputList = {TwoOutputs::output(f.out2, QStringLiteral("HDMI-1")), output3};
+        f.handler.onOutputsChanged();
+        f.maximizeVertically();
+        f.handler.captureEvacuees(out3, third);
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+        f.host.outputList = {TwoOutputs::output(f.out2, QStringLiteral("HDMI-1"))};
+        f.handler.onOutputsChanged();
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.constFirst().s0ScreenId, QStringLiteral("DP-1"));
+        QCOMPARE(rows.constFirst().s0MaximizeMode, 0);
+    }
+
+    // No output is on for a time. The compositor puts the window on the output that is back first, and this one goes
+    // away again. The window still waits for the output where it had its place.
+    void anOutputInBetweenGetsNoRecord()
+    {
+        TwoOutputs f;
+        const auto one = TwoOutputs::output(f.out1, QStringLiteral("DP-1"));
+        const auto other = TwoOutputs::output(f.out2, QStringLiteral("HDMI-1"));
+        f.host.outputList = {one};
+        f.turnOffTheOnlyOne(f.out1, QStringLiteral("DP-1"));
+        f.host.outputList = {other};
+        f.handler.onOutputsChanged();
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+        f.maximizeVertically();
+        f.turnOffTheOnlyOne(f.out2, QStringLiteral("HDMI-1"));
+        f.host.outputList = {one};
+        f.handler.onOutputsChanged();
+        f.put(f.out1, QStringLiteral("DP-1"));
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.constFirst().s0ScreenId, QStringLiteral("DP-1"));
+        QCOMPARE(rows.constFirst().s0MaximizeMode, 0);
+    }
+
+    // The engine names the output of a dropped place by the uuid of the row, which is the name of the output.
+    void aDroppedPlaceEndsTheRecord()
+    {
+        TwoOutputs f;
+        const QString screen = QStringLiteral("Acme:Display:1001");
+        f.host.outputList[0].screenId = screen;
+        f.put(f.out1, screen);
+        f.handler.captureEvacuees(f.out1, screen);
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+        f.handler.onOutputsChanged();
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QVERIFY(rows.constFirst().hasS0);
+        f.handler.noteParkDropped(QStringLiteral("a|1"), rows.constFirst().s0Uuid);
+        f.put(f.out1, screen);
+        QVERIFY(!f.handler.holdsUnclassifiedRecord(f.window));
+    }
+
+    // The output comes back, and goes away again before the reply to the report. The reply is not about this departure.
+    void aLateReplyLeavesTheNewRecord()
+    {
+        TwoOutputs f;
+        f.unplug();
+        f.host.fireAllTimers();
+        QCoreApplication::processEvents();
+        f.plugIn();
+        f.host.fireAllTimers();
+        f.put(f.out1, QStringLiteral("DP-1"));
+        f.maximizeVertically();
+        f.handler.captureEvacuees(f.out1, QStringLiteral("DP-1"));
+        QCoreApplication::processEvents();
+        QVERIFY(f.handler.holdsUnclassifiedRecord(f.window));
     }
 };
 

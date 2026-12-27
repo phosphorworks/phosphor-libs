@@ -124,7 +124,8 @@ public:
     /// Begin or extend a debounced screen-geometry / layout change settle window.
     void beginScreenChange(bool layoutChanged = true);
 
-    /// Snapshot live windows currently on @p outputId before the output disappears.
+    /// Snapshot live windows currently on @p outputId before the output disappears. Each departure sets the state of a
+    /// window again. But when the output comes and goes in one screen change, the state from before that change stays.
     void captureEvacuees(OutputId outputId, const QString& screenId);
 
     /// Defer a window crossing until the current screen change finishes settling.
@@ -157,7 +158,8 @@ public:
     /// Return whether @p windowId has an unclassified evacuee record for its current physical screen.
     [[nodiscard]] bool holdsUnclassifiedRecord(WindowId windowId) const;
 
-    /// Drop an evacuee record when the engine drops a parked output entry.
+    /// Drop an evacuee record when the engine drops a parked output entry. @p outputScreenId is the id of the screen or
+    /// the name of the output, which the settle rows give as its uuid.
     void noteParkDropped(const QString& stableWindowId, const QString& outputScreenId);
 
 private:
@@ -179,6 +181,7 @@ private:
         int maximizeMode = 0;
         bool fullscreen = false;
         bool classified = false;
+        std::uint64_t change = 0; ///< the screen change that made the record
     };
 
     [[nodiscard]] bool isReady() const;
@@ -206,6 +209,7 @@ private:
     bool m_layoutChangedInWindow = false;
     int m_settlesInFlight = 0;
     std::uint64_t m_generation = 0;
+    std::uint64_t m_change = 0; ///< counts the screen changes, see takeBaseline()
 
     QHash<WindowId, BaselineEntry> m_baseline;
     QSet<WindowId> m_touchedInDebounce;
