@@ -9,7 +9,36 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <utility>
+
 namespace PhosphorRules {
+
+namespace {
+
+/// The state of RuleStore::setSaveCondition(), as a child of the store. A
+/// program that was built against an earlier 0.4 release makes its own store
+/// objects, so the size of the class stays the same.
+class SaveHold : public QObject
+{
+public:
+    using QObject::QObject;
+
+    std::function<bool()> condition;
+    /// Whether memory has rules that the condition kept out of the file.
+    bool hasHeldRules = false;
+};
+
+SaveHold* saveHold(const RuleStore& store)
+{
+    for (QObject* const child : store.children()) {
+        if (auto* const hold = dynamic_cast<SaveHold*>(child)) {
+            return hold;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
 
 RuleStore::RuleStore(const QString& filePath, QObject* parent)
     : QObject(parent)
@@ -55,6 +84,12 @@ RuleStore::RuleStore(const QString& filePath, QObject* parent)
 
 void RuleStore::load()
 {
+    if (SaveHold* const hold = saveHold(*this)) {
+        if (!maySave() && hold->hasHeldRules) {
+            return;
+        }
+        hold->hasHeldRules = false;
+    }
     // Compute the candidate set up front so every code path can compare it
     // against the current in-memory set before deciding to emit. Only emit
     // when the loaded content actually differs from what we already hold —
@@ -104,8 +139,31 @@ void RuleStore::load()
     Q_EMIT rulesChanged(/*persisted=*/true);
 }
 
+void RuleStore::setSaveCondition(std::function<bool()> condition)
+{
+    SaveHold* hold = saveHold(*this);
+    if (!hold) {
+        hold = new SaveHold(this);
+    }
+    hold->condition = std::move(condition);
+}
+
+bool RuleStore::maySave() const
+{
+    const SaveHold* const hold = saveHold(*this);
+    return !hold || !hold->condition || hold->condition();
+}
+
 bool RuleStore::save()
 {
+    const bool isAllowed = maySave();
+    if (SaveHold* const hold = saveHold(*this)) {
+        hold->hasHeldRules = !isAllowed;
+    }
+    if (!isAllowed) {
+        qCWarning(lcRule) << "RuleStore: not writing" << m_filePath << "yet, because its conversion is still due";
+        return false;
+    }
     // The parent directory is created once in the constructor — the path is
     // fixed for the store's lifetime.
     if (!m_ruleSet.saveToFile(m_filePath)) {
