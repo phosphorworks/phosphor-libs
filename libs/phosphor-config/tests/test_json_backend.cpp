@@ -1334,6 +1334,138 @@ private Q_SLOTS:
         QCOMPARE(b.jsonRootSnapshot(), object(R"({"G": {"a": 3}})"));
     }
 
+    /// The program could not migrate its file. The file stays as it was, and the backend shows nothing of it.
+    void requiresCurrentVersion_refusesAnOldFile_data()
+    {
+        QTest::addColumn<QByteArray>("old");
+        QTest::newRow("version 1") << QByteArray(R"({"A": {"k": 1}, "_version": 1})");
+        QTest::newRow("no version") << QByteArray(R"({"A": {"k": 1}})");
+    }
+    void requiresCurrentVersion_refusesAnOldFile()
+    {
+        QFETCH(const QByteArray, old);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("config.json"));
+        const auto write = [&path](const QByteArray& text) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(text) == text.size();
+        };
+        const auto read = [&path] {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const auto current = QByteArrayLiteral(R"({"A": {"k": 5}, "_version": 2})");
+        QVERIFY(write(old));
+        {
+            JsonBackend b(path);
+            b.setVersionStamp(QStringLiteral("_version"), 2);
+            b.setRequiresCurrentVersion(true);
+            QVERIFY(b.loadFailed() && b.waitsForConversion());
+            QCOMPARE(b.group(QStringLiteral("A"))->readInt(QStringLiteral("k")), 0);
+            b.group(QStringLiteral("B"))->writeInt(QStringLiteral("k"), 2);
+            QVERIFY(!b.commit());
+        }
+        QCOMPARE(read(), old);
+
+        // Another program migrates it.
+        JsonBackend b(path);
+        b.setVersionStamp(QStringLiteral("_version"), 2);
+        b.setRequiresCurrentVersion(true);
+        QVERIFY(write(current));
+        b.reparseConfiguration();
+        QVERIFY(!b.loadFailed() && !b.waitsForConversion());
+        QCOMPARE(b.group(QStringLiteral("A"))->readInt(QStringLiteral("k")), 5);
+        // Only the version goes away, so the file is not old.
+        QVERIFY(write(R"({"A": {"k": 6}})"));
+        b.reparseConfiguration();
+        QVERIFY(!b.loadFailed());
+        // An old backup comes back between the load and the flush.
+        b.group(QStringLiteral("B"))->writeInt(QStringLiteral("k"), 2);
+        QVERIFY(write(R"({"A": {"k": 7}, "_version": 1})"));
+        QVERIFY(!b.commit());
+        QVERIFY(b.loadFailed() && b.waitsForConversion());
+
+        // A broken file is a fault, and no conversion is due.
+        QVERIFY(write("{"));
+        b.reparseConfiguration();
+        QVERIFY(b.loadFailed() && !b.waitsForConversion());
+    }
+
+    /// A migration of the schema does not hide the file of an earlier format either, also with an unsaved edit.
+    void conversionCheck_refusesTheMigration()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("config.json"));
+        const QString old = dir.filePath(QStringLiteral("oldrc"));
+        Schema schema;
+        schema.version = 2;
+        schema.versionKey = QStringLiteral("_version");
+        schema.migrations = {{1, [](QJsonObject& root) {
+                                  root[QStringLiteral("_version")] = 2;
+                              }}};
+        JsonBackend b(path);
+        b.setConversionCheck([old](const QJsonObject&) {
+            return QFile::exists(old);
+        });
+        b.group(QStringLiteral("B"))->writeInt(QStringLiteral("k"), 2);
+        QFile f(old);
+        QVERIFY(f.open(QIODevice::WriteOnly) && f.write("[A]") == 3);
+        f.close();
+        QVERIFY(!b.applyMigration(schema));
+        QVERIFY(b.waitsForConversion());
+        QVERIFY(!QFile::exists(path));
+    }
+
+    /// The program could not convert its file of an earlier format. No write creates a file that hides it.
+    void conversionCheck_refusesWritesUntilTheConversion()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("config.json"));
+        const QString old = dir.filePath(QStringLiteral("oldrc"));
+        const auto write = [](const QString& file, const QByteArray& text) {
+            QFile f(file);
+            return f.open(QIODevice::WriteOnly) && f.write(text) == text.size();
+        };
+        QVERIFY(write(old, "[A]\nk=1\n"));
+        // The conversion makes the file first and takes the "_old" key out last.
+        const auto isDue = [old, path](const QJsonObject& document) {
+            return document.contains(QStringLiteral("_old")) || (!QFile::exists(path) && QFile::exists(old));
+        };
+        {
+            JsonBackend b(path);
+            QVERIFY(!b.loadFailed());
+            b.setConversionCheck(isDue);
+            QVERIFY(b.loadFailed());
+            b.group(QStringLiteral("B"))->writeInt(QStringLiteral("k"), 2);
+            QVERIFY(!b.commit());
+            b.reparseConfiguration();
+            QVERIFY(b.loadFailed());
+            b.group(QStringLiteral("B"))->writeInt(QStringLiteral("k"), 2);
+        }
+        QVERIFY(!QFile::exists(path));
+
+        // Another program converts it.
+        JsonBackend b(path);
+        b.setConversionCheck(isDue);
+        QVERIFY(write(path, R"({"A": {"k": 1}, "_old": 1})"));
+        b.reparseConfiguration();
+        QVERIFY(b.loadFailed() && b.waitsForConversion());
+        QCOMPARE(b.group(QStringLiteral("A"))->readInt(QStringLiteral("k")), 0);
+        QVERIFY(write(path, R"({"A": {"k": 1}})"));
+        b.reparseConfiguration();
+        QVERIFY(!b.loadFailed());
+        QCOMPARE(b.group(QStringLiteral("A"))->readInt(QStringLiteral("k")), 1);
+        b.group(QStringLiteral("B"))->writeInt(QStringLiteral("k"), 2);
+        QVERIFY(b.commit());
+
+        // The old file is gone and nothing took its place, so the backend starts a new file.
+        QVERIFY(QFile::remove(path) && QFile::remove(old));
+        b.reparseConfiguration();
+        QVERIFY(!b.loadFailed());
+        b.group(QStringLiteral("B"))->writeInt(QStringLiteral("k"), 3);
+        QVERIFY(b.commit());
+    }
+
     /// A migration that did not run runs at the next start, also when this
     /// backend saved a setting in between.
     void commit_afterAFailedMigrationLeavesTheFileOld_data()

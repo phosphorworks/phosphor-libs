@@ -149,6 +149,15 @@ A caller that reloads immediately constructs the backend with `JsonBackend::Load
 and reports the file one time. Until that first reload, the backend is empty and refuses writes. For a
 machine-written file with no data worth keeping, call `setOverwriteUnreadable(true)` to turn this protection off.
 
+A program that converts older settings at its start gives the backend a check with `setConversionCheck()`. The backend
+calls it at each read with the document of the file. While the check returns true, the conversion failed or did not end.
+The backend then sets `loadFailed()` and refuses flushes, because a write would hide the old settings from the next
+start.
+
+A program that migrates its file before it opens the backend calls `setRequiresCurrentVersion(true)`. A file of an older
+version than the version stamp then means that the migration failed. The backend shows no settings of the old shape, sets
+`loadFailed()` and leaves the file as it is. `waitsForConversion()` tells both cases from a faulty file.
+
 ## Hosts of a settings API
 
 More than one host can serve some settings, and each host keeps them in its own file. For example, the placement
