@@ -233,6 +233,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-compositor: `PlacementScreenChangeHandler` does not report a window that was on no output before a change of
+  the outputs. Before, it told that the window left an output that went away. The engine then made the window float on
+  an output that tiles.
+- phosphor-compositor: `PlacementScreenChangeHandler` tells which output a window left, also when no output was on in
+  between. Before, the engine made each window with a tile float when the only monitor went away and came back.
 - phosphor-ipc: `IpcRouter::stop(IpcRouter::StopMode::Flush)` writes what each client can take before it returns. A
   program that stops its router after its event loop ended then delivers its last answers. Before, each turn of the
   event loop wrote only one block, and without a turn nothing went out.

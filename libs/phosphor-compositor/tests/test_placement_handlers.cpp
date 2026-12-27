@@ -652,6 +652,90 @@ private Q_SLOTS:
         host.removeObserver(&handler);
     }
 
+    /// A window opened while no output was on. The first output that comes takes it, so it left no other one.
+    void aWindowThatWasOnNoOutputIsNoEvacuee()
+    {
+        MockHost host;
+        MockTransport transport;
+        RecordingScreenObserver obs;
+
+        const OutputId out1 = OutputId::pack(1, 1);
+        OutputSnapshot o1;
+        o1.id = out1;
+        o1.screenId = QStringLiteral("DP-1");
+        o1.name = QStringLiteral("DP-1");
+        host.outputList = {o1};
+
+        const QRectF frame(0, 0, 500, 500);
+        const auto homeless = makeWindow(1, QStringLiteral("a|1"), QStringLiteral("a"), QString(), OutputId{}, frame);
+        const auto moved =
+            makeWindow(2, QStringLiteral("a|2"), QStringLiteral("a"), QStringLiteral("HDMI-1"), OutputId{}, frame);
+        host.order = {homeless.id, moved.id};
+        host.windows.insert(homeless.id, homeless);
+        host.windows.insert(moved.id, moved);
+
+        PlacementScreenChangeHandler handler(&host, &transport, &obs, 200);
+        handler.onOutputsChanged();
+        QVERIFY(handler.isScreenChangeInProgress());
+        for (const WindowId id : {homeless.id, moved.id}) {
+            host.windows[id].outputId = out1;
+            host.windows[id].screenId = QStringLiteral("DP-1");
+        }
+
+        const auto rows = handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.first().windowId, QStringLiteral("a|2"));
+        QCOMPARE(rows.first().sourceScreenId, QStringLiteral("HDMI-1"));
+        QCOMPARE(rows.first().sourceConnected, false);
+    }
+
+    /// The only output goes away, and it or another one comes back. The window had no output in between, so its record
+    /// tells which one it left.
+    void aWindowWithoutAnOutputInBetweenLeftTheOneOfItsRecord_data()
+    {
+        QTest::addColumn<QString>("next");
+        QTest::addColumn<bool>("isConnected");
+        QTest::newRow("the same output") << QStringLiteral("DP-1") << true;
+        QTest::newRow("another output") << QStringLiteral("HDMI-1") << false;
+    }
+    void aWindowWithoutAnOutputInBetweenLeftTheOneOfItsRecord()
+    {
+        QFETCH(const QString, next);
+        QFETCH(const bool, isConnected);
+        MockHost host;
+        MockTransport transport;
+        RecordingScreenObserver obs;
+
+        const OutputId before = OutputId::pack(1, 1);
+        const OutputId after = OutputId::pack(2, 1);
+        const auto window = makeWindow(1, QStringLiteral("a|1"), QStringLiteral("a"), QStringLiteral("DP-1"), before,
+                                       QRectF(0, 0, 500, 500));
+        host.order = {window.id};
+        host.windows.insert(window.id, window);
+        PlacementScreenChangeHandler handler(&host, &transport, &obs, 200);
+        handler.captureEvacuees(before, QStringLiteral("DP-1"));
+
+        host.windows[window.id].outputId = OutputId{};
+        host.windows[window.id].screenId.clear();
+        OutputSnapshot output;
+        output.id = after;
+        output.screenId = next;
+        output.name = next;
+        host.outputList = {output};
+        handler.onOutputsChanged();
+        host.windows[window.id].outputId = after;
+        host.windows[window.id].screenId = next;
+        host.windows[window.id].frameGeometry = QRectF(100, 50, 400, 300);
+        host.windows[window.id].pendingGeometry = QRectF(100, 50, 400, 300);
+
+        const auto rows = handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.first().sourceScreenId, QStringLiteral("DP-1"));
+        QCOMPARE(rows.first().sourceConnected, isConnected);
+        QCOMPARE(QRect(rows.first().baseX, rows.first().baseY, rows.first().baseWidth, rows.first().baseHeight),
+                 QRect(100, 50, 400, 300));
+    }
+
     void screenChangeHandlerStopVirtualScreensAndSecondUnplugCycle()
     {
         MockHost host;

@@ -334,7 +334,9 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
         const auto crossIt = m_deferredCrossings.constFind(snap.id);
         const auto evacIt = m_evacuees.constFind(snap.id);
 
-        const bool screenChanged = (baseIt != m_baseline.constEnd() && baseIt->screenId != snap.screenId)
+        // A window that was on no output did not leave one that went away.
+        const bool screenChanged =
+            (baseIt != m_baseline.constEnd() && !baseIt->screenId.isEmpty() && baseIt->screenId != snap.screenId)
             || crossIt != m_deferredCrossings.constEnd();
         const bool hasEvac = evacIt != m_evacuees.constEnd() && !evacIt->isEmpty();
         if (!screenChanged && !hasEvac) {
@@ -414,6 +416,16 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
                 row.s0Y = chosen->frame.y();
                 row.s0Width = chosen->frame.width();
                 row.s0Height = chosen->frame.height();
+                if (row.sourceScreenId.isEmpty()) {
+                    // No output was on in between, so the window left the one of the record. The frame from before the
+                    // change is on no output either.
+                    row.baseX = row.x;
+                    row.baseY = row.y;
+                    row.baseWidth = row.width;
+                    row.baseHeight = row.height;
+                    row.sourceScreenId = chosen->screenId;
+                    row.sourceConnected = containsView(connectedPhysicalIds, physicalScreenKeyView(row.sourceScreenId));
+                }
             }
         }
 
