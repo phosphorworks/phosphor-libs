@@ -237,8 +237,13 @@ public:
     /// Stamp-on-sync: if non-empty, every @c sync() that writes the file
     /// will insert @p key = @p version when the key is absent from the
     /// root. Used by consumers who pair a @c JsonBackend with a @c Schema
-    /// so fresh stores carry the current version from day one. Default
-    /// disables the behavior (empty key).
+    /// so fresh stores carry the current version from day one. A file that
+    /// holds settings but no version is version 1, and its migration did not
+    /// run. Such a file gets no stamp of a newer version, so the next start
+    /// can migrate it. A schema with a version above 1 thus needs a step from
+    /// version 1. A caller that replaces all settings of such a file, as a
+    /// restored backup does, must write the version itself. Default disables
+    /// the behavior (empty key).
     void setVersionStamp(const QString& key, int version) override;
 
     /// Currently-installed version stamp as @c {key, version}. Returns an
@@ -247,7 +252,8 @@ public:
     std::pair<QString, int> versionStamp() const override;
 
     /// Insert the installed version stamp into @p root when a stamp is
-    /// configured and @p root does not already carry the key. No-op otherwise.
+    /// configured and @p root does not already carry the key. No-op otherwise,
+    /// and while the document of this backend still needs its migration.
     ///
     /// This is the same step @c sync() applies on its way to disk, exposed so
     /// that a caller writing a root snapshot out of band (an export, say) can
