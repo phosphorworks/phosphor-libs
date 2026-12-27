@@ -187,7 +187,9 @@ public:
     /// writes, because a write would hide the old settings from the next start.
     /// A reload after the conversion ends this. Not asked for a file that
     /// cannot be read. Set it before the first change. The backend reads the
-    /// file again.
+    /// file again. The check also speaks for a document without a version: when
+    /// it returns false, a save stamps the version (see @c setVersionStamp),
+    /// unless @c setRequiresCurrentVersion is on.
     void setConversionCheck(std::function<bool(const QJsonObject& document)> isDue);
 
     /// Let a file of an older schema version than the one of

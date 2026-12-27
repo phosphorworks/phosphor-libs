@@ -654,9 +654,12 @@ struct JsonBackend::Data
     /// MigrationRunner::readVersion()), so a stamp of a newer version would
     /// stop its migration for good. When this backend knew the file with the
     /// current version, only the key went away, for example in an edit by hand.
+    /// With a conversion check, that check speaks for such a document. The
+    /// document is no old one when a read let it pass.
     bool needsMigration(const QJsonObject& content) const
     {
-        return versionStampValue > 1 && !content.isEmpty() && !content.contains(versionStampKey) && !knewCurrentVersion;
+        return versionStampValue > 1 && !content.isEmpty() && !content.contains(versionStampKey) && !knewCurrentVersion
+            && (!isConversionDue || requiresCurrentVersion);
     }
     void setBase()
     {
