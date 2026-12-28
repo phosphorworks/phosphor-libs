@@ -15,15 +15,23 @@
 #include <QDir>
 #include <QFile>
 #include <QSaveFile>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QTimer>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 
+#include <cerrno>
+#include <cstdint>
 #include <cstdio>
+#include <dlfcn.h>
+#include <sys/inotify.h>
 #include <unistd.h>
 
 using PhosphorFsLoader::WatchedFileSet;
@@ -103,7 +111,45 @@ constexpr int kQuietMs = 300;
     return all;
 }
 
+std::atomic<int> s_warnings = 0;
+std::atomic<int> s_warningsElsewhere = 0;
+QThread* s_applicationThread = nullptr;
+QtMessageHandler s_priorHandler = nullptr;
+
+/// Counts the warnings about a watch that failed. It gives a message on only
+/// in the application thread, because the handler of QtTest is not safe in
+/// another one, and Qt logs a warning of its own there.
+void countWarnings(QtMsgType type, const QMessageLogContext& context, const QString& message)
+{
+    const bool isHere = QThread::currentThread() == s_applicationThread;
+    if (message.startsWith(QLatin1String("failed to watch"))) {
+        ++s_warnings;
+        if (!isHere) {
+            ++s_warningsElsewhere;
+        }
+    } else if (isHere) {
+        s_priorHandler(type, context, message);
+    }
+}
+
+/// The system refuses a watch on a file with this name.
+constexpr const char* kRefusedName = "refused.json";
+
 } // namespace
+
+// QFileSystemWatcher calls this function in place of the one of the C library.
+// Thus a test can have a full quota without the use of the real one.
+extern "C" __attribute__((visibility("default"))) int inotify_add_watch(int fd, const char* name,
+                                                                        uint32_t mask) noexcept
+{
+    static const auto real =
+        reinterpret_cast<int (*)(int, const char*, uint32_t)>(::dlsym(RTLD_NEXT, "inotify_add_watch"));
+    if (QByteArrayView(name).endsWith(kRefusedName)) {
+        errno = ENOSPC;
+        return -1;
+    }
+    return real(fd, name, mask);
+}
 
 class TestWatchedFileSet : public QObject
 {
@@ -517,6 +563,74 @@ private Q_SLOTS:
 
         set->setPaths({});
         QCOMPARE(set->watchedPathsForTest(), QStringList{});
+    }
+
+    /// The set needs one thread with an event loop, and this can be a worker.
+    /// The signal arrives in that thread.
+    void workerThread_reports()
+    {
+        const QString target = path(QStringLiteral("config.json"));
+        QThread thread;
+        QObject context;
+        context.moveToThread(&thread);
+        thread.start();
+
+        std::unique_ptr<WatchedFileSet> set;
+        QStringList reported;
+        QThread* reportedIn = nullptr;
+        QSemaphore done;
+        QMetaObject::invokeMethod(
+            &context,
+            [&] {
+                set = makeSet({target});
+                connect(set.get(), &WatchedFileSet::filesChanged, &context, [&](const QStringList& paths) {
+                    reported = paths;
+                    reportedIn = QThread::currentThread();
+                    done.release();
+                });
+            },
+            Qt::BlockingQueuedConnection);
+        const bool written = writeInPlace(target, "{}");
+        const bool arrived = done.tryAcquire(1, kSignalTimeoutMs);
+        QMetaObject::invokeMethod(
+            &context,
+            [&] {
+                set.reset();
+            },
+            Qt::BlockingQueuedConnection);
+        thread.quit();
+        QVERIFY(thread.wait(kSignalTimeoutMs));
+        QVERIFY(written);
+        QVERIFY(arrived);
+        QCOMPARE(reported, QStringList{target});
+        QCOMPARE(reportedIn, &thread);
+    }
+
+    /// A watch that fails in a worker logs its warning in the application
+    /// thread, because not each message handler is safe in another thread.
+    void workerThread_warnsInTheApplicationThread()
+    {
+        const QString target = path(QLatin1String(kRefusedName));
+        QVERIFY(writeInPlace(target, "{}"));
+
+        s_warnings = 0;
+        s_warningsElsewhere = 0;
+        s_applicationThread = QThread::currentThread();
+        s_priorHandler = qInstallMessageHandler(&countWarnings);
+        const auto restore = qScopeGuard([] {
+            qInstallMessageHandler(s_priorHandler);
+        });
+        const std::unique_ptr<QThread> thread(QThread::create([this, target] {
+            const auto set = makeSet({target});
+        }));
+        thread->start();
+        QVERIFY(thread->wait(kSignalTimeoutMs));
+        QTRY_COMPARE_WITH_TIMEOUT(s_warnings.load(), 1, kSignalTimeoutMs);
+        QCOMPARE(s_warningsElsewhere.load(), 0);
+
+        // In the application thread, the warning comes during the call.
+        const auto set = makeSet({target});
+        QCOMPARE(s_warnings.load(), 2);
     }
 };
 
