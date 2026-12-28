@@ -75,8 +75,10 @@ class IdentityWatches;
  *
  * ## Thread safety
  *
- * GUI-thread only, like `WatchedDirectorySet`. The watcher and the debounce
- * timer live on the thread the set was constructed on.
+ * The set belongs to one thread, the GUI thread or a worker. Construct it,
+ * call it and destroy it there. The thread needs an event loop, because the
+ * watcher and the debounce timers live on it, and `filesChanged` comes from
+ * it. A warning about a watch that failed goes to the application thread.
  */
 class PHOSPHORFSLOADER_EXPORT WatchedFileSet : public QObject
 {

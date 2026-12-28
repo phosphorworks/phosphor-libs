@@ -3,11 +3,13 @@
 
 #include "identitychain_p.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QLoggingCategory>
+#include <QThread>
 
 #include <algorithm>
 
@@ -53,6 +55,21 @@ QString childPath(const QString& directory, const QString& name)
         return QLatin1Char('/') + name;
     }
     return directory + QLatin1Char('/') + name;
+}
+
+/// Logs in the application thread. The set can live in a worker, and a message
+/// handler of the program (such as that of QtTest) is often not safe there.
+void warnFailedWatch(IdentityWatches::Category category, const QString& path)
+{
+    const auto warn = [category, path] {
+        qCWarning(category) << "failed to watch" << path << "— check the filesystem-watcher quota (inotify on Linux)";
+    };
+    QCoreApplication* const app = QCoreApplication::instance();
+    if (app && app->thread() != QThread::currentThread()) {
+        QMetaObject::invokeMethod(app, warn, Qt::QueuedConnection);
+    } else {
+        warn();
+    }
 }
 
 } // namespace
@@ -285,8 +302,7 @@ void IdentityWatches::arm(const QHash<QString, NodeIdentity>& desired, const Hel
         // real failure (inotify quota) worth a warning.
         if (QFileInfo::exists(path) && !m_warnedFailedWatchPaths.contains(path)) {
             m_warnedFailedWatchPaths.insert(path);
-            qCWarning(m_category) << "failed to watch" << path
-                                  << "— check the filesystem-watcher quota (inotify on Linux)";
+            warnFailedWatch(m_category, path);
         }
     }
 }

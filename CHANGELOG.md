@@ -48,6 +48,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   program can follow a JSON settings file that a user edits by hand, and can tell the line and the reason of a mistake.
   The words are the same in each program. The watcher reports a mistake only after the file did not change for 1 second,
   so a save in two steps gives none. ([workspace#251](https://github.com/phosphorworks/workspace/issues/251))
+- phosphor-fsloader: `WatchedFileSet` works in each thread that has an event loop, and its documentation now says so. In
+  a worker thread, its warning about a watch that failed goes to the application thread.
 - phosphor-fsloader: `WatchedFileSet` also reports a change of the owner or the permissions of a file, and has
   `checkNow()`. ([workspace#251](https://github.com/phosphorworks/workspace/issues/251))
 - phosphor-control: add `ApplicationController::notifyFilesWritten()` and the signal `filesWritten()`. A module announces

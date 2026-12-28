@@ -60,7 +60,7 @@ void WatchedFileSet::setPaths(const QStringList& paths)
     // kernel watches and rewrites the fingerprint table, so a release build
     // must refuse an off-thread call rather than race the debounce slot.
     if (thread() != QThread::currentThread()) {
-        Q_ASSERT_X(false, "WatchedFileSet::setPaths", "GUI-thread only — see class docs");
+        Q_ASSERT_X(false, "WatchedFileSet::setPaths", "owning thread only — see class docs");
         qCWarning(lcFileSet) << "setPaths called off the owning thread; refusing";
         return;
     }
@@ -126,7 +126,7 @@ void WatchedFileSet::checkNow()
 {
     // It installs watches and rewrites the fingerprints, as setPaths() does.
     if (thread() != QThread::currentThread()) {
-        Q_ASSERT_X(false, "WatchedFileSet::checkNow", "GUI-thread only — see class docs");
+        Q_ASSERT_X(false, "WatchedFileSet::checkNow", "owning thread only — see class docs");
         qCWarning(lcFileSet) << "checkNow called off the owning thread; refusing";
         return;
     }
