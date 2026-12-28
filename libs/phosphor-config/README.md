@@ -178,11 +178,13 @@ settings belong to one host on KWin and to another on a different compositor. A 
 whether the host runs or not:
 
 - The package of each host installs a descriptor. This is a `*.json` file in
-  `<datadir>/phosphor-works/<api>-hosts/`. It holds the id, name, socket role, bus name, backend, config path and the
-  desktops that the host serves. A descriptor has a socket role (the app name of a phosphor-ipc socket, such as
-  `phosphor-placement`), a bus name or both. The config path starts with `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`, `$XDG_STATE_HOME` or
-  `$HOME`. `HostDirectory::descriptors()` reads the descriptors. A per-user descriptor overrides a system one with
-  the same id. The key of a descriptor is the `Id` in the file. The library does not compare the file name with it.
+  `<datadir>/phosphor-works/<api>-hosts/`. It holds the id, name, socket role, bus name, backend, config path, optional
+  config version and the desktops that the host serves. A descriptor has a socket role (the app name of a phosphor-ipc
+  socket, such as `phosphor-placement`), a bus name or both. The config path starts with `$XDG_CONFIG_HOME`,
+  `$XDG_DATA_HOME`, `$XDG_STATE_HOME` or `$HOME`. An optional `ConfigVersion` declares the positive integer schema
+  version of the host's config file. `HostDirectory::descriptors()` reads the descriptors. A per-user descriptor
+  overrides a system one with the same id. The key of a descriptor is the `Id` in the file. The library does not
+  compare the file name with it.
 - A host calls `writeRecord(id, configPath, pid)` when it starts. The record is at
   `$XDG_STATE_HOME/phosphor-works/<api>-host.json`. The record stays after the host stops.
 - `HostDirectory::resolve()` chooses a host. It uses the first rule in the table that applies.
