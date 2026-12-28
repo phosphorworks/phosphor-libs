@@ -345,25 +345,127 @@ endfunction()
 #
 # Every Qt library of the Phosphor library repositories has SOVERSION 0, and
 # the dynamic loader reuses a library that is already loaded when its SONAME
-# matches. A plugin built against another minor version of a repository than
-# the one its host loaded would therefore bind to the host's copy with no
-# error. Two marks let the host refuse such a plugin before it loads it:
+# matches. A plugin built against another minor version or public-header ABI
+# of a repository than the one its host loaded would therefore bind to the
+# host's copy with no error. Two marks let the host refuse such a plugin before
+# it loads it:
 #
-# - phosphor_install_targets() records the repository of each library it
-#   installs: the name and version of the project() that the library's
-#   directory is in (PROJECT_NAME and PROJECT_VERSION, which in a repository's
-#   tree are those of the repository's root), in the target properties
-#   PHOSPHOR_REPOSITORY and PHOSPHOR_REPOSITORY_VERSION. They are exported
-#   with the target, so an installed tree carries them too. A shared library
-#   also gets an ELF note, owner "phosphor-works", type 1, whose text is
-#   "<repository> <version>". PhosphorRegistry::loadedRepositories() reads
-#   these notes from every object loaded in the process.
+# - phosphor_install_targets() records each library's repository name and
+#   version from project() (PROJECT_NAME and PROJECT_VERSION, the repository
+#   root in a full build). It also computes a 16-character lowercase hex
+#   SHA-256 digest of the repository's public headers. It stores all three in
+#   PHOSPHOR_REPOSITORY, PHOSPHOR_REPOSITORY_VERSION and
+#   PHOSPHOR_REPOSITORY_DIGEST, and exports them with the target for installed
+#   trees. A shared library also gets an ELF note, owner "phosphor-works",
+#   type 1, with text "<repository> <version>+<digest>".
+#   PhosphorRegistry::loadedRepositories() reads these notes from every object
+#   loaded in the process.
 # - phosphor_stamp_seam_plugin() writes the stamp into the metadata of a
-#   plugin: "Abi", a list with one "<repository> <major>.<minor>" for each
-#   repository of the Phosphor libraries in the plugin's link closure.
+#   plugin: "Abi", a list with one "<repository> <major>.<minor>+<digest>" for
+#   each repository of the Phosphor libraries in the plugin's link closure.
 #   PhosphorRegistry::PluginCatalog refuses a plugin with no stamp, and a
 #   plugin whose stamp names a repository that the process has loaded at
-#   another major.minor.
+#   another major.minor or another public-header digest.
+#
+# For packaging recipes, phosphor_write_abi_manifest() and
+# phosphor_install_abi_manifest() write the same
+# "<repository> <major>.<minor> <digest>" entries to a plain text file.
+
+# phosphor_repository_abi_digest(<out_var> [SOURCE_DIR <dir>])
+#
+# Computes a deterministic 16-character lowercase hex SHA-256 digest of the
+# public headers of the repository rooted at <dir> (default:
+# PROJECT_SOURCE_DIR). It hashes every non-hidden file under <dir>/include/ and
+# <dir>/libs/*/include/, sorted by POSIX relative path, combining each file's
+# relative path and exact contents. Adding, removing, renaming or editing a
+# public header changes the digest, while editing a .cpp file keeps it the
+# same. In project mode, it watches the header directories with
+# CONFIGURE_DEPENDS and adds each header to CMAKE_CONFIGURE_DEPENDS so header
+# edits trigger a reconfigure. It caches the result per source directory for
+# one configure run.
+function(phosphor_repository_abi_digest out)
+    cmake_parse_arguments(arg "" "SOURCE_DIR" "" ${ARGN})
+    if(arg_UNPARSED_ARGUMENTS OR arg_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "phosphor_repository_abi_digest: <out_var> [SOURCE_DIR <dir>], got: ${ARGN}")
+    endif()
+    if(arg_SOURCE_DIR)
+        set(_root "${arg_SOURCE_DIR}")
+    else()
+        set(_root "${PROJECT_SOURCE_DIR}")
+    endif()
+    get_filename_component(_root "${_root}" ABSOLUTE)
+    string(SHA256 _cache_key "${_root}")
+    get_property(_cached GLOBAL PROPERTY _PHOSPHOR_ABI_DIGEST_${_cache_key})
+    if(_cached)
+        set(${out} "${_cached}" PARENT_SCOPE)
+        return()
+    endif()
+
+    get_property(_cmake_role GLOBAL PROPERTY CMAKE_ROLE)
+    set(_configure_depends)
+    if(_cmake_role STREQUAL "PROJECT")
+        set(_configure_depends CONFIGURE_DEPENDS)
+    endif()
+
+    set(_include_dirs)
+    file(GLOB _root_include LIST_DIRECTORIES true ${_configure_depends} "${_root}/include")
+    foreach(_dir IN LISTS _root_include)
+        if(IS_DIRECTORY "${_dir}")
+            list(APPEND _include_dirs "${_dir}")
+        endif()
+    endforeach()
+    file(GLOB _lib_includes LIST_DIRECTORIES true ${_configure_depends} "${_root}/libs/*/include")
+    foreach(_dir IN LISTS _lib_includes)
+        if(IS_DIRECTORY "${_dir}")
+            list(APPEND _include_dirs "${_dir}")
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES _include_dirs)
+    list(SORT _include_dirs)
+
+    set(_headers)
+    foreach(_dir IN LISTS _include_dirs)
+        file(GLOB_RECURSE _dir_headers ${_configure_depends} RELATIVE "${_root}" "${_dir}/*")
+        list(APPEND _headers ${_dir_headers})
+    endforeach()
+    list(REMOVE_DUPLICATES _headers)
+    list(SORT _headers)
+
+    set(_abs_headers)
+    set(_manifest "")
+    foreach(_rel IN LISTS _headers)
+        if(_rel MATCHES "(^|/)\\.")
+            continue()
+        endif()
+        set(_abs "${_root}/${_rel}")
+        if(IS_DIRECTORY "${_abs}")
+            continue()
+        endif()
+        if(NOT EXISTS "${_abs}")
+            message(FATAL_ERROR "phosphor_repository_abi_digest: public header \"${_abs}\" does not exist "
+                                "(dangling symlink)")
+        endif()
+        list(APPEND _abs_headers "${_abs}")
+        file(SHA256 "${_abs}" _file_hash)
+        string(APPEND _manifest "${_file_hash} ${_rel}\n")
+    endforeach()
+    if(_abs_headers AND _cmake_role STREQUAL "PROJECT" AND CMAKE_SOURCE_DIR)
+        set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_abs_headers})
+    endif()
+
+    string(SHA256 _full_digest "${_manifest}")
+    string(SUBSTRING "${_full_digest}" 0 16 _digest)
+    string(TOLOWER "${_digest}" _digest)
+    set_property(GLOBAL PROPERTY _PHOSPHOR_ABI_DIGEST_${_cache_key} "${_digest}")
+    set(${out} "${_digest}" PARENT_SCOPE)
+endfunction()
+
+function(_phosphor_record_repository_abi repo version digest)
+    if(NOT version MATCHES "^([0-9]+)\\.([0-9]+)")
+        return()
+    endif()
+    set_property(GLOBAL APPEND PROPERTY _PHOSPHOR_RECORDED_REPOSITORIES "${repo} ${CMAKE_MATCH_1}.${CMAKE_MATCH_2} ${digest}")
+endfunction()
 
 # _phosphor_mark_repository(<target>)
 #
@@ -379,14 +481,18 @@ function(_phosphor_mark_repository target)
                             "have a plain name and a VERSION, which name the library's repository in the ABI "
                             "stamp. It has \"${PROJECT_NAME}\" and \"${PROJECT_VERSION}\".")
     endif()
+    phosphor_repository_abi_digest(_digest SOURCE_DIR "${PROJECT_SOURCE_DIR}")
     set_target_properties(${target} PROPERTIES
         PHOSPHOR_REPOSITORY "${PROJECT_NAME}"
-        PHOSPHOR_REPOSITORY_VERSION "${PROJECT_VERSION}")
-    set_property(TARGET ${target} APPEND PROPERTY EXPORT_PROPERTIES PHOSPHOR_REPOSITORY PHOSPHOR_REPOSITORY_VERSION)
+        PHOSPHOR_REPOSITORY_VERSION "${PROJECT_VERSION}"
+        PHOSPHOR_REPOSITORY_DIGEST "${_digest}")
+    set_property(TARGET ${target} APPEND PROPERTY EXPORT_PROPERTIES
+        PHOSPHOR_REPOSITORY PHOSPHOR_REPOSITORY_VERSION PHOSPHOR_REPOSITORY_DIGEST)
+    _phosphor_record_repository_abi("${PROJECT_NAME}" "${PROJECT_VERSION}" "${_digest}")
     if(NOT _type STREQUAL "SHARED_LIBRARY")
         return()
     endif()
-    set(_phosphor_note_text "${PROJECT_NAME} ${PROJECT_VERSION}")
+    set(_phosphor_note_text "${PROJECT_NAME} ${PROJECT_VERSION}+${_digest}")
     # The owner and type of the note, which PhosphorRegistry/AbiStamp.h
     # repeats. Set here, not at file scope: the function also runs in
     # directories that did not include this file.
@@ -399,9 +505,9 @@ function(_phosphor_mark_repository target)
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Generated by phosphor_install_targets() in PhosphorSuite.cmake.
 //
-// The ELF note that names the repository and version of this library. The
-// section is allocated, so the note is in a PT_NOTE segment of the loaded
-// library, where PhosphorRegistry::loadedRepositories() finds it.
+// The ELF note that names the repository, version and ABI digest of this
+// library. The section is allocated, so the note is in a PT_NOTE segment of
+// the loaded library, where PhosphorRegistry::loadedRepositories() finds it.
 __asm__(".pushsection .note.phosphor-works.repository,\"a\",%note\n"
         ".balign 4\n"
         ".long 2f - 1f\n"
@@ -423,6 +529,40 @@ __asm__(".pushsection .note.phosphor-works.repository,\"a\",%note\n"
         SKIP_UNITY_BUILD_INCLUSION ON
         SKIP_PRECOMPILE_HEADERS ON
         SKIP_AUTOGEN ON)
+endfunction()
+
+# Collects the Phosphor repositories in the link closure of the given targets
+# visible in this directory. Each entry is
+# "<repository> <major>.<minor> <digest>", or "<repository> <major>.<minor>"
+# when a target has no digest.
+function(_phosphor_collect_repository_entries out)
+    _phosphor_link_closure(_closure ${ARGN})
+    set(_entries)
+    foreach(_linked IN LISTS _closure)
+        get_target_property(_repository ${_linked} PHOSPHOR_REPOSITORY)
+        if(NOT _repository)
+            continue()
+        endif()
+        get_target_property(_version ${_linked} PHOSPHOR_REPOSITORY_VERSION)
+        if(NOT _version MATCHES "^([0-9]+)\\.([0-9]+)")
+            message(FATAL_ERROR "PhosphorSuite: ${_linked} has the repository version "
+                                "\"${_version}\", which has no major.minor")
+        endif()
+        set(_major "${CMAKE_MATCH_1}")
+        set(_minor "${CMAKE_MATCH_2}")
+        get_target_property(_digest ${_linked} PHOSPHOR_REPOSITORY_DIGEST)
+        if(_digest)
+            string(LENGTH "${_digest}" _digest_len)
+            if(NOT _digest_len EQUAL 16 OR NOT _digest MATCHES "^[0-9a-f]+$")
+                message(FATAL_ERROR "PhosphorSuite: ${_linked} has the repository digest "
+                                    "\"${_digest}\", which is not 16 lowercase hex characters")
+            endif()
+            list(APPEND _entries "${_repository} ${_major}.${_minor} ${_digest}")
+        else()
+            list(APPEND _entries "${_repository} ${_major}.${_minor}")
+        endif()
+    endforeach()
+    set(${out} ${_entries} PARENT_SCOPE)
 endfunction()
 
 # phosphor_stamp_seam_plugin(<target>)
@@ -464,24 +604,18 @@ function(phosphor_stamp_seam_plugin target)
                    "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL _phosphor_stamp_seam_plugin_now [[${target}]])")
 endfunction()
 
-# The stamp entries ("<repository> <major>.<minor>") of the Phosphor
+# The stamp entries ("<repository> <major>.<minor>+<digest>", or
+# "<repository> <major>.<minor>" when a target has no digest) of the Phosphor
 # libraries in the link closure of <target> that this directory sees.
 function(_phosphor_seam_stamp_entries out target)
-    _phosphor_link_closure(_closure ${target})
+    _phosphor_collect_repository_entries(_raw ${target})
     set(_entries)
-    foreach(_linked IN LISTS _closure)
-        get_target_property(_repository ${_linked} PHOSPHOR_REPOSITORY)
-        if(NOT _repository)
-            continue()
+    foreach(_item IN LISTS _raw)
+        if(_item MATCHES "^([^ ]+) ([^ ]+) ([^ ]+)$")
+            list(APPEND _entries "${CMAKE_MATCH_1} ${CMAKE_MATCH_2}+${CMAKE_MATCH_3}")
+        else()
+            list(APPEND _entries "${_item}")
         endif()
-        get_target_property(_version ${_linked} PHOSPHOR_REPOSITORY_VERSION)
-        if(NOT _version MATCHES "^([0-9]+)\\.([0-9]+)")
-            message(FATAL_ERROR "phosphor_stamp_seam_plugin(${target}): ${_linked} has the repository version "
-                                "\"${_version}\", which has no major.minor")
-        endif()
-        set(_major "${CMAKE_MATCH_1}")
-        set(_minor "${CMAKE_MATCH_2}")
-        list(APPEND _entries "${_repository} ${_major}.${_minor}")
     endforeach()
     set(${out} ${_entries} PARENT_SCOPE)
 endfunction()
@@ -509,14 +643,15 @@ function(_phosphor_stamp_seam_plugin_now target)
         message(FATAL_ERROR "phosphor_stamp_seam_plugin: ${target} links no Phosphor library, so it cannot "
                             "implement a seam. Link the library that declares the seam's interface.")
     endif()
-    # Two copies of one repository at different versions in one closure: the
-    # loader keeps only one of each SONAME, so the plugin cannot get both.
+    # Two copies of one repository at different versions or digests in one
+    # closure: the loader keeps only one of each SONAME, so the plugin cannot
+    # get both.
     set(_names)
     foreach(_entry IN LISTS _stamp)
         string(REGEX REPLACE " .*" "" _name "${_entry}")
         if(_name IN_LIST _names)
             message(FATAL_ERROR "phosphor_stamp_seam_plugin(${target}): its link closure has ${_name} at more "
-                                "than one version: ${_stamp}")
+                                "than one version or ABI digest: ${_stamp}")
         endif()
         list(APPEND _names "${_name}")
         set_property(TARGET ${target} APPEND PROPERTY AUTOMOC_MOC_OPTIONS "-MAbi=${_entry}")
@@ -555,6 +690,121 @@ function(_phosphor_stamp_seam_plugin_now target)
             set_property(SOURCE "${_source}" TARGET_DIRECTORY ${target} PROPERTY SKIP_UNITY_BUILD_INCLUSION ON)
         endif()
     endforeach()
+endfunction()
+
+# phosphor_write_abi_manifest(OUTPUT <file> [FOR <target>...])
+#
+# Writes a sorted, machine-readable ABI manifest to <file> with one line for
+# each stamped Phosphor repository:
+#
+#   <repository> <major>.<minor> <digest>
+#
+# When FOR <target>... is given, lists every Phosphor repository in the link
+# closure of those targets, including installed libraries. When FOR is omitted,
+# lists every repository marked by phosphor_install_targets() in this build.
+# Packaging recipes read this file so package capabilities use the exact digest
+# that AbiStamp checks at run time.
+function(phosphor_write_abi_manifest)
+    cmake_parse_arguments(arg "" "OUTPUT" "FOR" ${ARGN})
+    if(arg_UNPARSED_ARGUMENTS OR arg_KEYWORDS_MISSING_VALUES OR NOT arg_OUTPUT)
+        message(FATAL_ERROR "phosphor_write_abi_manifest: OUTPUT <file> [FOR <target>...], got: ${ARGN}")
+    endif()
+    foreach(_target IN LISTS arg_FOR)
+        if(NOT TARGET "${_target}")
+            message(FATAL_ERROR "phosphor_write_abi_manifest: ${_target} is not a target")
+        endif()
+    endforeach()
+    get_filename_component(_output "${arg_OUTPUT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+    get_property(_id GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_COUNT)
+    if(NOT _id)
+        set(_id 0)
+    endif()
+    math(EXPR _next "${_id} + 1")
+    set_property(GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_COUNT ${_next})
+    set_property(GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${_id}_OUTPUT "${_output}")
+    set_property(GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${_id}_FOR ${arg_FOR})
+    if(arg_FOR)
+        cmake_language(EVAL CODE
+            "cmake_language(DEFER CALL _phosphor_write_abi_manifest_read [[${_id}]])")
+    endif()
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL _phosphor_write_abi_manifest_now [[${_id}]])")
+endfunction()
+
+function(_phosphor_write_abi_manifest_read id)
+    get_property(_targets GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${id}_FOR)
+    _phosphor_collect_repository_entries(_entries ${_targets})
+    set_property(GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${id}_LOCAL "${_entries}")
+endfunction()
+
+function(_phosphor_write_abi_manifest_now id)
+    get_property(_output GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${id}_OUTPUT)
+    get_property(_targets GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${id}_FOR)
+    set(_entries)
+    if(_targets)
+        _phosphor_collect_repository_entries(_entries ${_targets})
+        get_property(_local GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${id}_LOCAL)
+        if(_local)
+            list(APPEND _entries ${_local})
+        endif()
+    else()
+        get_property(_entries GLOBAL PROPERTY _PHOSPHOR_RECORDED_REPOSITORIES)
+    endif()
+    list(REMOVE_DUPLICATES _entries)
+    list(SORT _entries)
+    if(NOT _entries)
+        message(FATAL_ERROR "phosphor_write_abi_manifest(${_output}): no stamped Phosphor repository found")
+    endif()
+    set(_names)
+    set(_content "")
+    foreach(_entry IN LISTS _entries)
+        set(_digest_len 0)
+        if(_entry MATCHES "^([^ ]+) ([^ ]+) ([0-9a-f]+)$")
+            set(_name "${CMAKE_MATCH_1}")
+            string(LENGTH "${CMAKE_MATCH_3}" _digest_len)
+        endif()
+        if(NOT _digest_len EQUAL 16)
+            message(FATAL_ERROR "phosphor_write_abi_manifest(${_output}): repository entry \"${_entry}\" has no "
+                                "16-hex-character ABI digest")
+        endif()
+        if(_name IN_LIST _names)
+            message(FATAL_ERROR "phosphor_write_abi_manifest(${_output}): repository ${_name} appears at more than "
+                                "one version or ABI digest: ${_entries}")
+        endif()
+        list(APPEND _names "${_name}")
+        string(APPEND _content "${_entry}\n")
+    endforeach()
+    file(CONFIGURE OUTPUT "${_output}" CONTENT "${_content}")
+endfunction()
+
+# phosphor_install_abi_manifest(DESTINATION <dir> [FOR <target>...] [FILENAME <name>])
+#
+# Writes an ABI manifest with phosphor_write_abi_manifest() and installs it to
+# <dir>/<name> (default FILENAME: phosphor-abi-manifest.txt).
+function(phosphor_install_abi_manifest)
+    cmake_parse_arguments(arg "" "DESTINATION;FILENAME" "FOR" ${ARGN})
+    if(arg_UNPARSED_ARGUMENTS OR arg_KEYWORDS_MISSING_VALUES OR NOT arg_DESTINATION)
+        message(FATAL_ERROR
+            "phosphor_install_abi_manifest: DESTINATION <dir> [FOR <target>...] [FILENAME <name>], got: ${ARGN}")
+    endif()
+    set(_filename "${arg_FILENAME}")
+    if(NOT _filename)
+        set(_filename "phosphor-abi-manifest.txt")
+    endif()
+    if(_filename MATCHES "[/\\\\]" OR _filename STREQUAL "." OR _filename STREQUAL "..")
+        message(FATAL_ERROR "phosphor_install_abi_manifest: FILENAME \"${_filename}\" must be a plain file name")
+    endif()
+    get_property(_id GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_COUNT)
+    if(NOT _id)
+        set(_id 0)
+    endif()
+    set(_generated "${CMAKE_CURRENT_BINARY_DIR}/phosphor-abi-manifest-${_id}.txt")
+    set(_for_args)
+    if(arg_FOR)
+        set(_for_args FOR ${arg_FOR})
+    endif()
+    phosphor_write_abi_manifest(OUTPUT "${_generated}" ${_for_args})
+    install(FILES "${_generated}" DESTINATION "${arg_DESTINATION}" RENAME "${_filename}")
 endfunction()
 
 # phosphor_install_targets(TARGETS <target>... [EXPORT <set>])

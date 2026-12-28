@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Phosphor Works Team
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
-# The repository note that phosphor_install_targets() gives a shared library,
-# on a project of its own (consumer/). RunNoteTest.cmake builds the project,
-# reads the note, cleans the build and builds it again: the clean must not
-# delete the source of the note, which the configure writes.
+# The repository note, public-header ABI digest and ABI manifest that
+# phosphor_install_targets() and phosphor_write_abi_manifest() produce, on a
+# project of its own (consumer/). RunNoteTest.cmake builds the project, checks
+# that the ELF note and manifest match, and verifies clean rebuilds. It also
+# checks that .cpp edits and hidden files keep the digest unchanged, and that
+# public header edits and additions update the digest. A second copy at another
+# path verifies path-independent determinism.
 #
 # The project builds with Ninja, whatever the generator of this build. Only
 # the clean of Ninja deleted the source, so a Makefile build would pass with

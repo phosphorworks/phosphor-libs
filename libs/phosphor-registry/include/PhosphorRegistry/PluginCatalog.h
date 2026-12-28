@@ -109,7 +109,8 @@ struct PHOSPHORREGISTRY_EXPORT RefusedPlugin
 ///   - its `"ApiVersion"` is not the seam's
 ///   - its metadata has no valid `"Abi"` stamp (see AbiStamp.h), or the
 ///     stamp names a repository of the Phosphor libraries that this process
-///     has loaded at another major.minor version
+///     has loaded at another major.minor version or another public-header
+///     digest
 ///   - another plugin in the same directory has the same id
 /// The file is vetted again right before load() maps it. Only the plugin file
 /// and its directory are vetted: libraries the plugin links or opens are its

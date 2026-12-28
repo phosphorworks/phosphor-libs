@@ -108,6 +108,12 @@ function(phosphorregistry_add_fake_plugin variant)
         foreach(entry IN LISTS ARG_ABI)
             set_property(TARGET ${target} APPEND PROPERTY AUTOMOC_MOC_OPTIONS "-MAbi=${entry}")
         endforeach()
+        set(stampFile "${configDir}/abi_stamp.txt")
+        file(CONFIGURE OUTPUT "${stampFile}" CONTENT "${ARG_ABI}\n")
+        set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/fake_plugin/fakeplugin.cpp" TARGET_DIRECTORY ${target}
+            APPEND PROPERTY OBJECT_DEPENDS "${stampFile}")
+        set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/fake_plugin/fakeplugin.cpp" TARGET_DIRECTORY ${target}
+            PROPERTY SKIP_UNITY_BUILD_INCLUSION ON)
     elseif(NOT ARG_NO_ABI)
         phosphor_stamp_seam_plugin(${target})
     endif()
@@ -155,24 +161,42 @@ phosphorregistry_add_fake_plugin(fake-plugin-newline FACTORY_ID "fake-plugin-new
 # process, as the repository of a host's libraries is.
 get_target_property(phosphorregistry_repository PhosphorRegistry PHOSPHOR_REPOSITORY)
 get_target_property(phosphorregistry_repository_version PhosphorRegistry PHOSPHOR_REPOSITORY_VERSION)
+get_target_property(phosphorregistry_repository_digest PhosphorRegistry PHOSPHOR_REPOSITORY_DIGEST)
 string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" _ "${phosphorregistry_repository_version}")
 set(phosphorregistry_major "${CMAKE_MATCH_1}")
 set(phosphorregistry_minor "${CMAKE_MATCH_2}")
 math(EXPR phosphorregistry_other_minor "${phosphorregistry_minor} + 1")
+if(phosphorregistry_repository_digest MATCHES "^0")
+    string(REGEX REPLACE "^." "1" phosphorregistry_other_digest "${phosphorregistry_repository_digest}")
+else()
+    string(REGEX REPLACE "^." "0" phosphorregistry_other_digest "${phosphorregistry_repository_digest}")
+endif()
 # Built against another minor version of the loaded repository.
 phosphorregistry_add_fake_plugin(fake-plugin-abi-wrong FACTORY_ID "fake-plugin-abi-wrong" ABORT_ON_LOAD
-    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_other_minor}"
+    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_other_minor}+${phosphorregistry_repository_digest}"
     METADATA [=[{ "Id": "fake-plugin-abi-wrong", "ApiVersion": 1 }]=])
-# The right version, and a repository this process has not loaded.
+# Built against the same major.minor, but a different public-header digest.
+phosphorregistry_add_fake_plugin(fake-plugin-abi-wrong-digest FACTORY_ID "fake-plugin-abi-wrong-digest" ABORT_ON_LOAD
+    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_minor}+${phosphorregistry_other_digest}"
+    METADATA [=[{ "Id": "fake-plugin-abi-wrong-digest", "ApiVersion": 1 }]=])
+# Built against the same major.minor, with no digest (older plugin format).
+phosphorregistry_add_fake_plugin(fake-plugin-abi-nodigest FACTORY_ID "fake-plugin-abi-nodigest" ABORT_ON_LOAD
+    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_minor}"
+    METADATA [=[{ "Id": "fake-plugin-abi-nodigest", "ApiVersion": 1 }]=])
+# The right version and digest, and a repository this process has not loaded.
 phosphorregistry_add_fake_plugin(fake-plugin-abi-foreign FACTORY_ID "fake-plugin-abi-foreign"
-    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_minor}" "ExampleRepository 7.1"
+    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_minor}+${phosphorregistry_repository_digest}" "ExampleRepository 7.1+0123456789abcdef"
     METADATA [=[{ "Id": "fake-plugin-abi-foreign", "ApiVersion": 1 }]=])
 phosphorregistry_add_fake_plugin(fake-plugin-abi-none FACTORY_ID "fake-plugin-abi-none" ABORT_ON_LOAD NO_ABI
     METADATA [=[{ "Id": "fake-plugin-abi-none", "ApiVersion": 1 }]=])
 # A version with a patch part, which the stamp never has.
 phosphorregistry_add_fake_plugin(fake-plugin-abi-malformed FACTORY_ID "fake-plugin-abi-malformed" ABORT_ON_LOAD
-    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_minor}.0"
+    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_minor}.0+${phosphorregistry_repository_digest}"
     METADATA [=[{ "Id": "fake-plugin-abi-malformed", "ApiVersion": 1 }]=])
+# A malformed digest (non-hex and wrong length).
+phosphorregistry_add_fake_plugin(fake-plugin-abi-baddigest FACTORY_ID "fake-plugin-abi-baddigest" ABORT_ON_LOAD
+    ABI "${phosphorregistry_repository} ${phosphorregistry_major}.${phosphorregistry_minor}+nothex"
+    METADATA [=[{ "Id": "fake-plugin-abi-baddigest", "ApiVersion": 1 }]=])
 
 # A shared library that is not a Qt plugin.
 add_library(phosphor_registry_fixture_plain MODULE ${CMAKE_CURRENT_SOURCE_DIR}/fake_plugin/plain.cpp)
@@ -226,7 +250,9 @@ foreach(test test_phosphor_registry_plugincatalog test_phosphor_registry_pluginl
     target_compile_definitions(${test}
         PRIVATE PHOSPHOR_REGISTRY_FIXTURE_DIR="${PHOSPHOR_REGISTRY_FIXTURE_DIR}"
                 PHOSPHOR_REGISTRY_TEST_REPOSITORY="${phosphorregistry_repository}"
-                PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION="${phosphorregistry_repository_version}")
+                PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION="${phosphorregistry_repository_version}"
+                PHOSPHOR_REGISTRY_TEST_REPOSITORY_DIGEST="${phosphorregistry_repository_digest}"
+                PHOSPHOR_REGISTRY_TEST_OTHER_DIGEST="${phosphorregistry_other_digest}")
     target_link_libraries(${test} PRIVATE ${CMAKE_DL_LIBS})
     add_dependencies(${test} ${phosphorregistry_fixture_targets})
     phosphor_append_test_environment(${test} "QT_LOGGING_RULES=phosphorregistry.*=true")

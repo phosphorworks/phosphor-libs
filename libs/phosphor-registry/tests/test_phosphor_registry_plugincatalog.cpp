@@ -331,6 +331,8 @@ private Q_SLOTS:
         QVERIFY2(it != loaded.cend(), "libPhosphorRegistry has no repository note");
         QCOMPARE(it->repository, QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY));
         QCOMPARE(it->version, QVersionNumber::fromString(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION)));
+        QCOMPARE(it->digest, QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_DIGEST));
+        QCOMPARE(it->digest.size(), AbiDigestLength);
     }
 
     void findsTheNoteOfALibraryLinkedWithMold()
@@ -376,7 +378,8 @@ private Q_SLOTS:
             return entry.library.endsWith(QStringLiteral("/" PHOSPHOR_REGISTRY_TEST_MOLD_LIBRARY))
                 && entry.repository == QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY)
                 && entry.version
-                == QVersionNumber::fromString(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION));
+                == QVersionNumber::fromString(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION))
+                && entry.digest == QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_DIGEST);
         });
         QCOMPARE(matches, 1);
 #else
@@ -389,10 +392,11 @@ private Q_SLOTS:
         const QJsonObject metaData = QPluginLoader(fixturePath(QStringLiteral("fake-plugin"))).metaData();
         const QVersionNumber version =
             QVersionNumber::fromString(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION));
-        const QString expected = QStringLiteral("%1 %2.%3")
+        const QString expected = QStringLiteral("%1 %2.%3+%4")
                                      .arg(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY))
                                      .arg(version.majorVersion())
-                                     .arg(version.minorVersion());
+                                     .arg(version.minorVersion())
+                                     .arg(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_DIGEST));
         const QJsonArray stamp = metaData.value(QLatin1String(AbiStampKey)).toArray();
         QVERIFY2(stamp.contains(expected), qPrintable(QString::fromUtf8(QJsonDocument(metaData).toJson())));
         // The plugin's own metadata is left as it is.
@@ -427,17 +431,40 @@ private Q_SLOTS:
         QTest::addColumn<QString>("expected");
         const QVersionNumber version =
             QVersionNumber::fromString(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_VERSION));
+        const QString repo = QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY);
+        const QString digest = QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY_DIGEST);
+        const QString otherDigest = QStringLiteral(PHOSPHOR_REGISTRY_TEST_OTHER_DIGEST);
         QTest::newRow("another minor version of a loaded repository")
             << QStringLiteral("fake-plugin-abi-wrong")
-            << QStringLiteral("it is built against %1 %2.%3, and this process has %1 %4 loaded from ")
-                   .arg(QStringLiteral(PHOSPHOR_REGISTRY_TEST_REPOSITORY))
+            << QStringLiteral("it is built against %1 %2.%3+%4, and this process has %1 %5+%4 loaded from ")
+                   .arg(repo)
                    .arg(version.majorVersion())
                    .arg(version.minorVersion() + 1)
-                   .arg(version.toString());
+                   .arg(digest, version.toString());
+        QTest::newRow("another public-header digest of a loaded repository")
+            << QStringLiteral("fake-plugin-abi-wrong-digest")
+            << QStringLiteral(
+                   "it is built against %1 %2.%3 (digest %4), and this process has %1 %5 (digest %6) loaded from ")
+                   .arg(repo)
+                   .arg(version.majorVersion())
+                   .arg(version.minorVersion())
+                   .arg(otherDigest, version.toString(), digest);
+        QTest::newRow("no digest against a digested repository")
+            << QStringLiteral("fake-plugin-abi-nodigest")
+            << QStringLiteral(
+                   "it is built against %1 %2.%3 (no digest), and this process has %1 %4 (digest %5) loaded from ")
+                   .arg(repo)
+                   .arg(version.majorVersion())
+                   .arg(version.minorVersion())
+                   .arg(version.toString(), digest);
         QTest::newRow("no stamp") << QStringLiteral("fake-plugin-abi-none")
                                   << QStringLiteral("its metadata has no \"Abi\" stamp");
-        QTest::newRow("a malformed stamp") << QStringLiteral("fake-plugin-abi-malformed")
-                                           << QStringLiteral("which is not \"<repository> <major>.<minor>\"");
+        QTest::newRow("a malformed stamp")
+            << QStringLiteral("fake-plugin-abi-malformed")
+            << QStringLiteral("which is not \"<repository> <major>.<minor>[+<digest>]\"");
+        QTest::newRow("a malformed digest")
+            << QStringLiteral("fake-plugin-abi-baddigest")
+            << QStringLiteral("which is not \"<repository> <major>.<minor>[+<digest>]\"");
     }
 
     void refusesAPluginWithoutAFittingStampBeforeLoadingIt()
@@ -481,23 +508,64 @@ private Q_SLOTS:
             }
             return QJsonValue(array);
         };
-        QTest::newRow("fits") << list({"Alpha 1.2", "Beta 0.3"}) << QString() << QString();
-        QTest::newRow("another minor version") << list({"Beta 0.4"}) << QString()
+        QTest::newRow("fits with matching digests across patch release") << list(
+            {"Alpha 1.2+0123456789abcdef", "Beta 0.3+fedcba9876543210", "Gamma 2.0", "Unloaded 9.9+aaaaaaaaaaaaaaaa"})
+                                                                         << QString() << QString();
+        QTest::newRow("fits with repository name containing plus")
+            << list({"Alpha+Plus 1.2+0123456789abcdef"}) << QString() << QString();
+        QTest::newRow("another digest on same major.minor")
+            << list({"Alpha 1.2+0123456789abcdef", "Beta 0.3+1111111111111111"}) << QString()
+            << QStringLiteral(
+                   "built against Beta 0.3 (digest 1111111111111111), and this process has "
+                   "Beta 0.3.7 (digest fedcba9876543210) loaded from libBeta.so");
+        QTest::newRow("stamp missing digest when loaded has digest")
+            << list({"Alpha 1.2"}) << QString()
+            << QStringLiteral(
+                   "built against Alpha 1.2 (no digest), and this process has "
+                   "Alpha 1.2.9 (digest 0123456789abcdef) loaded from libAlpha.so");
+        QTest::newRow("stamp has digest when loaded has no digest")
+            << list({"Gamma 2.0+0123456789abcdef"}) << QString()
+            << QStringLiteral(
+                   "built against Gamma 2.0 (digest 0123456789abcdef), and this process has "
+                   "Gamma 2.0.1 (no digest) loaded from libGamma.so");
+        QTest::newRow("another minor version") << list({"Beta 0.4+fedcba9876543210"}) << QString()
                                                << QStringLiteral(
-                                                      "built against Beta 0.4, and this process has "
-                                                      "Beta 0.3.7 loaded from libBeta.so");
-        QTest::newRow("another major version")
-            << list({"Alpha 2.2"}) << QString() << QStringLiteral("built against Alpha 2.2");
+                                                      "built against Beta 0.4+fedcba9876543210, and this process has "
+                                                      "Beta 0.3.7+fedcba9876543210 loaded from libBeta.so");
+        QTest::newRow("another major version") << list({"Alpha 2.2+0123456789abcdef"}) << QString()
+                                               << QStringLiteral("built against Alpha 2.2+0123456789abcdef");
         QTest::newRow("missing") << QJsonValue(QJsonValue::Undefined) << QStringLiteral("has no \"Abi\" stamp")
                                  << QString();
-        QTest::newRow("a string") << QJsonValue(QStringLiteral("Alpha 1.2"))
+        QTest::newRow("a string") << QJsonValue(QStringLiteral("Alpha 1.2+0123456789abcdef"))
                                   << QStringLiteral("is not a list of repositories") << QString();
         QTest::newRow("empty") << QJsonValue(QJsonArray()) << QStringLiteral("is not a list of repositories")
                                << QString();
         QTest::newRow("no version") << list({"Alpha"}) << QStringLiteral("the entry \"Alpha\"") << QString();
         QTest::newRow("one part") << list({"Alpha 1"}) << QStringLiteral("the entry \"Alpha 1\"") << QString();
-        QTest::newRow("twice") << list({"Alpha 1.2", "Alpha 1.2"}) << QStringLiteral("names Alpha more than once")
-                               << QString();
+        QTest::newRow("empty digest") << list({"Alpha 1.2+"}) << QStringLiteral("the entry \"Alpha 1.2+\"")
+                                      << QString();
+        QTest::newRow("short digest") << list({"Alpha 1.2+0123456789abcde"})
+                                      << QStringLiteral("the entry \"Alpha 1.2+0123456789abcde\"") << QString();
+        QTest::newRow("long digest") << list({"Alpha 1.2+0123456789abcdef0"})
+                                     << QStringLiteral("the entry \"Alpha 1.2+0123456789abcdef0\"") << QString();
+        QTest::newRow("uppercase digest") << list({"Alpha 1.2+0123456789ABCDEF"})
+                                          << QStringLiteral("the entry \"Alpha 1.2+0123456789ABCDEF\"") << QString();
+        QTest::newRow("non-hex digest") << list({"Alpha 1.2+0123456789abcdeg"})
+                                        << QStringLiteral("the entry \"Alpha 1.2+0123456789abcdeg\"") << QString();
+        QTest::newRow("extra plus in digest")
+            << list({"Alpha 1.2+01234567+89abcde"}) << QStringLiteral("the entry \"Alpha 1.2+01234567+89abcde\"")
+            << QString();
+        QTest::newRow("missing version before digest")
+            << list({"Alpha +0123456789abcdef"}) << QStringLiteral("the entry \"Alpha +0123456789abcdef\"")
+            << QString();
+        QTest::newRow("trailing space after digest")
+            << list({"Alpha 1.2+0123456789abcdef "}) << QStringLiteral("the entry \"Alpha 1.2+0123456789abcdef \"")
+            << QString();
+        QTest::newRow("patch version with digest")
+            << list({"Alpha 1.2.0+0123456789abcdef"}) << QStringLiteral("the entry \"Alpha 1.2.0+0123456789abcdef\"")
+            << QString();
+        QTest::newRow("twice") << list({"Alpha 1.2+0123456789abcdef", "Alpha 1.2+0123456789abcdef"})
+                               << QStringLiteral("names Alpha more than once") << QString();
     }
 
     void parsesAndComparesAStamp()
@@ -517,8 +585,13 @@ private Q_SLOTS:
             return;
         }
         const QList<RepositoryVersion> loaded{
-            {QStringLiteral("Alpha"), QVersionNumber(1, 2, 9), QStringLiteral("libAlpha.so")},
-            {QStringLiteral("Beta"), QVersionNumber(0, 3, 7), QStringLiteral("libBeta.so")},
+            {QStringLiteral("Alpha"), QVersionNumber(1, 2, 9), QStringLiteral("libAlpha.so"),
+             QStringLiteral("0123456789abcdef")},
+            {QStringLiteral("Beta"), QVersionNumber(0, 3, 7), QStringLiteral("libBeta.so"),
+             QStringLiteral("fedcba9876543210")},
+            {QStringLiteral("Gamma"), QVersionNumber(2, 0, 1), QStringLiteral("libGamma.so")},
+            {QStringLiteral("Alpha+Plus"), QVersionNumber(1, 2, 0), QStringLiteral("libAlphaPlus.so"),
+             QStringLiteral("0123456789abcdef")},
         };
         const QString result = abiMismatch(*parsed, loaded);
         QCOMPARE(result.isEmpty(), mismatch.isEmpty());

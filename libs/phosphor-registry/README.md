@@ -26,9 +26,9 @@ the same template for each UI seam.
   `"ApiVersion"`. `PluginLoader` is the bar-widget seam on top of the catalog.
 - **One copy of each Phosphor library in a process.** The dynamic loader reuses a loaded library with the same
   SONAME, and every Phosphor Qt library has SOVERSION 0. Thus a plugin binds to the host's copy of each Phosphor library
-  that it links, whatever its run path says. The build writes an ABI stamp into the metadata of each seam plugin: the
-  major.minor version of each repository of Phosphor libraries that the plugin links. The catalog refuses a plugin
-  whose stamp does not fit the libraries that the process has loaded (see "Arbitration and lifecycle").
+  that it links, whatever its run path says. The build writes an ABI stamp into each seam plugin's metadata. It records
+  each linked repository's major.minor version and 16-character public-header SHA-256 digest. The catalog refuses a
+  plugin whose stamp does not fit the libraries that the process has loaded (see "Arbitration and lifecycle").
 - **Live reload on a disk change.** A `WatchedDirectorySet` (from phosphor-fsloader) watches the search paths and
   runs a debounced rescan. The catalog offers a new plugin and withdraws a removed plugin. If a search path does not
   exist yet, the catalog finds it when it appears. The exception is when its nearest existing ancestor is a directory
@@ -57,7 +57,7 @@ the same template for each UI seam.
 | `PhosphorRegistry::ILauncherProviderFactory` | Factory for a launcher query provider (apps, calculator, and others). Adds `createProvider(QObject*) -> ILauncherProvider*`. `phosphor-shell-libs/libs/phosphor-shell-launcher` uses it, over the registry that `phosphor-shell/src/LauncherController` fills. |
 | `PhosphorRegistry::IDesktopWidgetFactory` | Factory for a desktop card / widget. Adds `createWidget(QQmlEngine*, QObject*)`. **No surface uses it.** |
 | `PhosphorRegistry::PluginCatalog` | Finds the plugins of one `PluginSeam` on the search paths. Offers their `PluginMetadata` without loading them, records each `RefusedPlugin` with the reason, and loads one plugin on `load(id)`. Reloads when the filesystem changes. |
-| `PhosphorRegistry::RepositoryVersion` | A repository of Phosphor libraries at one version. `loadedRepositories()` lists the ones loaded in the process, from the ELF note of each shared Phosphor library. `parseAbiStamp()` reads the stamp of a plugin, and `abiMismatch()` compares it with the loaded ones. |
+| `PhosphorRegistry::RepositoryVersion` | A repository of Phosphor libraries at one version and public-header ABI digest. `loadedRepositories()` lists the ones loaded in the process, from the ELF note of each shared Phosphor library. `parseAbiStamp()` reads the stamp of a plugin, and `abiMismatch()` compares it with the loaded ones. |
 | `PhosphorRegistry::IBarWidgetPlugin` | The interface that the root object of a bar-widget plugin implements: `createFactory() -> std::unique_ptr<IBarWidgetFactory>`. |
 | `PhosphorRegistry::PluginLoader` | The bar-widget seam (`barWidgetSeam()`). Loads each bar-widget plugin when it finds it, and registers its factory in a `Registry<IBarWidgetFactory>`. Unregisters the factory when the catalog withdraws the plugin. |
 
@@ -272,16 +272,20 @@ the override.
   the seam's `apiVersion` and the `/N` of its IID together. A plugin built for the old version then fails the IID
   check first.
 - **A plugin built against other Phosphor libraries is refused before the load.** The ABI stamp is the top-level
-  metadata key `"Abi"`, a list such as `["PhosphorLibs 0.3", "PhosphorEngineLibs 0.2"]`. Each entry is the name of
-  the root `project()` of a repository and its major.minor version. `phosphor_stamp_seam_plugin()` in
-  `cmake/PhosphorSuite.cmake` writes it from the plugin's link closure, and `phosphor_install_seam_plugin()` calls
-  it. The catalog refuses a plugin in these cases:
+  metadata key `"Abi"`, a list such as
+  `["PhosphorLibs 0.4+a1b2c3d4e5f60718", "PhosphorEngineLibs 0.3+9f8e7d6c5b4a3210"]`. Each entry names a repository's
+  root `project()` and its major.minor version. It ends with the 16-character lowercase hex SHA-256 digest of its
+  public headers. A `.cpp`-only patch release keeps the same digest, while any public header edit changes it.
+  `phosphor_stamp_seam_plugin()` in `cmake/PhosphorSuite.cmake` writes the stamp from the plugin's link closure, and
+  `phosphor_install_seam_plugin()` calls it. `phosphor_write_abi_manifest()` and `phosphor_install_abi_manifest()` write
+  the same `<repository> <major>.<minor> <digest>` lines for packaging recipes. The catalog refuses a plugin in these
+  cases:
 
   | Case | Reason |
   | --- | --- |
   | The metadata has no `"Abi"`. | The plugin was not built with the stamp, so nothing tells which libraries it expects. Each seam plugin is built with the suite's CMake functions, so a plugin with no stamp is refused, not trusted. |
-  | An entry is not `"<repository> <major>.<minor>"`, or names a repository two times. | The stamp is malformed. |
-  | A stamped repository is loaded in the process at another major.minor version. | The plugin would bind to libraries of another ABI. |
+  | An entry is not `"<repository> <major>.<minor>[+<digest>]"`, or names a repository two times. | The stamp is malformed. |
+  | A stamped repository is loaded in the process at another major.minor version or another public-header digest, or only one side carries a digest. | The plugin would bind to libraries of another ABI. |
 
   A stamped repository that the process has not loaded is no conflict. The plugin loads its own copy through its run
   path. The catalog reads the loaded repositories from the ELF note that `phosphor_install_targets()` puts in each

@@ -26,6 +26,18 @@ foreach(_package IN ITEMS PhosphorPaths PhosphorRegistry)
     endif()
 endforeach()
 
+# Installed packages must export the repository ABI digest both as target
+# property PHOSPHOR_REPOSITORY_DIGEST and via PhosphorPathsConfig's variable.
+get_target_property(_installed_repo PhosphorRegistry::PhosphorRegistry PHOSPHOR_REPOSITORY)
+get_target_property(_installed_digest PhosphorRegistry::PhosphorRegistry PHOSPHOR_REPOSITORY_DIGEST)
+string(LENGTH "${_installed_digest}" _installed_digest_len)
+if(NOT _installed_digest_len EQUAL 16 OR NOT _installed_digest MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "Installed PhosphorRegistry::PhosphorRegistry has invalid PHOSPHOR_REPOSITORY_DIGEST: \"${_installed_digest}\"")
+endif()
+if(NOT PHOSPHOR_REPO_ABI_DIGEST_${_installed_repo} STREQUAL _installed_digest)
+    message(FATAL_ERROR "PhosphorPathsConfig PHOSPHOR_REPO_ABI_DIGEST_${_installed_repo} (\"${PHOSPHOR_REPO_ABI_DIGEST_${_installed_repo}}\") does not match PhosphorRegistry::PhosphorRegistry PHOSPHOR_REPOSITORY_DIGEST (\"${_installed_digest}\")")
+endif()
+
 if(SEAM_CONSUMER_EMBED)
     set(PHOSPHOR_EMBED_APP "example")
 endif()
@@ -33,6 +45,7 @@ endif()
 # A library of this project, installed as the libraries of a Phosphor
 # repository are.
 add_library(seam_consumer_core SHARED core.cpp)
+target_include_directories(seam_consumer_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(seam_consumer_core PUBLIC Qt6::Core)
 phosphor_install_targets(TARGETS seam_consumer_core)
 
@@ -43,6 +56,10 @@ add_library(example_seam_plugin MODULE plugin.cpp)
 set_target_properties(example_seam_plugin PROPERTIES PREFIX "")
 target_link_libraries(example_seam_plugin PRIVATE seam_consumer_core seam_consumer_static PhosphorRegistry::PhosphorRegistry)
 phosphor_install_seam_plugin(example_seam_plugin SEAM example-seam)
+phosphor_install_abi_manifest(
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/seam-plugin-consumer"
+    FOR example_seam_plugin
+)
 
 # The closure that a stamp reads. The probe is configured, never built. It
 # links ExampleRepoB, an installed Phosphor library that links ExampleRepoA
@@ -55,19 +72,22 @@ set_target_properties(ExampleRepoA::Library PROPERTIES
     IMPORTED_CONFIGURATIONS RELEASE
     IMPORTED_LOCATION_RELEASE "${CMAKE_BINARY_DIR}/libExampleRepoA.so.0"
     PHOSPHOR_REPOSITORY ExampleRepoA
-    PHOSPHOR_REPOSITORY_VERSION 2.7.1)
+    PHOSPHOR_REPOSITORY_VERSION 2.7.1
+    PHOSPHOR_REPOSITORY_DIGEST 1111222233334444)
 add_library(ExampleRepoB::Library SHARED IMPORTED)
 set_target_properties(ExampleRepoB::Library PROPERTIES
     IMPORTED_CONFIGURATIONS RELEASE
     IMPORTED_LOCATION_RELEASE "${CMAKE_BINARY_DIR}/libExampleRepoB.so.0"
     IMPORTED_LINK_DEPENDENT_LIBRARIES_RELEASE ExampleRepoA::Library
     PHOSPHOR_REPOSITORY ExampleRepoB
-    PHOSPHOR_REPOSITORY_VERSION 3.1.0)
+    PHOSPHOR_REPOSITORY_VERSION 3.1.0
+    PHOSPHOR_REPOSITORY_DIGEST 5555666677778888)
 add_subdirectory(probe)
 add_subdirectory(late)
 function(_seam_check_closure_probe)
     get_target_property(_abi seam_closure_probe PHOSPHOR_SEAM_ABI)
-    set(_expected "ExampleRepoA 2.7;ExampleRepoB 3.1;ExampleRepoC 5.0;SeamPluginConsumer 4.5")
+    get_target_property(_consumer_digest seam_consumer_core PHOSPHOR_REPOSITORY_DIGEST)
+    set(_expected "ExampleRepoA 2.7+1111222233334444;ExampleRepoB 3.1+5555666677778888;ExampleRepoC 5.0;SeamPluginConsumer 4.5+${_consumer_digest}")
     if(NOT _abi STREQUAL _expected)
         message(FATAL_ERROR "The stamp of seam_closure_probe is \"${_abi}\", not \"${_expected}\"")
     endif()
@@ -92,7 +112,13 @@ else()
     set(_libdir "${CMAKE_INSTALL_LIBDIR}")
     set(_licensedir "${CMAKE_INSTALL_DATADIR}/licenses/phosphor-libs")
 endif()
+get_target_property(_consumer_digest seam_consumer_core PHOSPHOR_REPOSITORY_DIGEST)
+if(_consumer_digest STREQUAL "e3b0c44298fc1c14")
+    message(FATAL_ERROR "SeamPluginConsumer digest matched the empty-header digest. The build did not hash include/seam_consumer_core.h.")
+endif()
 file(WRITE "${CMAKE_BINARY_DIR}/seam-dirs.cmake"
     "set(SEAM_PLUGIN_DIR \"${_plugindir}/phosphor-works/example-seam\")\n"
     "set(SEAM_LIBRARY_DIR \"${_libdir}\")\n"
-    "set(SEAM_LICENSE_DIR \"${_licensedir}\")\n")
+    "set(SEAM_LICENSE_DIR \"${_licensedir}\")\n"
+    "set(SEAM_MANIFEST_DIR \"${CMAKE_INSTALL_DATADIR}/seam-plugin-consumer\")\n"
+    "set(SEAM_CONSUMER_DIGEST \"${_consumer_digest}\")\n")

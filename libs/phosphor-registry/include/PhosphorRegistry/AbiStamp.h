@@ -14,18 +14,23 @@
 namespace PhosphorRegistry {
 
 /// The ELF note that each shared Phosphor library carries, which names its
-/// repository and version (phosphor_install_targets in PhosphorSuite.cmake
-/// writes it).
+/// repository, version and public-header ABI digest (phosphor_install_targets
+/// in PhosphorSuite.cmake writes it).
 inline constexpr const char RepositoryNoteOwner[] = "phosphor-works";
 inline constexpr quint32 RepositoryNoteType = 1;
 
 /// The key of the ABI stamp in the metadata of a seam plugin (written by
 /// phosphor_stamp_seam_plugin in PhosphorSuite.cmake): a list with one
-/// "<repository> <major>.<minor>" for each repository of the Phosphor
+/// "<repository> <major>.<minor>+<digest>" (or "<repository> <major>.<minor>"
+/// for a library without a digest) for each repository of the Phosphor
 /// libraries in the plugin's link closure.
 inline constexpr const char AbiStampKey[] = "Abi";
 
-/// A repository of the Phosphor libraries, at one version.
+/// Length of the public-header SHA-256 ABI digest in lowercase hex characters
+/// (64 bits).
+inline constexpr qsizetype AbiDigestLength = 16;
+
+/// A repository of the Phosphor libraries, at one version and public-header ABI.
 struct PHOSPHORREGISTRY_EXPORT RepositoryVersion
 {
     /// The name of the repository's root project(), such as `PhosphorLibs`.
@@ -33,6 +38,9 @@ struct PHOSPHORREGISTRY_EXPORT RepositoryVersion
     QVersionNumber version;
     /// The loaded library the version was read from. Empty in a stamp.
     QString library;
+    /// 16 lowercase hex characters of the repository's public-header SHA-256
+    /// digest. Empty when the note or stamp carries no digest.
+    QString digest = {};
 
     bool operator==(const RepositoryVersion&) const = default;
 };
@@ -46,13 +54,15 @@ struct PHOSPHORREGISTRY_EXPORT RepositoryVersion
 /// The ABI stamp in @p pluginMetaData, the whole metadata of a plugin as
 /// QPluginLoader::metaData() gives it. std::nullopt when it has no stamp or
 /// the stamp is malformed, with the reason in @p error. Each entry has a
-/// version of exactly two parts, major and minor.
+/// version of exactly two parts, major and minor, with an optional
+/// "+<digest>" of AbiDigestLength lowercase hex characters.
 [[nodiscard]] PHOSPHORREGISTRY_EXPORT std::optional<QList<RepositoryVersion>>
 parseAbiStamp(const QJsonObject& pluginMetaData, QString* error = nullptr);
 
 /// Why a plugin with the ABI stamp @p stamp must not load into a process that
 /// has @p loaded: the first stamped repository that is loaded at another
-/// major.minor. An empty string when the plugin fits.
+/// major.minor or another public-header digest (including when only one side
+/// carries a digest). An empty string when the plugin fits.
 ///
 /// A stamped repository that this process has not loaded is not compared. The
 /// plugin brings it in through its own run path, which
