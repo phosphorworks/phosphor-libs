@@ -127,8 +127,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-ipc: add `IpcRouter::displaySocketPathForApp()`, which reads the variable of the socket
   (`$PHOSPHOR_PLACEMENT_SOCKET` for `phosphor-placement`) before it uses the path of the display.
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
-- phosphor-config: a host descriptor can have a `SocketRole`, the app name of its phosphor-ipc socket, in place of a
-  `BusName` or beside it (`HostDescriptor::socketRole`).
+- phosphor-config: a host descriptor has a `SocketRole`, the app name of its phosphor-ipc socket
+  (`HostDescriptor::socketRole`).
   ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - `cmake/PhosphorTestIsolation.cmake`: add the parameter `SOCKET_VARIABLES` to `phosphor_apply_test_isolation()`,
   `phosphor_apply_command_test_isolation()`, `phosphor_apply_directory_test_isolation()`,
@@ -182,6 +182,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- **Breaking:** phosphor-config: remove `HostDescriptor::busName` and the key `BusName` of a host descriptor. A
+  descriptor must have a `SocketRole`. `HostDirectory` skips a descriptor that has only a `BusName`, with a warning.
+  This changes the struct layout, so consumers of `PhosphorConfig` must rebuild.
+  ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - **Breaking:** phosphor-config: `HostDescriptor` adds the optional member `configVersion`. This changes the struct
   layout, so consumers of `PhosphorConfig` must rebuild.
   ([workspace#26](https://github.com/phosphorworks/workspace/issues/26))

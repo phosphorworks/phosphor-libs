@@ -28,7 +28,7 @@ HostDescriptor descriptor(const QString& id, const QStringList& desktops)
     HostDescriptor d;
     d.id = id;
     d.name = id;
-    d.busName = QStringLiteral("org.phosphor_works.Placement");
+    d.socketRole = QStringLiteral("phosphor-placement");
     d.backend = QStringLiteral("json");
     d.configPath = QStringLiteral("$XDG_CONFIG_HOME/%1/config.json").arg(id);
     d.desktops = desktops;
@@ -117,22 +117,21 @@ private Q_SLOTS:
         QString error;
         const std::optional<HostDescriptor> parsed =
             HostDescriptor::parse(QJsonDocument::fromJson(R"({ "Id": "sample", "Name": "Sample",
-                "BusName": "org.phosphor_works.Placement", "Backend": "json",
+                "SocketRole": "phosphor-placement", "Backend": "json",
                 "ConfigPath": "$XDG_CONFIG_HOME/sample/config.json", "Desktops": ["KDE"] })")
                                       .object(),
                                   &error);
         QVERIFY2(parsed, qPrintable(error));
         QCOMPARE(parsed->desktops, QStringList{QStringLiteral("KDE")});
         QCOMPARE(parsed->resolvedConfigPath(), m_root->filePath(QStringLiteral("config/sample/config.json")));
-        QCOMPARE(parsed->busName, QStringLiteral("org.phosphor_works.Placement"));
-        QCOMPARE(parsed->socketRole, QString());
+        QCOMPARE(parsed->socketRole, QStringLiteral("phosphor-placement"));
         QCOMPARE(parsed->configVersion, std::nullopt);
     }
 
     void parsesConfigVersion()
     {
         QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "sample", "Name": "Sample",
-            "BusName": "org.phosphor_works.Placement", "Backend": "json", "ConfigPath": "$HOME/x.json" })")
+            "SocketRole": "phosphor-placement", "Backend": "json", "ConfigPath": "$HOME/x.json" })")
                                .object();
         QString error;
         std::optional<HostDescriptor> parsed = HostDescriptor::parse(json, &error);
@@ -153,7 +152,7 @@ private Q_SLOTS:
         QCOMPARE(parsed->configVersion, std::optional<int>(1));
     }
 
-    void parsesASocketRole()
+    void ignoresAnUnknownKey()
     {
         QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "sample", "Name": "Sample",
             "SocketRole": "phosphor-placement", "Backend": "json", "ConfigPath": "$HOME/x.json" })")
@@ -162,13 +161,11 @@ private Q_SLOTS:
         std::optional<HostDescriptor> parsed = HostDescriptor::parse(json, &error);
         QVERIFY2(parsed, qPrintable(error));
         QCOMPARE(parsed->socketRole, QStringLiteral("phosphor-placement"));
-        QCOMPARE(parsed->busName, QString());
 
         json.insert(QStringLiteral("BusName"), QStringLiteral("org.phosphor_works.Placement"));
         parsed = HostDescriptor::parse(json, &error);
         QVERIFY2(parsed, qPrintable(error));
         QCOMPARE(parsed->socketRole, QStringLiteral("phosphor-placement"));
-        QCOMPARE(parsed->busName, QStringLiteral("org.phosphor_works.Placement"));
     }
 
     void resolvesEveryVariable_data()
@@ -197,62 +194,64 @@ private Q_SLOTS:
     {
         QTest::addColumn<QByteArray>("json");
         QTest::addColumn<QString>("expected");
-        const QByteArray good = R"("Name": "N", "BusName": "b", "Backend": "json", "ConfigPath": "$HOME/x.json")";
+        const QByteArray good = R"("Name": "N", "SocketRole": "b", "Backend": "json", "ConfigPath": "$HOME/x.json")";
         QTest::newRow("bad id") << (R"({ "Id": "Bad Id", )" + good + " }") << QStringLiteral("\"Id\"");
         QTest::newRow("id with a trailing newline") << (R"({ "Id": "a\n", )" + good + " }") << QStringLiteral("\"Id\"");
-        QTest::newRow("no name") << QByteArray(R"({ "Id": "a", "BusName": "b", "Backend": "json",
+        QTest::newRow("no name") << QByteArray(R"({ "Id": "a", "SocketRole": "b", "Backend": "json",
             "ConfigPath": "$HOME/x.json" })")
                                  << QStringLiteral("\"Name\"");
-        QTest::newRow("no bus name") << QByteArray(R"({ "Id": "a", "Name": "N", "Backend": "json",
+        QTest::newRow("no socket role") << QByteArray(R"({ "Id": "a", "Name": "N", "Backend": "json",
             "ConfigPath": "$HOME/x.json" })")
-                                     << QStringLiteral("\"BusName\"");
-        const QByteArray noName = R"({ "Id": "a", "Name": "N", "Backend": "json", "ConfigPath": "$HOME/x.json", )";
-        QTest::newRow("empty bus name beside a socket role")
-            << (noName + R"("SocketRole": "a", "BusName": "" })") << QStringLiteral("\"BusName\"");
-        QTest::newRow("empty socket role") << (noName + R"("SocketRole": "" })") << QStringLiteral("\"SocketRole\"");
+                                        << QStringLiteral("\"SocketRole\"");
+        const QByteArray noSocketRole =
+            R"({ "Id": "a", "Name": "N", "Backend": "json", "ConfigPath": "$HOME/x.json", )";
+        QTest::newRow("a bus name in place of a socket role")
+            << (noSocketRole + R"("BusName": "b" })") << QStringLiteral("\"SocketRole\"");
+        QTest::newRow("empty socket role")
+            << (noSocketRole + R"("SocketRole": "" })") << QStringLiteral("\"SocketRole\"");
         QTest::newRow("socket role with a path")
-            << (noName + R"("SocketRole": "../a" })") << QStringLiteral("\"SocketRole\"");
+            << (noSocketRole + R"("SocketRole": "../a" })") << QStringLiteral("\"SocketRole\"");
         QTest::newRow("socket role with a trailing newline")
-            << (noName + R"("SocketRole": "a\n" })") << QStringLiteral("\"SocketRole\"");
-        QTest::newRow("socket role of a wrong type beside a bus name")
-            << (noName + R"("SocketRole": 1, "BusName": "b" })") << QStringLiteral("\"SocketRole\"");
-        QTest::newRow("unknown backend") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+            << (noSocketRole + R"("SocketRole": "a\n" })") << QStringLiteral("\"SocketRole\"");
+        QTest::newRow("socket role of a wrong type")
+            << (noSocketRole + R"("SocketRole": 1 })") << QStringLiteral("\"SocketRole\"");
+        QTest::newRow("unknown backend") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "ini", "ConfigPath": "$HOME/x.json" })")
                                          << QStringLiteral("ini is not a known backend");
-        QTest::newRow("absolute path") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QTest::newRow("absolute path") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "/etc/x.json" })")
                                        << QStringLiteral("\"ConfigPath\"");
-        QTest::newRow("parent segment") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QTest::newRow("parent segment") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "$HOME/../x.json" })")
                                         << QStringLiteral("\"ConfigPath\"");
-        QTest::newRow("variable prefix only") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QTest::newRow("variable prefix only") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "$HOMEX/x.json" })")
                                               << QStringLiteral("\"ConfigPath\"");
-        QTest::newRow("variable alone") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QTest::newRow("variable alone") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "$HOME" })")
                                         << QStringLiteral("\"ConfigPath\"");
-        QTest::newRow("trailing slash") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QTest::newRow("trailing slash") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "$XDG_CONFIG_HOME/" })")
                                         << QStringLiteral("\"ConfigPath\"");
-        QTest::newRow("dot segment") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QTest::newRow("dot segment") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "$HOME/." })")
                                      << QStringLiteral("\"ConfigPath\"");
-        QTest::newRow("dot segment inside") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QTest::newRow("dot segment inside") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "$HOME/./x.json" })")
                                             << QStringLiteral("\"ConfigPath\"");
         // Not a raw string: moc takes the doubled slash inside one for the
         // start of a comment and then finds no class in this file.
         QTest::newRow("empty segment") << QByteArray(
-            "{ \"Id\": \"a\", \"Name\": \"N\", \"BusName\": \"b\", "
+            "{ \"Id\": \"a\", \"Name\": \"N\", \"SocketRole\": \"b\", "
             "\"Backend\": \"json\", \"ConfigPath\": \"$HOME//x.json\" }")
                                        << QStringLiteral("\"ConfigPath\"");
-        QTest::newRow("line feed in the path") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QTest::newRow("line feed in the path") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "$HOME/a\nb.json" })")
                                                << QStringLiteral("\"ConfigPath\"");
-        QTest::newRow("last C0 control in the path") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QTest::newRow("last C0 control in the path") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "$HOME/a\u001fb.json" })")
                                                      << QStringLiteral("\"ConfigPath\"");
-        QTest::newRow("delete in the path") << QByteArray(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QTest::newRow("delete in the path") << QByteArray(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "$HOME/a\u007fb.json" })")
                                             << QStringLiteral("\"ConfigPath\"");
         QTest::newRow("desktops is not an array")
@@ -304,7 +303,7 @@ private Q_SLOTS:
 
     void refusesNonFiniteConfigVersion()
     {
-        QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
             "Backend": "json", "ConfigPath": "$HOME/x.json" })")
                                .object();
         for (const double bad : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
@@ -326,7 +325,7 @@ private Q_SLOTS:
         QVERIFY(host.resolvedConfigPath().isEmpty());
 
         QString error;
-        QVERIFY(!HostDescriptor::parse(QJsonDocument::fromJson(R"({ "Id": "a", "Name": "N", "BusName": "b",
+        QVERIFY(!HostDescriptor::parse(QJsonDocument::fromJson(R"({ "Id": "a", "Name": "N", "SocketRole": "b",
                 "Backend": "json", "ConfigPath": "$HOME/x.json" })")
                                            .object(),
                                        &error));
@@ -336,14 +335,14 @@ private Q_SLOTS:
     void findsDescriptorsAndLetsTheUserOverride()
     {
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("sample.json"),
-                        R"({ "Id": "sample", "Name": "System", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "sample", "Name": "System", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/pz.json" })"));
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("phosphor.json"),
-                        R"({ "Id": "phosphor", "Name": "Phosphor", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "phosphor", "Name": "Phosphor", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/ph.json" })"));
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("broken.json"), "{ not json"));
         QVERIFY(install(QStringLiteral("data"), QStringLiteral("sample.json"),
-                        R"({ "Id": "sample", "Name": "User", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "sample", "Name": "User", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/pz.json" })"));
 
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("skipping .*broken.json")));
@@ -358,10 +357,10 @@ private Q_SLOTS:
     void keepsTheFirstOfTwoDescriptorsInOneDirectory()
     {
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("a.json"),
-                        R"({ "Id": "phosphor", "Name": "First", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "phosphor", "Name": "First", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/ph.json" })"));
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("b.json"),
-                        R"({ "Id": "phosphor", "Name": "Second", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "phosphor", "Name": "Second", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/ph.json" })"));
         const QList<HostDescriptor> found = HostDirectory(QStringLiteral("placement")).descriptors();
         QCOMPARE(found.size(), 1);
@@ -371,10 +370,10 @@ private Q_SLOTS:
     void readsOnlyLowerCaseJsonFiles()
     {
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("UPPER.JSON"),
-                        R"({ "Id": "upper", "Name": "Upper", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "upper", "Name": "Upper", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/up.json" })"));
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("lower.json"),
-                        R"({ "Id": "lower", "Name": "Lower", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "lower", "Name": "Lower", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/lo.json" })"));
         const QList<HostDescriptor> found = HostDirectory(QStringLiteral("placement")).descriptors();
         QCOMPARE(found.size(), 1);
@@ -384,7 +383,7 @@ private Q_SLOTS:
     void warnsAboutAnUnreadableDirectory()
     {
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("hidden.json"),
-                        R"({ "Id": "hidden", "Name": "Hidden", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "hidden", "Name": "Hidden", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/hidden.json" })"));
         const QString directory = m_root->filePath(QStringLiteral("system/phosphor-works/placement-hosts"));
         QFile dir(directory);
@@ -404,7 +403,7 @@ private Q_SLOTS:
     {
         // Valid JSON and a valid descriptor, padded past the size limit with
         // white space, so only the limit can be what refuses it.
-        QByteArray oversized = R"({ "Id": "oversized", "Name": "N", "BusName": "b", "Backend": "json",
+        QByteArray oversized = R"({ "Id": "oversized", "Name": "N", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/big.json" })";
         const QJsonDocument padded = QJsonDocument::fromJson(oversized + QByteArray(64, ' '));
         QVERIFY(padded.isObject());
@@ -426,10 +425,10 @@ private Q_SLOTS:
             (m_root->filePath(QStringLiteral("system")) + QLatin1Char(':') + m_root->filePath(QStringLiteral("data")))
                 .toUtf8());
         QVERIFY(install(QStringLiteral("data"), QStringLiteral("sample.json"),
-                        R"({ "Id": "sample", "Name": "User", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "sample", "Name": "User", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/pz.json" })"));
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("sample.json"),
-                        R"({ "Id": "sample", "Name": "System", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "sample", "Name": "System", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/pz.json" })"));
 
         QStringList messages;
@@ -461,7 +460,7 @@ private Q_SLOTS:
         QVERIFY(QDir().mkpath(m_root->filePath(QStringLiteral("data/phosphor-works"))));
         QVERIFY(QDir().mkpath(m_root->filePath(QStringLiteral("state/phosphor-works"))));
         QVERIFY(writeFile(m_root->filePath(QStringLiteral("data/placement-hosts/sample.json")),
-                          R"({ "Id": "sample", "Name": "Escaped", "BusName": "b", "Backend": "json",
+                          R"({ "Id": "sample", "Name": "Escaped", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/pz.json" })"));
 
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("ignoring the invalid API name")));
@@ -637,7 +636,7 @@ private Q_SLOTS:
         const QStringList onKde = {QStringLiteral("KDE")};
 
         // 1. The running host's own record: written by the process that owns
-        // the name now. It wins although its host serves another desktop.
+        // the socket now. It wins although its host serves another desktop.
         HostResolution r = HostDirectory::resolve(both, record(QStringLiteral("phosphor"), 7), 7, onKde);
         QVERIFY(r.host);
         QCOMPARE(r.host->id, QStringLiteral("phosphor"));
@@ -645,7 +644,7 @@ private Q_SLOTS:
         QVERIFY(r.running);
 
         // 2. A user's choice (pid 0) between two hosts of this desktop, while
-        // another process owns the name.
+        // another process serves the socket.
         r = HostDirectory::resolve(twoOnKde, record(QStringLiteral("other"), 0), 9, onKde);
         QVERIFY(r.host);
         QCOMPARE(r.host->id, QStringLiteral("other"));
@@ -653,7 +652,7 @@ private Q_SLOTS:
         QVERIFY(r.candidates.isEmpty());
         QVERIFY(r.running);
 
-        // 3. A host's record, when nothing owns the name. Its path is the one
+        // 3. A host's record, when nothing serves the socket. Its path is the one
         // to edit, not the descriptor's.
         r = HostDirectory::resolve(twoOnKde, record(QStringLiteral("other"), 7), 0, onKde);
         QVERIFY(r.host);
@@ -661,7 +660,7 @@ private Q_SLOTS:
         QCOMPARE(r.configPath, QStringLiteral("/recorded/other.json"));
         QVERIFY(!r.running);
 
-        // The same record while another process owns the name is stale, so
+        // The same record while another process serves the socket is stale, so
         // the desktop decides, and here it has two hosts to offer.
         r = HostDirectory::resolve(twoOnKde, record(QStringLiteral("other"), 7), 9, onKde);
         QVERIFY(!r.host);
@@ -707,7 +706,7 @@ private Q_SLOTS:
         const QStringList onKde = {QStringLiteral("KDE")};
 
         // A record left by the Phosphor host is skipped in a KDE session,
-        // with nothing owning the name: the desktop decides.
+        // with nothing serving the socket: the desktop decides.
         HostResolution r = HostDirectory::resolve(both, record(QStringLiteral("phosphor"), 7), 0, onKde);
         QVERIFY(r.host);
         QCOMPARE(r.host->id, QStringLiteral("sample"));
@@ -756,10 +755,10 @@ private Q_SLOTS:
         // candidates, the module records the user's answer with pid 0, and
         // the next resolve() returns that host whether or not a host runs.
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("sample.json"),
-                        R"({ "Id": "sample", "Name": "Sample", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "sample", "Name": "Sample", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/pz.json", "Desktops": ["KDE"] })"));
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("other.json"),
-                        R"({ "Id": "other", "Name": "Other", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "other", "Name": "Other", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/other.json", "Desktops": ["KDE"] })"));
         const HostDirectory directory(QStringLiteral("placement"));
         const QList<HostDescriptor> descriptors = directory.descriptors();
@@ -791,18 +790,18 @@ private Q_SLOTS:
     void preservesConfigVersionThroughDirectoryAndResolve()
     {
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("alpha.json"),
-                        R"({ "Id": "alpha", "Name": "Alpha", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "alpha", "Name": "Alpha", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/alpha/config.json", "Desktops": ["KDE"],
                      "ConfigVersion": 12 })"));
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("beta.json"),
-                        R"({ "Id": "beta", "Name": "Beta", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "beta", "Name": "Beta", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/beta/config.json", "Desktops": ["Wayland"],
                      "ConfigVersion": 1 })"));
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("gamma.json"),
-                        R"({ "Id": "gamma", "Name": "Gamma", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "gamma", "Name": "Gamma", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/gamma/config.json", "Desktops": ["Other"] })"));
         QVERIFY(install(QStringLiteral("system"), QStringLiteral("bad-version.json"),
-                        R"({ "Id": "bad", "Name": "Bad", "BusName": "b", "Backend": "json",
+                        R"({ "Id": "bad", "Name": "Bad", "SocketRole": "b", "Backend": "json",
                      "ConfigPath": "$XDG_CONFIG_HOME/bad/config.json", "ConfigVersion": 0 })"));
 
         const HostDirectory directory(QStringLiteral("placement"));
