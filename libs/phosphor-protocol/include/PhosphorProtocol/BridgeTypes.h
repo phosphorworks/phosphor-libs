@@ -10,7 +10,7 @@
 
 namespace PhosphorProtocol {
 
-/// D-Bus struct for bridge registration result: (sss)
+/// Wire struct for bridge registration result, D-Bus signature (sss)
 struct PHOSPHORPROTOCOLTYPES_EXPORT BridgeRegistrationResult
 {
     QString apiVersion;

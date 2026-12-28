@@ -140,7 +140,7 @@ public:
     /// Primary use case is the autotile-style fast path: composition
     /// roots that want to reuse a long-lived source's preview cache
     /// across calls hand the named pointer to consumers (see
-    /// @c LayoutAdaptor::setAutotileLayoutSource etc.). The
+    /// @c LayoutService::setAutotileLayoutSource etc.). The
     /// @c composite() pointer is the canonical ILayoutSource for
     /// every other call site — only reach for @c source(name) when a
     /// specific provider's cache discipline materially differs from

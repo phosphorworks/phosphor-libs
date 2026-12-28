@@ -3,7 +3,6 @@
 
 #include <PhosphorProtocol/AutotileTypes.h>
 #include <PhosphorProtocol/BridgeTypes.h>
-#include <PhosphorProtocol/ClientHelpers.h>
 #include <PhosphorProtocol/DragTypes.h>
 #include <PhosphorProtocol/Registration.h>
 #include <PhosphorProtocol/ServiceConstants.h>
@@ -67,21 +66,6 @@ private Q_SLOTS:
             Q_UNUSED(hits);
         }
         qunsetenv("PHOSPHOR_BENCH_SWITCH");
-    }
-
-    void daemonClient_construct_64()
-    {
-        // Warm up sessionBus() once before timing construction overhead.
-        auto warm = daemonClient();
-        Q_UNUSED(warm);
-        QBENCHMARK {
-            qsizetype acc = 0;
-            for (int i = 0; i < 64; ++i) {
-                auto client = daemonClient();
-                acc += client.service().size();
-            }
-            Q_UNUSED(acc);
-        }
     }
 
     void registerWireTypes_repeat_16()

@@ -13,7 +13,7 @@
 
 namespace PhosphorProtocol {
 
-/// D-Bus struct for snap-all result entries: (sssiiii)
+/// Wire struct for snap-all result entries, D-Bus signature (sssiiii)
 /// Carries targetZoneId so the plugin can confirm snaps without a second JSON parse.
 struct SnapAllResultEntry
 {
@@ -37,7 +37,7 @@ struct SnapAllResultEntry
 
 using SnapAllResultList = QList<SnapAllResultEntry>;
 
-/// D-Bus struct for move/push/zone-number navigation result: (bssiiiiss)
+/// Wire struct for move/push/zone-number navigation result, D-Bus signature (bssiiiiss)
 struct MoveTargetResult
 {
     bool success = false;
@@ -56,7 +56,7 @@ struct MoveTargetResult
     }
 };
 
-/// D-Bus struct for focus navigation result: (bsssss)
+/// Wire struct for focus navigation result, D-Bus signature (bsssss)
 struct FocusTargetResult
 {
     bool success = false;
@@ -67,7 +67,7 @@ struct FocusTargetResult
     QString screenName;
 };
 
-/// D-Bus struct for cycle navigation result: (bssss)
+/// Wire struct for cycle navigation result, D-Bus signature (bssss)
 struct CycleTargetResult
 {
     bool success = false;
@@ -77,7 +77,7 @@ struct CycleTargetResult
     QString screenName;
 };
 
-/// D-Bus struct for swap navigation result: (bssiiiissiiiisssss)
+/// Wire struct for swap navigation result, D-Bus signature (bssiiiissiiiisssss)
 struct SwapTargetResult
 {
     bool success = false;
@@ -105,7 +105,7 @@ struct SwapTargetResult
     QString screenName2;
 };
 
-/// D-Bus struct for restore navigation result: (bbiiii)
+/// Wire struct for restore navigation result, D-Bus signature (bbiiii)
 struct RestoreTargetResult
 {
     bool success = false;

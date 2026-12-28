@@ -11,7 +11,7 @@ namespace PhosphorCompositor {
 /**
  * @brief Single source of truth for window-decoration appearance defaults.
  *
- * Consumed by BOTH sides of the D-Bus boundary: the daemon's ConfigDefaults
+ * Consumed by BOTH sides of the process boundary: the daemon's ConfigDefaults
  * (persisted setting defaults) and the effect's `WindowAppearanceDefault`
  * (effect_state.h), which seeds the pre-settings-load rendering state. Sharing
  * the symbols keeps the two from drifting — the effect renders with the same
@@ -49,7 +49,7 @@ inline constexpr int FocusFadeMsMax = 1000;
 // consumer of a pack's metadata scale and clamps the PRODUCT into the
 // allocator band, so these bounds describe the persisted setting, not the
 // final texture size. Shared here so the effect's pre-settings-load seed and
-// its D-Bus boundary clamp cannot drift from the daemon's schema clamp.
+// its boundary clamp cannot drift from the daemon's schema clamp.
 inline constexpr qreal BlurScaleMultiplier = 1.0;
 inline constexpr qreal BlurScaleMultiplierMin = 0.25;
 inline constexpr qreal BlurScaleMultiplierMax = 2.0;

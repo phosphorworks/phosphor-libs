@@ -420,7 +420,7 @@ void PlasmaPanelSource::issueQuery(bool emitRequeryCompleted)
             // that was already registered when the call failed. So on a static
             // screen setup a single transient error left m_ready false for the
             // life of the process, and panelGeometryReady is a one-shot that
-            // several consumers gate on: the tiling adaptor queues every window
+            // several consumers gate on: the tiling service queues every window
             // open behind it (bounded only by its overflow valve) and snap
             // restore waits on it outright.
             //

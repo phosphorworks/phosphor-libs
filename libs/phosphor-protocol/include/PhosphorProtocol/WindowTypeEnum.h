@@ -15,8 +15,8 @@ namespace PhosphorProtocol {
 /// Window-type vocabulary shared by the compositor effect, the daemon's
 /// WindowRegistry, and (from the window-rule refactor onward) the window-rule
 /// match engine. The compositor maps KWin's overlapping window-type predicates
-/// onto exactly one of these — most-specific-first — then the value crosses
-/// D-Bus as its underlying int and the daemon stores it.
+/// onto exactly one of these — most-specific-first — then the value goes to
+/// the daemon as its underlying int and the daemon stores it.
 ///
 /// Deliberately free of QtDBus / Q_DECLARE_METATYPE so the GPL KWin effect can
 /// include this header without pulling in marshalling machinery.
@@ -40,7 +40,7 @@ enum class WindowType : int {
     /// so before this value existed every one of those surfaces resolved as
     /// Unknown and could not be named by a rule at all.
     ///
-    /// APPENDED, never inserted: these underlying ints are the D-Bus wire
+    /// APPENDED, never inserted: these underlying ints are the wire
     /// representation. A peer built before this value range-checks 13 through
     /// windowTypeFromInt and gets Unknown, which is exactly what it resolved
     /// for these surfaces anyway — so the addition is backward-compatible in
@@ -49,7 +49,7 @@ enum class WindowType : int {
 };
 
 /// Inclusive bounds of the valid WindowType underlying values — used to
-/// range-check an int that crossed D-Bus before casting it back. The max MUST
+/// range-check an int from the wire before casting it back. The max MUST
 /// track the last enumerator, or a freshly added type is rejected on arrival
 /// and silently degrades to Unknown.
 inline constexpr int windowTypeMinValue = static_cast<int>(WindowType::Unknown);
@@ -61,7 +61,7 @@ inline constexpr bool isValidWindowType(int value)
     return value >= windowTypeMinValue && value <= windowTypeMaxValue;
 }
 
-/// Cast an int that crossed D-Bus to a WindowType; out-of-range values
+/// Cast an int from the wire to a WindowType; out-of-range values
 /// (version skew, a malformed caller) fall back to WindowType::Unknown.
 inline constexpr WindowType windowTypeFromInt(int value)
 {

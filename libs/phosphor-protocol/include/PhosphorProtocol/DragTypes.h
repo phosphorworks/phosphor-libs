@@ -65,7 +65,7 @@ PHOSPHORPROTOCOLTYPES_EXPORT DragBypassReason bypassReasonFromWireString(const Q
 PHOSPHORPROTOCOLTYPES_EXPORT QDebug operator<<(QDebug debug, DragBypassReason r);
 
 /// Drag policy — daemon-authoritative decision about how a drag should be
-/// handled. Returned from WindowDragAdaptor::beginDrag at drag start and
+/// handled. Returned from DragResolver::beginDrag at drag start and
 /// re-emitted via dragPolicyChanged if the cursor crosses a screen boundary
 /// that flips the mode (engine-owned↔snap). The compositor plugin uses this
 /// to decide whether to stream dragMoved, grab keyboard, show an overlay, and
@@ -78,7 +78,7 @@ PHOSPHORPROTOCOLTYPES_EXPORT QDebug operator<<(QDebug debug, DragBypassReason r)
 /// stale after every settings reload.
 struct PHOSPHORPROTOCOLTYPES_EXPORT DragPolicy
 {
-    bool streamDragMoved = false; ///< effect should send dragMoved D-Bus ticks
+    bool streamDragMoved = false; ///< effect should send dragMoved ticks
     bool showOverlay = false; ///< daemon will show zone overlay during this drag
     bool grabKeyboard = false; ///< effect should grab keyboard (Escape cancel)
     bool captureGeometry = false; ///< effect should capture pre-drag geometry
@@ -91,7 +91,7 @@ struct PHOSPHORPROTOCOLTYPES_EXPORT DragPolicy
     /// side to catch garbled policies before they perturb drag state.
     QString validationError() const;
 
-    /// Full structural equality. Used by WindowDragAdaptor::updateDragCursor
+    /// Full structural equality. Used by DragResolver::updateDragCursor
     /// to detect per-screen policy changes during a drag — any field that
     /// participates in routing (bypass reason, screen id, the behavior
     /// flags) is compared, so future fields are picked up automatically
@@ -100,7 +100,7 @@ struct PHOSPHORPROTOCOLTYPES_EXPORT DragPolicy
 };
 
 /// Drag outcome — daemon-authoritative decision about what to apply at drag
-/// end. Returned from WindowDragAdaptor::endDrag. The compositor plugin
+/// end. Returned from DragResolver::endDrag. The compositor plugin
 /// executes exactly the action specified; no further decisions on the effect
 /// side. Wire: (issiiiisbba(...))  —  int + 2 strings + 4 ints + string + 2 bools + EmptyZoneList
 struct PHOSPHORPROTOCOLTYPES_EXPORT DragOutcome

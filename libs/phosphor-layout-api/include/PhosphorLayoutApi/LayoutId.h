@@ -102,9 +102,9 @@ inline QString extractAlgorithmId(const QString& id)
 inline QString makeAutotileId(const QString& algorithmId)
 {
     // Empty algorithmId is a legitimate caller intent: "autotile mode, let
-    // the engine pick the default algorithm". The KCM writes exactly this
-    // shape via LayoutAdaptor::setAssignmentEntry (mode=Autotile,
-    // tilingAlgorithm="") — see AssignmentEntry::activeLayoutId() and
+    // the engine pick the default algorithm". An assignment entry can have
+    // this shape (mode=Autotile, tilingAlgorithm=""), see
+    // AssignmentEntry::activeLayoutId() and
     // LayoutRegistry::setAssignmentEntryDirect's comment. Returning the
     // bare prefix round-trips cleanly: isAutotile("autotile:") is true,
     // extractAlgorithmId("autotile:") returns empty (LayoutId.h above

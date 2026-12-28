@@ -29,8 +29,7 @@ namespace PhosphorDBus {
  * calling thread (important for compositor plugins).
  *
  * To talk to a different service, construct another `Client`. A project that
- * always targets one daemon typically wraps construction in a small factory
- * (e.g. `PhosphorProtocol::daemonClient()`).
+ * always targets one daemon typically wraps construction in a small factory.
  */
 class PHOSPHORDBUS_EXPORT Client
 {

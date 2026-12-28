@@ -65,10 +65,7 @@ constexpr QLatin1StringView kBypassLayoutSuppressed(PHOSPHOR_BYPASS_LAYOUT_SUPPR
     return true;
 }
 
-// File-local category sharing the library's "phosphor.protocol" name (same
-// name = same filter rules). ClientHelpers' accessor lives in the
-// DBus-linked sibling target, which this QtCore-only types target cannot
-// reach.
+// File-local category with the library's name "phosphor.protocol".
 const QLoggingCategory& lcProtocolTypes()
 {
     static const QLoggingCategory category("phosphor.protocol", QtInfoMsg);

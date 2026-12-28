@@ -122,7 +122,7 @@ public:
 
     /// Maximum number of virtual screens per physical monitor this manager
     /// will admit. Mirrors @ref ScreenManagerConfig::maxVirtualScreensPerPhysical
-    /// — exposed so callers (D-Bus adaptor, KCM validator) can pre-validate
+    /// — exposed so callers (IPC target, settings UI) can pre-validate
     /// incoming configs before handing them to @ref setVirtualScreenConfig
     /// and surface a specific rejection reason on cap overflow.
     int maxVirtualScreensPerPhysical() const
@@ -187,13 +187,10 @@ public:
      * owns the conversion. The one placement reader is a layout that declares
      * its fixed zone geometry in the OUTPUT's device pixels
      * (PhosphorZones::Layout::fixedGeometryInDevicePixels), which divides by
-     * this to land in those logical coordinates. The getScreenInfo reply
-     * carries it too, as devicePixelRatio, and is no longer read for
-     * diagnostics only: the layout editor converts that unit with it,
-     * between the device pixels a layout stores and the logical ones it
-     * edits in. It also feeds the support report. Do not introduce another
-     * device-pixel calculation on the strength of this accessor without
-     * checking that the surface in question is actually scaled the same way.
+     * this to land in those logical coordinates. Reports about the screens
+     * use it too. Do not introduce another device-pixel calculation on the
+     * strength of this accessor without checking that the surface in question
+     * is actually scaled the same way.
      */
     qreal logicalScale(const PhysicalScreen& screen) const;
 
@@ -268,7 +265,7 @@ public:
      * The KWin effect queries @c KWin::clientArea(MaximizeArea) — the exact
      * panel-excluded work area the compositor itself reserves for maximized
      * windows, with correct per-edge strut attribution and correct
-     * auto-hide handling — and pushes it here over D-Bus.
+     * auto-hide handling — and the host passes it here.
      *
      * This is the highest-priority source in @ref calculateAvailableGeometry:
      * when an entry exists for a screen it fully determines that screen's
@@ -292,7 +289,7 @@ public:
      * A Wayland client cannot read an output's mode: wl_output's mode event
      * stays inside the QPA plugin, and QScreen::geometry() is the logical
      * rect. The KWin effect reads the output's current mode size (already
-     * rotated) and pushes it here over D-Bus, the same way it pushes the
+     * rotated), and the host passes it here, as it passes the
      * work area to @ref setCompositorAvailableGeometry.
      *
      * Keyed by connector name. An invalid or empty size clears the pending
@@ -301,7 +298,7 @@ public:
      * real change emits @ref compositorPixelSizeChanged.
      *
      * A pending report is not what @ref pixelSize answers. The report
-     * travels over D-Bus and the QScreen change it goes with over Wayland,
+     * travels over IPC and the QScreen change it goes with over Wayland,
      * in no fixed order, so it can describe a mode the tracked logical
      * geometry does not show yet, or a monitor that replaced the tracked one
      * on the same connector. The manager does not judge that. The host does,

@@ -402,7 +402,7 @@ void KGlobalAccelBackend::unregisterShortcut(const QString& id)
     if (action) {
         // Explicit unregister IS the one path where we want to clear the
         // persistent binding — the consumer has asked to drop the shortcut
-        // entirely (e.g. WindowDragAdaptor releasing the dynamic Escape
+        // entirely (e.g. a drag handler releasing the dynamic Escape
         // shortcut after a drag ends). Contrast with the destructor, which
         // preserves the on-disk state.
         //

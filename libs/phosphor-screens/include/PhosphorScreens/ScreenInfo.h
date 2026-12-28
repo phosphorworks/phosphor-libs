@@ -41,7 +41,7 @@ namespace PhosphorScreens {
  * across settings UIs and QML.
  *
  * Pure POD — no Qt meta-object plumbing. Apps that produce this data
- * (typically by querying their compositor over D-Bus or via QGuiApplication)
+ * (typically by querying their compositor or via QGuiApplication)
  * can pass lists across language boundaries through
  * screenInfoListToVariantList().
  */
@@ -73,18 +73,16 @@ struct PHOSPHORSCREENSCORE_EXPORT ScreenInfo
     QString virtualDisplayName;
     /**
      * The screen's size in device pixels (a virtual screen's own region
-     * share), as the producer's getScreenInfo reply carries it under
-     * `pixelSize`. width/height above are logical and this is not. An
-     * invalid QSize when the producer reported none. Not emitted by
-     * screenInfoListToVariantList().
+     * share), as the producer reports it. width/height above are logical
+     * and this is not. An invalid QSize when the producer reported none.
+     * Not emitted by screenInfoListToVariantList().
      */
     QSize pixelSize;
     /**
      * True when @ref pixelSize is a size the producer's own rules read: the
      * compositor's accepted report of the output's mode or the size last
-     * accepted for that monitor (`pixelSizeSource` "reported" or "seeded" in the
-     * getScreenInfo reply). False when it is the producer's estimate from the
-     * logical size and scale ("estimated"), which no rule sees, or absent.
+     * accepted for that monitor. False when it is the producer's estimate
+     * from the logical size and scale, which no rule sees, or absent.
      */
     bool pixelSizeKnown = false;
 };

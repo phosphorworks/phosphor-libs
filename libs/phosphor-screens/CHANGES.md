@@ -59,7 +59,7 @@ only, with no Wayland.
 |------------------------------------------------------------|----------------------------|
 | Only POD types (ScreenInfo/ScreenIdentity/VirtualScreen/…) | `PhosphorScreens::Core`     |
 | Drives a `ScreenManager` (`Manager.h`)                     | `PhosphorScreens::Runtime`  |
-| D-Bus surface (DBusScreenAdaptor/Resolver/PlasmaPanelSource)| `PhosphorScreens::PhosphorScreens` |
+| D-Bus clients (ScreenResolver/PlasmaPanelSource)           | `PhosphorScreens::PhosphorScreens` |
 
 `Runtime` PUBLIC-links `Core`, and the umbrella `PhosphorScreens` now links
 `Runtime`, so existing consumers of those two targets are unaffected.

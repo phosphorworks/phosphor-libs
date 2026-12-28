@@ -12,7 +12,7 @@
 
 namespace PhosphorProtocol {
 
-/// D-Bus struct for zone geometry: (iiii)
+/// Wire struct for zone geometry, D-Bus signature (iiii)
 struct ZoneGeometryRect
 {
     int x = 0;
@@ -32,7 +32,7 @@ struct ZoneGeometryRect
 
 using ZoneGeometryList = QList<ZoneGeometryRect>;
 
-/// D-Bus struct for empty zone info: (siiiiiibsssdd)
+/// Wire struct for empty zone info, D-Bus signature (siiiiiibsssdd)
 struct EmptyZoneEntry
 {
     QString zoneId;
@@ -57,7 +57,7 @@ struct EmptyZoneEntry
 
 using EmptyZoneList = QList<EmptyZoneEntry>;
 
-/// D-Bus struct for snap assist candidate: (ssss)
+/// Wire struct for snap assist candidate, D-Bus signature (ssss)
 struct SnapAssistCandidate
 {
     QString windowId;
@@ -68,7 +68,7 @@ struct SnapAssistCandidate
 
 using SnapAssistCandidateList = QList<SnapAssistCandidate>;
 
-/// D-Bus struct for named zone geometry: (siiii)
+/// Wire struct for named zone geometry, D-Bus signature (siiii)
 struct NamedZoneGeometry
 {
     QString zoneId;

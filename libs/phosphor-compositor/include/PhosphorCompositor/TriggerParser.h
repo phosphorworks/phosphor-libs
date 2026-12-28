@@ -18,7 +18,7 @@ namespace PhosphorCompositor {
  * @brief Pre-parsed activation trigger (avoids QVariant unboxing in hot path)
  *
  * Each trigger has a modifier (enum value) and optional mouseButton bitmask.
- * Parsed once from the QVariantList received via D-Bus.
+ * Parsed once from the QVariantList that the daemon sends.
  */
 struct ParsedTrigger
 {
@@ -33,7 +33,7 @@ struct ParsedTrigger
 /**
  * @brief Compositor-agnostic trigger parsing and modifier checking
  *
- * Used by all compositor plugins to parse activation triggers from D-Bus
+ * Used by all compositor plugins to parse the activation triggers of the daemon
  * and check if the current modifier/button state matches any trigger.
  */
 namespace TriggerParser {
@@ -41,10 +41,9 @@ namespace TriggerParser {
 /**
  * @brief Map DragModifier enum value to Qt modifier flags
  *
- * The single table. WindowDragAdaptor::checkModifier() in the daemon used to
- * carry a hand-synced copy and now delegates here, so a new enumerator is
- * added in one place.
- * The enum values are defined in src/core/types/enums.h (DragModifier), whose
+ * The single table. The daemon's DragResolver delegates here too, so a new
+ * enumerator is added in one place.
+ * The enum values are defined in PhosphorEngineRuntime/Enums.h (DragModifier), whose
  * MaxDragModifier is the authority on the last valid one.
  */
 inline bool checkModifier(int modifierSetting, Qt::KeyboardModifiers mods)
@@ -210,12 +209,12 @@ inline bool anyTriggerHeld(const QVector<ParsedTrigger>& triggers, Qt::KeyboardM
 }
 
 /**
- * @brief Parse trigger list from D-Bus QVariantList (handles QDBusArgument wrapping)
+ * @brief Parse the trigger list of the daemon (handles QDBusArgument wrapping)
  *
- * D-Bus may deliver QVariantList-of-QVariantMap as QDBusArgument.
+ * A value from D-Bus can hold the QVariantList of QVariantMap as a QDBusArgument.
  * This function handles both wrapped and unwrapped forms.
  *
- * @param triggerVariant The raw QVariant from D-Bus
+ * @param triggerVariant The raw QVariant from the daemon
  * @param modifierFieldName Config key for the modifier field
  * @param mouseButtonFieldName Config key for the mouse button field
  * @return Vector of parsed triggers

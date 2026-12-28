@@ -42,7 +42,7 @@ Each library is in `libs/<name>/`, with its own `CMakeLists.txt`, headers, sourc
 | [`phosphor-packages`](libs/phosphor-packages/README.md) | Infrastructure | Installs the script packages of an app, and checks them again at each load. |
 | [`phosphor-channel`](libs/phosphor-channel/README.md) | Infrastructure | Sends ordered frames of opaque bytes from one process to another, with backpressure. |
 | [`phosphor-dbus`](libs/phosphor-dbus/README.md) | Infrastructure | Gives generic D-Bus client utilities for Qt applications. |
-| [`phosphor-protocol`](libs/phosphor-protocol/README.md) | Infrastructure | Is the Phosphor D-Bus contract. |
+| [`phosphor-protocol`](libs/phosphor-protocol/README.md) | Infrastructure | Holds the wire types and the interface names of the placement service. |
 | [`phosphor-scripting`](libs/phosphor-scripting/README.md) | Infrastructure | Is a generic, sandboxed Luau host. |
 | [`phosphor-shortcuts`](libs/phosphor-shortcuts/README.md) | Infrastructure | Registers global shortcuts through one API over pluggable backends. |
 | [`phosphor-service-idle`](libs/phosphor-service-idle/README.md) | Infrastructure | Is a Wayland idle-management service for Phosphor-based desktop shells. |
