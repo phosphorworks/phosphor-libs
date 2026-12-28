@@ -164,33 +164,62 @@ struct ModuleReleaseNotes::Private
                 if (!meta) {
                     continue;
                 }
-                if (meta->appDirectory.isEmpty() && meta->releaseNotes.isEmpty()) {
+                const std::optional<ReleaseNotesSource> registered = host->releaseNotes(moduleId);
+                if (!registered && meta->appDirectory.isEmpty() && meta->releaseNotes.isEmpty()) {
                     continue;
                 }
 
-                QString relativePath;
-                if (!meta->releaseNotes.isEmpty()) {
-                    if (!ModuleMetadataKeys::isValidRelativeDataPath(meta->releaseNotes)) {
+                const QString effectiveAppDir =
+                    (registered && !registered->appDirectory.isEmpty()) ? registered->appDirectory : meta->appDirectory;
+                const QString effectiveVersion =
+                    (registered && !registered->appVersion.isEmpty()) ? registered->appVersion : meta->version;
+                const QString effectiveName =
+                    (registered && !registered->appName.isEmpty()) ? registered->appName : meta->name;
+                const QString rawIssuesUrl =
+                    (registered && !registered->issuesUrl.isEmpty()) ? registered->issuesUrl : meta->issuesUrl;
+
+                QString releaseFilePath;
+                if (registered && !registered->releaseFilePath.isEmpty()) {
+                    const QString& path = registered->releaseFilePath;
+                    if (!ModuleMetadataKeys::isValidReleaseNotesPath(path)) {
                         continue;
                     }
-                    relativePath = meta->releaseNotes;
+                    if (path.startsWith(QLatin1String("qrc:/"))) {
+                        releaseFilePath = path.mid(3);
+                    } else if (path.startsWith(QLatin1String(":/")) || QDir::isAbsolutePath(path)) {
+                        releaseFilePath = path;
+                    } else {
+                        releaseFilePath = locateDataFile(path);
+                    }
                 } else {
-                    const QString subdir = PhosphorPaths::appDataSubdirFor(meta->appDirectory);
-                    if (subdir.isEmpty()) {
-                        continue;
+                    QString relativePath;
+                    if (!meta->releaseNotes.isEmpty()) {
+                        if (!ModuleMetadataKeys::isValidRelativeDataPath(meta->releaseNotes)) {
+                            continue;
+                        }
+                        relativePath = meta->releaseNotes;
+                    } else {
+                        const QString subdir = PhosphorPaths::appDataSubdirFor(effectiveAppDir);
+                        if (subdir.isEmpty()) {
+                            continue;
+                        }
+                        relativePath = subdir + QStringLiteral("/whatsnew.json");
                     }
-                    relativePath = subdir + QStringLiteral("/whatsnew.json");
+                    releaseFilePath = locateDataFile(relativePath);
                 }
 
-                const QString releaseFilePath = locateDataFile(relativePath);
-                const QString stateFilePath = resolveStateFilePath(meta->appDirectory);
+                const QString stateFilePath =
+                    (registered && !registered->stateFilePath.isEmpty()
+                     && ModuleMetadataKeys::isValidReleaseNotesStatePath(registered->stateFilePath))
+                    ? registered->stateFilePath
+                    : resolveStateFilePath(effectiveAppDir);
                 const QString validIssuesUrl =
-                    ModuleMetadataKeys::isValidIssuesUrl(meta->issuesUrl) ? meta->issuesUrl : QString();
+                    ModuleMetadataKeys::isValidIssuesUrl(rawIssuesUrl) ? rawIssuesUrl : QString();
 
                 auto prevIt = previous.find(moduleId);
                 if (prevIt != previous.end() && prevIt->second.releaseFilePath == releaseFilePath
-                    && prevIt->second.stateFilePath == stateFilePath && prevIt->second.appVersion == meta->version
-                    && prevIt->second.appName == meta->name && prevIt->second.issuesUrl == validIssuesUrl
+                    && prevIt->second.stateFilePath == stateFilePath && prevIt->second.appVersion == effectiveVersion
+                    && prevIt->second.appName == effectiveName && prevIt->second.issuesUrl == validIssuesUrl
                     && prevIt->second.store && !prevIt->second.store->failed()) {
                     prevIt->second.store->reloadState();
                     modules.push_back(std::move(prevIt->second));
@@ -200,8 +229,8 @@ struct ModuleReleaseNotes::Private
 
                 TrackedModule tracked;
                 tracked.moduleId = moduleId;
-                tracked.appName = meta->name;
-                tracked.appVersion = meta->version;
+                tracked.appName = effectiveName;
+                tracked.appVersion = effectiveVersion;
                 tracked.releaseFilePath = releaseFilePath;
                 tracked.stateFilePath = stateFilePath;
                 tracked.issuesUrl = validIssuesUrl;
@@ -209,8 +238,8 @@ struct ModuleReleaseNotes::Private
                     std::make_unique<PhosphorFsLoader::ReleaseNotesStore>(PhosphorFsLoader::ReleaseNotesStoreOptions{
                         .stateFilePath = stateFilePath,
                         .releaseFilePath = releaseFilePath,
-                        .appVersion = meta->version,
-                        .appName = meta->name,
+                        .appVersion = effectiveVersion,
+                        .appName = effectiveName,
                     });
                 modules.push_back(std::move(tracked));
             }
@@ -263,6 +292,7 @@ ModuleReleaseNotes::ModuleReleaseNotes(ModuleHost* host, QStringList dataDirs, Q
     if (host) {
         connect(host, &ModuleHost::modulesChanged, this, &ModuleReleaseNotes::refresh);
         connect(host, &ModuleHost::moduleStateChanged, this, &ModuleReleaseNotes::refresh);
+        connect(host, &ModuleHost::releaseNotesChanged, this, &ModuleReleaseNotes::refresh);
         connect(host, &QObject::destroyed, this, [this]() {
             d->host = nullptr;
             d->syncFromHost(true, this);
@@ -282,6 +312,11 @@ QVariantList ModuleReleaseNotes::releases() const
 int ModuleReleaseNotes::unseenAppCount() const
 {
     return d->unseenAppCount;
+}
+
+bool ModuleReleaseNotes::hasUnseen() const
+{
+    return d->unseenAppCount > 0;
 }
 
 bool ModuleReleaseNotes::failed() const
@@ -339,6 +374,38 @@ void ModuleReleaseNotes::markAllSeen()
         }
     }
     d->commitSnapshot(true, this);
+}
+
+void ModuleReleaseNotes::prepareForOpen()
+{
+    const QVariantList prevReleases = d->mergedReleases;
+    const bool prevFailed = d->failed;
+    const int prevUnseenCount = d->unseenAppCount;
+    const QSet<QString> prevUnseenIds = d->unseenModuleIds;
+
+    // Sync from disk without emitting yet so mergedReleases keeps current
+    // unseen markers for the dialog while unseenAppCount and unseenModuleIds
+    // are cleared in one atomic transition.
+    d->syncFromHost(false, this);
+
+    for (Private::TrackedModule& mod : d->modules) {
+        if (mod.store && !mod.store->failed()) {
+            mod.store->markSeen();
+        }
+    }
+    d->unseenAppCount = 0;
+    d->unseenModuleIds.clear();
+
+    const bool releasesDidChange = (d->mergedReleases != prevReleases) || (d->failed != prevFailed);
+    const bool unseenDidChange = (prevUnseenCount != 0) || !prevUnseenIds.isEmpty();
+
+    const QPointer<ModuleReleaseNotes> guard(this);
+    if (releasesDidChange) {
+        Q_EMIT releasesChanged();
+    }
+    if (unseenDidChange && guard) {
+        Q_EMIT unseenChanged();
+    }
 }
 
 void ModuleReleaseNotes::refresh()

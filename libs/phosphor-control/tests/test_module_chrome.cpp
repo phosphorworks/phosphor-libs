@@ -451,6 +451,94 @@ private Q_SLOTS:
         QTRY_COMPARE(label->property("text").toString(), QStringLiteral("From the window."));
     }
 
+    void moduleHeaderControlsRenderAndCleanUp()
+    {
+        const QUrl withObj = writeQml(QStringLiteral("HeaderCtrlObj.qml"),
+                                      "import QtQuick\nItem { objectName: \"hdrWithObj\"; implicitWidth: 60; "
+                                      "implicitHeight: 24\n"
+                                      "    required property QtObject headerObject\n"
+                                      "    property QtObject settingsApp: null }\n");
+        const QUrl withoutObj = writeQml(QStringLiteral("HeaderCtrlPlain.qml"),
+                                         "import QtQuick\nItem { objectName: \"hdrPlain\"; implicitWidth: 40; "
+                                         "implicitHeight: 20\n"
+                                         "    property QtObject settingsApp: null }\n");
+        const QUrl bare = writeQml(QStringLiteral("HeaderCtrlBare.qml"),
+                                   "import QtQuick\nItem { objectName: \"hdrBare\"; implicitWidth: 30; "
+                                   "implicitHeight: 18 }\n");
+        auto obj = std::make_unique<QObject>(m_controller.get());
+        obj->setObjectName(QStringLiteral("hdrState"));
+        QObject owner;
+        QVERIFY(m_controller->addHeaderControl(QStringLiteral("beta"), withoutObj, nullptr, 20, &owner));
+        QVERIFY(m_controller->addHeaderControl(QStringLiteral("alpha"), withObj, obj.get(), 10, &owner));
+        QVERIFY(m_controller->addHeaderControl(QStringLiteral("gamma"), bare, nullptr, 30, &owner));
+        QCOMPARE(m_controller->headerControls().size(), 3);
+        QCOMPARE(m_controller->headerControls().at(0).moduleId, QStringLiteral("alpha"));
+        QCOMPARE(m_controller->headerControls().at(1).moduleId, QStringLiteral("beta"));
+        QCOMPARE(m_controller->headerControls().at(2).moduleId, QStringLiteral("gamma"));
+
+        QQuickWindow* const window = show();
+        QVERIFY(window);
+
+        QQuickItem* itemObj = nullptr;
+        QQuickItem* itemPlain = nullptr;
+        QQuickItem* itemBare = nullptr;
+        QTRY_VERIFY((itemObj = findItem(window->contentItem(), [](QQuickItem* candidate) {
+                         return candidate->objectName() == QLatin1String("hdrWithObj");
+                     })));
+        QTRY_VERIFY((itemPlain = findItem(window->contentItem(), [](QQuickItem* candidate) {
+                         return candidate->objectName() == QLatin1String("hdrPlain");
+                     })));
+        QTRY_VERIFY((itemBare = findItem(window->contentItem(), [](QQuickItem* candidate) {
+                         return candidate->objectName() == QLatin1String("hdrBare");
+                     })));
+        QCOMPARE(itemObj->property("headerObject").value<QObject*>(), obj.get());
+        QCOMPARE(itemObj->property("settingsApp").value<QObject*>(), m_controller.get());
+        QCOMPARE(itemPlain->property("settingsApp").value<QObject*>(), m_controller.get());
+
+        // Destroying alpha's object removes alpha without recreating untouched
+        // controls (beta and gamma keep the same QQuickItem instances).
+        const QPointer<QQuickItem> plainGuard(itemPlain);
+        const QPointer<QQuickItem> bareGuard(itemBare);
+        obj.reset();
+        QTRY_VERIFY(!findItem(window->contentItem(), [](QQuickItem* candidate) {
+            return candidate->objectName() == QLatin1String("hdrWithObj");
+        }));
+        QCOMPARE(m_controller->headerControls().size(), 2);
+        QCOMPARE(plainGuard.data(), itemPlain);
+        QCOMPARE(bareGuard.data(), itemBare);
+
+        // Self-hiding every mounted header control collapses headerBand to 0
+        // height without latching it hidden, and re-showing expands it again.
+        QQuickItem* const controlLoader = itemPlain->parentItem();
+        QVERIFY(controlLoader);
+        QQuickItem* const trailingGroup = controlLoader->parentItem();
+        QVERIFY(trailingGroup);
+        QQuickItem* const extrasRow = trailingGroup->parentItem();
+        QVERIFY(extrasRow);
+        QQuickItem* const headerBand = extrasRow->parentItem();
+        QVERIFY(headerBand);
+        QVERIFY(headerBand->property("_hasVisibleTrailing").toBool());
+        QVERIFY(headerBand->implicitHeight() > 0.0);
+
+        itemPlain->setVisible(false);
+        itemBare->setVisible(false);
+        QTRY_COMPARE(headerBand->implicitHeight(), 0.0);
+        QVERIFY(headerBand->isVisible());
+
+        itemPlain->setVisible(true);
+        QTRY_VERIFY(headerBand->implicitHeight() > 0.0);
+
+        // Removing by owner cleans up the remaining controls.
+        m_controller->removeHeaderControlsForOwner(&owner);
+        QTRY_VERIFY(!findItem(window->contentItem(), [](QQuickItem* candidate) {
+            return candidate->objectName() == QLatin1String("hdrPlain");
+        }));
+        QTRY_VERIFY(!findItem(window->contentItem(), [](QQuickItem* candidate) {
+            return candidate->objectName() == QLatin1String("hdrBare");
+        }));
+        QVERIFY(m_controller->headerControls().isEmpty());
+    }
+
 private:
     QUrl writeQml(const QString& name, const QByteArray& body)
     {

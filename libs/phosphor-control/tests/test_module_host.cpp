@@ -189,17 +189,44 @@ struct FixtureState
 
     static void clear()
     {
-        for (const char* name :
-             {"moduleLoadRecord", "moduleSearchLoadRecord", "fakeConfigFactoryPaths", "fakeConfigBackendsDestroyed",
-              "fakeConfigNestedBackend", "fakeConfigOuterBackend", "fakeForeignController", "fakeForeignDomain",
-              "fakeProviderObject", "fakeProvidersAsked", "fakeNotifier", "fakeApplication", "fakeDynamicTitle",
-              "fakeEntryOnGroup", "fakeToggle", "fakeNotice", "fakeMessage", "fakeHeaderObject"}) {
+        for (const char* name : {"moduleLoadRecord",
+                                 "moduleSearchLoadRecord",
+                                 "fakeConfigFactoryPaths",
+                                 "fakeConfigBackendsDestroyed",
+                                 "fakeConfigNestedBackend",
+                                 "fakeConfigOuterBackend",
+                                 "fakeForeignController",
+                                 "fakeForeignDomain",
+                                 "fakeProviderObject",
+                                 "fakeProvidersAsked",
+                                 "fakeNotifier",
+                                 "fakeApplication",
+                                 "fakeDynamicTitle",
+                                 "fakeEntryOnGroup",
+                                 "fakeToggle",
+                                 "fakeNotice",
+                                 "fakeMessage",
+                                 "fakeHeaderObject",
+                                 "fakeOrder",
+                                 "fakeHeaderControl_prepearly",
+                                 "fakeHeaderControl_preplate",
+                                 "fakeHeaderControl_prepfail",
+                                 "fakeHeaderOrder_prepearly",
+                                 "fakeHeaderOrder_preplate",
+                                 "fakeShortcutKey_prepearly",
+                                 "fakeShortcutKey_preplate",
+                                 "fakeShortcutKey_load",
+                                 "fakeShortcutProviderObject"}) {
             qApp->setProperty(name, QVariant());
         }
         qunsetenv("MODULE_TEST_LOAD_RECORD");
         qunsetenv("FAKE_CONFIG_PATH");
         qunsetenv("FAKE_REMOVE_FILE");
         qunsetenv("FAKE_REMOVE_FAIL");
+        qunsetenv("FAKE_RELEASE_NOTES_PATH");
+        qunsetenv("FAKE_RELEASE_STATE_PATH");
+        qunsetenv("FAKE_RELEASE_VERSION");
+        qunsetenv("FAKE_RELEASE_ISSUES_URL");
     }
 };
 
@@ -4587,6 +4614,237 @@ private Q_SLOTS:
         QCOMPARE(h.registry()->entry(QStringLiteral("missingpage:general")).qmlSource,
                  ModuleHost::placeholderPageSource());
         QCOMPARE(h.registry()->parentIdOf(QStringLiteral("missingpage:general")), QString());
+    }
+
+    void refusedModuleSynthesizesDiagnosticSidebarPageAndUpdatesOnRescan()
+    {
+        Harness h({QStringLiteral("wrongapi"), QStringLiteral("wrongapinoname")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->setHostDisplayName(QStringLiteral("Settings Shell"));
+        h.host->start();
+
+        const QString wrongApiPage = ModuleHost::refusedPageId(QStringLiteral("wrongapi"));
+        const QString noNamePage = ModuleHost::refusedPageId(QStringLiteral("wrongapinoname"));
+        QVERIFY(h.registry()->hasPage(wrongApiPage));
+        QVERIFY(h.registry()->hasPage(noNamePage));
+        QVERIFY(h.registry()->pageAllowedInCurrentMode(wrongApiPage));
+        QVERIFY(h.registry()->pageAllowedInCurrentMode(noNamePage));
+
+        const PageRegistry::Entry wrongEntry = h.registry()->entry(wrongApiPage);
+        QCOMPARE(wrongEntry.title, QStringLiteral("Wrong Api"));
+        QCOMPARE(wrongEntry.qmlSource, ModuleHost::placeholderPageSource());
+        QVERIFY(wrongEntry.passesContext);
+        auto* const wrongCtrl = qobject_cast<ModulePlaceholderPage*>(wrongEntry.controller.data());
+        QVERIFY(wrongCtrl);
+        QVERIFY(wrongCtrl->incompatible());
+        QVERIFY(!wrongCtrl->failed());
+        QVERIFY(!wrongCtrl->disabledAfterCrash());
+        QVERIFY(!wrongCtrl->canRetry());
+        QCOMPARE(wrongCtrl->moduleName(), QStringLiteral("Wrong Api"));
+        QCOMPARE(wrongCtrl->hostDisplayName(), QStringLiteral("Settings Shell"));
+        QVERIFY(wrongCtrl->reason().contains(QStringLiteral("ApiVersion 2")));
+
+        // Updating hostDisplayName notifies the placeholder controller.
+        QSignalSpy stateSpy(wrongCtrl, &ModulePlaceholderPage::moduleStateChanged);
+        h.host->setHostDisplayName(QStringLiteral("Updated Host"));
+        QCOMPARE(stateSpy.count(), 1);
+        QCOMPARE(wrongCtrl->hostDisplayName(), QStringLiteral("Updated Host"));
+
+        // Missing Name in metadata falls back to the plugin id.
+        const PageRegistry::Entry noNameEntry = h.registry()->entry(noNamePage);
+        QCOMPARE(noNameEntry.title, QStringLiteral("wrongapinoname"));
+        auto* const noNameCtrl = qobject_cast<ModulePlaceholderPage*>(noNameEntry.controller.data());
+        QVERIFY(noNameCtrl);
+        QCOMPARE(noNameCtrl->moduleName(), QStringLiteral("wrongapinoname"));
+
+        // Removing wrongapinoname hides its diagnostic page on rescan.
+        QSignalSpy refusedSpy(h.host.get(), &ModuleHost::refusedModulesChanged);
+        QVERIFY(QFile::remove(h.modules + QStringLiteral("/wrongapinoname.so")));
+        QTRY_VERIFY_WITH_TIMEOUT(!h.registry()->pageAllowedInCurrentMode(noNamePage), 10000);
+        QVERIFY(refusedSpy.count() >= 1);
+
+        // Replacing wrongapi with a fixed ApiVersion 1 binary hides @refused/wrongapi
+        // and places the real module cleanly without id collision.
+        const QString tempCopy = h.root.filePath(QStringLiteral("wrongapi-fixed.so"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("wrongapifixed")), tempCopy));
+        QVERIFY(makeOwnerWritable(tempCopy));
+        QVERIFY(QFile::remove(h.modules + QStringLiteral("/wrongapi.so")));
+        QVERIFY(QFile::rename(tempCopy, h.modules + QStringLiteral("/wrongapi.so")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.registry()->hasPage(QStringLiteral("wrongapi:page")), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!h.registry()->pageAllowedInCurrentMode(wrongApiPage), 10000);
+        QVERIFY(h.host->refusedModules().isEmpty());
+    }
+
+    void preparePhaseRunsInOrderBeforeSiblingRegisterInto()
+    {
+        FixtureState fixtures;
+        qApp->setProperty("fakeHeaderOrder_prepearly", 20);
+        qApp->setProperty("fakeHeaderOrder_preplate", 10);
+        qApp->setProperty("fakeShortcutKey_prepearly", QStringLiteral("Meta+E"));
+        qApp->setProperty("fakeShortcutKey_preplate", QStringLiteral("Meta+L"));
+
+        Harness h({QStringLiteral("preplate"), QStringLiteral("prepearly"), QStringLiteral("prepsibling")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->setPrimaryModule(QStringLiteral("prepsibling"));
+        QSignalSpy preparedSpy(h.host.get(), &ModuleHost::modulePrepared);
+        h.host->start();
+
+        // Both preparing modules prepared in PrepareOrder (-5 before 10), while
+        // prepsibling (even though primary) has NOT loaded yet.
+        QVERIFY(h.host->isPrepared(QStringLiteral("prepearly")));
+        QVERIFY(h.host->isPrepared(QStringLiteral("preplate")));
+        QVERIFY(!h.host->isPrepared(QStringLiteral("prepsibling")));
+        QCOMPARE(h.host->state(QStringLiteral("prepearly")), std::optional<State>(State::Available));
+        QCOMPARE(h.host->state(QStringLiteral("preplate")), std::optional<State>(State::Available));
+        QCOMPARE(h.host->state(QStringLiteral("prepsibling")), std::optional<State>(State::Available));
+        QCOMPARE(preparedSpy.count(), 2);
+        QCOMPARE(preparedSpy.at(0).first().toString(), QStringLiteral("prepearly"));
+        QCOMPARE(preparedSpy.at(1).first().toString(), QStringLiteral("preplate"));
+
+        // Now open prepsibling's page. Its registerInto runs strictly after both prepares.
+        h.controller.setCurrentPageId(QStringLiteral("prepsibling:general"));
+        QCOMPARE(h.host->state(QStringLiteral("prepsibling")), std::optional<State>(State::Loaded));
+        QCOMPARE(qApp->property("fakeOrder").toStringList(),
+                 (QStringList{QStringLiteral("prepare:prepearly"), QStringLiteral("prepare:preplate"),
+                              QStringLiteral("register:prepsibling")}));
+
+        // Loading prepearly runs only registerInto (prepare() does not run twice).
+        QVERIFY(h.host->loadModule(QStringLiteral("prepearly")));
+        QCOMPARE(qApp->property("fakeOrder").toStringList(),
+                 (QStringList{QStringLiteral("prepare:prepearly"), QStringLiteral("prepare:preplate"),
+                              QStringLiteral("register:prepsibling"), QStringLiteral("register:prepearly")}));
+
+        // Header controls registered during prepare are exposed in order (10 before 20).
+        const QList<ApplicationController::HeaderControl> headers = h.host->headerControls();
+        QCOMPARE(headers.size(), 2);
+        QCOMPARE(headers.at(0).moduleId, QStringLiteral("preplate"));
+        QCOMPARE(headers.at(0).order, 10);
+        QCOMPARE(headers.at(1).moduleId, QStringLiteral("prepearly"));
+        QCOMPARE(headers.at(1).order, 20);
+        QCOMPARE(h.controller.headerControls(), headers);
+
+        // Notices registered during prepare are active immediately.
+        QCOMPARE(h.controller.notices().size(), 2);
+
+        // Destroying ModuleHost cleans up its header controls from ApplicationController.
+        h.host.reset();
+        QVERIFY(h.controller.headerControls().isEmpty());
+    }
+
+    void prepareFailureKeepsNothingAndDoesNotBlockOtherModules()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("prepfail"), QStringLiteral("prepbadheader"), QStringLiteral("prepnoiface"),
+                   QStringLiteral("prepearly")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+
+        QCOMPARE(h.host->state(QStringLiteral("prepfail")), std::optional<State>(State::Failed));
+        QVERIFY(h.host->stateReason(QStringLiteral("prepfail")).contains(QStringLiteral("prepare boom")));
+        QVERIFY(!h.host->isPrepared(QStringLiteral("prepfail")));
+        QVERIFY(h.host->headerControls(QStringLiteral("prepfail")).isEmpty());
+
+        QCOMPARE(h.host->state(QStringLiteral("prepbadheader")), std::optional<State>(State::Failed));
+        QVERIFY(h.host->stateReason(QStringLiteral("prepbadheader")).contains(QStringLiteral("not an absolute URL")));
+        QVERIFY(!h.host->isPrepared(QStringLiteral("prepbadheader")));
+
+        QCOMPARE(h.host->state(QStringLiteral("prepnoiface")), std::optional<State>(State::Failed));
+        QVERIFY(h.host->stateReason(QStringLiteral("prepnoiface")).contains(QStringLiteral("IControlModulePrepare")));
+        QVERIFY(!h.host->canRetry(QStringLiteral("prepnoiface")));
+
+        // Sibling preparing module still succeeded.
+        QVERIFY(h.host->isPrepared(QStringLiteral("prepearly")));
+        QCOMPARE(h.host->headerControls().size(), 1);
+        QCOMPARE(h.host->headerControls().first().moduleId, QStringLiteral("prepearly"));
+    }
+
+    void pageAliasesResolveDeterministicallyAndCleanUpOnWithdraw()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("prepearly"), QStringLiteral("preplate"), QStringLiteral("loadhooks")}, QString(),
+                  true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+
+        // First-wins precedence: prepearly (PrepareOrder -5) beats preplate (PrepareOrder 10)
+        // for both metadata and runtime conflicts.
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("meta-shared")), QStringLiteral("prepearly:general"));
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("shared-rt")), QStringLiteral("prepearly:general"));
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("meta-early")), QStringLiteral("prepearly:general"));
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("meta-early#other")),
+                 QStringLiteral("prepearly:general#other"));
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("meta-early#gpu")),
+                 QStringLiteral("prepearly:general#ext:gpu"));
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("meta-late")), QStringLiteral("preplate:general"));
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("unknown-page")), QStringLiteral("unknown-page"));
+
+        // Aliases registered during registerInto() resolve once loaded.
+        QSignalSpy aliasSpy(h.host.get(), &ModuleHost::pageAliasesChanged);
+        QVERIFY(h.host->loadModule(QStringLiteral("loadhooks")));
+        QVERIFY(aliasSpy.count() >= 1);
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("load-alias")), QStringLiteral("loadhooks:general"));
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("load-alias#row")), QStringLiteral("loadhooks:general#row"));
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("load-alias#sec")),
+                 QStringLiteral("loadhooks:general#custom:sec"));
+
+        // Removing unloaded (prepared) prepearly withdraws its aliases, header
+        // controls, and notices, and promotes preplate.
+        QCOMPARE(h.controller.notices().size(), 2);
+        QVERIFY(QFile::remove(h.modules + QStringLiteral("/prepearly.so")));
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->resolvePageAlias(QStringLiteral("meta-shared")),
+                                  QStringLiteral("preplate:general"), 10000);
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("shared-rt")), QStringLiteral("preplate:general"));
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("meta-early")), QStringLiteral("meta-early"));
+        QVERIFY(h.host->headerControls(QStringLiteral("prepearly")).isEmpty());
+        QCOMPARE(h.controller.notices().size(), 1);
+    }
+
+    void shortcutReferencesAggregateRefreshAndCleanUp()
+    {
+        FixtureState fixtures;
+        qApp->setProperty("fakeShortcutKey_prepearly", QStringLiteral("Meta+E"));
+        qApp->setProperty("fakeShortcutKey_load", QStringLiteral("Ctrl+Shift+L"));
+
+        Harness h({QStringLiteral("prepearly"), QStringLiteral("loadhooks")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+
+        // prepearly contributed a dynamic entry (order 5) and a static entry (order 10).
+        QList<ShortcutReferenceEntry> refs = h.host->shortcutReferences();
+        QCOMPARE(refs.size(), 2);
+        QCOMPARE(refs.at(0).section, QStringLiteral("Prep Early"));
+        QCOMPARE(refs.at(0).key, QStringLiteral("Meta+E"));
+        QCOMPARE(refs.at(0).action, QStringLiteral("Dynamic action prepearly"));
+        QCOMPARE(refs.at(1).key, QStringLiteral("Meta+1"));
+        QCOMPARE(refs.at(1).action, QStringLiteral("Static action prepearly"));
+
+        // Updating dynamic provider state + refreshShortcutReferences emits change.
+        QSignalSpy shortcutSpy(h.host.get(), &ModuleHost::shortcutReferencesChanged);
+        qApp->setProperty("fakeShortcutKey_prepearly", QStringLiteral("Meta+Alt+E"));
+        h.host->refreshShortcutReferences();
+        QCOMPARE(shortcutSpy.count(), 1);
+        refs = h.host->shortcutReferences();
+        QCOMPARE(refs.size(), 2);
+        QCOMPARE(refs.at(0).key, QStringLiteral("Meta+Alt+E"));
+
+        // Loading loadhooks adds its static entry (custom section) and dynamic QObject provider.
+        QVERIFY(h.host->loadModule(QStringLiteral("loadhooks")));
+        refs = h.host->shortcutReferences();
+        QCOMPARE(refs.size(), 4);
+        const QVariantList qmlList = h.host->shortcutReferencesData();
+        QCOMPARE(qmlList.size(), 4);
+        QCOMPARE(qmlList.at(0).toMap().value(QStringLiteral("section")).toString(), QStringLiteral("Custom"));
+        QCOMPARE(qmlList.at(0).toMap().value(QStringLiteral("key")).toString(), QStringLiteral("Ctrl+K"));
+
+        // Destroying loadhooks' QObject provider prunes its dynamic entry cleanly.
+        QObject* const dynProvider = qApp->property("fakeShortcutProviderObject").value<QObject*>();
+        QVERIFY(dynProvider);
+        delete dynProvider;
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->shortcutReferences().size(), 3, 10000);
+
+        // Removing prepearly drops its shortcut entries.
+        QVERIFY(QFile::remove(h.modules + QStringLiteral("/prepearly.so")));
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->shortcutReferences().size(), 1, 10000);
     }
 
 private:

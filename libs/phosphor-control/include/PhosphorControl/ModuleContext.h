@@ -3,9 +3,13 @@
 #pragma once
 
 #include "PhosphorControl/ModuleMetadata.h"
+#include "PhosphorControl/ModuleReleaseNotes.h"
+#include "PhosphorControl/ShortcutReference.h"
 #include "phosphorcontrol_export.h"
 
+#include <QHash>
 #include <QList>
+#include <QPair>
 #include <QPointer>
 #include <QSet>
 #include <QString>
@@ -204,6 +208,44 @@ public:
     /// `qrc:` URL), and an object that lives in another thread.
     bool setSidebarHeader(const QUrl& qmlSource, QObject* object);
 
+    /// Add a QML control to the trailing area of the host window's header bar
+    /// (SettingsAppWindow), with @p object as its `headerObject` property when
+    /// non-null. Multiple modules may each contribute header controls. They
+    /// sort by @p order ascending, then module id, then registration order.
+    /// Refused, and recorded as a module error, for an empty, invalid or
+    /// relative @p qmlSource, or an @p object that lives in another thread.
+    bool registerHeaderControl(const QUrl& qmlSource, QObject* object = nullptr, int order = 0);
+
+    /// Register a legacy page or `page#anchor` address alias that maps
+    /// @p alias to @p target (for example `"old-page"` -> `"my-mod:page"` or
+    /// `"general#gpu"` -> `"placement:general#my-mod:gpu"`). Refused, and
+    /// recorded as a module error, for an empty @p alias or @p target, a
+    /// string with control characters, or a duplicate @p alias within this
+    /// registration.
+    bool registerPageAlias(const QString& alias, const QString& target);
+
+    /// Convenience overload registering every (alias, target) pair in @p aliases.
+    /// Returns true when every entry is accepted.
+    bool registerPageAliases(const QHash<QString, QString>& aliases);
+
+    /// Contribute a static entry to the host's keyboard shortcut reference
+    /// overlay. Refused, and recorded as a module error, when `entry.action`
+    /// is empty.
+    bool registerShortcutReference(const ShortcutReferenceEntry& entry);
+
+    /// Contribute a dynamic provider of keyboard shortcut reference entries.
+    /// The host asks it whenever the host refreshes the overlay
+    /// (ModuleHost::refreshShortcutReferences). Refused, and recorded as a
+    /// module error, for a null provider, one registered twice, or one that is
+    /// a QObject living in another thread.
+    bool registerShortcutReferenceProvider(IShortcutReferenceProvider* provider);
+
+    /// Contribute a release notes source for ModuleReleaseNotes aggregation.
+    /// One per module. Refused, and recorded as a module error, for a second
+    /// source, an invalid or empty `releaseFilePath`, or an invalid
+    /// `appDirectory`, `appVersion`, `issuesUrl` or `stateFilePath`.
+    bool registerReleaseNotes(const ReleaseNotesSource& source);
+
     /// Register the section for the extension @p localExtensionId the
     /// metadata declares: its staging domain and the QML the page's ExtensionSlot
     /// shows. Once the section is shown (its target page offers the slot, and
@@ -273,6 +315,7 @@ public:
 
 private:
     friend class ModuleHost;
+    friend class ModulePrepareContext;
     ModuleContext(ModuleHost* host, const ModuleMetadata& metadata);
 
     struct PageRegistration
@@ -322,6 +365,28 @@ private:
         bool hasObject = false;
     };
 
+    struct HeaderControlRegistration
+    {
+        QUrl qmlSource;
+        QPointer<QObject> object;
+        bool hasObject = false;
+        int order = 0;
+    };
+
+    struct ShortcutProviderRegistration
+    {
+        IShortcutReferenceProvider* provider = nullptr;
+        QPointer<QObject> object;
+        bool isObject = false;
+    };
+
+    static bool recordHeaderControl(const QUrl& qmlSource, QObject* object, int order,
+                                    QList<HeaderControlRegistration>& out, QStringList& errors);
+    static bool recordShortcutProvider(IShortcutReferenceProvider* provider, QList<ShortcutProviderRegistration>& out,
+                                       QStringList& errors);
+    static PhosphorConfig::IBackend* openConfigBackend(ModuleHost* host, const QString& path,
+                                                       const ConfigBackendFactory& create, QStringList& errors);
+
     bool addSearchProvider(ISearchProvider* provider, SearchProviderNotifier* notifier, bool hasNotifier);
 
     /// How @p domain is already registered, for the refusal message, or empty
@@ -345,6 +410,70 @@ private:
     QPointer<Notice> m_unsavedChangesMessage;
     bool m_hasUnsavedChangesMessage = false;
     std::optional<SidebarHeaderRegistration> m_sidebarHeader;
+    QList<HeaderControlRegistration> m_headerControls;
+    QList<QPair<QString, QString>> m_pageAliases;
+    QSet<QString> m_registeredAliases;
+    QList<ShortcutReferenceEntry> m_shortcutEntries;
+    QList<ShortcutProviderRegistration> m_shortcutProviders;
+    std::optional<ReleaseNotesSource> m_releaseNotes;
+    QStringList m_errors;
+};
+
+/// What the host hands a module during the pre-load prepare phase
+/// (IControlModulePrepare::prepare).
+///
+/// Prepare runs across all preparing modules in deterministic order
+/// (`PrepareOrder`, then module id) before any module's registerInto() runs.
+/// Use it for process-wide setup that sibling modules depend on (such as
+/// configuration migration or registering a host adapter) and for host-level
+/// contributions that must be active before the first page opens (header
+/// controls, legacy page aliases, shortcut references, release notes, notices).
+///
+/// Like ModuleContext, registrations only record until prepare() returns. If
+/// anything is refused or reportError() is called, nothing is kept and the
+/// module enters ModuleHost::ModuleState::Failed. configBackend() acts at once.
+///
+/// The context exists only for the duration of prepare(). Do not keep a
+/// reference to it.
+class PHOSPHORCONTROL_EXPORT ModulePrepareContext
+{
+public:
+    Q_DISABLE_COPY_MOVE(ModulePrepareContext)
+
+    using ConfigBackendFactory = ModuleContext::ConfigBackendFactory;
+
+    [[nodiscard]] QString moduleId() const;
+    [[nodiscard]] const ModuleMetadata& metadata() const;
+    [[nodiscard]] QString pageId(const QString& localPageId) const;
+    [[nodiscard]] ApplicationController* application() const;
+    [[nodiscard]] bool isPrimaryModule() const;
+
+    bool registerHeaderControl(const QUrl& qmlSource, QObject* object = nullptr, int order = 0);
+    bool registerPageAlias(const QString& alias, const QString& target);
+    bool registerPageAliases(const QHash<QString, QString>& aliases);
+    bool registerShortcutReference(const ShortcutReferenceEntry& entry);
+    bool registerShortcutReferenceProvider(IShortcutReferenceProvider* provider);
+    bool registerReleaseNotes(const ReleaseNotesSource& source);
+    bool registerNotice(Notice* notice);
+    PhosphorConfig::IBackend* configBackend(const QString& path, const ConfigBackendFactory& create);
+
+    /// Record an unrecoverable preparation failure. The host keeps nothing
+    /// registered into this context and marks the module Failed with @p reason.
+    void reportError(const QString& reason);
+
+private:
+    friend class ModuleHost;
+    ModulePrepareContext(ModuleHost* host, const ModuleMetadata& metadata);
+
+    ModuleHost* m_host;
+    const ModuleMetadata& m_metadata;
+    QList<ModuleContext::HeaderControlRegistration> m_headerControls;
+    QList<QPair<QString, QString>> m_pageAliases;
+    QSet<QString> m_registeredAliases;
+    QList<ShortcutReferenceEntry> m_shortcutEntries;
+    QList<ModuleContext::ShortcutProviderRegistration> m_shortcutProviders;
+    std::optional<ReleaseNotesSource> m_releaseNotes;
+    QList<QPointer<Notice>> m_notices;
     QStringList m_errors;
 };
 

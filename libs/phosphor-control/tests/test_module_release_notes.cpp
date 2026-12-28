@@ -514,6 +514,109 @@ private Q_SLOTS:
         QCOMPARE(notes.unseenAppCount(), 0);
         QVERIFY(!notes.failed());
     }
+
+    void aggregatesRuntimeRegisteredReleaseNotesAndPrepareForOpen()
+    {
+        QTemporaryDir pluginsDir(stagingTemplate(QStringLiteral("runtime")));
+        QTemporaryDir dataDir;
+        QTemporaryDir stateDir;
+        QVERIFY(pluginsDir.isValid());
+        QVERIFY(dataDir.isValid());
+        QVERIFY(stateDir.isValid());
+
+        QVERIFY(stageFixtures(pluginsDir.path(), {QStringLiteral("runtimenotes")}));
+        const QString notesPath = dataDir.filePath(QStringLiteral("runtime-whatsnew.json"));
+        const QString statePath = stateDir.filePath(QStringLiteral("runtime-state.json"));
+        QVERIFY(writeTextFile(notesPath, alphaNotesJson()));
+        QVERIFY(writeTextFile(statePath,
+                              QByteArrayLiteral(R"({"lastSeenVersion":"1.0.0","lastNotifiedVersion":"1.0.0"})")));
+
+        qputenv("FAKE_RELEASE_NOTES_PATH", notesPath.toUtf8());
+        qputenv("FAKE_RELEASE_STATE_PATH", statePath.toUtf8());
+        qputenv("FAKE_RELEASE_VERSION", "1.2.0");
+        qputenv("FAKE_RELEASE_ISSUES_URL", "https://example.org/org/runtime/issues");
+        const auto clearEnv = qScopeGuard([] {
+            qunsetenv("FAKE_RELEASE_NOTES_PATH");
+            qunsetenv("FAKE_RELEASE_STATE_PATH");
+            qunsetenv("FAKE_RELEASE_VERSION");
+            qunsetenv("FAKE_RELEASE_ISSUES_URL");
+        });
+
+        ApplicationController app;
+        ModuleHost host(&app);
+        host.setLiveReload(false);
+        host.setSentinelPath(QString());
+        host.setSearchPaths({{pluginsDir.path(), PhosphorRegistry::PluginOrigin::Development}});
+        host.start();
+
+        ModuleReleaseNotes notes(&host, {dataDir.path()}, stateDir.path());
+        QVERIFY(notes.releases().isEmpty());
+        QVERIFY(!notes.hasUnseen());
+
+        QSignalSpy releasesSpy(&notes, &ModuleReleaseNotes::releasesChanged);
+        QSignalSpy unseenSpy(&notes, &ModuleReleaseNotes::unseenChanged);
+        QVERIFY(host.loadModule(QStringLiteral("runtimenotes")));
+
+        QVERIFY(releasesSpy.count() >= 1);
+        QVERIFY(unseenSpy.count() >= 1);
+        QVERIFY(notes.hasUnseen());
+        QCOMPARE(notes.unseenAppCount(), 1);
+        QCOMPARE(notes.releases().size(), 2);
+        QCOMPARE(notes.issueUrl(QStringLiteral("#42"), QStringLiteral("Runtime Notes")),
+                 QUrl(QStringLiteral("https://example.org/org/runtime/issues/42")));
+
+        // prepareForOpen() preserves unseen flags inside the open dialog snapshot
+        // while clearing unseenAppCount and hasUnseen in one signal.
+        unseenSpy.clear();
+        notes.prepareForOpen();
+        QCOMPARE(unseenSpy.count(), 1);
+        QVERIFY(!notes.hasUnseen());
+        QCOMPARE(notes.unseenAppCount(), 0);
+        QCOMPARE(notes.releases().size(), 2);
+        QCOMPARE(notes.releases().at(0).toMap().value(QStringLiteral("unseen")).toBool(), true);
+        // Calling prepareForOpen() again emits no redundant unseenChanged().
+        notes.prepareForOpen();
+        QCOMPARE(unseenSpy.count(), 1);
+        // A later refresh reads the persisted seen state and clears the snapshot flag too.
+        notes.refresh();
+        QCOMPARE(notes.releases().size(), 2);
+        QCOMPARE(notes.releases().at(0).toMap().value(QStringLiteral("unseen")).toBool(), false);
+    }
+
+    void loadsRuntimeReleaseNotesFromQrcUrl()
+    {
+        QTemporaryDir pluginsDir(stagingTemplate(QStringLiteral("runtime-qrc")));
+        QTemporaryDir stateDir;
+        QVERIFY(pluginsDir.isValid());
+        QVERIFY(stateDir.isValid());
+
+        QVERIFY(stageFixtures(pluginsDir.path(), {QStringLiteral("runtimenotes")}));
+        const QString statePath = stateDir.filePath(QStringLiteral("qrc-state.json"));
+
+        qputenv("FAKE_RELEASE_NOTES_PATH", "qrc:/test-notes/whatsnew.json");
+        qputenv("FAKE_RELEASE_STATE_PATH", statePath.toUtf8());
+        qputenv("FAKE_RELEASE_VERSION", "1.2.0");
+        const auto clearEnv = qScopeGuard([] {
+            qunsetenv("FAKE_RELEASE_NOTES_PATH");
+            qunsetenv("FAKE_RELEASE_STATE_PATH");
+            qunsetenv("FAKE_RELEASE_VERSION");
+        });
+
+        ApplicationController app;
+        ModuleHost host(&app);
+        host.setLiveReload(false);
+        host.setSentinelPath(QString());
+        host.setSearchPaths({{pluginsDir.path(), PhosphorRegistry::PluginOrigin::Development}});
+        host.start();
+
+        ModuleReleaseNotes notes(&host, {}, stateDir.path());
+        QVERIFY(host.loadModule(QStringLiteral("runtimenotes")));
+        QVERIFY(!notes.failed());
+        QCOMPARE(notes.releases().size(), 1);
+        QCOMPARE(notes.releases().at(0).toMap().value(QStringLiteral("version")).toString(), QStringLiteral("1.2.0"));
+        QCOMPARE(notes.releases().at(0).toMap().value(QStringLiteral("highlights")).toStringList(),
+                 QStringList{QStringLiteral("New: Loaded from qrc")});
+    }
 };
 
 QTEST_MAIN(TestModuleReleaseNotes)

@@ -23,6 +23,7 @@
 #include <QDir>
 #include <QJsonObject>
 #include <QLoggingCategory>
+#include <QPluginLoader>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QThread>
@@ -39,7 +40,51 @@ Q_LOGGING_CATEGORY(lcModuleHost, "phosphorcontrol.modulehost")
 
 namespace {
 const QString CategoryPrefix = QStringLiteral("@category/");
+const QString RefusedPrefix = QStringLiteral("@refused/");
 const QString DefaultCategory = QStringLiteral("apps");
+
+bool isValidRefusedModuleId(QStringView s)
+{
+    if (s.isEmpty()) {
+        return false;
+    }
+    const auto isAsciiAlnum = [](char16_t u) {
+        return (u >= u'0' && u <= u'9') || (u >= u'A' && u <= u'Z') || (u >= u'a' && u <= u'z');
+    };
+    if (!isAsciiAlnum(s.at(0).unicode())) {
+        return false;
+    }
+    for (qsizetype i = 1; i < s.size(); ++i) {
+        const char16_t u = s.at(i).unicode();
+        if (!isAsciiAlnum(u) && u != u'.' && u != u'_' && u != u'-') {
+            return false;
+        }
+    }
+    return true;
+}
+
+QString localizedStringFromJson(const QJsonObject& json, QLatin1String key, const QLocale& locale)
+{
+    QStringList variants;
+    for (QString lang : locale.uiLanguages()) {
+        lang.replace(QLatin1Char('-'), QLatin1Char('_'));
+        if (!lang.isEmpty() && !variants.contains(lang)) {
+            variants.append(lang);
+        }
+    }
+    if (variants.isEmpty()) {
+        variants.append(locale.name());
+    }
+    for (const QString& variant : std::as_const(variants)) {
+        const QString localizedKey = QString(key) + QLatin1Char('[') + variant + QLatin1Char(']');
+        const auto it = json.constFind(localizedKey);
+        if (it != json.constEnd() && it->isString() && !it->toString().isEmpty()) {
+            return it->toString();
+        }
+    }
+    const auto base = json.constFind(key);
+    return base != json.constEnd() && base->isString() ? base->toString() : QString();
+}
 
 // The reason for a module one of whose placeholders could not be
 // registered. Placeholders are placed once, so loading it cannot work until
@@ -97,6 +142,7 @@ public:
                     Q_EMIT moduleStateChanged();
                 }
             });
+            connect(m_host, &ModuleHost::hostDisplayNameChanged, this, &ModulePlaceholderPage::moduleStateChanged);
             connect(m_host, &QObject::destroyed, this, &ModulePlaceholderPage::moduleStateChanged);
         }
     }
@@ -112,6 +158,10 @@ public:
     bool disabledAfterCrash() const override
     {
         return m_host && m_host->state(m_moduleId) == ModuleHost::ModuleState::DisabledAfterCrash;
+    }
+    QString hostDisplayName() const override
+    {
+        return m_host ? m_host->hostDisplayName() : QString();
     }
     QString reason() const override
     {
@@ -138,6 +188,72 @@ private:
     QPointer<ModuleHost> m_host;
     QString m_moduleId;
     QString m_moduleName;
+};
+
+// Synthesized diagnostic page controller for a module refused by PluginCatalog
+// before loading (Qt version, ApiVersion, or ABI stamp mismatch).
+class RefusedModulePlaceholderPage final : public ModulePlaceholderPage
+{
+    Q_OBJECT
+
+public:
+    RefusedModulePlaceholderPage(const QString& id, ModuleHost* host, QString title, QString reason, QObject* parent)
+        : ModulePlaceholderPage(id, parent)
+        , m_host(host)
+        , m_title(std::move(title))
+        , m_reason(std::move(reason))
+    {
+        if (m_host) {
+            connect(m_host, &ModuleHost::hostDisplayNameChanged, this, &ModulePlaceholderPage::moduleStateChanged);
+            connect(m_host, &QObject::destroyed, this, &ModulePlaceholderPage::moduleStateChanged);
+        }
+    }
+
+    void updateReason(const QString& reason)
+    {
+        if (m_reason == reason) {
+            return;
+        }
+        m_reason = reason;
+        Q_EMIT moduleStateChanged();
+    }
+
+    QString moduleName() const override
+    {
+        return m_title;
+    }
+    bool failed() const override
+    {
+        return false;
+    }
+    bool disabledAfterCrash() const override
+    {
+        return false;
+    }
+    bool incompatible() const override
+    {
+        return true;
+    }
+    QString hostDisplayName() const override
+    {
+        return m_host ? m_host->hostDisplayName() : QString();
+    }
+    QString reason() const override
+    {
+        return m_reason;
+    }
+    bool canRetry() const override
+    {
+        return false;
+    }
+    void retry() override
+    {
+    }
+
+private:
+    QPointer<ModuleHost> m_host;
+    QString m_title;
+    QString m_reason;
 };
 
 } // namespace
@@ -193,6 +309,38 @@ struct ModuleHost::Module
     QPointer<Notice> unsavedChangesMessage;
     /// Its sidebar header, shown only for the primary module.
     std::optional<ModuleContext::SidebarHeaderRegistration> sidebarHeader;
+    /// True once IControlModulePrepare::prepare() has completed for this module.
+    bool prepared = false;
+    /// Header controls contributed during prepare or load.
+    QList<ModuleContext::HeaderControlRegistration> headerControls;
+    /// Legacy page aliases registered at runtime during prepare or load.
+    QList<QPair<QString, QString>> runtimePageAliases;
+    /// Static shortcut reference entries registered during prepare or load.
+    QList<ShortcutReferenceEntry> shortcutEntries;
+    /// Dynamic shortcut reference providers registered during prepare or load.
+    QList<ModuleContext::ShortcutProviderRegistration> shortcutProviders;
+    /// Optional runtime release notes source registered during prepare or load.
+    std::optional<ReleaseNotesSource> releaseNotes;
+};
+
+struct ModuleHost::RefusedEntry
+{
+    QString id;
+    QString title;
+    QString icon;
+    QString category;
+    QString reason;
+    QString filePath;
+    QPointer<RefusedModulePlaceholderPage> controller;
+    bool visible = false;
+};
+
+struct ModuleHost::ResolvedShortcut
+{
+    QString moduleId;
+    ShortcutReferenceEntry entry;
+
+    bool operator==(const ResolvedShortcut&) const = default;
 };
 
 // The one provider the host keeps in its SearchController: every placed
@@ -471,6 +619,11 @@ QString ModuleHost::categoryNodeId(const QString& categoryId)
     return CategoryPrefix + categoryId;
 }
 
+QString ModuleHost::refusedPageId(const QString& moduleId)
+{
+    return RefusedPrefix + moduleId;
+}
+
 QUrl ModuleHost::placeholderPageSource()
 {
     return QUrl(QStringLiteral("qrc:/qt/qml/org/phosphor/control/qml/ModulePage.qml"));
@@ -503,6 +656,7 @@ ModuleHost::~ModuleHost()
     }
     m_controller->clearNavigationHook(this);
     m_controller->clearExtensionProvider(this);
+    m_controller->removeHeaderControlsForOwner(this);
     // The slots on those pages read the now empty provider. The sections'
     // domains stay registered and attached, so what they stage is still
     // applied and still marks its page. The config backends they write
@@ -592,6 +746,20 @@ void ModuleHost::setPrimaryModule(const QString& moduleId)
     m_primaryModule = moduleId;
 }
 
+void ModuleHost::setHostDisplayName(const QString& name)
+{
+    if (m_hostDisplayName == name) {
+        return;
+    }
+    m_hostDisplayName = name;
+    Q_EMIT hostDisplayNameChanged();
+}
+
+QString ModuleHost::hostDisplayName() const
+{
+    return m_hostDisplayName;
+}
+
 void ModuleHost::start()
 {
     if (m_started) {
@@ -658,6 +826,8 @@ void ModuleHost::start()
                 disableAfterCrash(*module);
             }
         }
+        syncRefusedModules();
+        rebuildPageAliases();
         validateCounterpartsOf(parsed);
 
         resolveExtensions();
@@ -681,6 +851,7 @@ void ModuleHost::start()
 
     connect(m_catalog.get(), &PhosphorRegistry::PluginCatalog::pluginAdded, this, &ModuleHost::onPluginAdded);
     connect(m_catalog.get(), &PhosphorRegistry::PluginCatalog::pluginRemoved, this, &ModuleHost::onPluginRemoved);
+    connect(m_catalog.get(), &PhosphorRegistry::PluginCatalog::scanCompleted, this, &ModuleHost::syncRefusedModules);
     m_holdsNavigationHook = m_controller->setNavigationHook(this, [this](const QString& pageId) {
         onNavigation(pageId);
     });
@@ -708,25 +879,44 @@ void ModuleHost::start()
             findings.append(Finding{id, module, module->transitions});
         }
     }
+    const QPointer<ModuleHost> guard(this);
+    // Run pre-load preparation across every Available module that declares
+    // `"Prepare": true` before any finding slot, navigation, or search
+    // provider can load a sibling module.
+    prepareModules();
+    if (!guard || !m_controller) {
+        return;
+    }
     const auto asFound = [this](const Finding& finding) {
         return m_modules.value(finding.id) == finding.module && finding.module->transitions == finding.transitions;
     };
     for (const Finding& finding : std::as_const(findings)) {
+        if (!guard || !m_controller) {
+            return;
+        }
         if (!asFound(finding)) {
             continue;
         }
         const ModuleState state = finding.module->state;
         const QString reason = finding.module->reason;
         Q_EMIT moduleStateChanged(finding.id, state);
+        if (!guard || !m_controller) {
+            return;
+        }
         if (state == ModuleState::Failed && asFound(finding)) {
             Q_EMIT moduleFailed(finding.id, reason);
         }
+    }
+    if (!guard || !m_controller) {
+        return;
     }
     // A query typed before start(), or while its modules took their place:
     // its modules with providers load now that the sidebar is complete and
     // announced.
     loadOwedSearchProviders();
-    Q_EMIT modulesChanged();
+    if (guard) {
+        Q_EMIT modulesChanged();
+    }
 }
 
 std::shared_ptr<ModuleHost::Module> ModuleHost::parseModule(const QString& moduleId)
@@ -823,10 +1013,21 @@ void ModuleHost::addModule(const QString& moduleId, const Module* previous)
     validateCounterpartsOf({module});
     // Placed: its node is up, and nothing failed it on the way.
     const bool placed = module->nodeRegistered && module->transitions == transitions;
+    if (placed) {
+        if (const std::shared_ptr<RefusedEntry> refused = m_refusedPages.value(moduleId); refused && refused->visible) {
+            m_controller->registry()->setPageHidden(refusedPageId(moduleId), true);
+            refused->visible = false;
+        }
+    }
     if (placed && m_loadRecord->isDisabled(moduleId)) {
         disableAfterCrash(*module);
     } else if (placed && previous) {
         transition(*module, ModuleState::Available, QString());
+    }
+    rebuildPageAliases();
+    if (placed && module->state == ModuleState::Available && module->metadata.prepare && !module->prepared
+        && (!m_prepareRestricted || moduleId == m_prepareOnlyModule)) {
+        prepareModule(moduleId);
     }
 
     // The new module can be the target that makes another module's extension
@@ -940,6 +1141,10 @@ void ModuleHost::onPluginAdded(const QString& moduleId)
             disableAfterCrash(*existing);
         } else {
             transition(*existing, ModuleState::Available, QString());
+            if (existing->state == ModuleState::Available && existing->metadata.prepare && !existing->prepared
+                && (!m_prepareRestricted || moduleId == m_prepareOnlyModule)) {
+                prepareModule(moduleId);
+            }
         }
     } else {
         transition(*existing, ModuleState::Failed, MetadataChanged, false);
@@ -985,7 +1190,537 @@ void ModuleHost::withdrawModule(Module& module)
         module.installed = false;
         updateExtensions();
     }
+    const bool hadHeaderControls = !module.headerControls.isEmpty();
+    if (hadHeaderControls) {
+        module.headerControls.clear();
+        if (m_controller) {
+            m_controller->removeHeaderControls(module.metadata.id, this);
+        }
+    }
+    if (!module.notices.isEmpty()) {
+        const QList<QPointer<Notice>> notices = std::exchange(module.notices, {});
+        if (m_controller) {
+            for (const QPointer<Notice>& notice : notices) {
+                if (notice) {
+                    m_controller->removeNotice(notice.data());
+                }
+            }
+        }
+    }
+    module.runtimePageAliases.clear();
+    const bool hadShortcuts = !module.shortcutEntries.isEmpty() || !module.shortcutProviders.isEmpty();
+    module.shortcutEntries.clear();
+    module.shortcutProviders.clear();
+    const bool hadReleaseNotes = module.releaseNotes.has_value();
+    module.releaseNotes.reset();
+
     transition(module, ModuleState::Failed, FileRemoved, false);
+    rebuildPageAliases();
+    if (hadHeaderControls) {
+        Q_EMIT headerControlsChanged();
+    }
+    if (hadShortcuts) {
+        rebuildShortcutReferences(true);
+    }
+    if (hadReleaseNotes) {
+        Q_EMIT releaseNotesChanged();
+    }
+}
+
+void ModuleHost::syncRefusedModules()
+{
+    if (!m_controller) {
+        return;
+    }
+    const QList<PhosphorRegistry::RefusedPlugin> currentRefused = m_catalog->refused();
+    const QLocale locale = m_locale.value_or(QLocale());
+
+    QSet<QString> activeRefusedIds;
+    for (const PhosphorRegistry::RefusedPlugin& refused : currentRefused) {
+        const QString id = refused.id;
+        if (!isValidRefusedModuleId(id) || activeRefusedIds.contains(id)) {
+            continue;
+        }
+        // Already represented by a placed or installed module.
+        if (const std::shared_ptr<Module> existing = m_modules.value(id);
+            existing && (existing->nodeRegistered || existing->installed)) {
+            continue;
+        }
+        activeRefusedIds.insert(id);
+
+        const QJsonObject pluginMeta = QPluginLoader(refused.filePath).metaData();
+        const QJsonObject own = pluginMeta.value(QLatin1String("MetaData")).toObject();
+
+        QString title = localizedStringFromJson(own, QLatin1String("Name"), locale);
+        if (title.isEmpty()) {
+            title = id;
+        }
+        QString icon = own.value(QLatin1String("Icon")).toString();
+        if (icon.isEmpty()) {
+            icon = QStringLiteral("dialog-warning");
+        }
+        QString category = own.value(QLatin1String("Category")).toString();
+        if (category.isEmpty() || !m_categories.contains(category)) {
+            category = DefaultCategory;
+        }
+
+        const QString pageId = refusedPageId(id);
+        if (const std::shared_ptr<RefusedEntry> entry = m_refusedPages.value(id)) {
+            entry->reason = refused.reason;
+            entry->filePath = refused.filePath;
+            if (entry->controller) {
+                entry->controller->updateReason(refused.reason);
+            }
+            if (!entry->visible) {
+                m_controller->registry()->setPageHidden(pageId, false);
+                entry->visible = true;
+            }
+            continue;
+        }
+
+        const bool primary = !m_primaryModule.isEmpty() && id == m_primaryModule;
+        QString parentId;
+        qsizetype slot = -1;
+        if (primary) {
+            slot = primaryPageSlot();
+        } else {
+            ensureCategoryNode(category);
+            parentId = categoryNodeId(category);
+        }
+
+        auto placeholder = std::make_unique<RefusedModulePlaceholderPage>(pageId, this, title, refused.reason, nullptr);
+        PageRegistry::Entry pageEntry;
+        pageEntry.id = pageId;
+        pageEntry.parentId = parentId;
+        pageEntry.title = title;
+        pageEntry.iconSource = icon;
+        pageEntry.qmlSource = placeholderPageSource();
+        pageEntry.passesContext = true;
+        pageEntry.controller = placeholder.get();
+        if (!m_controller->registry()->registerPage(std::move(pageEntry), slot)) {
+            continue;
+        }
+        RefusedModulePlaceholderPage* const rawController = placeholder.release();
+        rawController->setParent(m_controller.data());
+
+        auto entry = std::make_shared<RefusedEntry>();
+        entry->id = id;
+        entry->title = title;
+        entry->icon = icon;
+        entry->category = category;
+        entry->reason = refused.reason;
+        entry->filePath = refused.filePath;
+        entry->controller = rawController;
+        entry->visible = true;
+        m_refusedPages.insert(id, std::move(entry));
+    }
+
+    for (auto it = m_refusedPages.begin(); it != m_refusedPages.end(); ++it) {
+        if (!activeRefusedIds.contains(it.key()) && it.value()->visible) {
+            m_controller->registry()->setPageHidden(refusedPageId(it.key()), true);
+            it.value()->visible = false;
+        }
+    }
+
+    const bool changed = currentRefused.size() != m_lastRefused.size()
+        || !std::equal(currentRefused.cbegin(), currentRefused.cend(), m_lastRefused.cbegin(),
+                       [](const PhosphorRegistry::RefusedPlugin& a, const PhosphorRegistry::RefusedPlugin& b) {
+                           return a.filePath == b.filePath && a.id == b.id && a.reason == b.reason;
+                       });
+    if (changed) {
+        m_lastRefused = currentRefused;
+        if (!m_starting) {
+            Q_EMIT refusedModulesChanged();
+        }
+    }
+}
+
+void ModuleHost::setPrepareOnlyModule(const QString& moduleId)
+{
+    m_prepareRestricted = true;
+    m_prepareOnlyModule = moduleId;
+}
+
+QStringList ModuleHost::validatePrepareContext(const ModulePrepareContext& context) const
+{
+    QStringList errors = context.m_errors;
+    for (const QPointer<Notice>& notice : std::as_const(context.m_notices)) {
+        if (!notice) {
+            errors.append(QStringLiteral("a notice was deleted during preparation"));
+        }
+    }
+    for (const ModuleContext::HeaderControlRegistration& control : std::as_const(context.m_headerControls)) {
+        if (control.hasObject && !control.object) {
+            errors.append(QStringLiteral("a header control's object was deleted during preparation"));
+        }
+    }
+    for (const ModuleContext::ShortcutProviderRegistration& provider : std::as_const(context.m_shortcutProviders)) {
+        if (provider.isObject && !provider.object) {
+            errors.append(QStringLiteral("a shortcut reference provider was deleted during preparation"));
+        }
+    }
+    return errors;
+}
+
+void ModuleHost::probePrepareShortcutProviders(const ModulePrepareContext& context) const
+{
+    for (const ModuleContext::ShortcutProviderRegistration& provider : std::as_const(context.m_shortcutProviders)) {
+        if (!provider.isObject || provider.object) {
+            (void)provider.provider->shortcutReferences();
+        }
+    }
+}
+
+void ModuleHost::probeContextShortcutProviders(const ModuleContext& context) const
+{
+    for (const ModuleContext::ShortcutProviderRegistration& provider : std::as_const(context.m_shortcutProviders)) {
+        if (!provider.isObject || provider.object) {
+            (void)provider.provider->shortcutReferences();
+        }
+    }
+}
+
+ModuleHost::CommittedPrepare ModuleHost::commitPrepareContext(Module& module, const ModulePrepareContext& context)
+{
+    CommittedPrepare committed;
+    const QString& moduleId = module.metadata.id;
+    for (const QPointer<Notice>& notice : std::as_const(context.m_notices)) {
+        if (notice && !module.notices.contains(notice)) {
+            module.notices.append(notice);
+            m_controller->addNotice(notice.data());
+        }
+    }
+    for (const ModuleContext::HeaderControlRegistration& control : std::as_const(context.m_headerControls)) {
+        if (control.hasObject && !control.object) {
+            continue;
+        }
+        if (m_controller->addHeaderControl(moduleId, control.qmlSource, control.object.data(), control.order, this)) {
+            module.headerControls.append(control);
+            committed.addedHeaderControl = true;
+            if (control.object) {
+                connect(control.object.data(), &QObject::destroyed, this, &ModuleHost::headerControlsChanged,
+                        static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+            }
+        }
+    }
+    if (!context.m_pageAliases.isEmpty()) {
+        module.runtimePageAliases.append(context.m_pageAliases);
+        committed.addedAliases = true;
+    }
+    if (!context.m_shortcutEntries.isEmpty() || !context.m_shortcutProviders.isEmpty()) {
+        module.shortcutEntries.append(context.m_shortcutEntries);
+        module.shortcutProviders.append(context.m_shortcutProviders);
+        for (const ModuleContext::ShortcutProviderRegistration& provider : std::as_const(context.m_shortcutProviders)) {
+            if (provider.isObject && provider.object) {
+                connect(provider.object.data(), &QObject::destroyed, this, &ModuleHost::refreshShortcutReferences,
+                        static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+            }
+        }
+        committed.addedShortcuts = true;
+    }
+    if (context.m_releaseNotes.has_value()) {
+        module.releaseNotes = context.m_releaseNotes;
+        committed.addedReleaseNotes = true;
+    }
+    return committed;
+}
+
+void ModuleHost::prepareModules()
+{
+    if (!m_controller) {
+        return;
+    }
+    QList<std::shared_ptr<Module>> toPrepare;
+    for (auto it = m_modules.cbegin(); it != m_modules.cend(); ++it) {
+        const std::shared_ptr<Module>& module = it.value();
+        if (m_prepareRestricted && module->metadata.id != m_prepareOnlyModule) {
+            continue;
+        }
+        if (module->nodeRegistered && module->installed && module->state == ModuleState::Available
+            && module->metadata.prepare && !module->prepared) {
+            toPrepare.append(module);
+        }
+    }
+    if (toPrepare.isEmpty()) {
+        return;
+    }
+    std::sort(toPrepare.begin(), toPrepare.end(), [](const auto& a, const auto& b) {
+        if (a->metadata.prepareOrder != b->metadata.prepareOrder) {
+            return a->metadata.prepareOrder < b->metadata.prepareOrder;
+        }
+        return a->metadata.id < b->metadata.id;
+    });
+    const QPointer<ModuleHost> guard(this);
+    {
+        const QScopedValueRollback preparing(m_preparingModules, true);
+        for (const std::shared_ptr<Module>& module : std::as_const(toPrepare)) {
+            if (!guard || !m_controller) {
+                return;
+            }
+            if (module->state == ModuleState::Available && !module->prepared) {
+                prepareModule(module->metadata.id);
+            }
+        }
+    }
+    if (!guard || !m_controller) {
+        return;
+    }
+    loadOwedNavigation();
+    if (!guard || !m_controller) {
+        return;
+    }
+    loadOwedExtenders();
+    if (!guard || !m_controller) {
+        return;
+    }
+    if (m_searchProvidersOwed) {
+        loadOwedSearchProviders();
+    }
+}
+
+bool ModuleHost::prepareModule(const QString& moduleId, QString* errorString)
+{
+    const auto fail = [errorString](const QString& message) {
+        if (errorString) {
+            *errorString = message;
+        }
+        return false;
+    };
+    const std::shared_ptr<Module> module = m_modules.value(moduleId);
+    if (!module) {
+        return fail(QStringLiteral("no module %1").arg(moduleId));
+    }
+    if (module->prepared) {
+        return true;
+    }
+    if (module->state != ModuleState::Available) {
+        return fail(module->reason);
+    }
+    if (!canLoadNow(moduleId, errorString, true)) {
+        return false;
+    }
+    if (m_loadRecord->isDisabled(moduleId)) {
+        disableAfterCrash(*module);
+        return module->prepared || fail(module->reason);
+    }
+    if (!m_catalog->plugin(moduleId)) {
+        withdrawModule(*module);
+        return fail(FileRemoved);
+    }
+
+    const QPointer<ModuleHost> guard(this);
+    m_loadingModule = moduleId;
+    const bool recorded = m_loadRecord->recordLoading(moduleId);
+    const auto finishLoading = [this, recorded]() {
+        m_loadRecord->clearLoading(m_loadingModule, recorded);
+        m_loadingModule.clear();
+    };
+    const auto failPrepare = [this, &guard, &module, &moduleId, &fail, &finishLoading](const QString& reason,
+                                                                                       bool retryable) {
+        finishLoading();
+        const bool withdrawn = !m_catalog->plugin(moduleId);
+        if (withdrawn) {
+            withdrawModule(*module);
+        } else {
+            transition(*module, ModuleState::Failed, reason, retryable);
+        }
+        if (!m_preparingModules && guard && m_controller) {
+            loadOwedNavigation();
+            if (guard && m_controller) {
+                loadOwedExtenders();
+            }
+            if (guard && m_controller && m_searchProvidersOwed) {
+                loadOwedSearchProviders();
+            }
+        }
+        return module->prepared || fail(withdrawn ? FileRemoved : reason);
+    };
+
+    QString loadError;
+    QObject* const root = m_catalog->load(moduleId, &loadError);
+    if (!root) {
+        return failPrepare(loadError, !m_catalog->isLoaded(moduleId));
+    }
+    if (!qobject_cast<IControlModule*>(root)) {
+        return failPrepare(QStringLiteral("its root object does not implement IControlModule"), false);
+    }
+    auto* const preparable = qobject_cast<IControlModulePrepare*>(root);
+    if (!preparable) {
+        return failPrepare(QStringLiteral("its metadata says \"Prepare\": true, but its root object does not implement "
+                                          "IControlModulePrepare"),
+                           false);
+    }
+    const std::optional<PhosphorRegistry::PluginMetadata> offered = m_catalog->plugin(moduleId);
+    if (!offered || offered->metaData != module->rawMetadata) {
+        return failPrepare(offered ? MetadataChanged : FileRemoved, false);
+    }
+
+    ModulePrepareContext context(this, module->metadata);
+    preparable->prepare(context);
+
+    const QStringList errors = validatePrepareContext(context);
+    if (!errors.isEmpty()) {
+        return failPrepare(errors.join(QStringLiteral("; ")), true);
+    }
+
+    // Probe newly registered shortcut providers once while the crash sentinel
+    // still names this module, mirroring search providers.
+    probePrepareShortcutProviders(context);
+    m_loadRecord->clearLoading(m_loadingModule, recorded);
+    module->prepared = true;
+
+    const CommittedPrepare committed = commitPrepareContext(*module, context);
+    m_loadingModule.clear();
+
+    if (committed.addedAliases) {
+        rebuildPageAliases();
+        if (!guard || !m_controller) {
+            return true;
+        }
+    }
+    if (committed.addedShortcuts) {
+        rebuildShortcutReferences(true);
+        if (!guard || !m_controller) {
+            return true;
+        }
+    }
+    if (committed.addedHeaderControl) {
+        Q_EMIT headerControlsChanged();
+        if (!guard || !m_controller) {
+            return true;
+        }
+    }
+    if (committed.addedReleaseNotes) {
+        Q_EMIT releaseNotesChanged();
+        if (!guard || !m_controller) {
+            return true;
+        }
+    }
+    Q_EMIT modulePrepared(moduleId);
+    if (!guard || !m_controller) {
+        return true;
+    }
+    if (!m_preparingModules) {
+        loadOwedNavigation();
+        if (guard && m_controller) {
+            loadOwedExtenders();
+        }
+        if (guard && m_controller && m_searchProvidersOwed) {
+            loadOwedSearchProviders();
+        }
+    }
+    qCInfo(lcModuleHost).noquote() << "ModuleHost: prepared module" << moduleId;
+    return true;
+}
+
+void ModuleHost::rebuildPageAliases()
+{
+    QList<const Module*> ordered;
+    for (auto it = m_modules.cbegin(); it != m_modules.cend(); ++it) {
+        const Module& module = *it.value();
+        if (module.nodeRegistered && module.installed && module.state != ModuleState::Failed) {
+            ordered.append(&module);
+        }
+    }
+    std::sort(ordered.begin(), ordered.end(), [this](const Module* a, const Module* b) {
+        const bool aPrimary = isPrimary(*a);
+        const bool bPrimary = isPrimary(*b);
+        if (aPrimary != bPrimary) {
+            return aPrimary;
+        }
+        if (a->metadata.prepareOrder != b->metadata.prepareOrder) {
+            return a->metadata.prepareOrder < b->metadata.prepareOrder;
+        }
+        return a->metadata.id < b->metadata.id;
+    });
+
+    QHash<QString, QString> next;
+    const auto insertAlias = [&next](const QString& moduleId, const QString& alias, const QString& target) {
+        const auto existing = next.constFind(alias);
+        if (existing != next.cend()) {
+            if (*existing != target) {
+                qCInfo(lcModuleHost).noquote() << "ModuleHost: module" << moduleId << "defines page alias" << alias
+                                               << "->" << target << "which is already mapped to" << *existing;
+            }
+            return;
+        }
+        next.insert(alias, target);
+    };
+
+    for (const Module* module : std::as_const(ordered)) {
+        QStringList metaKeys = module->metadata.pageAliases.keys();
+        std::sort(metaKeys.begin(), metaKeys.end());
+        for (const QString& alias : std::as_const(metaKeys)) {
+            insertAlias(module->metadata.id, alias, module->metadata.pageAliases.value(alias));
+        }
+        for (const auto& pair : module->runtimePageAliases) {
+            insertAlias(module->metadata.id, pair.first, pair.second);
+        }
+    }
+
+    if (next == m_resolvedPageAliases) {
+        return;
+    }
+    m_resolvedPageAliases = std::move(next);
+    if (!m_starting) {
+        Q_EMIT pageAliasesChanged();
+    }
+}
+
+void ModuleHost::rebuildShortcutReferences(bool emitSignal)
+{
+    // Hold shared_ptr references and snapshot provider lists so plugin code in
+    // shortcutReferences() cannot invalidate our iteration if it re-enters.
+    QList<std::shared_ptr<Module>> ordered;
+    for (auto it = m_modules.cbegin(); it != m_modules.cend(); ++it) {
+        const std::shared_ptr<Module>& module = it.value();
+        if (module->nodeRegistered && module->installed && module->state != ModuleState::Failed) {
+            ordered.append(module);
+        }
+    }
+    std::sort(ordered.begin(), ordered.end(), [this](const auto& a, const auto& b) {
+        const bool aPrimary = isPrimary(*a);
+        const bool bPrimary = isPrimary(*b);
+        if (aPrimary != bPrimary) {
+            return aPrimary;
+        }
+        return moduleSortsBefore(*a, *b);
+    });
+
+    QList<ResolvedShortcut> next;
+    for (const std::shared_ptr<Module>& module : std::as_const(ordered)) {
+        QList<ShortcutReferenceEntry> entries = module->shortcutEntries;
+        const QList<ModuleContext::ShortcutProviderRegistration> providers = module->shortcutProviders;
+        for (const ModuleContext::ShortcutProviderRegistration& reg : providers) {
+            if (reg.isObject && !reg.object) {
+                continue;
+            }
+            const QList<ShortcutReferenceEntry> provided = reg.provider->shortcutReferences();
+            for (const ShortcutReferenceEntry& item : provided) {
+                if (!item.action.trimmed().isEmpty()) {
+                    entries.append(item);
+                }
+            }
+        }
+        std::stable_sort(entries.begin(), entries.end(),
+                         [](const ShortcutReferenceEntry& a, const ShortcutReferenceEntry& b) {
+                             return a.order < b.order;
+                         });
+        for (ShortcutReferenceEntry& entry : entries) {
+            if (entry.section.isEmpty()) {
+                entry.section = module->metadata.name;
+            }
+            next.append(ResolvedShortcut{module->metadata.id, std::move(entry)});
+        }
+    }
+
+    if (next == m_cachedShortcuts) {
+        return;
+    }
+    m_cachedShortcuts = std::move(next);
+    if (emitSignal && !m_starting) {
+        Q_EMIT shortcutReferencesChanged();
+    }
 }
 
 bool ModuleHost::moduleSortsBefore(const Module& a, const Module& b) const
@@ -1510,7 +2245,7 @@ void ModuleHost::validateCounterpartsOf(const QList<std::shared_ptr<Module>>& mo
 
 QString ModuleHost::owningModule(const QString& pageId) const
 {
-    if (pageId.startsWith(CategoryPrefix)) {
+    if (pageId.startsWith(CategoryPrefix) || pageId.startsWith(RefusedPrefix)) {
         return QString();
     }
     // The module's node, or one of the pages its metadata declares. A host
@@ -1544,13 +2279,10 @@ void ModuleHost::onNavigation(const QString& pageId)
     // loaded for this one. One that lands on this same page lets it go on.
     const QString landing = m_controller->currentPageId();
     const quint64 navigations = ++m_navigations;
-    if (m_placingModules) {
+    if (m_placingModules || m_preparingModules) {
         // A slot of a page taking its place in the sidebar (pageRegistered)
-        // navigated. A module loaded now would bind its pages while some of
-        // them are not in the sidebar yet, so canLoadNow refuses every load
-        // until the placing is over. The navigation is owed instead, and
-        // addModule pays it then (loadOwedNavigation), so the page does not
-        // stay a placeholder.
+        // or of the prepare phase navigated. Defer the load until placing and
+        // prepare finish.
         m_navigationOwed = owningModule(pageId);
         return;
     }
@@ -1599,7 +2331,7 @@ void ModuleHost::loadOwedNavigation()
 {
     // A placing nested in another (a slot that rescanned) leaves the debt to
     // the outer one, whose pages are not all in the sidebar yet.
-    if (!m_navigationOwed || m_placingModules || !m_controller) {
+    if (!m_navigationOwed || m_placingModules || m_preparingModules || !m_controller) {
         return;
     }
     const QString owner = *std::exchange(m_navigationOwed, std::nullopt);
@@ -1625,7 +2357,7 @@ void ModuleHost::loadExtenders(const QString& pageId, const QString& landing, qu
     // every load, so nothing can be loaded for the page now. It is owed
     // instead, and the load that is running, or addModule once the placing
     // is over, pays it (loadOwedExtenders).
-    if (!m_loadingModule.isEmpty() || m_placingModules) {
+    if (!m_loadingModule.isEmpty() || m_placingModules || m_preparingModules) {
         m_extendersOwed = true;
         return;
     }
@@ -1727,7 +2459,7 @@ void ModuleHost::showSectionsOn(const Module& owner)
     }
 }
 
-bool ModuleHost::canLoadNow(const QString& moduleId, QString* errorString) const
+bool ModuleHost::canLoadNow(const QString& moduleId, QString* errorString, bool allowDuringPrepare) const
 {
     const auto fail = [errorString](const QString& message) {
         if (errorString) {
@@ -1756,6 +2488,9 @@ bool ModuleHost::canLoadNow(const QString& moduleId, QString* errorString) const
         // all of its pages yet, and a module that arrived turned off after a
         // crash has not been disabled yet.
         return fail(QStringLiteral("modules are still taking their place in the sidebar"));
+    }
+    if (m_preparingModules && !allowDuringPrepare) {
+        return fail(QStringLiteral("modules are still running their prepare phase"));
     }
     return true;
 }
@@ -1867,6 +2602,30 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
         return failLoad(offered ? MetadataChanged : FileRemoved, false);
     }
 
+    // If this module has not yet completed prepare() (for example after a
+    // retry or for a module implementing IControlModulePrepare without eager
+    // `"Prepare": true`), run prepare() right before registerInto() under the
+    // same crash sentinel, and commit its registrations atomically with
+    // registerInto() only once both pass validation.
+    std::unique_ptr<ModulePrepareContext> inlinePrepare;
+    if (!module->prepared) {
+        auto* const preparable = qobject_cast<IControlModulePrepare*>(root);
+        if (module->metadata.prepare && !preparable) {
+            return failLoad(
+                QStringLiteral("its metadata says \"Prepare\": true, but its root object does not implement "
+                               "IControlModulePrepare"),
+                false);
+        }
+        if (preparable) {
+            inlinePrepare.reset(new ModulePrepareContext(this, module->metadata));
+            preparable->prepare(*inlinePrepare);
+            const QStringList prepErrors = validatePrepareContext(*inlinePrepare);
+            if (!prepErrors.isEmpty()) {
+                return failLoad(prepErrors.join(QStringLiteral("; ")), true);
+            }
+        }
+    }
+
     ModuleContext context(this, module->metadata);
     controlModule->registerInto(context);
 
@@ -1953,6 +2712,44 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
             errors.append(QStringLiteral("a search provider's notifier was deleted during registration"));
         }
     }
+    for (const ModuleContext::HeaderControlRegistration& control : std::as_const(context.m_headerControls)) {
+        if (control.hasObject && !control.object) {
+            errors.append(QStringLiteral("a header control's object was deleted during registration"));
+        }
+    }
+    for (const auto& aliasPair : std::as_const(context.m_pageAliases)) {
+        const bool alreadyRegistered =
+            std::any_of(module->runtimePageAliases.cbegin(), module->runtimePageAliases.cend(),
+                        [&aliasPair](const auto& existing) {
+                            return existing.first == aliasPair.first;
+                        })
+            || (inlinePrepare && inlinePrepare->m_registeredAliases.contains(aliasPair.first));
+        if (alreadyRegistered) {
+            errors.append(QStringLiteral("registered page alias %1 twice").arg(aliasPair.first));
+        }
+    }
+    for (const ModuleContext::ShortcutProviderRegistration& provider : std::as_const(context.m_shortcutProviders)) {
+        if (provider.isObject && !provider.object) {
+            errors.append(QStringLiteral("a shortcut reference provider was deleted during registration"));
+        }
+        const bool alreadyRegistered =
+            std::any_of(module->shortcutProviders.cbegin(), module->shortcutProviders.cend(),
+                        [&provider](const ModuleContext::ShortcutProviderRegistration& existing) {
+                            return existing.provider == provider.provider;
+                        })
+            || (inlinePrepare
+                && std::any_of(inlinePrepare->m_shortcutProviders.cbegin(), inlinePrepare->m_shortcutProviders.cend(),
+                               [&provider](const ModuleContext::ShortcutProviderRegistration& existing) {
+                                   return existing.provider == provider.provider;
+                               }));
+        if (alreadyRegistered) {
+            errors.append(QStringLiteral("registered a shortcut reference provider twice"));
+        }
+    }
+    if (context.m_releaseNotes.has_value()
+        && (module->releaseNotes.has_value() || (inlinePrepare && inlinePrepare->m_releaseNotes.has_value()))) {
+        errors.append(QStringLiteral("registered release notes twice"));
+    }
     if (!errors.isEmpty()) {
         return failLoad(errors.join(QStringLiteral("; ")), true);
     }
@@ -1983,7 +2780,19 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
             }
         }
     }
+    if (inlinePrepare) {
+        probePrepareShortcutProviders(*inlinePrepare);
+    }
+    probeContextShortcutProviders(context);
     m_loadRecord->clearLoading(m_loadingModule, recorded);
+
+    CommittedPrepare prepared;
+    bool preparedNow = false;
+    if (inlinePrepare) {
+        module->prepared = true;
+        preparedNow = true;
+        prepared = commitPrepareContext(*module, *inlinePrepare);
+    }
 
     // From here on module code can run (a search provider asked above, an
     // isDirty override while a domain registers, a dirtyChanged or pageBound
@@ -2067,11 +2876,50 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
             m_controller->setPageToggle(scoped, toggle.toggle.data());
         }
     }
-    module->notices = context.m_notices;
     for (const QPointer<Notice>& notice : std::as_const(context.m_notices)) {
-        if (notice) {
+        if (notice && !module->notices.contains(notice)) {
+            module->notices.append(notice);
             m_controller->addNotice(notice.data());
+        } else if (!notice) {
+            module->notices.append(notice);
         }
+    }
+    bool addedHeaderControl = prepared.addedHeaderControl;
+    for (const ModuleContext::HeaderControlRegistration& control : std::as_const(context.m_headerControls)) {
+        if (control.hasObject && !control.object) {
+            qCWarning(lcModuleHost).noquote()
+                << "ModuleHost: module" << moduleId << "deleted the object of a header control while it loaded";
+            continue;
+        }
+        if (m_controller->addHeaderControl(moduleId, control.qmlSource, control.object.data(), control.order, this)) {
+            module->headerControls.append(control);
+            addedHeaderControl = true;
+            if (control.object) {
+                connect(control.object.data(), &QObject::destroyed, this, &ModuleHost::headerControlsChanged,
+                        static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+            }
+        }
+    }
+    const bool addedAliases = prepared.addedAliases || !context.m_pageAliases.isEmpty();
+    if (!context.m_pageAliases.isEmpty()) {
+        module->runtimePageAliases.append(context.m_pageAliases);
+    }
+    const bool addedContextShortcuts = !context.m_shortcutEntries.isEmpty() || !context.m_shortcutProviders.isEmpty();
+    const bool addedShortcuts = prepared.addedShortcuts || addedContextShortcuts;
+    if (addedContextShortcuts) {
+        module->shortcutEntries.append(context.m_shortcutEntries);
+        module->shortcutProviders.append(context.m_shortcutProviders);
+        for (const ModuleContext::ShortcutProviderRegistration& provider : std::as_const(context.m_shortcutProviders)) {
+            if (provider.isObject && provider.object) {
+                connect(provider.object.data(), &QObject::destroyed, this, &ModuleHost::refreshShortcutReferences,
+                        static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+            }
+        }
+    }
+    bool addedReleaseNotes = prepared.addedReleaseNotes;
+    if (context.m_releaseNotes.has_value()) {
+        module->releaseNotes = context.m_releaseNotes;
+        addedReleaseNotes = true;
     }
     module->unsavedChangesMessage = context.m_unsavedChangesMessage;
     if (context.m_unsavedChangesMessage) {
@@ -2113,13 +2961,56 @@ bool ModuleHost::loadModule(const QString& moduleId, QString* errorString)
     // dirty mark and reset. transition() then tells those pages' ExtensionSlots.
     attachExtensions(*module);
     m_loadingModule.clear();
+    const QPointer<ModuleHost> guard(this);
+    if (addedAliases) {
+        rebuildPageAliases();
+        if (!guard || !m_controller) {
+            return true;
+        }
+    }
+    if (addedShortcuts) {
+        rebuildShortcutReferences(true);
+        if (!guard || !m_controller) {
+            return true;
+        }
+    }
+    if (addedHeaderControl) {
+        Q_EMIT headerControlsChanged();
+        if (!guard || !m_controller) {
+            return true;
+        }
+    }
+    if (addedReleaseNotes) {
+        Q_EMIT releaseNotesChanged();
+        if (!guard || !m_controller) {
+            return true;
+        }
+    }
+    if (preparedNow) {
+        Q_EMIT modulePrepared(moduleId);
+        if (!guard || !m_controller) {
+            return true;
+        }
+    }
     transition(*module, ModuleState::Loaded, QString());
+    if (!guard || !m_controller) {
+        return true;
+    }
     showSectionsOn(*module);
+    if (!guard || !m_controller) {
+        return true;
+    }
     // A page of another module that a slot opened while this one loaded, for
     // example the target of the mode gate when this module omits the page on
     // screen, loads its module now.
     loadOwedNavigation();
+    if (!guard || !m_controller) {
+        return true;
+    }
     loadOwedExtenders();
+    if (!guard || !m_controller) {
+        return true;
+    }
     if (m_searchProvidersOwed) {
         loadOwedSearchProviders();
     }
@@ -2181,6 +3072,7 @@ void ModuleHost::transition(Module& module, ModuleState state, const QString& re
     if (module.state == state && module.reason == reason && module.retryable == retryable) {
         return;
     }
+    const ModuleState previousState = module.state;
     module.state = state;
     module.reason = reason;
     module.retryable = retryable;
@@ -2195,6 +3087,17 @@ void ModuleHost::transition(Module& module, ModuleState state, const QString& re
     // rebuilt once the batch is over, and a query typed meanwhile is answered
     // at once, without waiting for that rebuild.
     invalidateSearch();
+    const QPointer<ModuleHost> guard(this);
+    if (!m_starting && (previousState == ModuleState::Failed) != (state == ModuleState::Failed)) {
+        rebuildPageAliases();
+        if (!guard) {
+            return;
+        }
+        rebuildShortcutReferences(true);
+        if (!guard) {
+            return;
+        }
+    }
     if (m_starting) {
         return;
     }
@@ -2202,7 +3105,7 @@ void ModuleHost::transition(Module& module, ModuleState state, const QString& re
     // A slot of that can move the module on (a retry that loads it). The
     // transition it made announced itself and told the pages, so nothing is
     // left to say here.
-    if (module.transitions != transitions) {
+    if (!guard || module.transitions != transitions) {
         return;
     }
     if (state == ModuleState::Failed) {
@@ -2324,7 +3227,7 @@ void ModuleHost::loadOwedSearchProviders()
     // take their place either, since a module loaded then would bind pages
     // that are not in the sidebar yet: start() and addModule pay what that
     // owes once it is over.
-    if (m_loadingSearchProviders || !m_loadingModule.isEmpty() || m_placingModules) {
+    if (m_loadingSearchProviders || !m_loadingModule.isEmpty() || m_placingModules || m_preparingModules) {
         m_searchProvidersOwed = true;
         return;
     }
@@ -2741,6 +3644,102 @@ std::optional<ModuleHost::SidebarHeader> ModuleHost::sidebarHeader(const QString
         return std::nullopt;
     }
     return SidebarHeader{module->sidebarHeader->qmlSource, module->sidebarHeader->object.data()};
+}
+
+bool ModuleHost::isPrepared(const QString& moduleId) const
+{
+    const std::shared_ptr<Module> module = m_modules.value(moduleId);
+    return module && module->prepared;
+}
+
+QList<ApplicationController::HeaderControl> ModuleHost::headerControls(const QString& moduleId) const
+{
+    QList<ApplicationController::HeaderControl> list;
+    const std::shared_ptr<Module> module = m_modules.value(moduleId);
+    if (!module) {
+        return list;
+    }
+    for (const ModuleContext::HeaderControlRegistration& reg : std::as_const(module->headerControls)) {
+        if (reg.hasObject && !reg.object) {
+            continue;
+        }
+        list.append(ApplicationController::HeaderControl{moduleId, reg.qmlSource, reg.object.data(), reg.order});
+    }
+    return list;
+}
+
+QList<ApplicationController::HeaderControl> ModuleHost::headerControls() const
+{
+    return m_controller ? m_controller->headerControls() : QList<ApplicationController::HeaderControl>();
+}
+
+QString ModuleHost::resolvePageAlias(const QString& address) const
+{
+    if (address.isEmpty()) {
+        return address;
+    }
+    if (const auto exact = m_resolvedPageAliases.constFind(address); exact != m_resolvedPageAliases.cend()) {
+        return *exact;
+    }
+    const qsizetype hash = address.indexOf(QLatin1Char('#'));
+    if (hash <= 0) {
+        return address;
+    }
+    const QString page = address.left(hash);
+    const QString anchor = address.mid(hash + 1);
+    const auto mappedIt = m_resolvedPageAliases.constFind(page);
+    if (mappedIt == m_resolvedPageAliases.cend()) {
+        return address;
+    }
+    const QString& mapped = *mappedIt;
+    const qsizetype mappedHash = mapped.indexOf(QLatin1Char('#'));
+    const QString mappedPage = mappedHash < 0 ? mapped : mapped.left(mappedHash);
+    return anchor.isEmpty() ? mappedPage : (mappedPage + QLatin1Char('#') + anchor);
+}
+
+QHash<QString, QString> ModuleHost::pageAliases() const
+{
+    return m_resolvedPageAliases;
+}
+
+QList<ShortcutReferenceEntry> ModuleHost::shortcutReferences() const
+{
+    QList<ShortcutReferenceEntry> list;
+    list.reserve(m_cachedShortcuts.size());
+    for (const ResolvedShortcut& item : m_cachedShortcuts) {
+        list.append(item.entry);
+    }
+    return list;
+}
+
+QVariantList ModuleHost::shortcutReferencesData() const
+{
+    QVariantList list;
+    list.reserve(m_cachedShortcuts.size());
+    for (const ResolvedShortcut& item : m_cachedShortcuts) {
+        QVariantMap map;
+        map.insert(QStringLiteral("moduleId"), item.moduleId);
+        map.insert(QStringLiteral("section"), item.entry.section);
+        map.insert(QStringLiteral("key"), item.entry.key);
+        map.insert(QStringLiteral("action"), item.entry.action);
+        map.insert(QStringLiteral("order"), item.entry.order);
+        list.append(std::move(map));
+    }
+    return list;
+}
+
+void ModuleHost::refreshShortcutReferences()
+{
+    rebuildShortcutReferences(true);
+}
+
+std::optional<ReleaseNotesSource> ModuleHost::releaseNotes(const QString& moduleId) const
+{
+    const std::shared_ptr<Module> module = m_modules.value(moduleId);
+    if (!module) {
+        return std::nullopt;
+    }
+    return module->releaseNotes;
 }
 
 QStringList ModuleHost::omittedPages(const QString& moduleId) const

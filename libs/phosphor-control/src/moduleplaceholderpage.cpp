@@ -27,4 +27,14 @@ void ModulePlaceholderPage::discard()
     Q_EMIT discardResult(true, QString());
 }
 
+bool ModulePlaceholderPage::incompatible() const
+{
+    return false;
+}
+
+QString ModulePlaceholderPage::hostDisplayName() const
+{
+    return QString();
+}
+
 } // namespace PhosphorControl

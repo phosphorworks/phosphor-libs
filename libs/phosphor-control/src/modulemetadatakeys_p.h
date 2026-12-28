@@ -107,6 +107,9 @@ inline constexpr Key Module[] = {
     {QLatin1String("Extensions")},
     {QLatin1String("Search")},
     {QLatin1String("SearchProviders")},
+    {QLatin1String("Prepare")},
+    {QLatin1String("PrepareOrder")},
+    {QLatin1String("PageAliases")},
 };
 
 inline constexpr Key Category[] = {
@@ -339,6 +342,68 @@ inline bool isValidIssuesUrl(const QString& s, QUrl* parsedOut = nullptr)
         *parsedOut = url;
     }
     return true;
+}
+
+/// Safe path for a runtime ReleaseNotesSource::releaseFilePath: accepts a
+/// Qt resource path (`:/...` or `qrc:/...`), a clean absolute filesystem path
+/// with no `..` segments or backslashes, or a valid relative XDG data path.
+inline bool isValidReleaseNotesPath(QStringView s)
+{
+    if (s.isEmpty() || s != s.trimmed() || s.contains(u'\\') || hasControlCharacter(s)) {
+        return false;
+    }
+    if (s.startsWith(QLatin1String("qrc:/"))) {
+        s = s.sliced(4);
+    } else if (s.startsWith(QLatin1String(":/"))) {
+        s = s.sliced(1);
+    }
+    if (s.startsWith(u'/')) {
+        if (s.endsWith(u'/')) {
+            return false;
+        }
+        qsizetype start = 1;
+        while (start < s.size()) {
+            const qsizetype slash = s.indexOf(u'/', start);
+            const qsizetype end = slash < 0 ? s.size() : slash;
+            const QStringView seg = s.sliced(start, end - start);
+            if (seg.isEmpty() || seg == QLatin1String(".") || seg == QLatin1String("..")) {
+                return false;
+            }
+            if (slash < 0) {
+                break;
+            }
+            start = slash + 1;
+        }
+        return s.size() > 1;
+    }
+    return isValidRelativeDataPath(s);
+}
+
+/// Safe explicit filesystem path for ReleaseNotesSource::stateFilePath: a
+/// clean absolute non-resource file path with no backslashes, `.` or `..`
+/// segments, control characters, or surrounding whitespace.
+inline bool isValidReleaseNotesStatePath(QStringView s)
+{
+    if (s.isEmpty() || s != s.trimmed() || s.contains(u'\\') || hasControlCharacter(s)) {
+        return false;
+    }
+    if (!s.startsWith(u'/') || s.endsWith(u'/')) {
+        return false;
+    }
+    qsizetype start = 1;
+    while (start < s.size()) {
+        const qsizetype slash = s.indexOf(u'/', start);
+        const qsizetype end = slash < 0 ? s.size() : slash;
+        const QStringView seg = s.sliced(start, end - start);
+        if (seg.isEmpty() || seg == QLatin1String(".") || seg == QLatin1String("..")) {
+            return false;
+        }
+        if (slash < 0) {
+            break;
+        }
+        start = slash + 1;
+    }
+    return s.size() > 1;
 }
 
 } // namespace PhosphorControl::ModuleMetadataKeys

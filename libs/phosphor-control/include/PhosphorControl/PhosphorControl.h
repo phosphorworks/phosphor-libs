@@ -25,6 +25,7 @@
 #include "PhosphorControl/SearchController.h"
 #include "PhosphorControl/SearchEntry.h"
 #include "PhosphorControl/SearchRanker.h"
+#include "PhosphorControl/ShortcutReference.h"
 #include "PhosphorControl/SidebarRows.h"
 #include "PhosphorControl/StagingDomain.h"
 

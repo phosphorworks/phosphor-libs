@@ -1049,6 +1049,38 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
             metadata.searchProviders = providers->toBool();
         }
     }
+    metadata.prepare = boolValue(json, QLatin1String("Prepare"), top, &problems);
+    metadata.prepareOrder = integerValue(json, QLatin1String("PrepareOrder"), 0, top, &problems);
+    if (const auto aliasesIt = json.constFind(QLatin1String("PageAliases")); aliasesIt != json.constEnd()) {
+        if (!aliasesIt->isObject()) {
+            problems.append(QStringLiteral("\"PageAliases\" must be an object"));
+        } else {
+            const QJsonObject aliasesObj = aliasesIt->toObject();
+            for (auto it = aliasesObj.constBegin(); it != aliasesObj.constEnd(); ++it) {
+                const QString alias = it.key();
+                if (alias.isEmpty() || ModuleMetadataKeys::hasControlCharacter(alias) || hasUnfitCharacter(alias)) {
+                    problems.append(
+                        QStringLiteral("\"PageAliases\" keys must be non-empty strings with no control "
+                                       "characters"));
+                    continue;
+                }
+                if (!it.value().isString()) {
+                    problems.append(QStringLiteral("\"PageAliases\" entry %1 must be a non-empty string with no "
+                                                   "control characters")
+                                        .arg(alias));
+                    continue;
+                }
+                const QString target = it.value().toString();
+                if (target.isEmpty() || ModuleMetadataKeys::hasControlCharacter(target) || hasUnfitCharacter(target)) {
+                    problems.append(QStringLiteral("\"PageAliases\" entry %1 must be a non-empty string with no "
+                                                   "control characters")
+                                        .arg(alias));
+                    continue;
+                }
+                metadata.pageAliases.insert(alias, target);
+            }
+        }
+    }
 
     if (errors) {
         errors->append(problems);

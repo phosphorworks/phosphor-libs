@@ -3,6 +3,8 @@
 
 #include "PhosphorControl/ModuleContext.h"
 
+#include "modulemetadatakeys_p.h"
+
 #include "PhosphorControl/ApplicationController.h"
 #include "PhosphorControl/ModuleHost.h"
 #include "PhosphorControl/ISearchProvider.h"
@@ -20,6 +22,112 @@
 #include <algorithm>
 
 namespace PhosphorControl {
+
+namespace {
+
+bool recordPageAlias(const QString& alias, const QString& target, QList<QPair<QString, QString>>& out,
+                     QSet<QString>& seen, QStringList& errors)
+{
+    if (alias.isEmpty() || ModuleMetadataKeys::hasControlCharacter(alias)) {
+        errors.append(QStringLiteral("registered an empty or invalid page alias"));
+        return false;
+    }
+    if (target.isEmpty() || ModuleMetadataKeys::hasControlCharacter(target)) {
+        errors.append(QStringLiteral("registered page alias %1 with an empty or invalid target").arg(alias));
+        return false;
+    }
+    if (seen.contains(alias)) {
+        errors.append(QStringLiteral("registered page alias %1 twice").arg(alias));
+        return false;
+    }
+    seen.insert(alias);
+    out.append({alias, target});
+    return true;
+}
+
+bool recordPageAliases(const QHash<QString, QString>& aliases, QList<QPair<QString, QString>>& out, QSet<QString>& seen,
+                       QStringList& errors)
+{
+    QStringList keys = aliases.keys();
+    std::sort(keys.begin(), keys.end());
+    bool allOk = true;
+    for (const QString& alias : std::as_const(keys)) {
+        if (!recordPageAlias(alias, aliases.value(alias), out, seen, errors)) {
+            allOk = false;
+        }
+    }
+    return allOk;
+}
+
+bool recordShortcutEntry(const ShortcutReferenceEntry& entry, QList<ShortcutReferenceEntry>& out, QStringList& errors)
+{
+    if (entry.action.trimmed().isEmpty()) {
+        errors.append(QStringLiteral("registered a shortcut reference entry with no action description"));
+        return false;
+    }
+    out.append(entry);
+    return true;
+}
+
+bool recordReleaseNotes(const ReleaseNotesSource& source, std::optional<ReleaseNotesSource>& out, QStringList& errors)
+{
+    if (out.has_value()) {
+        errors.append(QStringLiteral("registered release notes twice"));
+        return false;
+    }
+    if (!ModuleMetadataKeys::isValidReleaseNotesPath(source.releaseFilePath)) {
+        errors.append(QStringLiteral("registered release notes with an invalid path %1").arg(source.releaseFilePath));
+        return false;
+    }
+    if (!source.appDirectory.isEmpty() && !ModuleMetadataKeys::isValidAppDirectory(source.appDirectory)) {
+        errors.append(
+            QStringLiteral("registered release notes with an invalid app directory %1").arg(source.appDirectory));
+        return false;
+    }
+    if (!source.appVersion.isEmpty() && !ModuleMetadataKeys::isValidSemVer(source.appVersion)) {
+        errors.append(QStringLiteral("registered release notes with an invalid version %1").arg(source.appVersion));
+        return false;
+    }
+    if (!source.stateFilePath.isEmpty() && !ModuleMetadataKeys::isValidReleaseNotesStatePath(source.stateFilePath)) {
+        errors.append(
+            QStringLiteral("registered release notes with an invalid state file path %1").arg(source.stateFilePath));
+        return false;
+    }
+    if (!source.issuesUrl.isEmpty() && !ModuleMetadataKeys::isValidIssuesUrl(source.issuesUrl)) {
+        errors.append(QStringLiteral("registered release notes with an invalid issues URL %1").arg(source.issuesUrl));
+        return false;
+    }
+    if (!source.stateFilePath.isEmpty()) {
+        if (!QDir::isAbsolutePath(source.stateFilePath) || source.stateFilePath.startsWith(QLatin1Char(':'))
+            || ModuleMetadataKeys::hasControlCharacter(source.stateFilePath)) {
+            errors.append(QStringLiteral("registered release notes with an invalid state file path %1")
+                              .arg(source.stateFilePath));
+            return false;
+        }
+    }
+    out = source;
+    return true;
+}
+
+bool recordNotice(Notice* notice, QList<QPointer<Notice>>& out, QStringList& errors)
+{
+    if (!notice) {
+        errors.append(QStringLiteral("registered a null notice"));
+        return false;
+    }
+    if (out.contains(QPointer<Notice>(notice))) {
+        errors.append(QStringLiteral("registered a notice twice"));
+        return false;
+    }
+    if (notice->thread() != QThread::currentThread()) {
+        errors.append(QStringLiteral("registered a notice that lives in another thread"));
+        return false;
+    }
+    out.append(notice);
+    return true;
+}
+
+} // namespace
 
 ModuleContext::ModuleContext(ModuleHost* host, const ModuleMetadata& metadata)
     : m_host(host)
@@ -235,20 +343,7 @@ bool ModuleContext::setPageToggle(const QString& localPageId, PageToggle* toggle
 
 bool ModuleContext::registerNotice(Notice* notice)
 {
-    if (!notice) {
-        m_errors.append(QStringLiteral("registered a null notice"));
-        return false;
-    }
-    if (m_notices.contains(QPointer<Notice>(notice))) {
-        m_errors.append(QStringLiteral("registered a notice twice"));
-        return false;
-    }
-    if (notice->thread() != QThread::currentThread()) {
-        m_errors.append(QStringLiteral("registered a notice that lives in another thread"));
-        return false;
-    }
-    m_notices.append(notice);
-    return true;
+    return recordNotice(notice, m_notices, m_errors);
 }
 
 bool ModuleContext::setUnsavedChangesMessage(Notice* message)
@@ -293,6 +388,79 @@ bool ModuleContext::setSidebarHeader(const QUrl& qmlSource, QObject* object)
     }
     m_sidebarHeader = SidebarHeaderRegistration{qmlSource, object, object != nullptr};
     return true;
+}
+
+bool ModuleContext::recordHeaderControl(const QUrl& qmlSource, QObject* object, int order,
+                                        QList<HeaderControlRegistration>& out, QStringList& errors)
+{
+    if (qmlSource.isEmpty() || !qmlSource.isValid()) {
+        errors.append(QStringLiteral("registered a header control with no valid QML source"));
+        return false;
+    }
+    if (qmlSource.isRelative()) {
+        errors.append(QStringLiteral("registered a header control whose QML source %1 is not an absolute URL")
+                          .arg(qmlSource.toString()));
+        return false;
+    }
+    if (object && object->thread() != QThread::currentThread()) {
+        errors.append(QStringLiteral("registered a header control whose object lives in another thread"));
+        return false;
+    }
+    out.append(HeaderControlRegistration{qmlSource, object, object != nullptr, order});
+    return true;
+}
+
+bool ModuleContext::recordShortcutProvider(IShortcutReferenceProvider* provider,
+                                           QList<ShortcutProviderRegistration>& out, QStringList& errors)
+{
+    if (!provider) {
+        errors.append(QStringLiteral("registered a null shortcut reference provider"));
+        return false;
+    }
+    const bool duplicate = std::any_of(out.cbegin(), out.cend(), [provider](const ShortcutProviderRegistration& reg) {
+        return reg.provider == provider;
+    });
+    if (duplicate) {
+        errors.append(QStringLiteral("registered a shortcut reference provider twice"));
+        return false;
+    }
+    QObject* const object = dynamic_cast<QObject*>(provider);
+    if (object && object->thread() != QThread::currentThread()) {
+        errors.append(QStringLiteral("registered a shortcut reference provider that lives in another thread"));
+        return false;
+    }
+    out.append(ShortcutProviderRegistration{provider, object, object != nullptr});
+    return true;
+}
+
+bool ModuleContext::registerHeaderControl(const QUrl& qmlSource, QObject* object, int order)
+{
+    return recordHeaderControl(qmlSource, object, order, m_headerControls, m_errors);
+}
+
+bool ModuleContext::registerPageAlias(const QString& alias, const QString& target)
+{
+    return recordPageAlias(alias, target, m_pageAliases, m_registeredAliases, m_errors);
+}
+
+bool ModuleContext::registerPageAliases(const QHash<QString, QString>& aliases)
+{
+    return recordPageAliases(aliases, m_pageAliases, m_registeredAliases, m_errors);
+}
+
+bool ModuleContext::registerShortcutReference(const ShortcutReferenceEntry& entry)
+{
+    return recordShortcutEntry(entry, m_shortcutEntries, m_errors);
+}
+
+bool ModuleContext::registerShortcutReferenceProvider(IShortcutReferenceProvider* provider)
+{
+    return recordShortcutProvider(provider, m_shortcutProviders, m_errors);
+}
+
+bool ModuleContext::registerReleaseNotes(const ReleaseNotesSource& source)
+{
+    return recordReleaseNotes(source, m_releaseNotes, m_errors);
 }
 
 bool ModuleContext::registerExtension(const QString& localExtensionId, StagingDomain* domain, const QUrl& qmlSource)
@@ -393,29 +561,111 @@ bool ModuleContext::addSearchProvider(ISearchProvider* provider, SearchProviderN
     return true;
 }
 
-PhosphorConfig::IBackend* ModuleContext::configBackend(const QString& path, const ConfigBackendFactory& create)
+PhosphorConfig::IBackend* ModuleContext::openConfigBackend(ModuleHost* host, const QString& path,
+                                                           const ConfigBackendFactory& create, QStringList& errors)
 {
     if (!QDir::isAbsolutePath(path)) {
-        m_errors.append(QStringLiteral("opened config file %1, which is not an absolute path").arg(path));
+        errors.append(QStringLiteral("opened config file %1, which is not an absolute path").arg(path));
         return nullptr;
     }
     // QDir::isAbsolutePath also passes a Qt resource path, which no backend
     // can write, and a path that ends in a separator, `.` or `..`, which
     // names a directory.
     if (path.startsWith(QLatin1Char(':'))) {
-        m_errors.append(QStringLiteral("opened config file %1, which is a Qt resource path").arg(path));
+        errors.append(QStringLiteral("opened config file %1, which is a Qt resource path").arg(path));
         return nullptr;
     }
     const QString fileName = QFileInfo(path).fileName();
     if (fileName.isEmpty() || fileName == QLatin1String(".") || fileName == QLatin1String("..")) {
-        m_errors.append(QStringLiteral("opened config file %1, which has no file name").arg(path));
+        errors.append(QStringLiteral("opened config file %1, which has no file name").arg(path));
         return nullptr;
     }
-    PhosphorConfig::IBackend* const backend = m_host->sharedConfigBackend(path, create);
+    PhosphorConfig::IBackend* const backend = host->sharedConfigBackend(path, create);
     if (!backend) {
-        m_errors.append(QStringLiteral("could not open config file %1").arg(path));
+        errors.append(QStringLiteral("could not open config file %1").arg(path));
     }
     return backend;
+}
+
+PhosphorConfig::IBackend* ModuleContext::configBackend(const QString& path, const ConfigBackendFactory& create)
+{
+    return openConfigBackend(m_host, path, create, m_errors);
+}
+
+ModulePrepareContext::ModulePrepareContext(ModuleHost* host, const ModuleMetadata& metadata)
+    : m_host(host)
+    , m_metadata(metadata)
+{
+}
+
+QString ModulePrepareContext::moduleId() const
+{
+    return m_metadata.id;
+}
+
+const ModuleMetadata& ModulePrepareContext::metadata() const
+{
+    return m_metadata;
+}
+
+QString ModulePrepareContext::pageId(const QString& localPageId) const
+{
+    return ModuleHost::pageId(m_metadata.id, localPageId);
+}
+
+ApplicationController* ModulePrepareContext::application() const
+{
+    return m_host->m_controller.data();
+}
+
+bool ModulePrepareContext::isPrimaryModule() const
+{
+    return !m_metadata.id.isEmpty() && m_host->m_primaryModule == m_metadata.id;
+}
+
+bool ModulePrepareContext::registerHeaderControl(const QUrl& qmlSource, QObject* object, int order)
+{
+    return ModuleContext::recordHeaderControl(qmlSource, object, order, m_headerControls, m_errors);
+}
+
+bool ModulePrepareContext::registerPageAlias(const QString& alias, const QString& target)
+{
+    return recordPageAlias(alias, target, m_pageAliases, m_registeredAliases, m_errors);
+}
+
+bool ModulePrepareContext::registerPageAliases(const QHash<QString, QString>& aliases)
+{
+    return recordPageAliases(aliases, m_pageAliases, m_registeredAliases, m_errors);
+}
+
+bool ModulePrepareContext::registerShortcutReference(const ShortcutReferenceEntry& entry)
+{
+    return recordShortcutEntry(entry, m_shortcutEntries, m_errors);
+}
+
+bool ModulePrepareContext::registerShortcutReferenceProvider(IShortcutReferenceProvider* provider)
+{
+    return ModuleContext::recordShortcutProvider(provider, m_shortcutProviders, m_errors);
+}
+
+bool ModulePrepareContext::registerReleaseNotes(const ReleaseNotesSource& source)
+{
+    return recordReleaseNotes(source, m_releaseNotes, m_errors);
+}
+
+bool ModulePrepareContext::registerNotice(Notice* notice)
+{
+    return recordNotice(notice, m_notices, m_errors);
+}
+
+PhosphorConfig::IBackend* ModulePrepareContext::configBackend(const QString& path, const ConfigBackendFactory& create)
+{
+    return ModuleContext::openConfigBackend(m_host, path, create, m_errors);
+}
+
+void ModulePrepareContext::reportError(const QString& reason)
+{
+    m_errors.append(reason.trimmed().isEmpty() ? QStringLiteral("module preparation failed") : reason.trimmed());
 }
 
 } // namespace PhosphorControl

@@ -69,8 +69,22 @@ class PHOSPHORCONTROL_EXPORT ApplicationController : public QObject
     Q_PROPERTY(QString unsavedChangesMessage READ unsavedChangesMessage NOTIFY unsavedChangesMessageChanged)
     Q_PROPERTY(QUrl sidebarHeaderSource READ sidebarHeaderSource NOTIFY sidebarHeaderChanged)
     Q_PROPERTY(QObject* sidebarHeaderObject READ sidebarHeaderObject NOTIFY sidebarHeaderChanged)
+    Q_PROPERTY(QVariantList headerControls READ headerControlsData NOTIFY headerControlsChanged)
 
 public:
+    /// A QML control contributed to the trailing area of the window's header
+    /// bar (SettingsAppWindow).
+    struct HeaderControl
+    {
+        QString moduleId;
+        QUrl qmlSource;
+        /// Optional context object passed as `headerObject` to the QML
+        /// component. Null when none was given.
+        QObject* object = nullptr;
+        int order = 0;
+
+        bool operator==(const HeaderControl&) const = default;
+    };
     explicit ApplicationController(QObject* parent = nullptr);
     ~ApplicationController() override;
 
@@ -315,6 +329,9 @@ public:
     /// already and one from another thread. A notice with no QObject parent is
     /// adopted. A notice that is destroyed leaves the list.
     bool addNotice(Notice* notice);
+    /// Remove @p notice from the window's banner list. Returns true when
+    /// @p notice was present and removed.
+    bool removeNotice(Notice* notice);
     /// The notices addNotice() added that are still there, in their order,
     /// with an empty text or not.
     [[nodiscard]] QList<Notice*> notices() const;
@@ -359,6 +376,29 @@ public:
     /// The object of the sidebar header, or null when there is none or it was
     /// destroyed.
     [[nodiscard]] QObject* sidebarHeaderObject() const;
+
+    /// Add a QML control to the trailing area of the window's header bar
+    /// (SettingsAppWindow). When @p object is non-null, the component is
+    /// created with @p object as its `headerObject` initial property (so it
+    /// may declare `required property QtObject headerObject`). When @p object
+    /// is null, `headerObject` is assigned only if declared. `settingsApp` is
+    /// assigned if declared. Controls sort by @p order ascending, then
+    /// @p moduleId, then registration order.
+    ///
+    /// Returns false, with a warning, for an empty, invalid or relative
+    /// @p qmlSource, or an @p object or @p owner from another thread. An
+    /// @p object with no QObject parent is adopted. When a non-null @p object
+    /// or @p owner is destroyed, the entry is pruned on a queued turn. Until
+    /// that turn runs, QML bindings on `headerObject` can briefly see null.
+    bool addHeaderControl(const QString& moduleId, const QUrl& qmlSource, QObject* object = nullptr, int order = 0,
+                          QObject* owner = nullptr);
+    /// Remove header controls registered for @p moduleId (and matching @p owner
+    /// when non-null).
+    void removeHeaderControls(const QString& moduleId, const QObject* owner = nullptr);
+    /// Remove every header control registered with @p owner.
+    void removeHeaderControlsForOwner(const QObject* owner);
+    [[nodiscard]] QList<HeaderControl> headerControls() const;
+    [[nodiscard]] QVariantList headerControlsData() const;
 
 public Q_SLOTS:
     void applyAll();
@@ -447,6 +487,7 @@ Q_SIGNALS:
     /// A page got, lost or changed its switch (setPageToggle).
     void pageTogglesChanged();
     void sidebarHeaderChanged();
+    void headerControlsChanged();
 
 private Q_SLOTS:
     void onDomainDirtyChanged();
@@ -489,6 +530,7 @@ private:
     void pruneUnsavedChangesMessages();
     void prunePageToggles();
     void pruneSidebarHeader();
+    void pruneHeaderControls();
 
     void trackDomain(StagingDomain* domain);
     void untrackDomain(StagingDomain* domain);
@@ -641,6 +683,19 @@ private:
     /// consumer-facing tuning.
     static constexpr int DefaultAsyncBatchTimeoutMs = 60'000;
     int m_asyncBatchTimeoutMs = DefaultAsyncBatchTimeoutMs;
+    struct HeaderControlEntry
+    {
+        QString moduleId;
+        QUrl qmlSource;
+        QPointer<QObject> object;
+        bool hasObject = false;
+        int order = 0;
+        QPointer<QObject> owner;
+        bool hasOwner = false;
+        quint64 sequence = 0;
+    };
+    QList<HeaderControlEntry> m_headerControls;
+    quint64 m_headerControlSequence = 0;
 };
 
 } // namespace PhosphorControl

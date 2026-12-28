@@ -7,6 +7,7 @@
 #include <PhosphorControl/ConfigPageController.h>
 #include <PhosphorControl/ExtensionSlotModel.h>
 #include <PhosphorControl/LocalizedContext.h>
+#include <PhosphorControl/ModuleHost.h>
 #include <PhosphorControl/ModulePlaceholderPage.h>
 #include <PhosphorControl/ModuleReleaseNotes.h>
 #include <PhosphorControl/Notice.h>
@@ -54,6 +55,14 @@ struct LocalizedContextForeign
     Q_GADGET
     QML_FOREIGN(PhosphorControl::LocalizedContext)
     QML_NAMED_ELEMENT(LocalizedContext)
+};
+
+struct ModuleHostForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::ModuleHost)
+    QML_NAMED_ELEMENT(ModuleHost)
+    QML_UNCREATABLE("ModuleHost is created in C++ with an ApplicationController.")
 };
 
 struct ModulePlaceholderPageForeign

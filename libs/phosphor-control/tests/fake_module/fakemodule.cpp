@@ -141,6 +141,20 @@
 //      what passed its checks
 //  72  register every page like 0, but omit the page missing and do not
 //      register it
+//  73  implements IControlModulePrepare: records "prepare:<id>" in
+//      fakeOrder, registers a header control (with object), runtime page
+//      aliases, static + dynamic shortcut references, a notice, and optional
+//      release notes from FAKE_RELEASE_NOTES_PATH. registerInto records
+//      "register:<id>" in fakeOrder and registers pages like 0
+//  74  records "register:<id>" in fakeOrder and registers pages like 0
+//  75  implements IControlModulePrepare: registers host items in prepare()
+//      then calls context.reportError("prepare boom")
+//  76  implements IControlModulePrepare: registers a relative header control
+//      URL in prepare()
+//  77  registers a header control (null object), runtime page/anchor aliases,
+//      a static shortcut entry and a QObject shortcut provider in registerInto
+//  78  registers release notes from FAKE_RELEASE_NOTES_PATH in registerInto
+//  79  registers a header control with a missing QML file in registerInto
 //
 // Every mode but 58 registers no group page.
 //
@@ -170,6 +184,7 @@
 #include <PhosphorControl/Notice.h>
 #include <PhosphorControl/PageController.h>
 #include <PhosphorControl/PageToggle.h>
+#include <PhosphorControl/ShortcutReference.h>
 #include <PhosphorControl/StagingDomain.h>
 
 #include <PhosphorConfig/IBackend.h>
@@ -191,7 +206,7 @@
 #include <utility>
 
 static_assert((FAKE_MODE >= 0 && FAKE_MODE <= 10) || (FAKE_MODE >= 12 && FAKE_MODE <= 14)
-                  || (FAKE_MODE >= 16 && FAKE_MODE <= 72),
+                  || (FAKE_MODE >= 16 && FAKE_MODE <= 79),
               "FAKE_MODE must be one of the modes listed above");
 
 #if FAKE_MODE == 44
@@ -460,6 +475,37 @@ public:
     }
 };
 
+class FakeShortcutProvider : public QObject, public PhosphorControl::IShortcutReferenceProvider
+{
+    Q_OBJECT
+public:
+    FakeShortcutProvider(QString propName, QString action, int order, QObject* parent)
+        : QObject(parent)
+        , m_propName(std::move(propName))
+        , m_action(std::move(action))
+        , m_order(order)
+    {
+    }
+
+    QList<PhosphorControl::ShortcutReferenceEntry> shortcutReferences() const override
+    {
+        const QString key = qApp->property(m_propName.toUtf8().constData()).toString();
+        return {PhosphorControl::ShortcutReferenceEntry{QString(), key, m_action, m_order}};
+    }
+
+private:
+    QString m_propName;
+    QString m_action;
+    int m_order = 0;
+};
+
+void recordOrder(const QString& entry)
+{
+    QStringList order = qApp->property("fakeOrder").toStringList();
+    order.append(entry);
+    qApp->setProperty("fakeOrder", order);
+}
+
 // The backend the config modes make, which counts its destructions in the
 // application property fakeConfigBackendsDestroyed, so a test sees when the
 // host or the ApplicationController lets go of one.
@@ -492,6 +538,58 @@ std::unique_ptr<PhosphorConfig::IBackend> makeConfigBackend(const QString& file)
 
 } // namespace
 
+#if FAKE_MODE == 73 || FAKE_MODE == 75 || FAKE_MODE == 76
+class FakeControlModule : public QObject,
+                          public PhosphorControl::IControlModule,
+                          public PhosphorControl::IControlModulePrepare
+{
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID PhosphorControlModule_iid FILE "module_metadata.json")
+    Q_INTERFACES(PhosphorControl::IControlModule PhosphorControl::IControlModulePrepare)
+
+public:
+    void prepare(PhosphorControl::ModulePrepareContext& context) override
+    {
+        recordOrder(QStringLiteral("prepare:") + context.moduleId());
+        if (FAKE_MODE == 76) {
+            context.registerHeaderControl(QUrl(QStringLiteral("Header.qml")), nullptr, 0);
+            return;
+        }
+        auto* const headerObj = new QObject(this);
+        headerObj->setObjectName(QStringLiteral("header-") + context.moduleId());
+        const QByteArray prop = QStringLiteral("fakeHeaderControl_%1").arg(context.moduleId()).toUtf8();
+        qApp->setProperty(prop.constData(), QVariant::fromValue<QObject*>(headerObj));
+        const int order =
+            qApp->property(QStringLiteral("fakeHeaderOrder_%1").arg(context.moduleId()).toUtf8().constData()).toInt();
+        context.registerHeaderControl(QUrl(QStringLiteral("qrc:/fake/Page.qml")), headerObj, order);
+        context.registerPageAlias(QStringLiteral("rt-") + context.moduleId(),
+                                  context.pageId(QStringLiteral("general")));
+        context.registerPageAlias(QStringLiteral("shared-rt"), context.pageId(QStringLiteral("general")));
+        context.registerShortcutReference(PhosphorControl::ShortcutReferenceEntry{
+            QString(), QStringLiteral("Meta+1"), QStringLiteral("Static action %1").arg(context.moduleId()), 10});
+        if (!m_shortcutProvider) {
+            m_shortcutProvider =
+                new FakeShortcutProvider(QStringLiteral("fakeShortcutKey_") + context.moduleId(),
+                                         QStringLiteral("Dynamic action %1").arg(context.moduleId()), 5, this);
+        }
+        context.registerShortcutReferenceProvider(m_shortcutProvider.data());
+        auto* const notice = new PhosphorControl::Notice(this);
+        notice->setText(QStringLiteral("Prepared %1").arg(context.moduleId()));
+        context.registerNotice(notice);
+        const QString notesPath = qEnvironmentVariable("FAKE_RELEASE_NOTES_PATH");
+        if (!notesPath.isEmpty()) {
+            PhosphorControl::ReleaseNotesSource notes;
+            notes.releaseFilePath = notesPath;
+            notes.stateFilePath = qEnvironmentVariable("FAKE_RELEASE_STATE_PATH");
+            notes.appVersion = qEnvironmentVariable("FAKE_RELEASE_VERSION");
+            notes.issuesUrl = qEnvironmentVariable("FAKE_RELEASE_ISSUES_URL");
+            context.registerReleaseNotes(notes);
+        }
+        if (FAKE_MODE == 75) {
+            context.reportError(QStringLiteral("prepare boom"));
+        }
+    }
+#else
 class FakeControlModule : public QObject, public PhosphorControl::IControlModule
 {
     Q_OBJECT
@@ -499,8 +597,12 @@ class FakeControlModule : public QObject, public PhosphorControl::IControlModule
     Q_INTERFACES(PhosphorControl::IControlModule)
 
 public:
+#endif
     void registerInto(PhosphorControl::ModuleContext& context) override
     {
+        if (FAKE_MODE == 73 || FAKE_MODE == 74) {
+            recordOrder(QStringLiteral("register:") + context.moduleId());
+        }
 #if FAKE_MODE == 44
         // Never reached: the library this call is in does not load.
         if (phosphor_control_test_missing_function() != 0) {
@@ -889,6 +991,31 @@ public:
             context.registerExtension(QStringLiteral("undeclared"), new FakeDomain(this), sectionSource);
             context.registerExtension(extensions.first().id, new FakeDomain(this), sectionSource);
         }
+        if (FAKE_MODE == 77) {
+            context.registerHeaderControl(QUrl(QStringLiteral("qrc:/fake/Page.qml")), nullptr, 5);
+            context.registerPageAliases({
+                {QStringLiteral("load-alias"), context.pageId(QStringLiteral("general"))},
+                {QStringLiteral("load-alias#sec"),
+                 context.pageId(QStringLiteral("general")) + QStringLiteral("#custom:sec")},
+            });
+            context.registerShortcutReference(PhosphorControl::ShortcutReferenceEntry{
+                QStringLiteral("Custom"), QStringLiteral("Ctrl+K"), QStringLiteral("Run action"), 1});
+            auto* const dyn = new FakeShortcutProvider(QStringLiteral("fakeShortcutKey_load"),
+                                                       QStringLiteral("Loaded dynamic"), 2, this);
+            qApp->setProperty("fakeShortcutProviderObject", QVariant::fromValue<QObject*>(dyn));
+            context.registerShortcutReferenceProvider(dyn);
+        }
+        if (FAKE_MODE == 78) {
+            PhosphorControl::ReleaseNotesSource notes;
+            notes.releaseFilePath = qEnvironmentVariable("FAKE_RELEASE_NOTES_PATH");
+            notes.stateFilePath = qEnvironmentVariable("FAKE_RELEASE_STATE_PATH");
+            notes.appVersion = qEnvironmentVariable("FAKE_RELEASE_VERSION");
+            notes.issuesUrl = qEnvironmentVariable("FAKE_RELEASE_ISSUES_URL");
+            context.registerReleaseNotes(notes);
+        }
+        if (FAKE_MODE == 79) {
+            context.registerHeaderControl(QUrl(QStringLiteral("qrc:/fake/MissingHeaderControl.qml")), nullptr, 0);
+        }
     }
 
 private:
@@ -896,6 +1023,7 @@ private:
     QPointer<ObjectProvider> m_objectProvider;
     std::unique_ptr<DynamicProvider> m_dynamicProvider;
     QPointer<PhosphorControl::SearchProviderNotifier> m_notifier;
+    QPointer<FakeShortcutProvider> m_shortcutProvider;
 };
 
 #include "fakemodule.moc"

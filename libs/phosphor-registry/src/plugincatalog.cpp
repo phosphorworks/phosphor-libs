@@ -499,7 +499,9 @@ PluginCatalog::Vetted PluginCatalog::vet(const QString& filePath, PluginOrigin o
     const int builtMajor = (builtAgainst >> 16) & 0xff;
     const int builtMinor = (builtAgainst >> 8) & 0xff;
     if (builtAgainst < 0 || builtMajor != running.majorVersion() || builtMinor > running.minorVersion()) {
-        return refuse(QString(),
+        const QJsonObject own = pluginMetaData.value(MetaDataKey).toObject();
+        const QString candidateId = own.value(IdKey).toString();
+        return refuse(isValidName(candidateId) ? candidateId : QString(),
                       QStringLiteral("it is built against Qt %1.%2, and this process runs Qt %3.%4")
                           .arg(builtMajor)
                           .arg(builtMinor)

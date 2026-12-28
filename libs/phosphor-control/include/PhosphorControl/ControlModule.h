@@ -7,6 +7,7 @@
 namespace PhosphorControl {
 
 class ModuleContext;
+class ModulePrepareContext;
 
 /// The `ApiVersion` a control module's metadata declares, and the version the
 /// PhosphorControlModule_iid below ends in. Both change together.
@@ -49,9 +50,39 @@ public:
     virtual void registerInto(ModuleContext& context) = 0;
 };
 
+/// Optional pre-load interface for a control module that must prepare the host
+/// process before sibling modules initialize.
+///
+/// Implement this interface alongside IControlModule and declare
+/// `"Prepare": true` in the module's metadata (optionally with
+/// `"PrepareOrder"` to order multiple preparing modules). ModuleHost runs
+/// prepare() across every preparing module in deterministic order during
+/// start(), before any module's registerInto() runs.
+///
+/// Keeping this as a separate Qt interface preserves full binary compatibility
+/// with ControlModuleApiVersion 1 modules that only implement IControlModule.
+class IControlModulePrepare
+{
+public:
+    virtual ~IControlModulePrepare() = default;
+
+    /// Prepare the host process before sibling modules initialize. Runs on the
+    /// GUI thread. Must not throw.
+    ///
+    /// Registrations made into @p context (header controls, page aliases,
+    /// shortcut references, release notes, notices) take effect once prepare()
+    /// returns with no errors. When anything fails or reportError() is called,
+    /// nothing registered into @p context is kept and the module fails.
+    virtual void prepare(ModulePrepareContext& context) = 0;
+};
+
 } // namespace PhosphorControl
 
 /// The interface id of a control module. Its last component is
 /// PhosphorControl::ControlModuleApiVersion.
 #define PhosphorControlModule_iid "org.phosphor_works.PhosphorControl.Module/1"
 Q_DECLARE_INTERFACE(PhosphorControl::IControlModule, PhosphorControlModule_iid)
+
+/// The interface id of the optional control module preparation phase.
+#define PhosphorControlModulePrepare_iid "org.phosphor_works.PhosphorControl.ModulePrepare/1"
+Q_DECLARE_INTERFACE(PhosphorControl::IControlModulePrepare, PhosphorControlModulePrepare_iid)
