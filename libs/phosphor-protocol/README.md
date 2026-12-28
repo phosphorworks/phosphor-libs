@@ -95,8 +95,6 @@ const QString interface(Service::Interface::Overlay);
 
 ## See also
 
-- [`phosphor-screens`](../phosphor-screens/README.md): `ScreenResolver` uses the `.Screen` service constants as its
-  default endpoint.
 - [`phosphor-snap-engine`](https://github.com/phosphorworks/phosphor-engine-libs/blob/main/libs/phosphor-snap-engine/README.md):
   the navigation result types (`MoveTargetResult`, `FocusTargetResult`, etc.) come from `NavigationTypes.h`. The
   snap engine links them without QtDBus through `PhosphorProtocol::Types`.

@@ -183,7 +183,7 @@ add_subdirectory(libs/phosphor-channel)     # ordered byte frames between two pr
 add_subdirectory(libs/phosphor-identity)    # stable cross-process window identity (composite ids, app-id matching)
 add_subdirectory(libs/phosphor-paths)       # where every Phosphor app's files live (the phosphor-works folder, app dirs, one-time tree moves) - Core-only
 add_subdirectory(libs/phosphor-dbus)        # generic, service-agnostic D-Bus client utilities (Client, HasDBusStreaming)
-add_subdirectory(libs/phosphor-protocol)    # D-Bus wire types and service constants, needed by phosphor-screens (Resolver endpoint defaults)
+add_subdirectory(libs/phosphor-protocol)    # D-Bus wire types and service constants
 add_subdirectory(libs/phosphor-fsloader)    # filesystem-backed loader scaffolding (WatchedDirectorySet, WatchedFileSet, FileLock, DirectoryLoader) - Core-only, needed by phosphor-rules and phosphor-config
 # phosphor-registry: generic Registry<T> + 5 factory interfaces + plugin/metadata
 # loaders. Unconditional (third-party hosts + demos consume it without the shell).

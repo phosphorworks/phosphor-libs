@@ -15,7 +15,6 @@
 #include <PhosphorScreens/Manager.h>
 #include <PhosphorScreens/NoOpPanelSource.h>
 #include <PhosphorScreens/PlasmaPanelSource.h>
-#include <PhosphorScreens/Resolver.h>
 #include <PhosphorScreens/ScreenIdentity.h>
 #include <PhosphorScreens/Swapper.h>
 #include <PhosphorScreens/VirtualScreen.h>
