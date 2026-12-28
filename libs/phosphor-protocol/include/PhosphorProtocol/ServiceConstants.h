@@ -15,9 +15,9 @@ namespace PhosphorProtocol::Service {
 /**
  * @brief The name and the object path of the placement service
  *
- * The defaults of a ScreenResolver endpoint. The interface names are in the
- * Interface namespace below. A placement transport uses them to name the group
- * of a call, also where no call goes over D-Bus.
+ * No transport uses these two now. The interface names are in the Interface
+ * namespace below. A placement transport names the group of a call with an
+ * interface name, also where no call goes over D-Bus.
  */
 inline constexpr QLatin1String Name("org.phosphor_works.Placement");
 inline constexpr QLatin1String ObjectPath("/org/phosphor_works/Placement");
@@ -947,12 +947,9 @@ inline constexpr int MinPeerApiVersion = 11;
 // on. A narrower one would send answers the engine discards as the offer.
 inline constexpr int CommittedSizeTolerancePx = 1;
 
-// How long a caller waits for a short answer of the daemon. The
-// phosphor-screens Resolver takes it as the default limit of its blocking
-// D-Bus call. Qt's default is 25 seconds, long enough to freeze the UI for
-// tens of seconds if the other side is busy. The KWin effect's TilingHandler
-// passes it as the reply timeout of asynchronous calls, so a watcher on a
-// daemon that never answers is released after it.
+// How long a caller waits for a short answer of the daemon. The KWin effect's
+// TilingHandler passes it as the reply timeout of asynchronous calls, so a
+// watcher on a daemon that never answers is released after it.
 inline constexpr int SyncCallTimeoutMs = 500;
 
 // Limit for a call that asks whether the daemon is ready. The transport of the

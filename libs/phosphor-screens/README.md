@@ -4,7 +4,7 @@
 # phosphor-screens
 
 phosphor-screens tracks physical and virtual screen topology and panel reservations. It also supplies a D-Bus client for
-Plasma panel queries and a screen-ID resolver.
+Plasma panel queries.
 
 ## Responsibility
 
@@ -14,15 +14,13 @@ The library maps a cursor position to the screen ID that the next event goes to.
 - User-defined virtual sub-regions in each physical screen.
 - Panel reservations from taskbars, docks and status bars, which take part of the usable geometry.
 
-It keeps topology state and panel queries compositor-agnostic, and resolves cursor positions against a placement service
-or Qt fallback.
+It keeps topology state and panel queries compositor-agnostic.
 
 ## Key types
 
 | Type | Purpose |
 |------|---------|
 | `PhosphorScreens::ScreenManager`      | Physical and virtual topology state, with change signals when screens come and go. |
-| `PhosphorScreens::ScreenResolver`     | Point-to-screen lookup that accepts an optional D-Bus endpoint override. |
 | `PhosphorScreens::IPanelSource`       | Pluggable panel-reservation source for each desktop (Plasma, GNOME, wlr). |
 | `PhosphorScreens::PlasmaPanelSource`  | Bundled `IPanelSource` for `org.kde.plasmashell` reservations. |
 | `PhosphorScreens::VirtualScreenDef`   | One rectangular sub-region of a physical screen with its own screen ID. |
@@ -50,9 +48,6 @@ const QString screenId = manager.effectiveScreenAt(QCursor::pos());
 const QRect usable = manager.screenAvailableGeometry(screenId);
 ```
 
-A process that does not own a `ScreenManager` can ask a D-Bus service with `ScreenResolver::effectiveScreenAt(pos)`.
-If the service is not on the bus, it falls back to Qt.
-
 ## Targets
 
 The library has three targets, so that the screen-topology core does not bring QtDBus into pure-compute consumers.
@@ -61,7 +56,7 @@ The library has three targets, so that the screen-topology core does not bring Q
 |--------------|-------|-----------|
 | `PhosphorScreens::Core`            | `Qt6::Core` + `Qt6::Gui` + `PhosphorIdentity::PhosphorIdentity` (+ `PhosphorGeometry` privately) | POD-only consumers (for example phosphor-overlay) that need the topology types and identity, but never touch the bus or the live manager. |
 | `PhosphorScreens::Runtime`         | `::Core` + `Qt6::Core` + `Qt6::Gui` (+ `PhosphorWayland` privately) | Consumers that need the live `ScreenManager` (physical-screen tracking through Wayland): the daemon, the snap and tile engines, placement and zones. |
-| `PhosphorScreens::PhosphorScreens` | `::Runtime` + `PhosphorProtocol::Types` (+ `Qt6::DBus` privately) | Consumers that need the D-Bus clients (`PlasmaPanelSource`, `ScreenResolver`). |
+| `PhosphorScreens::PhosphorScreens` | `::Runtime` (+ `Qt6::DBus` privately) | Consumers that need the D-Bus client (`PlasmaPanelSource`). |
 
 ## Design notes
 
@@ -77,7 +72,7 @@ The library has three targets, so that the screen-topology core does not bring Q
   (`effectiveScreenAt()`, `screenGeometry()`, `screenAvailableGeometry()`, `physicalEdgesFor()`, `physicalScreenFor()`,
   and `pixelSize()`) allocate no heap memory. `VirtualScreenConfig::rotateRegions()` and `VirtualScreenSwapper` use
   stack buffers up to 16 virtual screens and spill to heap storage past that limit.
-- **The D-Bus clients are in a separate target.** `PlasmaPanelSource` and `ScreenResolver` live in `PhosphorScreens`.
+- **The D-Bus client is in a separate target.** `PlasmaPanelSource` lives in `PhosphorScreens`.
   The live `ScreenManager` is in `PhosphorScreens::Runtime`, and the POD topology types are in `PhosphorScreens::Core`.
   A snap or tiling engine links `::Runtime` and does not pull in QtDBus to reason about screens.
 
@@ -87,10 +82,8 @@ The library has three targets, so that the screen-topology core does not bring Q
 |--------|--------------|
 | `PhosphorScreens::Core` | `QtCore`, `QtGui`, [`phosphor-identity`](../phosphor-identity/README.md) (`VirtualScreenId` format helpers), `phosphor-geometry` (private) |
 | `PhosphorScreens::Runtime` | Also `phosphor-wayland` (private) for the live `ScreenManager` |
-| `PhosphorScreens` | Also `QtDBus` (private) and `PhosphorProtocol::Types` (for the `org.phosphor_works.Placement.Screen` service constants) |
+| `PhosphorScreens` | Also `QtDBus` (private) |
 
 ## See also
 
 - [`phosphor-identity`](../phosphor-identity/README.md): where the screen-id wire format is defined.
-- [`phosphor-protocol`](../phosphor-protocol/README.md): the `org.phosphor_works.Placement.Screen` interface name
-  comes from `ServiceConstants`.

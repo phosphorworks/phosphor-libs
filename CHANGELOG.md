@@ -256,8 +256,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - **Breaking:** phosphor-protocol: remove `ClientHelpers.h` (`daemonClient()`, the namespace `ClientHelpers` and
   `lcPhosphorProtocol()`). It called the D-Bus service of the placement, which no longer exists. For another service,
   use `PhosphorDBus::Client`. ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
+- **Breaking:** phosphor-screens: remove `ScreenResolver` and `ResolverEndpoint` (`Resolver.h`). They asked a D-Bus
+  service that no longer exists. Use `ScreenManager::effectiveScreenAt()` in the process that owns the manager.
+  `PhosphorScreens::PhosphorScreens` no longer links `PhosphorProtocol::Types`, so a consumer that needs it must link
+  it. ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - **Breaking:** phosphor-screens: remove `DBusScreenAdaptor` (`DBusScreenAdaptor.h`). `PhosphorScreens` keeps
-  `PlasmaPanelSource` and `ScreenResolver`, and now links `Qt6::DBus` privately.
+  `PlasmaPanelSource`, and now links `Qt6::DBus` privately.
   ([workspace#209](https://github.com/phosphorworks/workspace/issues/209))
 - **Breaking:** phosphor-compositor: remove `DBusPlacementTransport` (`DBusPlacementTransport.h`). Compositor hosts
   implement `IPlacementTransport` over their own IPC transport or an in-process adapter.

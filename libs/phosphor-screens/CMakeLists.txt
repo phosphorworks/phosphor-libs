@@ -19,8 +19,7 @@
 #                               Consumers that drive a ScreenManager (the
 #                               daemon, snap/tile engines, placement) link this.
 #   PhosphorScreens::PhosphorScreens
-#                             — adds the D-Bus clients: the Plasma panel source
-#                               and the resolver.
+#                             — adds the Plasma panel source, a D-Bus client.
 #                               Depends on ::Runtime + Qt6::DBus (private).
 
 cmake_minimum_required(VERSION 3.20)
@@ -89,13 +88,6 @@ endif()
 # pure-POD Core target deliberately does NOT link it.
 if(NOT TARGET PhosphorWayland::PhosphorWayland)
     find_package(PhosphorWayland CONFIG REQUIRED)
-endif()
-
-# PhosphorProtocol::Types ships the QtCore-only org.phosphor_works.Placement service /
-# object / interface constants. Resolver.h pulls them in for the default
-# endpoint — constants only, no QtDBus from this dependency.
-if(NOT TARGET PhosphorProtocol::Types)
-    find_package(PhosphorProtocol CONFIG REQUIRED)
 endif()
 
 # PhosphorGeometry ships the shared directional-neighbor selector used by
@@ -266,19 +258,17 @@ target_link_libraries(PhosphorScreensRuntime
 _phosphorscreens_target_defaults(PhosphorScreensRuntime)
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# PhosphorScreens — Plasma panel source + resolver
+# PhosphorScreens — Plasma panel source
 # ═══════════════════════════════════════════════════════════════════════════════
 
 set(phosphorscreens_public_HDRS
     include/PhosphorScreens/PhosphorScreens.h
     include/PhosphorScreens/PlasmaPanelSource.h
-    include/PhosphorScreens/Resolver.h
 )
 
 add_library(PhosphorScreens SHARED
     ${phosphorscreens_public_HDRS}
     src/plasmapanelsource.cpp
-    src/resolver.cpp
 )
 
 add_library(PhosphorScreens::PhosphorScreens ALIAS PhosphorScreens)
@@ -303,9 +293,8 @@ target_link_libraries(PhosphorScreens
         # Umbrella target re-exports Runtime (which re-exports Core) so
         # consumers of PhosphorScreens.h get the full public surface.
         PhosphorScreens::Runtime
-        PhosphorProtocol::Types  # Service::* constants in Resolver.h
     PRIVATE
-        Qt6::DBus  # PlasmaPanelSource and ScreenResolver D-Bus clients
+        Qt6::DBus  # PlasmaPanelSource
 )
 
 _phosphorscreens_target_defaults(PhosphorScreens)

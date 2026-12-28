@@ -74,7 +74,6 @@ ps_add_test(ps_test_screeninfo_variant test_screeninfo_variant.cpp)
 ps_add_test(ps_test_manager_lifecycle test_manager_lifecycle.cpp)
 ps_add_test(ps_test_screenmanager_geometry test_screenmanager_geometry.cpp FakePhysicalScreenSource.cpp FakePhysicalScreenSource.h)
 ps_add_test(ps_test_manager_virtualscreens test_manager_virtualscreens.cpp)
-ps_add_test(ps_test_resolver test_resolver.cpp)
 ps_add_test(ps_test_reservationsplit test_reservationsplit.cpp)
 # Header-only helper that lives in the library's private src/ dir.
 target_include_directories(ps_test_reservationsplit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -94,9 +93,8 @@ target_link_libraries(ps_test_screenmanager_geometry PRIVATE PhosphorScreens::Ru
 target_link_libraries(ps_test_screens_benchmark PRIVATE PhosphorScreens::Runtime)
 target_link_libraries(ps_test_screens_dod PRIVATE PhosphorScreens::Runtime)
 
-# These exercise the D-Bus clients (PlasmaPanelSource, Resolver), so they link
+# This exercises the D-Bus client (PlasmaPanelSource), so it links
 # the full PhosphorScreens target rather than the QtDBus-free core.
-target_link_libraries(ps_test_resolver PRIVATE PhosphorScreens::PhosphorScreens)
 target_link_libraries(ps_test_plasma_panel_source PRIVATE PhosphorScreens::PhosphorScreens Qt6::DBus)
 
 # Two named outputs for the tests that cannot observe anything with one.
