@@ -31,7 +31,34 @@ bool isAsciiDigit(QChar c)
     return u >= '0' && u <= '9';
 }
 
-/// "<repository> <version>" as one entry, or std::nullopt.
+bool isLowerHexDigit(QChar c)
+{
+    const ushort u = c.unicode();
+    return (u >= '0' && u <= '9') || (u >= 'a' && u <= 'f');
+}
+
+bool isValidDigest(QStringView digest)
+{
+    if (digest.size() != AbiDigestLength) {
+        return false;
+    }
+    for (const QChar c : digest) {
+        if (!isLowerHexDigit(c)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QString formatVersion(const QVersionNumber& version, const QString& digest)
+{
+    if (digest.isEmpty()) {
+        return version.toString();
+    }
+    return QStringLiteral("%1+%2").arg(version.toString(), digest);
+}
+
+/// "<repository> <version>[+<digest>]" as one entry, or std::nullopt.
 std::optional<RepositoryVersion> parseEntry(QStringView text, const QString& library)
 {
     const qsizetype spacePos = text.indexOf(QLatin1Char(' '));
@@ -44,8 +71,18 @@ std::optional<RepositoryVersion> parseEntry(QStringView text, const QString& lib
             return std::nullopt;
         }
     }
-    const QStringView verView = text.sliced(spacePos + 1);
-    if (!isAsciiDigit(verView.front()) || !isAsciiDigit(verView.back())) {
+    const QStringView tailView = text.sliced(spacePos + 1);
+    const qsizetype plusPos = tailView.indexOf(QLatin1Char('+'));
+    QStringView verView = tailView;
+    QStringView digestView;
+    if (plusPos >= 0) {
+        verView = tailView.left(plusPos);
+        digestView = tailView.sliced(plusPos + 1);
+        if (verView.isEmpty() || !isValidDigest(digestView)) {
+            return std::nullopt;
+        }
+    }
+    if (verView.isEmpty() || !isAsciiDigit(verView.front()) || !isAsciiDigit(verView.back())) {
         return std::nullopt;
     }
     for (qsizetype i = 1; i < verView.size(); ++i) {
@@ -58,11 +95,12 @@ std::optional<RepositoryVersion> parseEntry(QStringView text, const QString& lib
         }
         return std::nullopt;
     }
-    const QVersionNumber version = QVersionNumber::fromString(verView);
-    if (version.isNull()) {
+    qsizetype suffixIndex = 0;
+    const QVersionNumber version = QVersionNumber::fromString(verView, &suffixIndex);
+    if (version.isNull() || suffixIndex != verView.size()) {
         return std::nullopt;
     }
-    return RepositoryVersion{repoView.toString(), version, library};
+    return RepositoryVersion{repoView.toString(), version, library, digestView.toString()};
 }
 
 constexpr size_t alignUp(size_t value, size_t alignment)
@@ -182,7 +220,7 @@ std::optional<QList<RepositoryVersion>> parseAbiStamp(const QJsonObject& pluginM
         const std::optional<RepositoryVersion> entry = parseEntry(text, QString());
         if (!entryValue.isString() || !entry || entry->version.segmentCount() != 2) {
             return fail(QStringLiteral("its \"%1\" stamp has the entry \"%2\", which is not "
-                                       "\"<repository> <major>.<minor>\"")
+                                       "\"<repository> <major>.<minor>[+<digest>]\"")
                             .arg(key, text));
         }
         for (const RepositoryVersion& earlier : std::as_const(stamp)) {
@@ -202,11 +240,35 @@ QString abiMismatch(const QList<RepositoryVersion>& stamp, const QList<Repositor
             if (present.repository != built.repository) {
                 continue;
             }
+            const auto source = [&present]() {
+                return present.library.isEmpty() ? QStringLiteral("the program") : present.library;
+            };
             if (present.version.majorVersion() != built.version.majorVersion()
                 || present.version.minorVersion() != built.version.minorVersion()) {
                 return QStringLiteral("it is built against %1 %2, and this process has %1 %3 loaded from %4")
-                    .arg(built.repository, built.version.toString(), present.version.toString(),
-                         present.library.isEmpty() ? QStringLiteral("the program") : present.library);
+                    .arg(built.repository, formatVersion(built.version, built.digest),
+                         formatVersion(present.version, present.digest), source());
+            }
+            if (present.digest != built.digest) {
+                if (built.digest.isEmpty()) {
+                    return QStringLiteral(
+                               "it is built against %1 %2 (no digest), and this process has %1 %3 (digest %4) loaded "
+                               "from %5")
+                        .arg(built.repository, built.version.toString(), present.version.toString(), present.digest,
+                             source());
+                }
+                if (present.digest.isEmpty()) {
+                    return QStringLiteral(
+                               "it is built against %1 %2 (digest %3), and this process has %1 %4 (no digest) loaded "
+                               "from %5")
+                        .arg(built.repository, built.version.toString(), built.digest, present.version.toString(),
+                             source());
+                }
+                return QStringLiteral(
+                           "it is built against %1 %2 (digest %3), and this process has %1 %4 (digest %5) loaded from "
+                           "%6")
+                    .arg(built.repository, built.version.toString(), built.digest, present.version.toString(),
+                         present.digest, source());
             }
         }
     }

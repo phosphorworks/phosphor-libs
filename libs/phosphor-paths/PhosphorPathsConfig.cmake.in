@@ -14,4 +14,15 @@ include("${CMAKE_CURRENT_LIST_DIR}/PhosphorPathsTargets.cmake")
 # the others), for a library configured on its own against this install.
 include("${CMAKE_CURRENT_LIST_DIR}/PhosphorSuite.cmake")
 
+# Export the public-header ABI digest of this installed tree. Consumers linking
+# installed libraries can read this variable directly alongside the
+# PHOSPHOR_REPOSITORY_DIGEST target property.
+get_target_property(_phosphor_paths_repo PhosphorPaths::PhosphorPaths PHOSPHOR_REPOSITORY)
+get_target_property(_phosphor_paths_digest PhosphorPaths::PhosphorPaths PHOSPHOR_REPOSITORY_DIGEST)
+if(_phosphor_paths_repo AND _phosphor_paths_digest)
+    set(PHOSPHOR_REPO_ABI_DIGEST_${_phosphor_paths_repo} "${_phosphor_paths_digest}")
+endif()
+unset(_phosphor_paths_repo)
+unset(_phosphor_paths_digest)
+
 check_required_components(PhosphorPaths)

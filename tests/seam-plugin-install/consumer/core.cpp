@@ -3,9 +3,9 @@
 
 // A library that the seam plugin links, so the plugin needs a run path.
 
-#include <QtGlobal>
+#include "seam_consumer_core.h"
 
-Q_DECL_EXPORT int seamConsumerCore()
+int seamConsumerCore()
 {
     return 42;
 }

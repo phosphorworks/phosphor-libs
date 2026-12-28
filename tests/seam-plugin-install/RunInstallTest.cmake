@@ -23,10 +23,8 @@ run_step("install phosphor-libs" ${CMAKE_COMMAND} --install "${PHOSPHOR_BUILD_DI
 unset(ENV{DESTDIR})
 
 string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" _ "${PHOSPHOR_REPOSITORY_VERSION}")
-set(phosphor_stamp "${PHOSPHOR_REPOSITORY} ${CMAKE_MATCH_1}.${CMAKE_MATCH_2}")
-# The consumer's own project(), which consumer/CMakeLists.txt sets.
-set(consumer_stamp "SeamPluginConsumer 4.5")
-set(consumer_note "SeamPluginConsumer 4.5.6")
+set(phosphor_major_minor "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}")
+set(phosphor_stamp "${PHOSPHOR_REPOSITORY} ${phosphor_major_minor}+${PHOSPHOR_REPOSITORY_DIGEST}")
 set(consumer_prefix "/opt/seam-plugin-consumer")
 
 # The consumer's programs run with no display and no session bus: nothing
@@ -104,6 +102,8 @@ foreach(mode IN ITEMS developer embedded)
 
     # 4. The ABI stamp: the consumer's repository, and phosphor-libs from the
     #    installed package's exported target properties.
+    set(consumer_stamp "SeamPluginConsumer 4.5+${SEAM_CONSUMER_DIGEST}")
+    set(consumer_note "SeamPluginConsumer 4.5.6+${SEAM_CONSUMER_DIGEST}")
     run_step("${mode}: read the plugin's metadata" "${build}/print_seam_abi" "${plugin}")
     string(STRIP "${step_output}" abi)
     set(expected_abi "${phosphor_stamp}\n${consumer_stamp}")
@@ -111,7 +111,19 @@ foreach(mode IN ITEMS developer embedded)
         message(FATAL_ERROR "${mode}: the plugin's \"Abi\" is\n${abi}\nnot\n${expected_abi}")
     endif()
 
-    # 5. The repository note of the consumer's installed library.
+    # 5. The installed ABI manifest matches the runtime stamp and ELF note.
+    set(manifest_path "${consumer_destdir}${consumer_prefix}/${SEAM_MANIFEST_DIR}/phosphor-abi-manifest.txt")
+    if(NOT EXISTS "${manifest_path}")
+        message(FATAL_ERROR "${mode}: the ABI manifest is not installed at ${manifest_path}")
+    endif()
+    file(READ "${manifest_path}" manifest_text)
+    set(expected_manifest
+        "${PHOSPHOR_REPOSITORY} ${phosphor_major_minor} ${PHOSPHOR_REPOSITORY_DIGEST}\nSeamPluginConsumer 4.5 ${SEAM_CONSUMER_DIGEST}\n")
+    if(NOT manifest_text STREQUAL expected_manifest)
+        message(FATAL_ERROR "${mode}: the ABI manifest is\n${manifest_text}\nnot\n${expected_manifest}")
+    endif()
+
+    # 6. The repository note of the consumer's installed library.
     run_step("${mode}: read the library's notes" "${PHOSPHOR_READELF}" -n "${library_dir}/libseam_consumer_core.so")
     string(HEX "${consumer_note}" note_hex)
     string(REGEX REPLACE "(..)" "\\1 " note_bytes "${note_hex}")

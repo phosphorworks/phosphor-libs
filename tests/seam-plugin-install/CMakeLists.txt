@@ -23,6 +23,7 @@ endforeach()
 find_program(PHOSPHOR_READELF NAMES readelf llvm-readelf REQUIRED)
 get_target_property(_phosphor_seam_repository PhosphorRegistry PHOSPHOR_REPOSITORY)
 get_target_property(_phosphor_seam_repository_version PhosphorRegistry PHOSPHOR_REPOSITORY_VERSION)
+get_target_property(_phosphor_seam_repository_digest PhosphorRegistry PHOSPHOR_REPOSITORY_DIGEST)
 
 add_test(NAME phosphor_libs_seam_plugin_install
     COMMAND ${CMAKE_COMMAND}
@@ -38,6 +39,7 @@ add_test(NAME phosphor_libs_seam_plugin_install
         "-DPHOSPHOR_READELF=${PHOSPHOR_READELF}"
         "-DPHOSPHOR_REPOSITORY=${_phosphor_seam_repository}"
         "-DPHOSPHOR_REPOSITORY_VERSION=${_phosphor_seam_repository_version}"
+        "-DPHOSPHOR_REPOSITORY_DIGEST=${_phosphor_seam_repository_digest}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/RunInstallTest.cmake"
 )
 # The install tests share the build tree's install_manifest.txt.
