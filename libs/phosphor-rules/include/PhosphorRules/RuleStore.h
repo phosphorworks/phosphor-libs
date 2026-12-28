@@ -248,6 +248,13 @@ public:
     /// Write the rules that wait for such a try now, for example before the
     /// program ends. Returns false when this try fails.
     bool savePending();
+    /// Whether the last write failed because another program held the lock of
+    /// the file until the time was over. After a mutator that returned false
+    /// for a refused write, a program can thus tell the user to try again.
+    bool lockTimedOut() const
+    {
+        return m_lockTimedOut;
+    }
 
 Q_SIGNALS:
     /// Emitted whenever the in-memory rule set changes (load or any mutator).

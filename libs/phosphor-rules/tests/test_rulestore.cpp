@@ -235,6 +235,39 @@ private Q_SLOTS:
         QCOMPARE(file.readAll(), QByteArray("{ not json"));
     }
 
+    /// The reason of a refused write is the lock only while the lock stops the last write.
+    void testLockTimedOut_onlyForTheLock()
+    {
+        using namespace std::chrono_literals;
+        QTemporaryDir dir;
+        const QString path = storePathIn(dir);
+        const PhosphorFsLoader::FileLock::ScopedTimeout noWait(0ms);
+        RuleStore store(path);
+        const Rule first = makeRule(QStringLiteral("DP-1"));
+        const Rule second = makeRule(QStringLiteral("DP-2"));
+        QVERIFY(store.commitAllRules({first}));
+        QVERIFY(!store.lockTimedOut());
+        {
+            const auto other = PhosphorFsLoader::FileLock::acquire(path);
+            QVERIFY(other.isLocked());
+            QVERIFY(!store.commitAllRules({first, second}));
+            QVERIFY(store.lockTimedOut());
+        }
+        QVERIFY(store.commitAllRules({first, second}));
+        QVERIFY(!store.lockTimedOut());
+        {
+            const auto other = PhosphorFsLoader::FileLock::acquire(path);
+            QVERIFY(!store.removeRule(second.id));
+            QVERIFY(store.lockTimedOut());
+        }
+        // The next write fails for another reason.
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write("{ not json") > 0);
+        file.close();
+        QVERIFY(!store.commitAllRules({first, second}));
+        QVERIFY(!store.lockTimedOut());
+    }
+
     void initTestCase()
     {
         TestVocabulary::registerTestVocabulary();
