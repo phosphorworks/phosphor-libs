@@ -382,6 +382,9 @@ QStringList ModuleTestHost::run()
     // this directory once more when it is destroyed.
     host.setConfigRedirect(root.filePath(QStringLiteral("config")));
     host.setLiveReload(false);
+    // Target modules are metadata-only fixtures and must never be prepared or
+    // loaded.
+    host.setPrepareOnlyModule(moduleId);
     host.start();
 
     bool moduleRefused = false;
@@ -511,6 +514,12 @@ QStringList ModuleTestHost::run()
         if (qmlSourceExists(header->qmlSource) == false) {
             problems.append(
                 QStringLiteral("the sidebar header's QML source %1 does not exist").arg(header->qmlSource.toString()));
+        }
+    }
+    for (const ApplicationController::HeaderControl& control : host.headerControls(moduleId)) {
+        if (qmlSourceExists(control.qmlSource) == false) {
+            problems.append(
+                QStringLiteral("a header control's QML source %1 does not exist").arg(control.qmlSource.toString()));
         }
     }
 

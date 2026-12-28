@@ -25,6 +25,7 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QGuiApplication>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -51,10 +52,13 @@ class PlaceholderController : public ModulePlaceholderPage
 public:
     using ModulePlaceholderPage::ModulePlaceholderPage;
 
-    void setState(bool failed, bool disabledAfterCrash, QString reason, bool canRetry)
+    void setState(bool failed, bool disabledAfterCrash, QString reason, bool canRetry, bool incompatible = false,
+                  QString hostDisplayName = QString())
     {
         m_failed = failed;
         m_disabledAfterCrash = disabledAfterCrash;
+        m_incompatible = incompatible;
+        m_hostDisplayName = std::move(hostDisplayName);
         m_reason = std::move(reason);
         m_canRetry = canRetry;
         Q_EMIT moduleStateChanged();
@@ -70,6 +74,14 @@ public:
     bool disabledAfterCrash() const override
     {
         return m_disabledAfterCrash;
+    }
+    bool incompatible() const override
+    {
+        return m_incompatible;
+    }
+    QString hostDisplayName() const override
+    {
+        return m_hostDisplayName;
     }
     QString reason() const override
     {
@@ -91,6 +103,8 @@ public:
 private:
     bool m_failed = false;
     bool m_disabledAfterCrash = false;
+    bool m_incompatible = false;
+    QString m_hostDisplayName;
     QString m_reason;
     bool m_canRetry = false;
     int m_retries = 0;
@@ -738,6 +752,41 @@ private Q_SLOTS:
         QVERIFY(helpfulAction);
         QCOMPARE(helpfulAction->property("text").toString(), QStringLiteral("Try Again"));
         QVERIFY(!helpfulAction->property("enabled").toBool());
+    }
+
+    void theModulePageShowsIncompatibleDiagnosticWithHostDisplayName()
+    {
+        ApplicationController controller;
+        PlaceholderController* const placeholder = hostModulePage(controller);
+        const QString technicalReason = QStringLiteral("plugin mod is built for ApiVersion 2, this build loads 1");
+        placeholder->setState(false, false, technicalReason, false, true, QStringLiteral("Settings Shell"));
+        const std::unique_ptr<QQuickItem> host = createHost(controller);
+        QVERIFY(host);
+        QTRY_VERIFY_WITH_TIMEOUT(builtPageControlledBy(host.get(), placeholder), PageWaitMs);
+        QQuickItem* const page = builtPageControlledBy(host.get(), placeholder);
+
+        QVERIFY(showsText(page, QStringLiteral("Mod is not compatible")));
+        QVERIFY(showsText(page, technicalReason));
+        QQuickItem* const message = placeholderMessage(page);
+        QVERIFY(message);
+        QCOMPARE(message->property("explanation").toString(),
+                 QStringLiteral("The Mod settings do not fit this version of Settings Shell. Update both packages."));
+        QObject* const iconGroup = message->property("icon").value<QObject*>();
+        QVERIFY(iconGroup);
+        QCOMPARE(iconGroup->property("name").toString(), QStringLiteral("dialog-error"));
+        QVERIFY(!message->property("helpfulAction").value<QObject*>());
+
+        // Clearing hostDisplayName falls back to Qt.application.displayName or "the settings host".
+        const QString savedAppName = QGuiApplication::applicationDisplayName();
+        const auto restoreAppName = qScopeGuard([&savedAppName]() {
+            QGuiApplication::setApplicationDisplayName(savedAppName);
+        });
+        QGuiApplication::setApplicationDisplayName(QString());
+        placeholder->setState(false, false, technicalReason, false, true, QString());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            message->property("explanation").toString(),
+            QStringLiteral("The Mod settings do not fit this version of the settings host. Update both packages."),
+            PageWaitMs);
     }
 
 private:

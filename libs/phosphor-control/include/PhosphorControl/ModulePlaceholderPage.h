@@ -18,7 +18,7 @@ namespace PhosphorControl {
  * Never dirty: apply() and discard() succeed at once, so a placeholder never
  * holds up a batch. The module's state comes from the implementation, which
  * emits moduleStateChanged() whenever any of failed, disabledAfterCrash,
- * reason or canRetry may have changed.
+ * incompatible, hostDisplayName, reason or canRetry may have changed.
  */
 class PHOSPHORCONTROL_EXPORT ModulePlaceholderPage : public PageController
 {
@@ -29,6 +29,12 @@ class PHOSPHORCONTROL_EXPORT ModulePlaceholderPage : public PageController
     Q_PROPERTY(bool failed READ failed NOTIFY moduleStateChanged)
     /// The module was turned off because the app stopped while it loaded.
     Q_PROPERTY(bool disabledAfterCrash READ disabledAfterCrash NOTIFY moduleStateChanged)
+    /// The module was refused before loading (ABI, API version, or Qt mismatch).
+    Q_PROPERTY(bool incompatible READ incompatible NOTIFY moduleStateChanged)
+    /// Optional display name of the host application, used in user-facing
+    /// diagnostic messages. Empty lets QML fall back to Qt.application.displayName
+    /// or a neutral label.
+    Q_PROPERTY(QString hostDisplayName READ hostDisplayName NOTIFY moduleStateChanged)
     /// The host's diagnostic account of a failure. Not translated.
     Q_PROPERTY(QString reason READ reason NOTIFY moduleStateChanged)
     /// Whether retry() can load the module now.
@@ -51,6 +57,9 @@ public:
     /// Load the module again, or for the first time when it is still
     /// available.
     Q_INVOKABLE virtual void retry() = 0;
+
+    virtual bool incompatible() const;
+    virtual QString hostDisplayName() const;
 
 Q_SIGNALS:
     void moduleStateChanged();

@@ -149,6 +149,7 @@ set(phosphorcontrol_public_HDRS
     include/PhosphorControl/SearchRanker.h
     include/PhosphorControl/ISearchProvider.h
     include/PhosphorControl/SearchController.h
+    include/PhosphorControl/ShortcutReference.h
     include/PhosphorControl/SidebarRows.h
     include/PhosphorControl/ControlModule.h
     include/PhosphorControl/ModuleMetadata.h

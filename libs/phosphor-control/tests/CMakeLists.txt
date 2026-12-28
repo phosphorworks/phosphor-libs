@@ -592,12 +592,58 @@ phosphorcontrol_add_fake_module(rnplain MODE 0 METADATA [=[{
     "Id": "rnplain", "ApiVersion": 1, "Name": "Plain Module",
     "Pages": [ { "Id": "main", "Name": "Main" } ] }]=])
 
+# Prepare phase, header control, legacy alias, shortcut reference, runtime
+# release notes, and refused-module fallback fixtures.
+phosphorcontrol_add_fake_module(prepearly MODE 73 METADATA [=[{
+    "Id": "prepearly", "ApiVersion": 1, "Name": "Prep Early", "Prepare": true, "PrepareOrder": -5,
+    "PageAliases": { "meta-shared": "prepearly:general", "meta-early": "prepearly:general", "meta-early#gpu": "prepearly:general#ext:gpu" },
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
+phosphorcontrol_add_fake_module(preplate MODE 73 METADATA [=[{
+    "Id": "preplate", "ApiVersion": 1, "Name": "Prep Late", "Prepare": true, "PrepareOrder": 10,
+    "PageAliases": { "meta-shared": "preplate:general", "meta-late": "preplate:general" },
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
+phosphorcontrol_add_fake_module(prepsibling MODE 74 METADATA [=[{
+    "Id": "prepsibling", "ApiVersion": 1, "Name": "Prep Sibling",
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
+phosphorcontrol_add_fake_module(prepfail MODE 75 METADATA [=[{
+    "Id": "prepfail", "ApiVersion": 1, "Name": "Prep Fail", "Prepare": true,
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
+phosphorcontrol_add_fake_module(prepbadheader MODE 76 METADATA [=[{
+    "Id": "prepbadheader", "ApiVersion": 1, "Name": "Prep Bad Header", "Prepare": true,
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
+phosphorcontrol_add_fake_module(prepnoiface MODE 0 METADATA [=[{
+    "Id": "prepnoiface", "ApiVersion": 1, "Name": "Prep No Interface", "Prepare": true,
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
+phosphorcontrol_add_fake_module(loadhooks MODE 77 METADATA [=[{
+    "Id": "loadhooks", "ApiVersion": 1, "Name": "Load Hooks",
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
+phosphorcontrol_add_fake_module(runtimenotes MODE 78 METADATA [=[{
+    "Id": "runtimenotes", "ApiVersion": 1, "Name": "Runtime Notes",
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
+phosphorcontrol_add_fake_module(missingheadercontrol MODE 79 METADATA [=[{
+    "Id": "missingheadercontrol", "ApiVersion": 1, "Name": "Missing Header Control",
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
+# Refused module with wrong ApiVersion and no Name field (tests id fallback).
+phosphorcontrol_add_fake_module(wrongapinoname MODE 0 INVALID METADATA [=[{
+    "Id": "wrongapinoname", "ApiVersion": 2,
+    "Pages": [ { "Id": "page", "Name": "Page" } ] }]=])
+# Valid replacement for wrongapi (same module id, ApiVersion 1).
+phosphorcontrol_add_fake_module(wrongapifixed MODE 0 METADATA [=[{
+    "Id": "wrongapi", "ApiVersion": 1, "Name": "Wrong Api Fixed",
+    "Pages": [ { "Id": "page", "Name": "Page" } ] }]=])
+
 phosphorcontrol_add_test(test_module_host)
 # Its page controller stub is simple_page.h, which declares Q_OBJECT in a
 # header: AUTOMOC runs moc on it only when it is one of the target's sources.
 target_sources(test_module_host PRIVATE simple_page.h)
 phosphorcontrol_add_test(test_module_release_notes)
 target_link_libraries(test_module_release_notes PRIVATE PhosphorFsLoader::PhosphorFsLoader)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/runtime-qrc/whatsnew.json"
+    [=[{"releases":[{"version":"1.2.0","date":"2026-06-01","highlights":["New: Loaded from qrc"]}]}]=])
+qt_add_resources(test_module_release_notes "test_runtime_notes_qrc"
+    PREFIX "/test-notes"
+    BASE "${CMAKE_CURRENT_BINARY_DIR}/runtime-qrc"
+    FILES "${CMAKE_CURRENT_BINARY_DIR}/runtime-qrc/whatsnew.json")
 phosphorcontrol_add_test(test_module_test_host)
 target_link_libraries(test_module_test_host PRIVATE PhosphorControl::PhosphorControlTest)
 # The anchors files phosphor_add_control_module_metadata generates, so the test

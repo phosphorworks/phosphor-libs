@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include "PhosphorControl/ApplicationController.h"
 #include "PhosphorControl/ModuleMetadata.h"
+#include "PhosphorControl/ModuleReleaseNotes.h"
+#include "PhosphorControl/ShortcutReference.h"
 #include "phosphorcontrol_export.h"
 
 #include <PhosphorRegistry/PluginCatalog.h>
@@ -33,6 +36,8 @@ class ApplicationController;
 class ModuleConfigBackends;
 class ModuleContext;
 class ModuleLoadRecord;
+class ModulePrepareContext;
+class ModuleTestHost;
 class ISearchProvider;
 class Notice;
 class PageToggle;
@@ -161,6 +166,8 @@ class StagingDomain;
 class PHOSPHORCONTROL_EXPORT ModuleHost : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QString hostDisplayName READ hostDisplayName WRITE setHostDisplayName NOTIFY hostDisplayNameChanged)
+    Q_PROPERTY(QVariantList shortcutReferences READ shortcutReferencesData NOTIFY shortcutReferencesChanged)
 public:
     enum class ModuleState : quint8 {
         /// Found and on the sidebar, not loaded yet.
@@ -185,6 +192,9 @@ public:
     [[nodiscard]] static QString pageId(const QString& moduleId, const QString& localPageId);
     /// The page id of category @p categoryId's node.
     [[nodiscard]] static QString categoryNodeId(const QString& categoryId);
+    /// The page id of the synthesized diagnostic page for refused module
+    /// @p moduleId (`@refused/<moduleId>`).
+    [[nodiscard]] static QString refusedPageId(const QString& moduleId);
     /// The QML page a module page shows while its module is not loaded. It
     /// ships in the org.phosphor.control QML module, which the host
     /// application's chrome already imports.
@@ -260,6 +270,13 @@ public:
     /// as any module does. Before start(), ignored with a warning after.
     /// Default: empty, which makes no module primary.
     void setPrimaryModule(const QString& moduleId);
+    /// Display name of the host application, shown in diagnostic messages on
+    /// refused or disabled module pages (for example, "The <Module> settings do
+    /// not fit this version of <hostDisplayName>. Update both packages.").
+    /// Empty falls back to QGuiApplication::applicationDisplayName() or a
+    /// neutral label. May be called before or after start().
+    void setHostDisplayName(const QString& name);
+    [[nodiscard]] QString hostDisplayName() const;
 
     /// Find the modules and build the placeholder sidebar. Call once.
     void start();
@@ -392,9 +409,43 @@ public:
         /// Null when the module gave none, or it was deleted since.
         QObject* object = nullptr;
     };
+    /// True when @p moduleId has completed IControlModulePrepare::prepare().
+    [[nodiscard]] bool isPrepared(const QString& moduleId) const;
+
     /// The sidebar header the module of @p moduleId set while loading, shown
     /// or not, or nullopt. The host shows the primary module's only.
     [[nodiscard]] std::optional<SidebarHeader> sidebarHeader(const QString& moduleId) const;
+
+    /// The header controls that @p moduleId contributed (during prepare or
+    /// load), in registration order. Destroyed objects are omitted.
+    [[nodiscard]] QList<ApplicationController::HeaderControl> headerControls(const QString& moduleId) const;
+    /// Every header control contributed across all modules, in display order
+    /// (`order` ascending, then module id, then registration order).
+    [[nodiscard]] QList<ApplicationController::HeaderControl> headerControls() const;
+
+    /// Resolve a legacy page or `page#anchor` address using the aliases
+    /// declared or registered by active modules. Checks exact `address` matches
+    /// first, then maps the page part before `#` while preserving the anchor.
+    /// Returns @p address unchanged when no alias matches.
+    Q_INVOKABLE QString resolvePageAlias(const QString& address) const;
+    /// The active merged legacy page-alias table across installed modules.
+    /// First-wins precedence: primary module first, then modules sorted by
+    /// `PrepareOrder` and id.
+    [[nodiscard]] QHash<QString, QString> pageAliases() const;
+
+    /// Aggregated keyboard shortcut reference entries contributed by all
+    /// prepared and loaded modules, in deterministic display order.
+    [[nodiscard]] QList<ShortcutReferenceEntry> shortcutReferences() const;
+    /// QML-facing list of maps (`moduleId`, `section`, `key`, `action`,
+    /// `order`) matching shortcutReferences().
+    Q_INVOKABLE QVariantList shortcutReferencesData() const;
+    /// Re-query every live IShortcutReferenceProvider and emit
+    /// shortcutReferencesChanged() if the aggregated list changed.
+    Q_INVOKABLE void refreshShortcutReferences();
+
+    /// Runtime release-notes source registered by @p moduleId during prepare
+    /// or load, or nullopt when none was registered.
+    [[nodiscard]] std::optional<ReleaseNotesSource> releaseNotes(const QString& moduleId) const;
 
     /// The config backend modules share for the file at @p path, an absolute
     /// path in any spelling of the file (ModuleContext::configBackend), or
@@ -406,22 +457,41 @@ public:
     [[nodiscard]] PhosphorConfig::IBackend* configBackend(const QString& path) const;
 
 Q_SIGNALS:
+    void modulePrepared(const QString& moduleId);
     void moduleLoaded(const QString& moduleId);
     void moduleFailed(const QString& moduleId, const QString& reason);
     /// Every change of a module's state or reason, including the ones
     /// start() finds (invalid metadata, disabled after a crash), which are
     /// announced once start() has finished building the sidebar.
     void moduleStateChanged(const QString& moduleId, PhosphorControl::ModuleHost::ModuleState state);
+    /// refusedModules() changed after start() or a live rescan.
+    void refusedModulesChanged();
     /// refusedExtensions() changed.
     void refusedExtensionsChanged();
     /// The set of known modules (moduleIds()) changed after start() or a
     /// live catalog update.
     void modulesChanged();
+    void hostDisplayNameChanged();
+    void headerControlsChanged();
+    void pageAliasesChanged();
+    void shortcutReferencesChanged();
+    void releaseNotesChanged();
 
 private:
     // For sharedConfigBackend and m_controller (ModuleContext::application).
     friend class ModuleContext;
+    friend class ModulePrepareContext;
+    friend class ModuleTestHost;
     struct Module;
+    struct RefusedEntry;
+    struct ResolvedShortcut;
+    struct CommittedPrepare
+    {
+        bool addedHeaderControl = false;
+        bool addedReleaseNotes = false;
+        bool addedAliases = false;
+        bool addedShortcuts = false;
+    };
     class ModuleSearch;
     struct SearchBatch;
     /// An extension resolved onto its target page.
@@ -443,6 +513,24 @@ private:
     void addModule(const QString& moduleId, const Module* previous = nullptr);
     void onPluginAdded(const QString& moduleId);
     void onPluginRemoved(const QString& moduleId);
+    /// Synchronize synthesized `@refused/<id>` diagnostic pages with
+    /// m_catalog->refused(), hiding entries that disappeared or became valid.
+    void syncRefusedModules();
+    /// Restrict automatic preparation to @p moduleId only (used by
+    /// ModuleTestHost so target modules are never prepared or loaded).
+    void setPrepareOnlyModule(const QString& moduleId);
+    /// Run IControlModulePrepare::prepare() on all Available modules declaring
+    /// `"Prepare": true`, sorted by (prepareOrder, id).
+    void prepareModules();
+    bool prepareModule(const QString& moduleId, QString* errorString = nullptr);
+    [[nodiscard]] QStringList validatePrepareContext(const ModulePrepareContext& context) const;
+    void probePrepareShortcutProviders(const ModulePrepareContext& context) const;
+    void probeContextShortcutProviders(const ModuleContext& context) const;
+    CommittedPrepare commitPrepareContext(Module& module, const ModulePrepareContext& context);
+    /// Recompute m_resolvedPageAliases across installed modules.
+    void rebuildPageAliases();
+    /// Recompute m_cachedShortcuts across installed modules.
+    void rebuildShortcutReferences(bool emitSignal);
     /// Fail @p module as one the catalog no longer offers: its extensions go
     /// inactive, as if it were not installed.
     void withdrawModule(Module& module);
@@ -527,8 +615,9 @@ private:
     [[nodiscard]] QString owningModule(const QString& pageId) const;
     /// Whether @p moduleId may be loaded now. False, with the reason in
     /// @p errorString, while another load runs, while modules take their
-    /// place in the sidebar, or off the controller's thread.
-    bool canLoadNow(const QString& moduleId, QString* errorString) const;
+    /// place in the sidebar, while the prepare phase runs (unless
+    /// @p allowDuringPrepare is true), or off the controller's thread.
+    bool canLoadNow(const QString& moduleId, QString* errorString, bool allowDuringPrepare = false) const;
     void transition(Module& module, ModuleState state, const QString& reason, bool retryable = true);
     void disableAfterCrash(Module& module);
     void resolveExtensions();
@@ -549,6 +638,8 @@ private:
     QPointer<SearchController> m_search;
     /// setPrimaryModule().
     QString m_primaryModule;
+    /// setHostDisplayName().
+    QString m_hostDisplayName;
     /// The one provider the host keeps in m_search, from start() on.
     std::unique_ptr<ModuleSearch> m_searchProvider;
     /// True while loadOwedSearchProviders runs.
@@ -613,11 +704,24 @@ private:
     QList<RefusedExtension> m_refusedExtensions;
     /// Refused extension id → the reason last warned about.
     QHash<QString, QString> m_warnedExtensions;
+    /// Refused module id → synthesized `@refused/<id>` diagnostic page state.
+    QHash<QString, std::shared_ptr<RefusedEntry>> m_refusedPages;
+    /// Snapshot of m_catalog->refused() from the last syncRefusedModules().
+    QList<PhosphorRegistry::RefusedPlugin> m_lastRefused;
+    /// Active merged legacy page-alias table.
+    QHash<QString, QString> m_resolvedPageAliases;
+    /// Cached aggregated shortcut reference entries.
+    QList<ResolvedShortcut> m_cachedShortcuts;
     /// The config backends modules share, and where they are made
     /// (setConfigRedirect). A child of the ApplicationController, which
     /// destroys it, so this is null once the controller is gone and is
     /// checked before every use.
     QPointer<ModuleConfigBackends> m_configBackends;
+    /// True while prepareModules() runs.
+    bool m_preparingModules = false;
+    /// Set by ModuleTestHost so target modules are never prepared or loaded.
+    bool m_prepareRestricted = false;
+    QString m_prepareOnlyModule;
 };
 
 } // namespace PhosphorControl

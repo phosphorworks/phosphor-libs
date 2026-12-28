@@ -5,6 +5,7 @@
 #include "PhosphorControl/PageRegistry.h"
 #include "phosphorcontrol_export.h"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QLocale>
@@ -166,7 +167,10 @@ struct PHOSPHORCONTROL_EXPORT ModuleSearchEntryMetadata
 ///       "Search": [{"Page": "colors", "Anchor": "gamma", "Kind": "Setting", "Title": "Gamma",
 ///                   "Keywords": ["brightness"], "AdvancedOnly": false},
 ///                  {"Extension": "night-light", "Anchor": "temperature", "Title": "Color temperature"}],
-///       "SearchProviders": false
+///       "SearchProviders": false,
+///       "Prepare": false,
+///       "PrepareOrder": 0,
+///       "PageAliases": {"old-page": "display:colors", "old-page#gamma": "display:colors#gamma"}
 ///     }
 ///
 /// The localizable keys may carry `[<locale>]` variants (`Name[de]`,
@@ -261,6 +265,16 @@ struct PHOSPHORCONTROL_EXPORT ModuleMetadata
     QList<ModuleExtensionMetadata> extensions;
     QList<ModuleSearchEntryMetadata> search;
     bool searchProviders = false;
+    /// `"Prepare": true` tells ModuleHost to load the plugin binary and run
+    /// IControlModulePrepare::prepare() during the pre-load prepare phase of
+    /// start(), before any module's registerInto() runs.
+    bool prepare = false;
+    /// Ordering key for the prepare phase when multiple modules declare
+    /// `"Prepare": true`. Lower values run earlier. Ties break by module id.
+    int prepareOrder = 0;
+    /// Optional legacy page and `page#anchor` alias map declared in metadata
+    /// (`"PageAliases"`), available before the module loads.
+    QHash<QString, QString> pageAliases;
 
     /// Parse @p json for @p locale. Every problem is appended to @p errors,
     /// and the metadata is usable only when none was added. What leaves it

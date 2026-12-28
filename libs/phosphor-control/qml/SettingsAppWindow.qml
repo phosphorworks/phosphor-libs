@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.phosphor.animation
 import org.phosphor.control
+import "LoaderHelpers.js" as PhosphorLoaderHelpers
 
 /**
  * Top-level settings application window.
@@ -412,28 +415,29 @@ Kirigami.ApplicationWindow {
             Item {
                 id: headerBand
 
+                readonly property bool _hasVisibleExtras: headerExtrasLoader.item !== null && headerExtrasLoader.item.visible
+                readonly property bool _hasVisibleTrailing: headerTrailingGroup.implicitHeight > 0
+
                 Kirigami.Theme.colorSet: Kirigami.Theme.Header
                 Kirigami.Theme.inherit: false
 
                 Layout.fillWidth: true
-                // Collapse to zero height when both slots are filled but
-                // their items are currently hidden (e.g. a consumer binds
-                // the slot content's `visible` to some mode). Reading the
-                // loaded items' `visible` here returns their EFFECTIVE
-                // visibility, which is safe in this direction: the band
-                // itself stays `visible` (the gate below checks item
-                // presence, not visibility), so the children's effective
-                // visibility tracks their own bindings and cannot latch —
-                // unlike routing the *visible* gate through a child, which
-                // would latch the band hidden. See the comment on `visible`
-                // below.
-                implicitHeight: (headerExtrasLoader.item !== null && headerExtrasLoader.item.visible) || (headerTrailingLoader.item !== null && headerTrailingLoader.item.visible) ? headerExtrasRow.implicitHeight + Kirigami.Units.largeSpacing * 2 : 0
-                // Gate on the Loaders directly, NOT on headerExtrasRow.visible:
-                // reading a child's `visible` returns its EFFECTIVE visibility,
-                // so routing the condition through the row would latch the band
-                // hidden forever once it first collapsed (same trap as the
-                // breadcrumb trailing slot below).
-                visible: headerExtrasLoader.item !== null || headerTrailingLoader.item !== null
+                // Collapse to zero height when slots are filled but their items
+                // are currently hidden (e.g. a consumer binds the slot content's
+                // `visible` to some mode). Reading the loaded items' `visible`
+                // here returns their EFFECTIVE visibility, which is safe in this
+                // direction: the band itself stays `visible` (the gate below
+                // checks slot presence, not visibility), so the children's
+                // effective visibility tracks their own bindings and cannot
+                // latch. Routing the *visible* gate through a child would latch
+                // the band hidden.
+                implicitHeight: (headerBand._hasVisibleExtras || headerBand._hasVisibleTrailing) ? headerExtrasRow.implicitHeight + Kirigami.Units.largeSpacing * 2 : 0
+                // Gate on the Loaders and model count directly, NOT on
+                // headerExtrasRow.visible: reading a child's `visible` returns
+                // its EFFECTIVE visibility, so routing the condition through
+                // the row would latch the band hidden forever once it first
+                // collapsed (same trap as the breadcrumb trailing slot below).
+                visible: headerExtrasLoader.item !== null || headerTrailingLoader.item !== null || headerControlsModel.count > 0
 
                 Rectangle {
                     anchors.fill: parent
@@ -443,19 +447,19 @@ Kirigami.ApplicationWindow {
                 RowLayout {
                     id: headerExtrasRow
 
-                    // Gated width of the trailing slot — the phantom on the left
-                    // pads the same amount so the centered slot stays
-                    // window-centered. Read via the gated expression rather
-                    // than the Loader's width, which lags one layout-polish
-                    // cycle behind the binding.
-                    readonly property real _trailingWidth: (headerTrailingLoader.item !== null && headerTrailingLoader.item.visible) ? headerTrailingLoader.item.implicitWidth : 0
+                    // Gated width of the trailing slot. The phantom on the left
+                    // pads the same amount while headerExtras is visible so the
+                    // centered slot stays window-centered. Read via the gated
+                    // expression rather than the Loader's width, which lags one
+                    // layout-polish cycle behind the binding.
+                    readonly property real _trailingWidth: headerTrailingGroup.implicitWidth
 
                     anchors.fill: parent
                     anchors.margins: Kirigami.Units.largeSpacing
                     spacing: 0
 
                     Item {
-                        Layout.preferredWidth: headerExtrasRow._trailingWidth
+                        Layout.preferredWidth: headerBand._hasVisibleExtras ? Math.max(0, Math.min(headerExtrasRow._trailingWidth, headerExtrasRow.width - headerExtrasLoader.Layout.preferredWidth - headerExtrasRow._trailingWidth)) : 0
                     }
 
                     Item {
@@ -466,7 +470,7 @@ Kirigami.ApplicationWindow {
                     // contract: the consumer Component declares implicitWidth/Height)
                     // and collapse to zero size when the loaded item hides itself.
                     // Gated via Layout.preferredWidth/Height, like the breadcrumb
-                    // trailing slot below (which gates width only) — see the
+                    // trailing slot below (which gates width only). See the
                     // comment there for why the gate must not route through the
                     // Loader's own `visible`.
                     Loader {
@@ -481,12 +485,156 @@ Kirigami.ApplicationWindow {
                         Layout.fillWidth: true
                     }
 
-                    Loader {
-                        id: headerTrailingLoader
+                    RowLayout {
+                        id: headerTrailingGroup
+
+                        property var _controlById: ({})
+                        property int _layoutRevision: 0
+
+                        function syncHeaderControls(): void {
+                            const list = root.controller ? root.controller.headerControls : [];
+                            const nextById = {};
+                            const nextIds = [];
+                            for (let i = 0; i < list.length; ++i) {
+                                const entry = list[i];
+                                if (!entry || !entry.id)
+                                    continue;
+                                const id = String(entry.id);
+                                nextById[id] = entry;
+                                nextIds.push(id);
+                            }
+                            _controlById = nextById;
+                            for (let i = headerControlsModel.count - 1; i >= 0; --i) {
+                                const rowId = headerControlsModel.get(i).controlId;
+                                if (!Object.prototype.hasOwnProperty.call(nextById, rowId))
+                                    headerControlsModel.remove(i, 1);
+                            }
+                            for (let i = 0; i < nextIds.length; ++i) {
+                                const targetId = nextIds[i];
+                                if (i < headerControlsModel.count && headerControlsModel.get(i).controlId === targetId)
+                                    continue;
+                                let existing = -1;
+                                for (let j = i + 1; j < headerControlsModel.count; ++j) {
+                                    if (headerControlsModel.get(j).controlId === targetId) {
+                                        existing = j;
+                                        break;
+                                    }
+                                }
+                                if (existing >= 0) {
+                                    headerControlsModel.move(existing, i, 1);
+                                } else {
+                                    headerControlsModel.insert(i, {
+                                        "controlId": targetId
+                                    });
+                                }
+                            }
+                            _layoutRevision += 1;
+                        }
+
+                        function hasVisibleControlBefore(limit: int): bool {
+                            void _layoutRevision;
+                            const n = Math.min(limit, moduleHeaderControlsRepeater.count);
+                            for (let i = 0; i < n; ++i) {
+                                const delegateItem = moduleHeaderControlsRepeater.itemAt(i);
+                                if (delegateItem && delegateItem._hasVisibleContent)
+                                    return true;
+                            }
+                            return false;
+                        }
 
                         Layout.alignment: Qt.AlignVCenter
-                        Layout.preferredWidth: (item !== null && item.visible) ? item.implicitWidth : 0
-                        Layout.preferredHeight: (item !== null && item.visible) ? item.implicitHeight : 0
+                        spacing: 0
+                        Component.onCompleted: syncHeaderControls()
+
+                        ListModel {
+                            id: headerControlsModel
+                        }
+
+                        Connections {
+                            target: root.controller
+                            function onHeaderControlsChanged(): void {
+                                headerTrailingGroup.syncHeaderControls();
+                            }
+                        }
+
+                        Repeater {
+                            id: moduleHeaderControlsRepeater
+
+                            model: headerControlsModel
+                            onItemAdded: headerTrailingGroup._layoutRevision += 1
+                            onItemRemoved: headerTrailingGroup._layoutRevision += 1
+
+                            delegate: Loader {
+                                id: controlLoader
+
+                                required property string controlId
+                                required property int index
+
+                                readonly property bool _hasVisibleContent: item !== null && item.visible && item.implicitWidth > 0
+                                property string _loadedSource: ""
+                                property QtObject _loadedObject: null
+                                property bool _loadedHasObject: false
+
+                                function _loadControl(): void {
+                                    const entry = headerTrailingGroup._controlById[controlId];
+                                    if (!entry || !entry.qmlSource) {
+                                        _loadedSource = "";
+                                        _loadedObject = null;
+                                        _loadedHasObject = false;
+                                        source = "";
+                                        return;
+                                    }
+                                    const nextSource = entry.qmlSource.toString();
+                                    const nextObject = entry.object ?? null;
+                                    const nextHasObject = entry.hasObject === true;
+                                    if (nextHasObject && nextObject === null) {
+                                        _loadedSource = "";
+                                        _loadedObject = null;
+                                        _loadedHasObject = false;
+                                        source = "";
+                                        return;
+                                    }
+                                    if (nextSource === _loadedSource && nextObject === _loadedObject && nextHasObject === _loadedHasObject)
+                                        return;
+                                    _loadedSource = nextSource;
+                                    _loadedObject = nextObject;
+                                    _loadedHasObject = nextHasObject;
+                                    if (nextSource.length === 0) {
+                                        source = "";
+                                        return;
+                                    }
+                                    if (nextHasObject) {
+                                        setSource(entry.qmlSource, {
+                                            "headerObject": nextObject
+                                        });
+                                    } else {
+                                        setSource(entry.qmlSource);
+                                    }
+                                }
+
+                                objectName: "moduleHeaderControl"
+                                Layout.alignment: Qt.AlignVCenter
+                                Layout.leftMargin: (controlLoader._hasVisibleContent && headerTrailingGroup.hasVisibleControlBefore(controlLoader.index)) ? Kirigami.Units.largeSpacing : 0
+                                Layout.preferredWidth: (item !== null && item.visible) ? item.implicitWidth : 0
+                                Layout.preferredHeight: (item !== null && item.visible) ? item.implicitHeight : 0
+                                Component.onCompleted: _loadControl()
+                                onControlIdChanged: _loadControl()
+                                onLoaded: {
+                                    if (!controlLoader._loadedHasObject)
+                                        PhosphorLoaderHelpers.injectIfAssignable(item, "headerObject", null);
+                                    PhosphorLoaderHelpers.injectIfAssignable(item, "settingsApp", root.controller);
+                                }
+                            }
+                        }
+
+                        Loader {
+                            id: headerTrailingLoader
+
+                            Layout.alignment: Qt.AlignVCenter
+                            Layout.leftMargin: (item !== null && item.visible && item.implicitWidth > 0 && headerTrailingGroup.hasVisibleControlBefore(moduleHeaderControlsRepeater.count)) ? Kirigami.Units.largeSpacing : 0
+                            Layout.preferredWidth: (item !== null && item.visible) ? item.implicitWidth : 0
+                            Layout.preferredHeight: (item !== null && item.visible) ? item.implicitHeight : 0
+                        }
                     }
                 }
             }

@@ -982,6 +982,20 @@ void ApplicationController::pruneNotices()
     }
 }
 
+bool ApplicationController::removeNotice(Notice* notice)
+{
+    if (!notice) {
+        return false;
+    }
+    const qsizetype removed = m_notices.removeAll(QPointer<Notice>(notice));
+    if (removed > 0) {
+        disconnect(notice, &QObject::destroyed, this, &ApplicationController::pruneNotices);
+        Q_EMIT noticesChanged();
+        return true;
+    }
+    return false;
+}
+
 bool ApplicationController::addUnsavedChangesMessage(Notice* message)
 {
     if (!message) {
@@ -1137,6 +1151,129 @@ void ApplicationController::pruneSidebarHeader()
     if (m_hasSidebarHeaderObject && !m_sidebarHeaderObject) {
         m_hasSidebarHeaderObject = false;
         Q_EMIT sidebarHeaderChanged();
+    }
+}
+
+bool ApplicationController::addHeaderControl(const QString& moduleId, const QUrl& qmlSource, QObject* object, int order,
+                                             QObject* owner)
+{
+    if (qmlSource.isEmpty() || !qmlSource.isValid() || qmlSource.isRelative()) {
+        qWarning() << "ApplicationController::addHeaderControl: refused a QML source that is not an absolute URL"
+                   << qmlSource;
+        return false;
+    }
+    if (object && object->thread() != thread()) {
+        qWarning() << "ApplicationController::addHeaderControl: refused an object from another thread";
+        return false;
+    }
+    if (owner && owner->thread() != thread()) {
+        qWarning() << "ApplicationController::addHeaderControl: refused an owner from another thread";
+        return false;
+    }
+    if (object) {
+        if (!object->parent()) {
+            object->setParent(this);
+        }
+        // headerControlsData() exposes the object to QML. Keep C++ ownership so
+        // QML does not destroy it.
+        QJSEngine::setObjectOwnership(object, QJSEngine::CppOwnership);
+        connect(object, &QObject::destroyed, this, &ApplicationController::pruneHeaderControls,
+                static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+    }
+    if (owner) {
+        connect(owner, &QObject::destroyed, this, &ApplicationController::pruneHeaderControls,
+                static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+    }
+    HeaderControlEntry entry;
+    entry.moduleId = moduleId;
+    entry.qmlSource = qmlSource;
+    entry.object = object;
+    entry.hasObject = object != nullptr;
+    entry.order = order;
+    entry.owner = owner;
+    entry.hasOwner = owner != nullptr;
+    entry.sequence = ++m_headerControlSequence;
+    m_headerControls.append(std::move(entry));
+    std::stable_sort(m_headerControls.begin(), m_headerControls.end(),
+                     [](const HeaderControlEntry& a, const HeaderControlEntry& b) {
+                         if (a.order != b.order) {
+                             return a.order < b.order;
+                         }
+                         if (a.moduleId != b.moduleId) {
+                             return a.moduleId < b.moduleId;
+                         }
+                         return a.sequence < b.sequence;
+                     });
+    Q_EMIT headerControlsChanged();
+    return true;
+}
+
+void ApplicationController::removeHeaderControls(const QString& moduleId, const QObject* owner)
+{
+    const qsizetype removed = m_headerControls.removeIf([&moduleId, owner](const HeaderControlEntry& entry) {
+        if (entry.moduleId != moduleId) {
+            return false;
+        }
+        return owner == nullptr || (entry.hasOwner && entry.owner.data() == owner);
+    });
+    if (removed > 0) {
+        Q_EMIT headerControlsChanged();
+    }
+}
+
+void ApplicationController::removeHeaderControlsForOwner(const QObject* owner)
+{
+    if (!owner) {
+        return;
+    }
+    const qsizetype removed = m_headerControls.removeIf([owner](const HeaderControlEntry& entry) {
+        return entry.hasOwner && entry.owner.data() == owner;
+    });
+    if (removed > 0) {
+        Q_EMIT headerControlsChanged();
+    }
+}
+
+QList<ApplicationController::HeaderControl> ApplicationController::headerControls() const
+{
+    QList<HeaderControl> list;
+    list.reserve(m_headerControls.size());
+    for (const HeaderControlEntry& entry : m_headerControls) {
+        if ((entry.hasObject && !entry.object) || (entry.hasOwner && !entry.owner)) {
+            continue;
+        }
+        list.append(HeaderControl{entry.moduleId, entry.qmlSource, entry.object.data(), entry.order});
+    }
+    return list;
+}
+
+QVariantList ApplicationController::headerControlsData() const
+{
+    QVariantList list;
+    list.reserve(m_headerControls.size());
+    for (const HeaderControlEntry& entry : m_headerControls) {
+        if ((entry.hasObject && !entry.object) || (entry.hasOwner && !entry.owner)) {
+            continue;
+        }
+        QVariantMap map;
+        map.insert(QStringLiteral("id"), QString::number(entry.sequence));
+        map.insert(QStringLiteral("moduleId"), entry.moduleId);
+        map.insert(QStringLiteral("qmlSource"), entry.qmlSource);
+        map.insert(QStringLiteral("object"), QVariant::fromValue<QObject*>(entry.object.data()));
+        map.insert(QStringLiteral("hasObject"), entry.hasObject);
+        map.insert(QStringLiteral("order"), entry.order);
+        list.append(std::move(map));
+    }
+    return list;
+}
+
+void ApplicationController::pruneHeaderControls()
+{
+    const qsizetype removed = m_headerControls.removeIf([](const HeaderControlEntry& entry) {
+        return (entry.hasObject && entry.object.isNull()) || (entry.hasOwner && entry.owner.isNull());
+    });
+    if (removed > 0) {
+        Q_EMIT headerControlsChanged();
     }
 }
 

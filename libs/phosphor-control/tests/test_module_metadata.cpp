@@ -1237,6 +1237,18 @@ private Q_SLOTS:
             "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"https://example.org/a\\\\b\",\"Pages\":[{\"Id\":\"p\","
             "\"Name\":\"P\"}]}",
             QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("prepare not a boolean",
+            R"({ "Id": "m", "Name": "M", "Prepare": "yes", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"Prepare\" must be true or false"));
+        row("prepare order not a whole number",
+            R"({ "Id": "m", "Name": "M", "PrepareOrder": "first", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"PrepareOrder\" must be a whole number"));
+        row("page aliases not an object",
+            R"({ "Id": "m", "Name": "M", "PageAliases": ["old"], "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"PageAliases\" must be an object"));
+        row("page alias empty value",
+            R"({ "Id": "m", "Name": "M", "PageAliases": { "old": "" }, "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"PageAliases\" entry old must be a non-empty string"));
     }
 
     void reportsEveryProblem()
@@ -1289,6 +1301,42 @@ private Q_SLOTS:
         QCOMPARE(metadata.appDirectory, QStringLiteral("example-app"));
         QCOMPARE(metadata.releaseNotes, QStringLiteral("phosphor-works/example-app/whatsnew.json"));
         QCOMPARE(metadata.issuesUrl, QStringLiteral("https://example.org/team/example/issues"));
+    }
+
+    void parsesPrepareAndPageAliasesFields()
+    {
+        QJsonObject object;
+        QVERIFY(
+            json("{\"Id\":\"example\",\"ApiVersion\":1,\"Name\":\"Example\","
+                 "\"Prepare\":true,\"PrepareOrder\":-10,"
+                 "\"PageAliases\":{\"old\":\"example:general\",\"old#sec\":\"example:general#ext:sec\"},"
+                 "\"Pages\":[{\"Id\":\"general\",\"Name\":\"General\"}]}",
+                 &object));
+        QStringList errors;
+        QStringList warnings;
+        const ModuleMetadata metadata = ModuleMetadata::parse(object, QLocale::c(), &errors, &warnings);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
+        QVERIFY(metadata.prepare);
+        QCOMPARE(metadata.prepareOrder, -10);
+        QCOMPARE(metadata.pageAliases.size(), 2);
+        QCOMPARE(metadata.pageAliases.value(QStringLiteral("old")), QStringLiteral("example:general"));
+        QCOMPARE(metadata.pageAliases.value(QStringLiteral("old#sec")), QStringLiteral("example:general#ext:sec"));
+    }
+
+    void rejectsPageAliasesWithControlCharacters()
+    {
+        QJsonObject object;
+        QVERIFY(
+            json("{\"Id\":\"example\",\"ApiVersion\":1,\"Name\":\"Example\","
+                 "\"PageAliases\":{\"bad\\tkey\":\"example:general\",\"good\":\"example:gen\\u0001eral\","
+                 "\"del\":\"example:gen\\u007feral\"},"
+                 "\"Pages\":[{\"Id\":\"general\",\"Name\":\"General\"}]}",
+                 &object));
+        QStringList errors;
+        const ModuleMetadata metadata = ModuleMetadata::parse(object, QLocale::c(), &errors);
+        QCOMPARE(errors.size(), 3);
+        QVERIFY(metadata.pageAliases.isEmpty());
     }
 };
 

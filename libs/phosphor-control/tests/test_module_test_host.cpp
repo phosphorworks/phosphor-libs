@@ -747,6 +747,28 @@ private Q_SLOTS:
         const QStringList problems = host.run();
         QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
     }
+
+    void reportsMissingHeaderControlQml()
+    {
+        ModuleTestHost host = hostFor(QStringLiteral("missingheadercontrol"));
+        const QStringList problems = host.run();
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(problems.first().contains(QStringLiteral("MissingHeaderControl.qml")), qPrintable(problems.first()));
+    }
+
+    void targetModulesWithPrepareAreNeverPreparedOrLoaded()
+    {
+        qApp->setProperty("fakeOrder", QVariant());
+        const auto clearOrder = qScopeGuard([]() {
+            qApp->setProperty("fakeOrder", QVariant());
+        });
+        ModuleTestHost host = hostFor(QStringLiteral("good"));
+        host.addTargetModule(fixturePath(QStringLiteral("prepearly")));
+        host.addTargetModule(fixturePath(QStringLiteral("prepfail")));
+        const QStringList problems = host.run();
+        QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
+        QVERIFY(qApp->property("fakeOrder").toStringList().isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestModuleTestHost)

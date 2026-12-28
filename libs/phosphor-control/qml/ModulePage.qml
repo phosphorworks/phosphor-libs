@@ -30,9 +30,28 @@ Item {
      *  usable file location to trace it to. */
     required property ApplicationController settingsApp
 
-    readonly property string _name: root.controller.moduleName
-    readonly property bool _failed: root.controller.failed
-    readonly property bool _disabled: root.controller.disabledAfterCrash
+    readonly property string _name: root.controller ? root.controller.moduleName : ""
+    readonly property bool _failed: root.controller ? root.controller.failed : false
+    readonly property bool _disabled: root.controller ? root.controller.disabledAfterCrash : false
+    readonly property bool _incompatible: root.controller ? root.controller.incompatible : false
+    readonly property string _hostName: {
+        const explicitName = root.controller ? root.controller.hostDisplayName : "";
+        if (explicitName.length > 0)
+            return explicitName;
+        return Qt.application.displayName;
+    }
+
+    Kirigami.Action {
+        id: retryAction
+
+        enabled: root.controller ? root.controller.canRetry : false
+        icon.name: "view-refresh"
+        text: root._failed || root._disabled ? qsTr("Try Again") : qsTr("Load")
+        onTriggered: {
+            if (root.controller)
+                root.controller.retry();
+        }
+    }
 
     // A long reason can make the message taller than the page, so it scrolls
     // rather than spill over the chrome around the page.
@@ -42,46 +61,66 @@ Item {
         anchors.fill: parent
         contentWidth: scroller.availableWidth
         contentHeight: column.implicitHeight
+        QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
 
         ColumnLayout {
             id: column
 
-            x: Kirigami.Units.gridUnit * 2
+            x: (scroller.availableWidth - width) / 2
             // Centered while it fits, from the top once it does not.
             y: Math.max(0, (scroller.availableHeight - column.implicitHeight) / 2)
-            width: scroller.availableWidth - Kirigami.Units.gridUnit * 4
+            width: Math.max(0, scroller.availableWidth - Kirigami.Units.gridUnit * 4)
             spacing: Kirigami.Units.largeSpacing
 
             Kirigami.PlaceholderMessage {
                 Layout.fillWidth: true
-                icon.name: root._disabled ? "dialog-warning" : (root._failed ? "dialog-error" : "plugins")
+                icon.name: root._disabled ? "dialog-warning" : (root._failed || root._incompatible ? "dialog-error" : "plugins")
                 text: {
+                    if (root._incompatible)
+                        return qsTr("%1 is not compatible").arg(root._name);
                     if (root._disabled)
                         return qsTr("%1 is turned off").arg(root._name);
                     if (root._failed)
                         return qsTr("%1 could not be loaded").arg(root._name);
                     return qsTr("%1 is not loaded yet").arg(root._name);
                 }
-                explanation: root._disabled ? qsTr("%1 closed unexpectedly the last time it loaded this module, so it stays off until you load it again.").arg(Qt.application.displayName) : ""
-                helpfulAction: Kirigami.Action {
-                    enabled: root.controller.canRetry
-                    icon.name: "view-refresh"
-                    text: root._failed || root._disabled ? qsTr("Try Again") : qsTr("Load")
-                    onTriggered: root.controller.retry()
+                explanation: {
+                    if (root._incompatible) {
+                        if (root._hostName.length > 0)
+                            return qsTr("The %1 settings do not fit this version of %2. Update both packages.").arg(root._name).arg(root._hostName);
+                        return qsTr("The %1 settings do not fit this version of the settings host. Update both packages.").arg(root._name);
+                    }
+                    if (root._disabled) {
+                        if (root._hostName.length > 0)
+                            return qsTr("%1 closed unexpectedly the last time it loaded this module, so it stays off until you load it again.").arg(root._hostName);
+                        return qsTr("The settings host closed unexpectedly the last time it loaded this module, so it stays off until you load it again.");
+                    }
+                    return "";
                 }
+                helpfulAction: root._incompatible ? null : retryAction
             }
 
-            // The host's own account of the failure, for a bug report, so it
-            // can be selected and copied. Not translated: it names files, ids
-            // and contract rules.
-            Kirigami.SelectableLabel {
+            Kirigami.Separator {
                 Layout.fillWidth: true
-                visible: root._failed && text.length > 0
-                text: root.controller.reason
+                visible: reasonLabel.visible
+            }
+
+            // The host's own account of the failure or refusal, for a bug
+            // report, so it can be selected, copied, and read by screen
+            // readers. Not translated: it names files, ids and contract rules.
+            Kirigami.SelectableLabel {
+                id: reasonLabel
+
+                objectName: "moduleFailureReason"
+                Layout.fillWidth: true
+                visible: (root._failed || root._incompatible) && text.length > 0
+                text: root.controller ? root.controller.reason : ""
                 wrapMode: TextEdit.Wrap
                 horizontalAlignment: TextEdit.AlignHCenter
                 color: Kirigami.Theme.disabledTextColor
                 textFormat: TextEdit.PlainText
+                activeFocusOnTab: true
+                Accessible.description: qsTr("Technical details")
             }
         }
     }
