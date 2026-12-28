@@ -8,6 +8,8 @@
 #include <QtCore/QByteArray>
 #include <QtCore/QString>
 
+#include <chrono>
+
 namespace PhosphorFsLoader {
 
 /**
@@ -31,8 +33,32 @@ namespace PhosphorFsLoader {
 class PHOSPHORFSLOADER_EXPORT FileLock
 {
 public:
-    /// Default acquisition timeout in milliseconds.
+    /// Default acquisition timeout in milliseconds, until a program calls
+    /// @c setDefaultTimeout().
     static constexpr int DefaultTimeoutMs = 5000;
+
+    /// How long each lock of this process waits when the caller gives no time.
+    /// The wait blocks the calling thread, so a program that must not stand
+    /// still sets a short time at its start. A write that then fails is the
+    /// matter of its caller: @c timedOut() tells that a later try can work.
+    /// Zero tries once. Safe to call from any thread.
+    static void setDefaultTimeout(std::chrono::milliseconds timeout) noexcept;
+    static std::chrono::milliseconds defaultTimeout() noexcept;
+
+    /// Another default time for the locks of the calling thread while the
+    /// object lives. For example a zero for a save that a timer tries again,
+    /// and a longer time for a step that must put an earlier write back.
+    class PHOSPHORFSLOADER_EXPORT ScopedTimeout
+    {
+    public:
+        explicit ScopedTimeout(std::chrono::milliseconds timeout) noexcept;
+        ~ScopedTimeout();
+        ScopedTimeout(const ScopedTimeout&) = delete;
+        ScopedTimeout& operator=(const ScopedTimeout&) = delete;
+
+    private:
+        const int m_previousMs;
+    };
 
     /// Construct an unlocked handle bound to `<targetPath>.lock`.
     /// Does not touch the filesystem until @c tryLock() is called.
@@ -50,7 +76,9 @@ public:
     /// milliseconds while contended (`0` attempts once without sleeping).
     /// Creates missing parent directories before opening the sidecar file.
     /// Returns `true` if this handle holds the lock on return.
-    [[nodiscard]] bool tryLock(int timeoutMs = DefaultTimeoutMs);
+    [[nodiscard]] bool tryLock(int timeoutMs);
+    /// The same, with @c defaultTimeout().
+    [[nodiscard]] bool tryLock();
 
     /// Release the lock if held and remove the sidecar file.
     void unlock() noexcept;
@@ -78,7 +106,9 @@ public:
 
     /// Convenience factory: construct a @c FileLock for @p targetPath and call
     /// @c tryLock(timeoutMs). Check @c isLocked() on the returned object.
-    [[nodiscard]] static FileLock acquire(QString targetPath, int timeoutMs = DefaultTimeoutMs);
+    [[nodiscard]] static FileLock acquire(QString targetPath, int timeoutMs);
+    /// The same, with @c defaultTimeout().
+    [[nodiscard]] static FileLock acquire(QString targetPath);
 
 private:
     QString m_lockPath;

@@ -4,6 +4,7 @@
 #include <PhosphorConfig/IGroupPathResolver.h>
 #include <PhosphorConfig/JsonBackend.h>
 #include <PhosphorConfig/Schema.h>
+#include <PhosphorFsLoader/FileLock.h>
 
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -2152,6 +2153,9 @@ private Q_SLOTS:
         QVERIFY(writeFile(m_path, before));
         JsonBackend b(m_path);
         QCOMPARE(b.lockTimeout(), 5000ms);
+        PhosphorFsLoader::FileLock::setDefaultTimeout(70ms);
+        QCOMPARE(b.lockTimeout(), 70ms);
+        PhosphorFsLoader::FileLock::setDefaultTimeout(5000ms);
         b.setLockTimeout(-5ms);
         QCOMPARE(b.lockTimeout(), 0ms);
         b.setLockTimeout(50ms);

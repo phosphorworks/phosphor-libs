@@ -27,6 +27,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   the file, and `lockTimedOut()` tells that this was the reason of a failure. The default stays 5 seconds.
   phosphor-fsloader: add `FileLock::timedOut()`.
   ([workspace#203](https://github.com/phosphorworks/workspace/issues/203))
+- phosphor-fsloader: `FileLock::setDefaultTimeout()` sets how long each lock of the process waits when its caller gives
+  no time. The default stays 5 seconds. A program that must not stand still sets a short time at its start.
+  `FileLock::ScopedTimeout` sets another time for one part of the code. `MigrationRunner` uses this time too, and
+  `JsonBackend` uses it until a program calls `setLockTimeout()`.
+- phosphor-rules: `RuleStore::setRetryInterval()` tries a save again when another program held the lock of the file. The
+  rules wait in memory until then, also through a load. `savePending()` tries it at once. It is off by default.
 - phosphor-rules: `RuleStore::mistakesIn()` gives the mistakes of a document, or the reason why the store refuses it. It
   changes nothing. `RuleStore::takeWrittenDocument()` gives what the last save wrote, so that a host can tell its own
   save from one of the user. `RuleMistake::source` has the wrong entry.

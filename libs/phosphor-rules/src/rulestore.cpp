@@ -461,6 +461,20 @@ RuleStore::RuleStore(const QString& filePath, QObject* parent)
         // always means every save() will fail, so surface it now.
         qCWarning(lcRule) << "RuleStore: failed to create config directory" << parentDir << "— saves may fail";
     }
+    m_retryTimer.setSingleShot(true);
+    connect(&m_retryTimer, &QTimer::timeout, this, [this] {
+        if (!maySave()) {
+            m_retryTimer.start(); // The rules still wait.
+            return;
+        }
+        const auto saveWithoutWait = [this] {
+            const PhosphorFsLoader::FileLock::ScopedTimeout noWait(std::chrono::milliseconds::zero());
+            return save();
+        };
+        if (saveWithoutWait()) {
+            load();
+        }
+    });
     load();
 }
 
@@ -470,6 +484,11 @@ void RuleStore::load()
         return;
     }
     if (!maySave() && m_hasHeldRules) {
+        return;
+    }
+    // The save keeps what the other program wrote, and this reads it then. The condition can keep the rules out of the
+    // file since they wait.
+    if (!savePending() && (m_lockTimedOut || m_hasHeldRules)) {
         return;
     }
     m_hasHeldRules = false;
@@ -581,10 +600,30 @@ bool RuleStore::maySave() const
     return !m_saveCondition || m_saveCondition();
 }
 
+void RuleStore::setRetryInterval(std::chrono::milliseconds interval)
+{
+    m_retryTimer.setInterval(interval);
+    if (interval <= std::chrono::milliseconds::zero()) {
+        m_retryTimer.stop();
+    }
+}
+
+bool RuleStore::savePending()
+{
+    return !m_retryTimer.isActive() || save();
+}
+
 bool RuleStore::save()
 {
     m_hasHeldRules = !maySave();
     m_persisted = writeRules(m_ruleSet.rules());
+    // Rules that wait for the lock still wait when the condition keeps them out of the file meanwhile.
+    const bool isWaiting = m_lockTimedOut || (m_hasHeldRules && m_retryTimer.isActive());
+    if (isWaiting && m_retryTimer.intervalAsDuration() > std::chrono::milliseconds::zero()) {
+        m_retryTimer.start();
+    } else {
+        m_retryTimer.stop();
+    }
     return m_persisted;
 }
 
@@ -608,6 +647,7 @@ bool RuleStore::saveUnchanged()
 
 bool RuleStore::writeRules(const QList<Rule>& rules)
 {
+    m_lockTimedOut = false;
     if (m_filePath.isEmpty()) {
         return false;
     }
@@ -624,6 +664,7 @@ bool RuleStore::writeRules(const QList<Rule>& rules)
     // Serialize read -> 3-way ID merge -> atomic write across concurrent
     // writers using the shared advisory file lock.
     const auto lock = PhosphorFsLoader::FileLock::acquire(m_filePath);
+    m_lockTimedOut = lock.timedOut();
     if (!lock.isLocked()) {
         qCWarning(lcRule) << "RuleStore: failed to acquire lock for" << m_filePath;
         return false;
@@ -726,6 +767,7 @@ bool RuleStore::commitAllRules(const QList<Rule>& rules)
     if (!writeRules(candidate.rules())) {
         return false;
     }
+    m_retryTimer.stop();
     m_persisted = true;
     // Not a move-assignment, as in setAllRules().
     m_ruleSet.setRules(candidate.rules());

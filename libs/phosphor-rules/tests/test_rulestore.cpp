@@ -28,13 +28,16 @@
 #include <QUuid>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <unistd.h>
 #include <vector>
 
 #include "RuleTestHelpers.h"
 
+#include <PhosphorFsLoader/FileLock.h>
 #include <PhosphorRules/Rule.h>
 #include <PhosphorRules/RuleSet.h>
 #include <PhosphorRules/RuleStore.h>
@@ -136,6 +139,100 @@ private Q_SLOTS:
         isDue = false;
         store.load();
         QCOMPARE(store.count(), 1);
+    }
+
+    /// Another program holds the lock for longer than the limit. The rules wait in memory, also through a load, and
+    /// reach the file by themselves. The rules of the other program stay.
+    void testRetryInterval_savesWhenTheFileIsFree()
+    {
+        using namespace std::chrono_literals;
+        QTemporaryDir dir;
+        const QString path = storePathIn(dir);
+        RuleStore store(path);
+        QVERIFY(store.addRule(makeRule(QStringLiteral("DP-1"))));
+        PhosphorFsLoader::FileLock::setDefaultTimeout(0ms);
+        const auto restore = qScopeGuard([] {
+            PhosphorFsLoader::FileLock::setDefaultTimeout(
+                std::chrono::milliseconds(PhosphorFsLoader::FileLock::DefaultTimeoutMs));
+        });
+        const auto inFile = [&path] {
+            return RuleStore(path).count();
+        };
+        QSignalSpy changed(&store, &RuleStore::rulesChanged);
+
+        // Without the interval nothing changes by itself.
+        std::optional<PhosphorFsLoader::FileLock> other(PhosphorFsLoader::FileLock::acquire(path));
+        QVERIFY(other->isLocked());
+        const Rule second = makeRule(QStringLiteral("DP-2"));
+        QVERIFY(!store.addRule(second));
+        QVERIFY(store.savePending());
+        store.load();
+        QCOMPARE(store.count(), 1);
+
+        store.setRetryInterval(20ms);
+        QVERIFY(!store.addRule(second));
+        store.load();
+        QCOMPARE(store.count(), 2);
+        QVERIFY(!store.savePending());
+        // A change that is all or nothing does not stop the one that waits.
+        QVERIFY(!store.commitAllRules({}));
+        QTest::qWait(60);
+        QCOMPARE(store.count(), 2);
+        QCOMPARE(inFile(), 1);
+
+        // The other program writes a rule of its own and lets go.
+        RuleSet theirs;
+        const auto loaded = RuleSet::loadFromFile(path);
+        QVERIFY(loaded.has_value());
+        theirs.setRules(loaded->rules());
+        QVERIFY(theirs.addRule(makeRule(QStringLiteral("DP-3"))));
+        QVERIFY(theirs.saveToFile(path));
+        changed.clear();
+        other.reset();
+        QTRY_COMPARE(inFile(), 3);
+        QCOMPARE(store.count(), 3);
+        QVERIFY(!changed.isEmpty() && changed.last().constFirst().toBool());
+
+        // The condition of the host turns false while a rule waits.
+        other.emplace(PhosphorFsLoader::FileLock::acquire(path));
+        bool maySave = true;
+        store.setSaveCondition([&maySave] {
+            return maySave;
+        });
+        const Rule held = makeRule(QStringLiteral("DP-4"));
+        QVERIFY(!store.addRule(held));
+        maySave = false;
+        other.reset();
+        store.load();
+        QTest::qWait(60);
+        QCOMPARE(store.count(), 4);
+        QCOMPARE(inFile(), 3);
+        maySave = true;
+        store.load();
+        QCOMPARE(store.count(), 4);
+        QCOMPARE(inFile(), 4);
+        QVERIFY(store.removeRule(held.id));
+        store.setSaveCondition({});
+
+        // The end of the program does not wait for the interval.
+        other.emplace(PhosphorFsLoader::FileLock::acquire(path));
+        store.setRetryInterval(1h);
+        QVERIFY(!store.removeRule(second.id));
+        other.reset();
+        QVERIFY(store.savePending());
+        QCOMPARE(inFile(), 2);
+
+        // A failure for another reason ends the tries.
+        other.emplace(PhosphorFsLoader::FileLock::acquire(path));
+        QVERIFY(!store.addRule(second));
+        other.reset();
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write("{ not json") > 0);
+        file.close();
+        QVERIFY(!store.savePending());
+        QVERIFY(store.savePending());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("{ not json"));
     }
 
     void initTestCase()
