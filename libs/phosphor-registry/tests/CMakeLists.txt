@@ -109,7 +109,7 @@ function(phosphorregistry_add_fake_plugin variant)
             set_property(TARGET ${target} APPEND PROPERTY AUTOMOC_MOC_OPTIONS "-MAbi=${entry}")
         endforeach()
         set(stampFile "${configDir}/abi_stamp.txt")
-        file(CONFIGURE OUTPUT "${stampFile}" CONTENT "${ARG_ABI}\n")
+        _phosphor_write_abi_stamp_file(${target} "${stampFile}" "${ARG_ABI}\n")
         set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/fake_plugin/fakeplugin.cpp" TARGET_DIRECTORY ${target}
             APPEND PROPERTY OBJECT_DEPENDS "${stampFile}")
         set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/fake_plugin/fakeplugin.cpp" TARGET_DIRECTORY ${target}

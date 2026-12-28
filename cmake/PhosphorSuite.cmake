@@ -626,6 +626,49 @@ function(_phosphor_stamp_seam_plugin_read target)
     set_target_properties(${target} PROPERTIES _PHOSPHOR_SEAM_LOCAL_STAMP "${_entries}")
 endfunction()
 
+# Removes the AUTOMOC timestamp files of <target> so the next build runs
+# cmake_autogen again. In depfile mode, the timestamp rule depends on moc and
+# the parsed headers, not on AutogenInfo.json. When AUTOMOC_MOC_OPTIONS changes
+# without touching a target source, the build skips cmake_autogen unless the
+# timestamp is absent.
+function(_phosphor_invalidate_autogen_timestamps target)
+    get_target_property(_target_binary_dir ${target} BINARY_DIR)
+    get_target_property(_autogen_dir ${target} AUTOGEN_BUILD_DIR)
+    if(NOT _autogen_dir)
+        set(_autogen_dir "${_target_binary_dir}/${target}_autogen")
+    elseif(_autogen_dir MATCHES "\\$<")
+        message(AUTHOR_WARNING
+            "phosphor_stamp_seam_plugin(${target}): AUTOGEN_BUILD_DIR \"${_autogen_dir}\" uses a generator "
+            "expression, so configure cannot remove its AUTOMOC timestamp files when the ABI stamp changes.")
+        return()
+    else()
+        get_filename_component(_autogen_dir "${_autogen_dir}" ABSOLUTE BASE_DIR "${_target_binary_dir}")
+    endif()
+    if(NOT IS_DIRECTORY "${_autogen_dir}")
+        return()
+    endif()
+    file(GLOB _timestamps LIST_DIRECTORIES false
+        "${_autogen_dir}/timestamp"
+        "${_autogen_dir}/timestamp_*")
+    if(_timestamps)
+        file(REMOVE ${_timestamps})
+    endif()
+endfunction()
+
+# Writes <content> verbatim to <stamp_file> only when the file is missing or
+# differs. Invalidates the AUTOMOC timestamps of <target> when the stamp
+# changes.
+function(_phosphor_write_abi_stamp_file target stamp_file content)
+    if(EXISTS "${stamp_file}" AND NOT IS_DIRECTORY "${stamp_file}")
+        file(READ "${stamp_file}" _previous)
+        if(_previous STREQUAL content)
+            return()
+        endif()
+    endif()
+    file(WRITE "${stamp_file}" "${content}")
+    _phosphor_invalidate_autogen_timestamps(${target})
+endfunction()
+
 function(_phosphor_stamp_seam_plugin_now target)
     get_target_property(_automoc ${target} AUTOMOC)
     if(NOT _automoc)
@@ -658,18 +701,83 @@ function(_phosphor_stamp_seam_plugin_now target)
     endforeach()
     set_target_properties(${target} PROPERTIES PHOSPHOR_SEAM_ABI "${_stamp}")
 
-    # AUTOMOC runs moc again when its options change. A plugin class declared
-    # in a header reaches the build through mocs_compilation.cpp, which AUTOGEN
-    # declares. A class declared in a .cpp includes its moc output (<name>.moc),
-    # which is no declared output, so without help the build compiles the new
-    # stamp only on the next run. Such a .cpp depends on a file that changes
-    # with the stamp, and stays out of a unity source, which would not carry
-    # that dependency.
+    # AUTOMOC runs moc again when its options change, once the timestamp is
+    # absent. Remove the timestamp whenever the stamp changes, including an
+    # upgrade from a pre-digest stamp or a missing stamp file. Leave it alone
+    # when the stamp is unchanged so a reconfigure causes no rebuild.
     get_target_property(_target_source_dir ${target} SOURCE_DIR)
     get_target_property(_target_binary_dir ${target} BINARY_DIR)
     set(_stamp_file "${_target_binary_dir}/${target}_phosphor_abi_stamp.txt")
-    file(CONFIGURE OUTPUT "${_stamp_file}" CONTENT "${_stamp}\n")
+    _phosphor_write_abi_stamp_file(${target} "${_stamp_file}" "${_stamp}\n")
+
+    # A plugin class in a header normally enters the build through
+    # mocs_compilation.cpp. AUTOGEN declares that file and touches it when a
+    # moc output changes. A .cpp file can also declare Q_PLUGIN_METADATA or
+    # directly include a plugin header's moc file. That moc file is not a
+    # declared output, so the build misses the new stamp until the next run.
+    # Such a .cpp file depends on the stamp file and stays out of a unity
+    # source.
     get_target_property(_sources ${target} SOURCES)
+
+    set(_target_include_dirs)
+    get_target_property(_raw_include_dirs ${target} INCLUDE_DIRECTORIES)
+    if(_raw_include_dirs)
+        foreach(_inc_dir IN LISTS _raw_include_dirs)
+            if(_inc_dir MATCHES "^\\$<BUILD_INTERFACE:([^<>]+)>$")
+                set(_inc_dir "${CMAKE_MATCH_1}")
+            endif()
+            if(NOT _inc_dir OR _inc_dir MATCHES "\\$<|>")
+                continue()
+            endif()
+            get_filename_component(_inc_dir "${_inc_dir}" ABSOLUTE BASE_DIR "${_target_source_dir}")
+            list(APPEND _target_include_dirs "${_inc_dir}")
+        endforeach()
+        list(REMOVE_DUPLICATES _target_include_dirs)
+    endif()
+
+    set(_target_headers)
+    foreach(_src IN LISTS _sources)
+        if(_src MATCHES "\\$<" OR NOT _src MATCHES "\\.(h|hh|hpp|hxx)$")
+            continue()
+        endif()
+        if(NOT IS_ABSOLUTE "${_src}")
+            if(EXISTS "${_target_source_dir}/${_src}")
+                set(_src "${_target_source_dir}/${_src}")
+            else()
+                set(_src "${_target_binary_dir}/${_src}")
+            endif()
+        endif()
+        list(APPEND _target_headers "${_src}")
+    endforeach()
+    get_target_property(_header_sets ${target} HEADER_SETS)
+    if(_header_sets)
+        foreach(_set_name IN LISTS _header_sets)
+            if(_set_name STREQUAL "HEADERS")
+                set(_set_prop HEADER_SET)
+            else()
+                set(_set_prop "HEADER_SET_${_set_name}")
+            endif()
+            get_target_property(_set_files ${target} ${_set_prop})
+            if(NOT _set_files)
+                continue()
+            endif()
+            foreach(_hdr_file IN LISTS _set_files)
+                if(_hdr_file MATCHES "\\$<" OR NOT _hdr_file MATCHES "\\.(h|hh|hpp|hxx)$")
+                    continue()
+                endif()
+                if(NOT IS_ABSOLUTE "${_hdr_file}")
+                    if(EXISTS "${_target_source_dir}/${_hdr_file}")
+                        set(_hdr_file "${_target_source_dir}/${_hdr_file}")
+                    else()
+                        set(_hdr_file "${_target_binary_dir}/${_hdr_file}")
+                    endif()
+                endif()
+                list(APPEND _target_headers "${_hdr_file}")
+            endforeach()
+        endforeach()
+    endif()
+    list(REMOVE_DUPLICATES _target_headers)
+
     foreach(_source IN LISTS _sources)
         if(_source MATCHES "\\$<" OR NOT _source MATCHES "\\.(cpp|cc|cxx|c\\+\\+)$")
             continue()
@@ -684,8 +792,68 @@ function(_phosphor_stamp_seam_plugin_now target)
         if(NOT EXISTS "${_source}" OR IS_DIRECTORY "${_source}")
             continue()
         endif()
+        set(_needs_stamp_dep FALSE)
         file(STRINGS "${_source}" _declares REGEX "Q_PLUGIN_METADATA")
         if(_declares)
+            set(_needs_stamp_dep TRUE)
+        else()
+            file(STRINGS "${_source}" _moc_includes
+                REGEX "^[ \t]*#[ \t]*include[ \t]+[\"<]([^\"<>]*/)?(moc_[^\"<>/]+\\.cpp|[^\"<>/]+\\.moc)[\">]")
+            if(_moc_includes)
+                get_filename_component(_source_dir "${_source}" DIRECTORY)
+                set(_search_dirs
+                    "${_source_dir}"
+                    "${_target_source_dir}"
+                    "${_target_binary_dir}"
+                    ${_target_include_dirs})
+                list(REMOVE_DUPLICATES _search_dirs)
+                foreach(_inc_line IN LISTS _moc_includes)
+                    set(_moc_subdir "")
+                    set(_moc_stem "")
+                    if(_inc_line MATCHES "[\"<]([^\"<>]*/)?moc_([^\"<>/]+)\\.cpp[\">]")
+                        set(_moc_subdir "${CMAKE_MATCH_1}")
+                        set(_moc_stem "${CMAKE_MATCH_2}")
+                    elseif(_inc_line MATCHES "[\"<]([^\"<>]*/)?([^\"<>/]+)\\.moc[\">]")
+                        set(_moc_subdir "${CMAKE_MATCH_1}")
+                        set(_moc_stem "${CMAKE_MATCH_2}")
+                    else()
+                        continue()
+                    endif()
+                    set(_candidates)
+                    foreach(_search_dir IN LISTS _search_dirs)
+                        foreach(_ext IN ITEMS h hh hpp hxx)
+                            list(APPEND _candidates "${_search_dir}/${_moc_subdir}${_moc_stem}.${_ext}")
+                        endforeach()
+                    endforeach()
+                    foreach(_hdr_src IN LISTS _target_headers)
+                        get_filename_component(_hdr_stem "${_hdr_src}" NAME_WLE)
+                        if(_hdr_stem STREQUAL _moc_stem)
+                            list(APPEND _candidates "${_hdr_src}")
+                        endif()
+                    endforeach()
+                    list(REMOVE_DUPLICATES _candidates)
+                    set(_found_candidate FALSE)
+                    foreach(_hdr IN LISTS _candidates)
+                        if(EXISTS "${_hdr}" AND NOT IS_DIRECTORY "${_hdr}")
+                            set(_found_candidate TRUE)
+                            file(STRINGS "${_hdr}" _hdr_declares REGEX "Q_PLUGIN_METADATA")
+                            if(_hdr_declares)
+                                set(_needs_stamp_dep TRUE)
+                                break()
+                            endif()
+                        endif()
+                    endforeach()
+                    # Fail safe when no candidate header exists on disk.
+                    if(NOT _found_candidate)
+                        set(_needs_stamp_dep TRUE)
+                    endif()
+                    if(_needs_stamp_dep)
+                        break()
+                    endif()
+                endforeach()
+            endif()
+        endif()
+        if(_needs_stamp_dep)
             set_property(SOURCE "${_source}" TARGET_DIRECTORY ${target} APPEND PROPERTY OBJECT_DEPENDS "${_stamp_file}")
             set_property(SOURCE "${_source}" TARGET_DIRECTORY ${target} PROPERTY SKIP_UNITY_BUILD_INCLUSION ON)
         endif()
