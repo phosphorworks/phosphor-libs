@@ -16,6 +16,7 @@
 #include <QTest>
 #include <QTimeZone>
 
+#include <limits>
 #include <optional>
 
 namespace PhosphorConfig::tests {
@@ -125,6 +126,31 @@ private Q_SLOTS:
         QCOMPARE(parsed->resolvedConfigPath(), m_root->filePath(QStringLiteral("config/sample/config.json")));
         QCOMPARE(parsed->busName, QStringLiteral("org.phosphor_works.Placement"));
         QCOMPARE(parsed->socketRole, QString());
+        QCOMPARE(parsed->configVersion, std::nullopt);
+    }
+
+    void parsesConfigVersion()
+    {
+        QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "sample", "Name": "Sample",
+            "BusName": "org.phosphor_works.Placement", "Backend": "json", "ConfigPath": "$HOME/x.json" })")
+                               .object();
+        QString error;
+        std::optional<HostDescriptor> parsed = HostDescriptor::parse(json, &error);
+        QVERIFY2(parsed, qPrintable(error));
+        QCOMPARE(parsed->configVersion, std::nullopt);
+
+        for (const int expected : {1, 12, std::numeric_limits<int>::max()}) {
+            json.insert(QStringLiteral("ConfigVersion"), expected);
+            parsed = HostDescriptor::parse(json, &error);
+            QVERIFY2(parsed, qPrintable(error));
+            QCOMPARE(parsed->configVersion, std::optional<int>(expected));
+        }
+
+        // Exact integer stored as a JSON floating-point number.
+        json.insert(QStringLiteral("ConfigVersion"), 1.0);
+        parsed = HostDescriptor::parse(json, &error);
+        QVERIFY2(parsed, qPrintable(error));
+        QCOMPARE(parsed->configVersion, std::optional<int>(1));
     }
 
     void parsesASocketRole()
@@ -237,6 +263,29 @@ private Q_SLOTS:
             << (R"({ "Id": "a", "Desktops": ["KDE", 3], )" + good + " }") << QStringLiteral("\"Desktops\"");
         QTest::newRow("a desktop is empty")
             << (R"({ "Id": "a", "Desktops": ["KDE", ""], )" + good + " }") << QStringLiteral("\"Desktops\"");
+        QTest::newRow("config version is zero")
+            << (R"({ "Id": "a", "ConfigVersion": 0, )" + good + " }") << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("config version is negative")
+            << (R"({ "Id": "a", "ConfigVersion": -1, )" + good + " }") << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("config version is fractional")
+            << (R"({ "Id": "a", "ConfigVersion": 1.5, )" + good + " }") << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("config version is a string")
+            << (R"({ "Id": "a", "ConfigVersion": "1", )" + good + " }") << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("config version is true")
+            << (R"({ "Id": "a", "ConfigVersion": true, )" + good + " }") << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("config version is false")
+            << (R"({ "Id": "a", "ConfigVersion": false, )" + good + " }") << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("config version is null")
+            << (R"({ "Id": "a", "ConfigVersion": null, )" + good + " }") << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("config version is an object")
+            << (R"({ "Id": "a", "ConfigVersion": {}, )" + good + " }") << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("config version is an array")
+            << (R"({ "Id": "a", "ConfigVersion": [], )" + good + " }") << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("config version exceeds int max")
+            << (R"({ "Id": "a", "ConfigVersion": 2147483648, )" + good + " }") << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("config version exceeds int64 max")
+            << (R"({ "Id": "a", "ConfigVersion": 999999999999999999999, )" + good + " }")
+            << QStringLiteral("\"ConfigVersion\"");
     }
 
     void refusesABadDescriptor()
@@ -251,6 +300,20 @@ private Q_SLOTS:
         QString error;
         QVERIFY(!HostDescriptor::parse(document.object(), &error));
         QVERIFY2(error.contains(expected), qPrintable(error));
+    }
+
+    void refusesNonFiniteConfigVersion()
+    {
+        QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "a", "Name": "N", "BusName": "b",
+            "Backend": "json", "ConfigPath": "$HOME/x.json" })")
+                               .object();
+        for (const double bad : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+                                 -std::numeric_limits<double>::infinity()}) {
+            json.insert(QStringLiteral("ConfigVersion"), bad);
+            QString error;
+            QVERIFY(!HostDescriptor::parse(json, &error));
+            QVERIFY2(error.contains(QStringLiteral("\"ConfigVersion\"")), qPrintable(error));
+        }
     }
 
     void namesTheVariableThatIsNotAbsolute()
@@ -723,6 +786,55 @@ private Q_SLOTS:
     {
         const ScopedEnv desktop("XDG_CURRENT_DESKTOP", QByteArrayLiteral("KDE:Plasma::"));
         QCOMPARE(HostDirectory::currentDesktops(), (QStringList{QStringLiteral("KDE"), QStringLiteral("Plasma")}));
+    }
+
+    void preservesConfigVersionThroughDirectoryAndResolve()
+    {
+        QVERIFY(install(QStringLiteral("system"), QStringLiteral("alpha.json"),
+                        R"({ "Id": "alpha", "Name": "Alpha", "BusName": "b", "Backend": "json",
+                     "ConfigPath": "$XDG_CONFIG_HOME/alpha/config.json", "Desktops": ["KDE"],
+                     "ConfigVersion": 12 })"));
+        QVERIFY(install(QStringLiteral("system"), QStringLiteral("beta.json"),
+                        R"({ "Id": "beta", "Name": "Beta", "BusName": "b", "Backend": "json",
+                     "ConfigPath": "$XDG_CONFIG_HOME/beta/config.json", "Desktops": ["Wayland"],
+                     "ConfigVersion": 1 })"));
+        QVERIFY(install(QStringLiteral("system"), QStringLiteral("gamma.json"),
+                        R"({ "Id": "gamma", "Name": "Gamma", "BusName": "b", "Backend": "json",
+                     "ConfigPath": "$XDG_CONFIG_HOME/gamma/config.json", "Desktops": ["Other"] })"));
+        QVERIFY(install(QStringLiteral("system"), QStringLiteral("bad-version.json"),
+                        R"({ "Id": "bad", "Name": "Bad", "BusName": "b", "Backend": "json",
+                     "ConfigPath": "$XDG_CONFIG_HOME/bad/config.json", "ConfigVersion": 0 })"));
+
+        const HostDirectory directory(QStringLiteral("placement"));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("skipping .*bad-version.json")));
+        const QList<HostDescriptor> descriptors = directory.descriptors();
+        QCOMPARE(descriptors.size(), 3);
+        QCOMPARE(descriptors.at(0).id, QStringLiteral("alpha"));
+        QCOMPARE(descriptors.at(0).configVersion, std::optional<int>(12));
+        QCOMPARE(descriptors.at(1).id, QStringLiteral("beta"));
+        QCOMPARE(descriptors.at(1).configVersion, std::optional<int>(1));
+        QCOMPARE(descriptors.at(2).id, QStringLiteral("gamma"));
+        QCOMPARE(descriptors.at(2).configVersion, std::nullopt);
+
+        HostResolution resolved = HostDirectory::resolve(descriptors, std::nullopt, 0, {QStringLiteral("KDE")});
+        QVERIFY(resolved.host);
+        QCOMPARE(resolved.host->id, QStringLiteral("alpha"));
+        QCOMPARE(resolved.host->configVersion, std::optional<int>(12));
+
+        resolved = HostDirectory::resolve(descriptors, std::nullopt, 0, {QStringLiteral("Wayland")});
+        QVERIFY(resolved.host);
+        QCOMPARE(resolved.host->id, QStringLiteral("beta"));
+        QCOMPARE(resolved.host->configVersion, std::optional<int>(1));
+
+        resolved = HostDirectory::resolve(descriptors, std::nullopt, 0, {QStringLiteral("Other")});
+        QVERIFY(resolved.host);
+        QCOMPARE(resolved.host->id, QStringLiteral("gamma"));
+        QCOMPARE(resolved.host->configVersion, std::nullopt);
+
+        resolved = HostDirectory::resolve(descriptors, record(QStringLiteral("beta"), 42), 42, {QStringLiteral("KDE")});
+        QVERIFY(resolved.host);
+        QCOMPARE(resolved.host->id, QStringLiteral("beta"));
+        QCOMPARE(resolved.host->configVersion, std::optional<int>(1));
     }
 
 private:

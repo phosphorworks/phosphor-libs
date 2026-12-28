@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-config: a host descriptor can declare an optional `ConfigVersion`, the positive integer format version of its
+  configuration file (`HostDescriptor::configVersion`).
+  ([workspace#26](https://github.com/phosphorworks/workspace/issues/26))
 - phosphor-paths: `moveTreeContents()` returns whether each file moved. Its new parameter `last` names a file that moves
   after all others, so its existence tells that the move is complete. The new parameter `others` names the other trees
   of the same move, so a link into one of them follows it.
@@ -175,6 +178,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- **Breaking:** phosphor-config: `HostDescriptor` adds the optional member `configVersion`. This changes the struct
+  layout, so consumers of `PhosphorConfig` must rebuild.
+  ([workspace#26](https://github.com/phosphorworks/workspace/issues/26))
 - phosphor-rules: a wrong rule in the file of `RuleStore` keeps its version from before, and all other rules count. When
   there is no version from before, the store leaves the whole rule out. Before, one wrong action went away alone, and a
   flag with a wrong type got its default. A save no longer drops the wrong entry from the file. A file whose `rules` is

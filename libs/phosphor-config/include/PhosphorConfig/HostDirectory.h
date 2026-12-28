@@ -54,10 +54,13 @@ struct PHOSPHORCONFIG_EXPORT HostDescriptor
     /// A host that declares none is never chosen or offered for a session's
     /// desktop. Only a record reaches it. See HostDirectory::resolve().
     QStringList desktops;
+    /// Schema version of the host's config file, or nullopt when omitted.
+    /// When set, the value is a positive integer.
+    std::optional<int> configVersion = std::nullopt;
 
     /// Parse @p json. Returns nullopt and sets @p error when a field is
-    /// missing or invalid. `Desktops` may be left out, and a key that is not
-    /// one of the descriptor's is ignored.
+    /// missing or invalid. `Desktops` and `ConfigVersion` may be left out,
+    /// and a key that is not one of the descriptor's is ignored.
     [[nodiscard]] static std::optional<HostDescriptor> parse(const QJsonObject& json, QString* error);
 
     /// configPath with its leading variable expanded for this user. Empty

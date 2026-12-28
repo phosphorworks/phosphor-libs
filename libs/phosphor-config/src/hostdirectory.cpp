@@ -17,6 +17,8 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 namespace PhosphorConfig {
@@ -176,6 +178,17 @@ std::optional<HostDescriptor> HostDescriptor::parse(const QJsonObject& json, QSt
             }
             descriptor.desktops.append(desktop.toString());
         }
+    }
+    if (json.contains(QLatin1String("ConfigVersion"))) {
+        const QJsonValue version = json.value(QLatin1String("ConfigVersion"));
+        // toInteger(0) returns 0 for non-numbers, fractional numbers and
+        // values outside qint64, so parsed < 1 rejects all of them along with
+        // 0 and negative values.
+        const qint64 parsed = version.isDouble() && std::isfinite(version.toDouble()) ? version.toInteger(0) : 0;
+        if (parsed < 1 || parsed > std::numeric_limits<int>::max()) {
+            return fail(QStringLiteral("\"ConfigVersion\" must be a positive integer"));
+        }
+        descriptor.configVersion = static_cast<int>(parsed);
     }
     return descriptor;
 }
