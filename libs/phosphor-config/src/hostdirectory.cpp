@@ -143,7 +143,6 @@ std::optional<HostDescriptor> HostDescriptor::parse(const QJsonObject& json, QSt
     HostDescriptor descriptor;
     descriptor.id = json.value(QLatin1String("Id")).toString();
     descriptor.name = json.value(QLatin1String("Name")).toString();
-    descriptor.busName = json.value(QLatin1String("BusName")).toString();
     descriptor.socketRole = json.value(QLatin1String("SocketRole")).toString();
     descriptor.backend = json.value(QLatin1String("Backend")).toString();
     descriptor.configPath = json.value(QLatin1String("ConfigPath")).toString();
@@ -153,11 +152,7 @@ std::optional<HostDescriptor> HostDescriptor::parse(const QJsonObject& json, QSt
     if (descriptor.name.isEmpty()) {
         return fail(QStringLiteral("\"Name\" must be a non-empty string"));
     }
-    const bool hasSocketRole = json.contains(QLatin1String("SocketRole"));
-    if (descriptor.busName.isEmpty() && (!hasSocketRole || json.contains(QLatin1String("BusName")))) {
-        return fail(QStringLiteral("\"BusName\" must be a non-empty string, or left out beside a \"SocketRole\""));
-    }
-    if (hasSocketRole && !socketRolePattern().match(descriptor.socketRole).hasMatch()) {
+    if (!socketRolePattern().match(descriptor.socketRole).hasMatch()) {
         return fail(QStringLiteral("\"SocketRole\" must match [a-z][a-z0-9-]*"));
     }
     if (descriptor.backend != QLatin1String("json")) {
@@ -345,20 +340,20 @@ HostResolution HostDirectory::resolve(const QList<HostDescriptor>& descriptors, 
                 return descriptor.id == record->host;
             });
         if (named != descriptors.cend()) {
-            // The running host's own record: the process that wrote it owns
-            // the name now.
-            const bool writtenByTheOwner = hostPid > 0 && record->pid == hostPid;
+            // The running host's own record: the process that wrote it
+            // serves the socket now.
+            const bool writtenByTheServer = hostPid > 0 && record->pid == hostPid;
             // A user's choice between hosts counts whether or not a host
-            // runs. A host's record counts once nothing owns the name: while
-            // another process owns it, that record is stale.
+            // runs. A host's record counts once nothing serves the socket.
+            // While another process serves it, that record is stale.
             const bool usersChoice = record->pid == 0;
-            const bool nothingOwnsTheName = hostPid <= 0;
+            const bool nothingServesTheSocket = hostPid <= 0;
             // A record does not cross desktops: its host has to serve this
             // session. Only a host that declares desktops, in a session that
             // names one, can fail that.
             const bool forAnotherDesktop =
                 !named->desktops.isEmpty() && !currentDesktops.isEmpty() && !servesOneOf(*named, currentDesktops);
-            if (writtenByTheOwner || ((usersChoice || nothingOwnsTheName) && !forAnotherDesktop)) {
+            if (writtenByTheServer || ((usersChoice || nothingServesTheSocket) && !forAnotherDesktop)) {
                 resolution.host = *named;
                 resolution.configPath = record->configPath;
                 return resolution;

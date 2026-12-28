@@ -36,13 +36,11 @@ struct PHOSPHORCONFIG_EXPORT HostDescriptor
     QString id;
     /// A product name, shown untranslated where a user chooses between hosts.
     QString name;
-    /// The bus name the host owns while it runs, or empty. A descriptor has
-    /// this name, a socketRole or both. HostDirectory::resolve() takes the
-    /// pid of one running host, so the hosts of one API are expected to share
-    /// each of the two. Nothing checks that they do.
-    QString busName;
     /// The app name of the phosphor-ipc socket the host serves while it runs
-    /// (`phosphor-placement`), or empty. Matches `[a-z][a-z0-9-]*`.
+    /// (`phosphor-placement`). Matches `[a-z][a-z0-9-]*`.
+    /// HostDirectory::resolve() takes the pid of one running host, so the
+    /// hosts of one API are expected to share this name. Nothing checks that
+    /// they do.
     QString socketRole;
     /// The PhosphorConfig backend the file uses. Only `json` is known.
     QString backend;
@@ -98,20 +96,9 @@ struct PHOSPHORCONFIG_EXPORT HostResolution
     /// when a host was chosen, and also when no descriptor matches the
     /// session's desktops, where host is nullopt with nothing to offer.
     QList<HostDescriptor> candidates;
-    /// Some process owns the API's bus name or serves its socket (`owns the
-    /// name` below stands for both). That process is known to be
+    /// Some process serves the API's socket. That process is known to be
     /// the resolved host only when the record that chose the host was written
-    /// by it, which is the one case where the owner is sure to be the process
-    /// to ask to reload after a write. Under every other rule the owner can
-    /// be a different host.
-    ///
-    /// Owning the name is not the same as answering on it. A host takes its
-    /// bus name, and writes its record, before it registers the
-    /// objects behind the name, so for a moment at start a call to the
-    /// owner fails with `org.freedesktop.DBus.Error.UnknownObject` although
-    /// running is true and the host's fresh record already satisfies rule 1
-    /// of resolve(). A module that asks the host to reload should retry such
-    /// a reply for a short while rather than read it as the host not running.
+    /// by it. Under every other rule it can be a different host.
     bool running = false;
 };
 
@@ -158,12 +145,12 @@ public:
 
     /// Choose a host. The first of these that applies decides:
     ///   1. the running host's own record: the record was written by the
-    ///      process that owns the name now (@p hostPid, 0 when the name has
-    ///      no owner). It wins whatever the desktop.
+    ///      process that serves the socket now (@p hostPid, 0 when no
+    ///      process does). It wins whatever the desktop.
     ///   2. a user's choice: a record with pid 0 whose host serves this
-    ///      session, whether or not anything owns the name
-    ///   3. a host's record: a record with any other pid, when nothing owns
-    ///      the name and its host serves this session
+    ///      session, whether or not anything serves the socket
+    ///   3. a host's record: a record with any other pid, when nothing serves
+    ///      the socket and its host serves this session
     ///   4. the one descriptor whose desktops match @p currentDesktops
     ///   5. none. candidates lists every descriptor that matches, for the
     ///      user to choose from. It is empty when no descriptor matches.
@@ -174,27 +161,24 @@ public:
     /// stricter: it never chooses or offers a descriptor without desktops,
     /// and it matches nothing when @p currentDesktops is empty.
     /// A record naming a host with no descriptor is ignored. So is a host's
-    /// record while another process owns the name.
-    /// The caller finds @p hostPid: the owner of HostDescriptor::busName, or
-    /// the process at the other end of the socket of
-    /// HostDescriptor::socketRole. "The name" stands for both here.
+    /// record while another process serves the socket.
+    /// The caller finds @p hostPid: the process at the other end of the
+    /// socket of HostDescriptor::socketRole.
     ///
     /// Pid equality is the only link between the record and the running host:
-    /// nothing else ties the process that owns the name to the host the
+    /// nothing else ties the process that serves the socket to the host the
     /// record names.
     ///
     /// The two pids are counted in different places. The record holds the
     /// writer's own pid (its getpid()), while @p hostPid comes from the
-    /// kernel's peer credentials of a socket. For a bus name, the bus reads
-    /// them (`GetConnectionUnixProcessID`) and counts in its own pid
-    /// namespace. For a host in another pid namespace (a container, or a
-    /// Flatpak sandbox, whose bus traffic also passes through a proxy
-    /// process) the two never agree. Rule 1 then never applies, the running
-    /// host's own record is read as one written by another process and
-    /// ignored, and the choice falls to rule 4. This is a limit of the pid
-    /// link, not something resolve() corrects.
+    /// kernel's peer credentials of the socket. For a host in another pid
+    /// namespace (a container or a Flatpak sandbox) the two do not agree.
+    /// Rule 1 then never applies. The running host's own record is read as
+    /// one written by another process and ignored. The choice falls to
+    /// rule 4. This is a limit of the pid link, not something resolve()
+    /// corrects.
     /// @p hostPid is one process, so the descriptors of one API are expected
-    /// to share HostDescriptor::busName and HostDescriptor::socketRole.
+    /// to share HostDescriptor::socketRole.
     [[nodiscard]] static HostResolution resolve(const QList<HostDescriptor>& descriptors,
                                                 const std::optional<HostRecord>& record, qint64 hostPid,
                                                 const QStringList& currentDesktops);
