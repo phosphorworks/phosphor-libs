@@ -36,6 +36,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `JsonBackend` uses it until a program calls `setLockTimeout()`.
 - phosphor-rules: `RuleStore::setRetryInterval()` tries a save again when another program held the lock of the file. The
   rules wait in memory until then, also through a load. `savePending()` tries it at once. It is off by default.
+- phosphor-rules: `RuleStore::lockTimedOut()` tells that the last write failed because another program held the lock of
+  the file, as `JsonBackend::lockTimedOut()` does.
 - phosphor-rules: `RuleStore::mistakesIn()` gives the mistakes of a document, or the reason why the store refuses it. It
   changes nothing. `RuleStore::takeWrittenDocument()` gives what the last save wrote, so that a host can tell its own
   save from one of the user. `RuleMistake::source` has the wrong entry.
