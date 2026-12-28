@@ -655,7 +655,7 @@ struct JsonBackend::Data
     /// setOverwriteUnreadable: a failed load does not block writes.
     bool overwriteUnreadable = false;
     /// See setLockTimeout and lockTimedOut.
-    std::chrono::milliseconds lockTimeout{PhosphorFsLoader::FileLock::DefaultTimeoutMs};
+    std::optional<std::chrono::milliseconds> lockTimeout;
     bool lockTimedOut = false;
     /// The document that the changes of this process are measured from:
     /// @c root as of the last load, flush or migration commit. A flush writes
@@ -1546,7 +1546,7 @@ bool JsonBackend::flushNow()
     // Serialize the entire read -> 3-way merge -> atomic write critical section
     // with an advisory file lock so concurrent writers never lose each other's
     // edits in the window between reading the disk file and committing QSaveFile.
-    const auto lock = PhosphorFsLoader::FileLock::acquire(d->filePath, static_cast<int>(d->lockTimeout.count()));
+    const auto lock = PhosphorFsLoader::FileLock::acquire(d->filePath, static_cast<int>(lockTimeout().count()));
     d->lockTimedOut = lock.timedOut();
     if (!lock.isLocked()) {
         qWarning("PhosphorConfig::JsonBackend: failed to acquire lock for %s", qPrintable(d->filePath));
@@ -1654,7 +1654,7 @@ void JsonBackend::setLockTimeout(std::chrono::milliseconds timeout)
 
 std::chrono::milliseconds JsonBackend::lockTimeout() const
 {
-    return d->lockTimeout;
+    return d->lockTimeout.value_or(PhosphorFsLoader::FileLock::defaultTimeout());
 }
 
 bool JsonBackend::lockTimedOut() const
@@ -2143,7 +2143,7 @@ bool JsonBackend::applyMigration(const Schema& schema)
 
     // Serialize the read, migrate, and atomic write against concurrent writers
     // and re-check under the lock in case another process migrated first.
-    const auto lock = PhosphorFsLoader::FileLock::acquire(d->filePath, static_cast<int>(d->lockTimeout.count()));
+    const auto lock = PhosphorFsLoader::FileLock::acquire(d->filePath, static_cast<int>(lockTimeout().count()));
     d->lockTimedOut = lock.timedOut();
     if (!lock.isLocked()) {
         qWarning("PhosphorConfig::JsonBackend::applyMigration: failed to acquire lock for %s", qPrintable(d->filePath));

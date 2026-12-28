@@ -123,11 +123,11 @@ flush keeps a key that another process changed in the meantime, unless the backe
 | Array, string, number, boolean | Replaced whole. |
 | Schema version (`setVersionStamp()`) | A file that another process migrated to another version is refused. The backend stays dirty until a reload. A file with settings but without a version is version 1. It gets no stamp of a newer version, so the next start can migrate it. |
 
-The flush waits up to 5 seconds while another process or thread holds the lock. This blocks the calling thread, so a
-program that must not stand still sets a shorter time with `setLockTimeout()`. When the time is over, the flush fails,
-`lockTimedOut()` is true, and the backend stays dirty. A deferred `sync()` then tries again. Set the time before a
-`Store` takes the backend, because its constructor migrates the file. `MigrationRunner::runOnFile()` always waits up to
-5 seconds.
+The flush and `MigrationRunner::runOnFile()` wait for the lock while another process or thread holds it. The time is
+`FileLock::defaultTimeout()` of phosphor-fsloader, which is 5 seconds until the program changes it. The wait blocks the
+calling thread, so a program that must not stand still sets a shorter time. `setLockTimeout()` sets another time for one
+backend. Call it before a `Store` takes the backend, because its constructor migrates the file. When the time is over,
+the flush fails, `lockTimedOut()` is true, and the backend stays dirty. A deferred `sync()` then tries again.
 
 The flush does not change the in-memory document. To read the change of the other process, reload. `applyMigration()`
 and `MigrationRunner::runOnFile()` also serialize migrations under the same advisory file lock when a migration step

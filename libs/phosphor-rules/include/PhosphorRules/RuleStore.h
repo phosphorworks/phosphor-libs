@@ -8,8 +8,10 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QUuid>
 
+#include <chrono>
 #include <expected>
 #include <functional>
 
@@ -235,6 +237,18 @@ public:
     /// that belong to the rules follow it too.
     bool maySave() const;
 
+    /// Try a save again after @p interval when it failed because another
+    /// program held the lock of the file, until it works or fails for another
+    /// reason. Until then a @ref load() tries it too, and keeps the rules of
+    /// memory when the file is still in use. @ref rulesChanged tells with
+    /// @c true that the file has them. Zero, the default, tries nothing by
+    /// itself. For a program whose changes apply before their save. A try by
+    /// itself does not wait for the lock.
+    void setRetryInterval(std::chrono::milliseconds interval);
+    /// Write the rules that wait for such a try now, for example before the
+    /// program ends. Returns false when this try fails.
+    bool savePending();
+
 Q_SIGNALS:
     /// Emitted whenever the in-memory rule set changes (load or any mutator).
     /// It is also emitted with @c true when a load or a mutator finds that the
@@ -261,6 +275,10 @@ private:
     std::function<bool()> m_saveCondition;
     /// Whether memory has rules that the condition kept out of the file.
     bool m_hasHeldRules = false;
+    /// Tries a save again. See setRetryInterval().
+    QTimer m_retryTimer{this};
+    /// Whether the last writeRules() did not get the lock in time.
+    bool m_lockTimedOut = false;
     QList<Rule> m_baseRules;
     QList<RuleMistake> m_mistakes;
     QJsonObject m_writtenDocument;

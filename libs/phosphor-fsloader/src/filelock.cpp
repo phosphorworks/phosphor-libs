@@ -9,9 +9,11 @@
 #include <QLoggingCategory>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <fcntl.h>
+#include <limits>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <thread>
@@ -30,6 +32,18 @@ constexpr int kMaxZeroTimeoutInodeRetries = 8;
 
 /// Maximum backoff slice between non-blocking `flock()` attempts.
 constexpr int kMaxBackoffMs = 10;
+
+/// See FileLock::setDefaultTimeout().
+std::atomic<int> s_defaultTimeoutMs{FileLock::DefaultTimeoutMs};
+/// See FileLock::ScopedTimeout. Negative without one.
+thread_local int t_scopedTimeoutMs = -1;
+
+int clampedMs(std::chrono::milliseconds timeout) noexcept
+{
+    using std::chrono::milliseconds;
+    return static_cast<int>(
+        std::clamp(timeout, milliseconds::zero(), milliseconds(std::numeric_limits<int>::max())).count());
+}
 
 bool matchesPathInode(int fd, const char* encodedPath) noexcept
 {
@@ -74,6 +88,31 @@ FileLock& FileLock::operator=(FileLock&& other) noexcept
         m_timedOut = std::exchange(other.m_timedOut, false);
     }
     return *this;
+}
+
+void FileLock::setDefaultTimeout(std::chrono::milliseconds timeout) noexcept
+{
+    s_defaultTimeoutMs.store(clampedMs(timeout));
+}
+
+FileLock::ScopedTimeout::ScopedTimeout(std::chrono::milliseconds timeout) noexcept
+    : m_previousMs(std::exchange(t_scopedTimeoutMs, clampedMs(timeout)))
+{
+}
+
+FileLock::ScopedTimeout::~ScopedTimeout()
+{
+    t_scopedTimeoutMs = m_previousMs;
+}
+
+std::chrono::milliseconds FileLock::defaultTimeout() noexcept
+{
+    return std::chrono::milliseconds(t_scopedTimeoutMs >= 0 ? t_scopedTimeoutMs : s_defaultTimeoutMs.load());
+}
+
+bool FileLock::tryLock()
+{
+    return tryLock(static_cast<int>(defaultTimeout().count()));
 }
 
 bool FileLock::tryLock(int timeoutMs)
@@ -190,6 +229,11 @@ FileLock FileLock::acquire(QString targetPath, int timeoutMs)
     FileLock lock(std::move(targetPath));
     (void)lock.tryLock(timeoutMs);
     return lock;
+}
+
+FileLock FileLock::acquire(QString targetPath)
+{
+    return acquire(std::move(targetPath), static_cast<int>(defaultTimeout().count()));
 }
 
 } // namespace PhosphorFsLoader

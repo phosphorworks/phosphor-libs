@@ -34,6 +34,7 @@ function(phosphorconfig_add_test name)
     target_link_libraries(${name}
         PRIVATE
             PhosphorConfig::PhosphorConfig
+            PhosphorFsLoader::PhosphorFsLoader
             Qt6::Core
             Qt6::Gui
             Qt6::Test

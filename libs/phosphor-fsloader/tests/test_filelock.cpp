@@ -4,8 +4,10 @@
 #include <PhosphorFsLoader/FileLock.h>
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -126,6 +128,48 @@ private Q_SLOTS:
 
         holderB.unlock();
         QVERIFY(rivalA.tryLock(0));
+    }
+
+    /// A lock without a time of its own waits as long as the program says.
+    void testDefaultTimeout_countsWithoutATime()
+    {
+        using namespace std::chrono_literals;
+        QCOMPARE(FileLock::defaultTimeout(), 5000ms);
+        const auto restore = qScopeGuard([] {
+            FileLock::setDefaultTimeout(std::chrono::milliseconds(FileLock::DefaultTimeoutMs));
+        });
+        FileLock::setDefaultTimeout(-1ms);
+        QCOMPARE(FileLock::defaultTimeout(), 0ms);
+        FileLock::setDefaultTimeout(50ms);
+
+        QTemporaryDir dir;
+        const QString target = dir.filePath(QStringLiteral("data.json"));
+        const FileLock holder = FileLock::acquire(target);
+        QVERIFY(holder.isLocked());
+        QElapsedTimer timer;
+        timer.start();
+        const FileLock second = FileLock::acquire(target);
+        QVERIFY(!second.isLocked() && second.timedOut());
+        FileLock third(target);
+        QVERIFY(!third.tryLock() && third.timedOut());
+        const qint64 waited = timer.elapsed();
+        QVERIFY2(waited >= 100 && waited < 2000, qPrintable(QString::number(waited)));
+
+        // Only for this thread, and only while the object lives.
+        {
+            const FileLock::ScopedTimeout longer(70ms);
+            {
+                const FileLock::ScopedTimeout none(-1ms);
+                QCOMPARE(FileLock::defaultTimeout(), 0ms);
+            }
+            QCOMPARE(FileLock::defaultTimeout(), 70ms);
+            std::chrono::milliseconds other{};
+            std::thread([&other] {
+                other = FileLock::defaultTimeout();
+            }).join();
+            QCOMPARE(other, 50ms);
+        }
+        QCOMPARE(FileLock::defaultTimeout(), 50ms);
     }
 
     void testEmptyPath_failsClosed()

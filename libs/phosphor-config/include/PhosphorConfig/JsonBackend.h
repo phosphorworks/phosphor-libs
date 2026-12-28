@@ -228,7 +228,8 @@ public:
     /// How long a flush and @c applyMigration() wait while another process or
     /// thread holds the lock of the file. The wait blocks the calling thread,
     /// so a program that must not stand still gives a short time. Zero tries
-    /// once. The default is @c PhosphorFsLoader::FileLock::DefaultTimeoutMs.
+    /// once. Without a call, @c PhosphorFsLoader::FileLock::defaultTimeout()
+    /// counts at each write.
     ///
     /// Set it before a @c Store takes the backend, because its constructor
     /// migrates the file. The write at destruction has the same limit, and an

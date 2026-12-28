@@ -48,6 +48,7 @@ function(pwr_add_test _name)
             Qt6::Test
             Qt6::Core
             PhosphorRules::PhosphorRules
+            PhosphorFsLoader::PhosphorFsLoader
     )
     add_test(NAME ${_name} COMMAND ${_name})
     phosphor_apply_test_isolation(${_name})
