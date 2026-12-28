@@ -253,6 +253,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Removed
 
+- **Breaking:** phosphor-protocol: remove `ClientHelpers.h` (`daemonClient()`, the namespace `ClientHelpers` and
+  `lcPhosphorProtocol()`). It called the D-Bus service of the placement, which no longer exists. For another service,
+  use `PhosphorDBus::Client`. ([workspace#199](https://github.com/phosphorworks/workspace/issues/199))
 - **Breaking:** phosphor-screens: remove `DBusScreenAdaptor` (`DBusScreenAdaptor.h`). `PhosphorScreens` keeps
   `PlasmaPanelSource` and `ScreenResolver`, and now links `Qt6::DBus` privately.
   ([workspace#209](https://github.com/phosphorworks/workspace/issues/209))

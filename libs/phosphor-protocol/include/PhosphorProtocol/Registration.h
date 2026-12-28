@@ -8,8 +8,9 @@
 namespace PhosphorProtocol {
 
 /// Register every PhosphorProtocol wire type with the Qt D-Bus metatype
-/// system. Call once at startup (daemon and compositor plugin) before any
-/// adaptor is registered on the bus.
+/// system. Call once at startup (daemon and compositor plugin) before a value of
+/// such a type is sent or read. A bridge that writes the types as JSON uses
+/// their metatype names too.
 PHOSPHORPROTOCOL_EXPORT void registerWireTypes();
 
 } // namespace PhosphorProtocol

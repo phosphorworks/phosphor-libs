@@ -419,13 +419,10 @@ void registerWireTypes()
 {
     // Each type is registered under its fully-qualified name
     // "PhosphorProtocol::Foo" — the name Q_DECLARE_METATYPE records at global
-    // scope, and the name moc records for every adaptor slot/signal parameter
-    // (all such declarations are fully qualified). The two agree, so D-Bus
-    // dispatch resolves the slot and its demarshaller without an unqualified
-    // alias. Keep adaptor type spellings fully qualified — an unqualified slot
-    // parameter would make moc record "Foo", which is not registered, and
-    // crash dispatch at runtime (see the dbus_adaptor_routing integration
-    // test for that failure mode).
+    // scope. A transport that finds a type by its name needs this name, so
+    // there is no unqualified alias. Keep the types of slot and signal
+    // parameters fully qualified: moc records an unqualified one as "Foo",
+    // which is not registered.
 
     static std::once_flag registered;
     std::call_once(registered, []() {

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Phosphor Works Team
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
-# PhosphorProtocol — D-Bus wire types and service constants for Phosphor IPC.
+# PhosphorProtocol — wire types and service constants for Phosphor IPC.
 #
 # Two targets, layered so the value vocabulary does not drag QtDBus into
 # pure-compute consumers:
@@ -10,10 +10,10 @@
 #                              Domain libraries (snap engine, placement) link
 #                              this to name protocol results without QtDBus.
 #   PhosphorProtocol::PhosphorProtocol
-#                            — D-Bus marshalling, metatype registration,
-#                              service constants, client helpers. Depends on
-#                              ::Types + Qt6::DBus. Linked by adaptors and the
-#                              daemon/effect entry points.
+#                            — D-Bus marshalling and metatype registration.
+#                              Depends on ::Types + Qt6::DBus. Linked by the
+#                              placement transports and the daemon/effect entry
+#                              points.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -46,8 +46,7 @@ include(GenerateExportHeader)
 
 find_package(Qt6 ${PHOSPHORPROTOCOL_QT_MIN} REQUIRED COMPONENTS Core DBus)
 
-# PhosphorDBus provides the generic D-Bus client / streaming utilities the
-# marshalling + client-helper layer is built on. Available as an in-tree
+# PhosphorDBus provides the streaming check the marshalling is built on. Available as an in-tree
 # target during the umbrella build; resolved as a package otherwise.
 if(NOT TARGET PhosphorDBus::PhosphorDBus)
     find_package(PhosphorDBus CONFIG REQUIRED)
@@ -125,15 +124,14 @@ set_target_properties(PhosphorProtocolTypes PROPERTIES
 )
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# PhosphorProtocol — D-Bus marshalling + service constants + client helpers
+# PhosphorProtocol — D-Bus marshalling + metatype registration
 # ═══════════════════════════════════════════════════════════════════════════════
 
 set(phosphorprotocol_SRCS
     src/marshalling.cpp
-    src/logging.cpp
 )
 
-# Per-interface D-Bus marshalling headers + registration + client helpers.
+# Per-interface D-Bus marshalling headers + registration.
 set(phosphorprotocol_public_HDRS
     include/PhosphorProtocol/PhosphorProtocol.h
     include/PhosphorProtocol/ZoneMarshalling.h
@@ -143,7 +141,6 @@ set(phosphorprotocol_public_HDRS
     include/PhosphorProtocol/DragMarshalling.h
     include/PhosphorProtocol/BridgeMarshalling.h
     include/PhosphorProtocol/Registration.h
-    include/PhosphorProtocol/ClientHelpers.h
 )
 
 add_library(PhosphorProtocol SHARED

@@ -10,7 +10,6 @@
 
 #include <PhosphorProtocol/AutotileMarshalling.h>
 #include <PhosphorProtocol/BridgeMarshalling.h>
-#include <PhosphorProtocol/ClientHelpers.h>
 #include <PhosphorProtocol/DragMarshalling.h>
 #include <PhosphorProtocol/NavigationMarshalling.h>
 #include <PhosphorProtocol/Registration.h>

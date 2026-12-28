@@ -16,9 +16,10 @@ namespace PhosphorScreens {
 /**
  * @brief D-Bus endpoint that ScreenResolver queries.
  *
- * Defaults match the Phosphor daemon's canonical `org.phosphor_works.Placement.Screen`
- * interface (sourced from `PhosphorProtocol::Service::*`). A consumer that
- * runs against a different service overrides them per call.
+ * The defaults name the `org.phosphor_works.Placement.Screen` interface
+ * (sourced from `PhosphorProtocol::Service::*`). When no program has that
+ * service on the bus, the resolver uses Qt. A consumer that runs against a
+ * different service overrides them per call.
  *
  * Top-level (not nested in ScreenResolver) so its default member initializers
  * are usable as default-argument values on `ScreenResolver::effectiveScreenAt`
@@ -40,11 +41,10 @@ struct ResolverEndpoint
  * @brief Resolve a global cursor position to the effective screen ID.
  *
  * On a plain single-monitor setup "effective screen ID" is just the physical
- * `QScreen::name()`. On multi-monitor or virtual-screen setups, a Phosphor
- * daemon (or any compatible host) tracks a richer mapping (virtual-screen
- * regions carved out of physical outputs, duplicate-connector
- * disambiguation) that Qt itself doesn't know about — so we ask the daemon
- * over D-Bus.
+ * `QScreen::name()`. On multi-monitor or virtual-screen setups, a service can
+ * track a richer mapping (virtual-screen regions carved out of physical
+ * outputs, duplicate-connector disambiguation) that Qt itself doesn't know
+ * about — so we ask it over D-Bus.
  *
  * The resolver is a thin static-method facade over a single D-Bus call with
  * a Qt-native fallback. No state, no lifetime; the caller decides which
@@ -58,13 +58,13 @@ public:
     /**
      * @brief Resolve a screen coordinate to an effective screen ID.
      *
-     * Tries the daemon's virtual-screen-aware lookup first (skipped entirely
-     * if the daemon isn't already on the bus, so the call never triggers
+     * Tries the service's virtual-screen-aware lookup first (skipped entirely
+     * if the service isn't already on the bus, so the call never triggers
      * D-Bus auto-activation). Falls back to `QGuiApplication::screenAt(pos)`,
      * then to `QGuiApplication::primaryScreen()`. Returns an empty string
      * only if Qt reports no screens at all (headless / test environments).
      *
-     * @note Reentrancy: while waiting for the daemon's reply, this method
+     * @note Reentrancy: while waiting for the service's reply, this method
      *       spins a local QEventLoop. Queued signals, posted events, and
      *       pending UI paints continue to run during the wait (that's the
      *       whole point — QDBus::Block would freeze the thread). Callers
@@ -74,7 +74,7 @@ public:
      *
      * @param pos          Position in global screen coordinates.
      * @param endpoint     D-Bus endpoint to query. Defaults to the
-     *                     Phosphor daemon.
+     *                     placement service.
      * @param timeoutMs    D-Bus call timeout in milliseconds. Keep this
      *                     short — the caller is typically blocking the
      *                     user's shortcut keypress.

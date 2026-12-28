@@ -3,7 +3,6 @@
 
 #include <PhosphorProtocol/AutotileTypes.h>
 #include <PhosphorProtocol/BridgeTypes.h>
-#include <PhosphorProtocol/ClientHelpers.h>
 #include <PhosphorProtocol/DragTypes.h>
 #include <PhosphorProtocol/Registration.h>
 #include <PhosphorProtocol/ServiceConstants.h>
@@ -373,21 +372,6 @@ private Q_SLOTS:
             }
             QCOMPARE(counter.allocations(), std::uint64_t{0});
         }
-    }
-
-    void daemonClient_zeroAllocationsAndConstantsMatch()
-    {
-        const auto warm = daemonClient();
-        QCOMPARE(warm.service(), QString(Service::Name));
-        QCOMPARE(warm.objectPath(), QString(Service::ObjectPath));
-
-        ScopedAllocCounter counter;
-        for (int i = 0; i < 64; ++i) {
-            const auto client = daemonClient();
-            QCOMPARE(client.service(), Service::Name);
-            QCOMPARE(client.objectPath(), Service::ObjectPath);
-        }
-        QCOMPARE(counter.allocations(), std::uint64_t{0});
     }
 
     void registerWireTypes_repeatZeroAllocations()

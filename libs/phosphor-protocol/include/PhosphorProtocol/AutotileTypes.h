@@ -12,8 +12,9 @@
 
 namespace PhosphorProtocol {
 
-/// D-Bus struct for the shared tiling-family tile requests (autotile +
-/// scrolling ride the same windowsTileRequested pipeline): (siiiissbbbbssiiibsb)
+/// Wire struct for the shared tiling-family tile requests (autotile +
+/// scrolling ride the same windowsTileRequested pipeline), D-Bus signature
+/// (siiiissbbbbssiiibsb)
 struct PHOSPHORPROTOCOLTYPES_EXPORT TileRequestEntry
 {
     QString windowId;
@@ -165,7 +166,7 @@ struct PHOSPHORPROTOCOLTYPES_EXPORT TileRequestEntry
 
 using TileRequestList = QList<TileRequestEntry>;
 
-/// D-Bus struct for algorithm metadata: (sssbbbbdibsbbb)
+/// Wire struct for algorithm metadata, D-Bus signature (sssbbbbdibsbbb)
 struct PHOSPHORPROTOCOLTYPES_EXPORT AlgorithmInfoEntry
 {
     QString id;
@@ -186,7 +187,7 @@ struct PHOSPHORPROTOCOLTYPES_EXPORT AlgorithmInfoEntry
 
 using AlgorithmInfoList = QList<AlgorithmInfoEntry>;
 
-/// D-Bus struct for pre-tile geometry entries: (siiiiss)
+/// Wire struct for pre-tile geometry entries, D-Bus signature (siiiiss)
 /// Replaces the JSON blob previously returned by getPreTileGeometriesJson.
 struct PHOSPHORPROTOCOLTYPES_EXPORT PreTileGeometryEntry
 {

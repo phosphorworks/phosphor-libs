@@ -30,7 +30,7 @@ namespace PhosphorProtocol {
 inline constexpr int MaxWireExtent = 100000;
 inline constexpr int MaxWireOrigin = 1000000;
 
-/// D-Bus struct for batch geometry entries: (siiiis)
+/// Wire struct for batch geometry entries, D-Bus signature (siiiis)
 ///
 /// `screenId` is the daemon-authoritative target screen for this window after
 /// the geometry is applied. The compositor uses it to seed its per-window
@@ -101,7 +101,7 @@ struct WindowGeometryEntry
 
 using WindowGeometryList = QList<WindowGeometryEntry>;
 
-/// D-Bus struct for batch snap confirmation: (sssb)
+/// Wire struct for batch snap confirmation, D-Bus signature (sssb)
 struct SnapConfirmationEntry
 {
     QString windowId;
@@ -112,7 +112,7 @@ struct SnapConfirmationEntry
 
 using SnapConfirmationList = QList<SnapConfirmationEntry>;
 
-/// D-Bus struct for batch window-opened notification: (ssii)
+/// Wire struct for batch window-opened notification, D-Bus signature (ssii)
 struct WindowOpenedEntry
 {
     QString windowId;
@@ -129,7 +129,7 @@ struct WindowOpenedEntry
 
 using WindowOpenedList = QList<WindowOpenedEntry>;
 
-/// D-Bus struct for window state: (sssbsasb)
+/// Wire struct for window state, D-Bus signature (sssbsasb)
 struct WindowStateEntry
 {
     QString windowId;
@@ -156,7 +156,7 @@ struct WindowStateEntry
 
 using WindowStateList = QList<WindowStateEntry>;
 
-/// D-Bus struct for unfloat restore result: (bassiiii).
+/// Wire struct for unfloat restore result, D-Bus signature (bassiiii).
 /// Intentionally scalar-only — `calculateUnfloatRestore` returns exactly one
 /// result per call. No `QList<UnfloatRestoreResult>` metatype is registered;
 /// if a batch variant is ever added, register the list type alongside it.

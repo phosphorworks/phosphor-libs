@@ -100,5 +100,5 @@ static_assert(PhosphorDBus::HasDBusStreaming<MyEntry>::value,
 
 ## See also
 
-- [`phosphor-protocol`](../phosphor-protocol/README.md): the Phosphor contract layer. It uses `Client` and
-  `HasDBusStreaming` with the `org.phosphor_works.Placement` service constants and wire types.
+- [`phosphor-protocol`](../phosphor-protocol/README.md): the Phosphor contract layer. It uses
+  `HasDBusStreaming` for its wire types.

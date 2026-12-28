@@ -50,8 +50,8 @@ const QString screenId = manager.effectiveScreenAt(QCursor::pos());
 const QRect usable = manager.screenAvailableGeometry(screenId);
 ```
 
-A process that does not own a `ScreenManager` asks the daemon over D-Bus with
-`ScreenResolver::effectiveScreenAt(pos)`. If the daemon is not on the bus, it falls back to Qt.
+A process that does not own a `ScreenManager` can ask a D-Bus service with `ScreenResolver::effectiveScreenAt(pos)`.
+If the service is not on the bus, it falls back to Qt.
 
 ## Targets
 

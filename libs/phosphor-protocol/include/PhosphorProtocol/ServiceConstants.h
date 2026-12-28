@@ -13,12 +13,11 @@
 namespace PhosphorProtocol::Service {
 
 /**
- * @brief The placement service's D-Bus identity
+ * @brief The name and the object path of the placement service
  *
- * The bus name and object path, centralized so no caller spells them as a
- * magic string. Shared by the daemon and every client of it: the KWin effect,
- * the settings app, the editor, the Phosphor shell and any future compositor
- * integration. The interface names are in the Interface namespace below.
+ * The defaults of a ScreenResolver endpoint. The interface names are in the
+ * Interface namespace below. A placement transport uses them to name the group
+ * of a call, also where no call goes over D-Bus.
  */
 inline constexpr QLatin1String Name("org.phosphor_works.Placement");
 inline constexpr QLatin1String ObjectPath("/org/phosphor_works/Placement");
@@ -34,7 +33,7 @@ inline constexpr QLatin1String ObjectPath("/org/phosphor_works/Placement");
 inline constexpr QLatin1String HostApi("placement");
 
 /// Quick-layout slots are numbered 1..QuickLayoutSlotCount. Protocol-level
-/// because the daemon validates the bound on the D-Bus boundary while the
+/// because the daemon validates the bound at the service boundary while the
 /// settings app walks it in its Quick Shortcuts reset loop, and the two live
 /// in different trees. Kept here so those two cannot drift.
 ///
@@ -50,7 +49,7 @@ inline constexpr QLatin1String HostApi("placement");
 /// shortcutmanager.cpp. The same file also asserts kIndexedSlotCount equal to
 /// ConfigDefaults::WorkspaceSlotCount, so raising this count means raising the
 /// workspace slot bound with it. phosphor-zones' `LayoutRegistry::QuickSlotCount` does
-/// not depend on phosphor-protocol; the daemon's LayoutAdaptor, which links
+/// not depend on phosphor-protocol; the daemon's LayoutService, which links
 /// both, static_asserts the two equal. A settings app's quick-layout slot card
 /// spells the count as the literal `model` of its slot Repeater, because QML cannot read this header,
 /// and that one has to be changed in step by hand.
@@ -58,7 +57,7 @@ inline constexpr int QuickLayoutSlotCount = 9;
 
 /// The largest running-windows payload (Settings.provideRunningWindows) the
 /// daemon relays, in UTF-8 bytes. Protocol-level because the daemon refuses a
-/// larger one at the D-Bus boundary while the KWin effect builds it, so the
+/// larger one at the service boundary while the KWin effect builds it, so the
 /// effect can leave out rows rather than build a payload the daemon drops
 /// whole. Generous next to a real window list: it bounds one call, it is not a
 /// working limit.
@@ -77,9 +76,8 @@ inline constexpr QLatin1String Overlay("org.phosphor_works.Placement.Overlay");
 // compatibility alias is kept.
 inline constexpr QLatin1String Tiling("org.phosphor_works.Placement.Tiling");
 // Engine-specific sibling interfaces (autotile verbs / scrolling screen
-// set). Listed so this namespace stays a complete index of published
-// interfaces even though the adaptors' Q_CLASSINFO must repeat the
-// literal (macro argument).
+// set). Listed so this namespace stays a complete index of the
+// interfaces.
 inline constexpr QLatin1String Autotile("org.phosphor_works.Placement.Autotile");
 inline constexpr QLatin1String Scrolling("org.phosphor_works.Placement.Scrolling");
 inline constexpr QLatin1String LayoutRegistry("org.phosphor_works.Placement.LayoutRegistry");
@@ -92,20 +90,18 @@ inline constexpr QLatin1String Control("org.phosphor_works.Placement.Control");
 inline constexpr QLatin1String Shader("org.phosphor_works.Placement.Shader");
 }
 
-/// D-Bus error names returned via `QDBusMessage::createErrorReply`. Centralized
-/// so adaptors emit identical strings and consumers can match on them without
-/// relying on free-form text.
+/// Error names of the placement service. No part of the suite returns them now,
+/// so a consumer must not wait for one.
 namespace Error {
 inline constexpr QLatin1String Busy("org.phosphor_works.Placement.Error.Busy");
 inline constexpr QLatin1String Shutdown("org.phosphor_works.Placement.Error.Shutdown");
 }
 
-/// Property names exposed by the Settings interface's runtime D-Bus surface
-/// (distinct from the persisted-config keys served by `ConfigDefaults` —
-/// these names live on the wire only). Centralized so the daemon's
-/// `SettingsAdaptor` getter/setter map and remote consumers
-/// (`ClientHelpers::loadSettingAsync`) reference the same constant rather
-/// than duplicating string literals on both ends of the bus.
+/// Setting names of the Settings interface (distinct from the persisted-config
+/// keys served by `ConfigDefaults` — these names live on the wire only).
+/// Centralized so the daemon's `SettingsService` getter/setter map and remote
+/// consumers reference the same constant rather than duplicating string
+/// literals on both ends of the wire.
 namespace SettingProperty {
 inline constexpr QLatin1String ShaderProfileTree("shaderProfileTree");
 inline constexpr QLatin1String MotionProfileTree("motionProfileTree");
@@ -115,7 +111,7 @@ inline constexpr QLatin1String OverlayShaderTree("overlayShaderTree");
 /// The user's decoration blur-quality tier. Read by every host that composes a
 /// decoration chain, so that a pack renders at one density whether it decorates a
 /// window, an OSD or a shell surface. The compositor loads it under this same name,
-/// and the daemon's SettingsAdaptor registers it through this constant.
+/// and the daemon's SettingsService registers it through this constant.
 inline constexpr QLatin1String DecorationBlurScaleMultiplier("decorationBlurScaleMultiplier");
 
 /// @name Global window gaps
@@ -145,8 +141,7 @@ inline constexpr QLatin1String OuterGapRight("outerGapRight");
 /// disengaged, mirroring window_query.cpp's engage-only-when-known contract.
 /// Two map shapes are the exception: an EMPTY map, and one carrying only
 /// CaptionNormal, are a caption-only refresh that carries the previous
-/// snapshot forward. A sender meaning "nothing is known" must not use either
-/// (see the setWindowMetadata DocString in the WindowTracking XML).
+/// snapshot forward. A sender meaning "nothing is known" must not use either.
 namespace WindowMetadataKey {
 inline constexpr QLatin1String IsMinimized("isMinimized");
 /// Urgency (KWin's demandsAttention). Like IsMinimized, and unlike the
@@ -195,9 +190,7 @@ inline constexpr QLatin1String Activities("activities");
 /// scrollTabColorsChanged, the color keys only). The daemon produces them
 /// (its window paint and color key tables forward to these) and the effect
 /// reads them; this is the ONE home for the spellings, so a rename is a compile error on
-/// both sides rather than a silently dropped override. The XML DocStrings of
-/// the org.phosphor_works.Placement.Tiling interface (and a few C++ doc
-/// comments) repeat the spellings as prose only.
+/// both sides rather than a silently dropped override.
 namespace ScrollTabKey {
 inline constexpr QLatin1String TabStyle("tabStyle");
 inline constexpr QLatin1String GapsBetweenTabs("gapsBetweenTabs");
@@ -232,12 +225,10 @@ inline constexpr QLatin1String FontStrikeout("fontStrikeout");
 /// relayout. Folded in here, a strip that merely scrolled made the effect
 /// re-parse and re-compare screen lists that had not moved.
 ///
-/// The daemon's ScrollingAdaptor produces the map and the effect's
+/// The daemon's ScrollingService produces the map and the effect's
 /// TilingHandler reads it; one home for the spellings, on
 /// ScrollTabKey's terms, so a rename is a compile error on both sides rather
-/// than a lookup that silently misses its diagnostic label. The XML DocString
-/// of the org.phosphor_works.Placement.Scrolling interface repeats them
-/// as prose only.
+/// than a lookup that silently misses its diagnostic label.
 namespace ScrollBehaviourKey {
 inline constexpr QLatin1String FocusFollowsMouse("focusFollowsMouse");
 inline constexpr QLatin1String CropStraddlers("cropStraddlers");
@@ -251,7 +242,7 @@ inline constexpr QLatin1String VerticalAxis("verticalAxis");
 /// These C++ surfaces spell them through the constants and must agree: the
 /// daemon's visibleStripJson wire, the daemon's
 /// own OSD strip card, which builds its zone maps in-process without crossing
-/// the bus, the settings app, which reshapes the wire into the same zone
+/// the wire, the settings app, which reshapes the wire into the same zone
 /// maps, and
 /// the Phosphor shell's placement map, which reads TabCount off the wire to
 /// count a tabbed column's stack
@@ -394,7 +385,7 @@ inline constexpr QLatin1String Cells("cells");
 inline constexpr QLatin1String Id("id");
 }
 
-// Protocol version. Bumped when the D-Bus method/signal schema changes in a
+// Protocol version. Bumped when the method/signal schema changes in a
 // backwards-incompatible way (e.g. dragStopped out-params changed, new
 // required signal). Both sides check the peer's version at bridge registration
 // and reject if below their minimum. The version is a simple integer string
@@ -956,27 +947,17 @@ inline constexpr int MinPeerApiVersion = 11;
 // on. A narrower one would send answers the engine discards as the offer.
 inline constexpr int CommittedSizeTolerancePx = 1;
 
-// Hard cap on blocking synchronous D-Bus calls to the daemon: the editor and
-// settings apps go through it (ClientHelpers' syncCall in this library, and
-// the settings app's own helper), and the phosphor-screens Resolver takes it
-// as its default. Qt's default is 25 seconds, long enough to freeze the UI
-// for tens of seconds if the daemon event loop is busy. Daemon-side
-// settings/shader handlers are all in-memory hash lookups (sub-millisecond
-// in the healthy case), so 500 ms is generous while still degrading
-// gracefully to caller-side defaults when the daemon is unresponsive.
-//
-// It is reused, with the same value, where the bound is on something else.
-// The daemon passes it to its own blocking calls to the bus daemon (the
-// sender lookups in OverlayAdaptor and CompositorBridgeAdaptor), and the KWin
-// effect's TilingHandler passes it as the reply timeout of asynchronous calls,
-// so a watcher on a daemon that never answers is released after it.
+// How long a caller waits for a short answer of the daemon. The
+// phosphor-screens Resolver takes it as the default limit of its blocking
+// D-Bus call. Qt's default is 25 seconds, long enough to freeze the UI for
+// tens of seconds if the other side is busy. The KWin effect's TilingHandler
+// passes it as the reply timeout of asynchronous calls, so a watcher on a
+// daemon that never answers is released after it.
 inline constexpr int SyncCallTimeoutMs = 500;
 
-// Timeout for the compositor side's daemon-readiness probe (an Introspect call
-// fired against the org.phosphor_works.Placement service to detect "daemon up but the
-// daemonReady signal was emitted before the effect connected"). It gives
-// the daemon ample time to answer once its event loop is responsive while
-// still keeping the compositor host from hanging on a wedged daemon.
+// Limit for a call that asks whether the daemon is ready. The transport of the
+// compositor side reports its connection by itself, so no part of the suite
+// makes such a call now.
 inline constexpr int DaemonReadyProbeTimeoutMs = 3000;
 
 // Timeout for either of the kwin-effect's snap-assist thumbnail posts: the
@@ -1007,14 +988,11 @@ inline constexpr int SnapAssistThumbnailCacheCapacity = 24;
 
 // Shared per-axis ceiling for snap-assist thumbnails. The daemon rejects
 // anything larger at the service boundary (OverlayService, for both
-// transports and for direct C++ callers). At the D-Bus boundary
-// (OverlayAdaptor) the dma-buf method checks its dimensions against this
-// value, and the raw-pixel method refuses a payload over the byte size of an
-// image at this ceiling, a cap it derives from this constant before it
-// authenticates the sender. The kwin-effect clamps its capture box against
-// the same value so it can never produce a payload the daemon is guaranteed
-// to refuse — an oversize refusal never marks the handle as recently-posted,
-// which would otherwise re-capture on every show.
+// transports and for direct C++ callers). The placement transport of the
+// engine checks both thumbnail calls against it before that. The kwin-effect
+// clamps its capture box against the same value so it can never produce a
+// payload the daemon is guaranteed to refuse — an oversize refusal never marks
+// the handle as recently-posted, which would otherwise re-capture on every show.
 inline constexpr int SnapAssistThumbnailMaxDimension = 1024;
 
 // The default-OFF rule for a boolean environment switch: set to any value
@@ -1072,8 +1050,8 @@ inline bool envSwitchEnabledByDefault(const char* name)
 }
 
 // Single accessor for the zero-copy thumbnail gate. Read in places with
-// different lifetimes (the effect's capture ctor, the daemon's D-Bus slot,
-// the daemon's Vulkan device-extension wiring, and the effect's daemon-ready
+// different lifetimes (the effect's capture ctor, the host's import of a
+// thumbnail, the daemon's Vulkan device-extension wiring, and the effect's daemon-ready
 // re-arm); routing every read through one helper keeps the spelling and the
 // read discipline from drifting apart. The env var is process-constant, so
 // callers may cache the result freely.
@@ -1095,7 +1073,7 @@ inline bool snapAssistDmabufThumbnailsEnabled()
 // Diagnostic switch for the snap-assist thumbnail pipeline. When set, both
 // the kwin-effect capture side and the daemon receive side log one line per
 // thumbnail with the fitted size, per-stage timings (render, readback,
-// convert, D-Bus round-trip, cache insert, QML fetch) and byte counts, under
+// convert, round-trip to the daemon, cache insert, QML fetch) and byte counts, under
 // the *.snapassist.trace logging categories. Read-only instrumentation: it
 // changes nothing about what is captured or how. Shared here for the same
 // reason as the dma-buf gate above, so both processes agree on the spelling,
