@@ -283,6 +283,8 @@ if(PHOSPHOR_LIBS_TESTS)
     add_subdirectory(tests/test-isolation)
     # The repository note of a shared library, which a clean must not break.
     add_subdirectory(tests/repository-note)
+    # Incremental AUTOMOC invalidation when a seam plugin's ABI stamp changes.
+    add_subdirectory(tests/seam-plugin-stamp)
 endif()
 
 # The example programs in examples/: source for authors of apps and servers,

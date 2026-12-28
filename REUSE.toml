@@ -17,7 +17,8 @@ SPDX-License-Identifier = "CC0-1.0"
 path = ["data/schemas/*.json", "libs/phosphor-fsloader/schemas/*.json",
         "libs/phosphor-wayland/src/qpa/phosphorwayland.json",
         "libs/phosphor-control/tests/builtin_module/metadata.json",
-        "tests/seam-plugin-install/consumer/metadata.json"]
+        "tests/seam-plugin-install/consumer/metadata.json",
+        "tests/seam-plugin-stamp/consumer/plugins/metadata.json"]
 SPDX-FileCopyrightText = "2026 Phosphor Works Team"
 SPDX-License-Identifier = "LGPL-2.1-or-later"
 
