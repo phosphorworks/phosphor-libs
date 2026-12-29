@@ -146,7 +146,13 @@ private Q_SLOTS:
         QTest::keyClick(m_window, Qt::Key_X, Qt::MetaModifier);
         QCOMPARE(description(), QStringLiteral("That key cannot be used in a shortcut."));
         QTest::keyClick(m_window, Qt::Key_Y);
-        QCOMPARE(description(), QStringLiteral("A global shortcut needs a modifier key such as Meta or Ctrl."));
+        const QString bare = QStringLiteral("A global shortcut needs a modifier key such as Meta or Ctrl.");
+        QCOMPARE(description(), bare);
+        QTest::keyClick(m_window, Qt::Key_X, Qt::MetaModifier);
+        QCOMPARE_NE(description(), bare);
+        // Shift with a letter types a capital letter.
+        QTest::keyClick(m_window, Qt::Key_Y, Qt::ShiftModifier);
+        QCOMPARE(description(), bare);
         QCOMPARE(stored(), QStringLiteral("Meta+Return"));
         QVERIFY(m_field->property("capturing").toBool());
 
