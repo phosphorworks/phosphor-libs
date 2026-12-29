@@ -656,6 +656,9 @@ target_compile_definitions(test_module_test_host PRIVATE
 phosphorcontrol_add_test(test_settings_fields)
 target_link_libraries(test_settings_fields PRIVATE
     PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
+phosphorcontrol_add_test(test_accessible_expansion)
+target_link_libraries(test_accessible_expansion PRIVATE
+    PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
 
 # ExtensionSlot, ExtensionFrame, AboutPageShell and the settings page kit,
 # through the static org.phosphor.control module the in-tree apps link. They
@@ -674,6 +677,12 @@ if(KF6Kirigami_FOUND)
                                                     Qt6::Quick)
     phosphorcontrol_add_test(test_settings_kit)
     target_link_libraries(test_settings_kit PRIVATE
+        PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
+    phosphorcontrol_add_test(test_settings_shortcut_field)
+    target_link_libraries(test_settings_shortcut_field PRIVATE
+        PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
+    phosphorcontrol_add_test(test_settings_reorder_list)
+    target_link_libraries(test_settings_reorder_list PRIVATE
         PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
     # What the window, the sidebar and the footer show of the state that the
     # application or a module sets on the ApplicationController.
