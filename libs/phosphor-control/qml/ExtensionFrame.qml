@@ -62,6 +62,8 @@ ColumnLayout {
     /** The host's untranslated reason when failed. */
     required property string error
     required property ApplicationController settingsApp
+    /** Show the "From <Module>" caption above the section content. */
+    property bool showCaption: true
 
     /**
      * The frame shows: a card for a failure, or a section that does not set
@@ -144,6 +146,7 @@ ColumnLayout {
     QQC2.Label {
         objectName: "module-extension-caption"
         Layout.fillWidth: true
+        visible: root.showCaption
         text: qsTr("From %1").arg(root.moduleName)
         textFormat: Text.PlainText
         // Only the size: the family stays that of the app. A desktop that sets no small

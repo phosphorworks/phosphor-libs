@@ -112,6 +112,9 @@ struct PHOSPHORCONTROL_EXPORT ModuleExtensionMetadata
     /// id of an extension of the module, and no two extensions of the module
     /// list one anchor.
     QStringList anchors;
+    /// Optional icon name for the extension (for example on a tab button in
+    /// TabExtensionSlot).
+    QString icon = {};
 };
 
 /// A static search target on one of the module's pages: a setting or section
@@ -162,7 +165,8 @@ struct PHOSPHORCONTROL_EXPORT ModuleSearchEntryMetadata
 ///       "ExtensionPoints": [{"Page": "colors", "Id": "profile", "Version": 1}],
 ///       "Extensions": [{"Id": "night-light", "Target": "input:pointer/behavior",
 ///                       "Slot": "after:acceleration", "TargetVersion": 1,
-///                       "Name": "Night light", "Keywords": ["warm"], "Order": 10,
+///                       "Name": "Night light", "Icon": "redshift-status-on",
+///                       "Keywords": ["warm"], "Order": 10,
 ///                       "Anchors": ["temperature"]}],
 ///       "Search": [{"Page": "colors", "Anchor": "gamma", "Kind": "Setting", "Title": "Gamma",
 ///                   "Keywords": ["brightness"], "AdvancedOnly": false},

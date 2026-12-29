@@ -45,6 +45,8 @@ public:
         ModuleFailedRole,
         DisabledAfterCrashRole,
         ErrorRole,
+        IconRole,
+        OrderRole,
     };
     Q_ENUM(Role)
 
@@ -57,6 +59,8 @@ public:
     QString slotId() const;
     void setSlotId(const QString& slot);
     int count() const;
+    /// Row index of the extension with scoped id @p extensionId, or -1.
+    Q_INVOKABLE int indexOfExtension(const QString& extensionId) const;
 
     int rowCount(const QModelIndex& parent = QModelIndex()) const override;
     QVariant data(const QModelIndex& index, int role) const override;

@@ -44,6 +44,18 @@
             "minimum": 1,
             "maximum": 2147483647,
             "description": "Schema version of the host's config file, when the host declares it."
+        },
+        "Capabilities": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+                "type": "string",
+                "allOf": [
+                    { "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+                    { "not": { "pattern": "\\s" } }
+                ]
+            },
+            "description": "Optional capability tokens the host advertises, such as kwin-effect, wayland-compositor or virtual-screens. Lowercase letters, digits, dots, underscores and hyphens, starting with a letter or digit."
         }
     }
 }

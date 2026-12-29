@@ -20,7 +20,7 @@ deep-link reveal and global search. The library supplies these parts:
 | Page catalog | `PageRegistry` holds the page tree (top-level entries, and children that drill down or collapse). A stable page id is the key of each page. The registry drives the sidebar through serialized `Entry` views. |
 | Top-level orchestration | `ApplicationController` owns the registry and the registered domains. It calculates the global dirty flag again when a domain changes. It runs `applyAll()` and `discardAll()` as one transaction (synchronous or asynchronous), sends `resetToDefaults()` to one page, and keeps deep-link anchors for `PageHost` to reveal. |
 | Global search | `SearchController` builds a ranked result index from three sources: the page registry (Page entries), authored anchors (`addEntry()`) and dynamic content (`ISearchProvider`). `SearchRanker` is the scorer behind it. It is pure and headless, and it accepts typing errors. |
-| QML chrome | `org.phosphor.control` supplies `SettingsAppWindow`, `Sidebar`, `Breadcrumbs`, `UnsavedChangesFooter`, `PageHost`, `DiscardChangesDialog`, `AboutPageShell`, `ModulePage`, `ExtensionSlot` and `ExtensionFrame`, connected to the controllers above. It also has the settings page kit, the parts that the pages of a module build from (see "Settings page kit"). |
+| QML chrome | `org.phosphor.control` supplies `SettingsAppWindow`, `Sidebar`, `Breadcrumbs`, `UnsavedChangesFooter`, `PageHost`, `DiscardChangesDialog`, `AboutPageShell`, `ModulePage`, `ExtensionSlot`, `ExtensionFrame` and `TabExtensionSlot`, connected to the controllers above. It also has the settings page kit, the parts that the pages of a module build from (see "Settings page kit"). |
 | Glue | `DBusBridge` calls a daemon. `LocalizedContext` gives bare-word `i18n()` in QML for builds with Qt only (no KF6). |
 
 ## Key types
@@ -50,6 +50,7 @@ deep-link reveal and global search. The library supplies these parts:
 | `PhosphorControl::ModuleReleaseNotes` | Aggregates release notes across every control module hosted by a `ModuleHost` from metadata or runtime `ReleaseNotesSource` registrations, without loading unloaded plugins. Exposes merged releases, `unseenAppCount`, `hasUnseen`, `prepareForOpen()`, `markAllSeen()`, `refresh()` and validated `issueUrl()`. |
 | `PhosphorControl::ShortcutReferenceEntry` | One keyboard shortcut entry (`section`, `key`, `action`, `order`) for the host's shortcut reference overlay. `IShortcutReferenceProvider` supplies dynamic entries refreshed through `ModuleHost::refreshShortcutReferences()`. |
 | `PhosphorControl::ExtensionSlotModel` | The sections in one slot of one page, for `ExtensionSlot`. It reads `extensionsFor` again on `extensionsChanged`, and keeps the row of a section that stays. |
+| `PhosphorControl::TabExtensionModel` | The merged, ordered tabs for a tabbed page slot. It combines optional built-in tabs with extension tabs from `extensionsFor` for `TabExtensionSlot` or a custom tab bar. |
 | `PhosphorControl::ModuleTestHost` | Loads one module headless and checks it against the module contract, for the CI of the module: metadata, registration, staging, search providers, extension targets and anchor stability. It is in the separate `PhosphorControl::PhosphorControlTest` library. |
 | `phosphor-control-metadata` | The build tool behind `phosphor_add_control_module_metadata()`. It validates the metadata of a module, adds `Key[<lang>]` translations from its `.ts` files, and writes its anchor list and lupdate strings. |
 
@@ -227,6 +228,7 @@ with these keys:
 | `Slot` | The slot on that page. |
 | `TargetVersion` | The version of the slot that the extension was built for (1 by default). |
 | `Name` | The name of the extension. |
+| `Icon` | Optional icon name for the extension (for example on a tab button in `TabExtensionSlot`). |
 | `Anchors` | The anchors of the rows in the section, for search entries of the module (see "Search before loading"). |
 
 Each page offers `top`, `bottom`, and `before:<anchor>` / `after:<anchor>` for each entry of its `Anchors` list. All
@@ -265,6 +267,18 @@ ExtensionSlot {
     settingsApp: page.settingsApp
     pageId: "input:pointer/behavior"
     slot: "after:acceleration"
+}
+```
+
+A page that hosts tabs from other modules declares a named extension point, such as `"tabs"`. It then places a
+`TabExtensionSlot` or binds a custom tab bar to `TabExtensionModel`:
+
+```qml
+TabExtensionSlot {
+    Layout.fillWidth: true
+    settingsApp: page.settingsApp
+    pageId: "placement:priority"
+    slot: "tabs"
 }
 ```
 

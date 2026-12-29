@@ -157,6 +157,7 @@ set(phosphorcontrol_public_HDRS
     include/PhosphorControl/ModuleContext.h
     include/PhosphorControl/ModuleHost.h
     include/PhosphorControl/ExtensionSlotModel.h
+    include/PhosphorControl/TabExtensionModel.h
     include/PhosphorControl/ModulePlaceholderPage.h
     include/PhosphorControl/ModuleReleaseNotes.h
     include/PhosphorControl/ConfigValueSource.h
@@ -189,6 +190,7 @@ set(phosphorcontrol_SRCS
     src/moduleloadrecord.cpp
     src/moduleconfigbackends.cpp
     src/extensionslotmodel.cpp
+    src/tabextensionmodel.cpp
     src/moduleplaceholderpage.cpp
     src/modulereleasenotes.cpp
     src/configvaluesource.cpp
@@ -354,6 +356,7 @@ set(phosphorcontrol_qml_FILES
     qml/AboutPageShell.qml
     qml/ExtensionSlot.qml
     qml/ExtensionFrame.qml
+    qml/TabExtensionSlot.qml
     qml/ModulePage.qml
     # The settings page kit: the parts that the pages of a control module
     # build from. SettingsFlickable implements the revealAnchor() contract of

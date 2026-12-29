@@ -34,3 +34,16 @@ function cardChainFor(item) {
     }
     return chain;
 }
+
+// Activates every ancestor tab container that exposes activateTabForItem(item)
+// (such as TabExtensionSlot) so a search reveal inside an inactive tab switches
+// to that tab before expanding cards and scrolling.
+function activateTabsFor(item) {
+    var p = item ? item.parent : null;
+    while (p) {
+        if (typeof p.activateTabForItem === "function")
+            p.activateTabForItem(item);
+
+        p = p.parent;
+    }
+}

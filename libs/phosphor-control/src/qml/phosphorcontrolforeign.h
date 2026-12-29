@@ -18,6 +18,7 @@
 #include <PhosphorControl/PageToggle.h>
 #include <PhosphorControl/SidebarRows.h>
 #include <PhosphorControl/StagingDomain.h>
+#include <PhosphorControl/TabExtensionModel.h>
 
 #include <QObject>
 #include <QtQml/qqmlregistration.h>
@@ -142,6 +143,13 @@ struct StagingDomainForeign
     QML_FOREIGN(PhosphorControl::StagingDomain)
     QML_NAMED_ELEMENT(StagingDomain)
     QML_UNCREATABLE("StagingDomain is an abstract base; subclass in C++.")
+};
+
+struct TabExtensionModelForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::TabExtensionModel)
+    QML_NAMED_ELEMENT(TabExtensionModel)
 };
 
 } // namespace PhosphorControl::QmlForeign

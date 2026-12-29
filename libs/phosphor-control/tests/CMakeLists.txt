@@ -631,6 +631,27 @@ phosphorcontrol_add_fake_module(wrongapinoname MODE 0 INVALID METADATA [=[{
 phosphorcontrol_add_fake_module(wrongapifixed MODE 0 METADATA [=[{
     "Id": "wrongapi", "ApiVersion": 1, "Name": "Wrong Api Fixed",
     "Pages": [ { "Id": "page", "Name": "Page" } ] }]=])
+# Tab-extension target and contributing modules.
+phosphorcontrol_add_fake_module(tabtarget MODE 0 METADATA [=[{
+    "Id": "tabtarget", "ApiVersion": 1, "Name": "Tab Target",
+    "Pages": [ { "Id": "screens", "Name": "Screens" },
+               { "Id": "priority", "Name": "Priority" } ],
+    "ExtensionPoints": [ { "Page": "screens", "Id": "tabs", "Version": 1 },
+                         { "Page": "priority", "Id": "tabs", "Version": 1 } ] }]=])
+phosphorcontrol_add_fake_module(tabexta MODE 0 METADATA [=[{
+    "Id": "tabexta", "ApiVersion": 1, "Name": "Tab Ext A",
+    "Pages": [ { "Id": "own", "Name": "Own A" } ],
+    "Extensions": [ { "Id": "mode-b", "Target": "tabtarget:priority", "Slot": "tabs",
+                      "Name": "Mode B", "Icon": "view-list", "Order": 20 },
+                    { "Id": "mode-a", "Target": "tabtarget:priority", "Slot": "tabs",
+                      "Name": "Mode A", "Icon": "view-grid", "Order": 10 } ] }]=])
+phosphorcontrol_add_fake_module(tabextb MODE 0 METADATA [=[{
+    "Id": "tabextb", "ApiVersion": 1, "Name": "Tab Ext B",
+    "Pages": [ { "Id": "own", "Name": "Own B" } ],
+    "Extensions": [ { "Id": "mode-tie", "Target": "tabtarget:priority", "Slot": "tabs",
+                      "Name": "Mode Tie", "Icon": "view-columns", "Order": 10 },
+                    { "Id": "size-and-position", "Target": "tabtarget:screens", "Slot": "tabs",
+                      "Name": "Size and position", "Icon": "transform-scale", "Order": 10 } ] }]=])
 
 phosphorcontrol_add_test(test_module_host)
 # Its page controller stub is simple_page.h, which declares Q_OBJECT in a
@@ -646,6 +667,8 @@ qt_add_resources(test_module_release_notes "test_runtime_notes_qrc"
     FILES "${CMAKE_CURRENT_BINARY_DIR}/runtime-qrc/whatsnew.json")
 phosphorcontrol_add_test(test_module_test_host)
 target_link_libraries(test_module_test_host PRIVATE PhosphorControl::PhosphorControlTest)
+phosphorcontrol_add_test(test_tab_extension_model)
+target_link_libraries(test_tab_extension_model PRIVATE PhosphorControl::PhosphorControlTest)
 # The anchors files phosphor_add_control_module_metadata generates, so the test
 # checks a release against what the tool really writes.
 target_compile_definitions(test_module_test_host PRIVATE
@@ -669,6 +692,9 @@ if(KF6Kirigami_FOUND)
     phosphorcontrol_add_test(test_extension_slot)
     target_link_libraries(test_extension_slot PRIVATE PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin
                                                   Qt6::Quick)
+    phosphorcontrol_add_test(test_tab_extension_slot)
+    target_link_libraries(test_tab_extension_slot PRIVATE
+        PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
     phosphorcontrol_add_test(test_page_host)
     target_link_libraries(test_page_host PRIVATE
         PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
@@ -691,13 +717,13 @@ if(KF6Kirigami_FOUND)
         PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
     # Their shared page controller stub declares Q_OBJECT in a header, which
     # AUTOMOC runs moc on only when the header is one of the target's sources.
-    foreach(test test_extension_slot test_page_host test_settings_kit test_module_chrome)
+    foreach(test test_extension_slot test_tab_extension_slot test_page_host test_settings_kit test_module_chrome)
         target_sources(${test} PRIVATE simple_page.h)
     endforeach()
 else()
     message(STATUS "phosphor-control: KF6 Kirigami not found, so its QML tests are not built")
 endif()
-foreach(test test_module_host test_module_release_notes test_module_test_host)
+foreach(test test_module_host test_module_release_notes test_module_test_host test_tab_extension_model)
     target_compile_definitions(${test} PRIVATE
         PHOSPHOR_CONTROL_FIXTURE_DIR="${PHOSPHOR_CONTROL_FIXTURE_DIR}"
         PHOSPHOR_CONTROL_STAGING_DIR="${PHOSPHOR_CONTROL_STAGING_DIR}")

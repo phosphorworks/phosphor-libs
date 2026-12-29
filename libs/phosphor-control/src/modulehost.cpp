@@ -3314,6 +3314,7 @@ void ModuleHost::resolveExtensions()
                 extension.id,
                 extension.slot,
                 extension.name,
+                extension.icon,
                 extension.order,
             });
         }
@@ -3475,6 +3476,8 @@ QVariantList ModuleHost::extensionsFor(const QString& pageId, const QString& slo
         entry.insert(ModuleExtensionEntry::ModuleId, extension.moduleId);
         entry.insert(ModuleExtensionEntry::ModuleName, module->metadata.name);
         entry.insert(ModuleExtensionEntry::Name, extension.name);
+        entry.insert(ModuleExtensionEntry::Icon, extension.icon);
+        entry.insert(ModuleExtensionEntry::Order, extension.order);
         entry.insert(ModuleExtensionEntry::ModulePageId, firstPlacedPage(*module));
         list.append(entry);
     }
