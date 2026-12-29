@@ -18,3 +18,4 @@
 #include <PhosphorLayoutApi/LayoutPreview.h>
 #include <PhosphorLayoutApi/LayoutSourceBundle.h>
 #include <PhosphorLayoutApi/LayoutSourceProviderRegistry.h>
+#include <PhosphorLayoutApi/ModeId.h>
