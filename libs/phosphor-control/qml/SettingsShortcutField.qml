@@ -101,6 +101,13 @@ TextField {
             root.shortcuts.setBlocked(false);
     }
 
+    // A letter has two cases. The regular expressions of the QML engine do not
+    // know \p{L}.
+    function _isLetter(key) {
+        const text = key > 0 && key <= 0xffff ? String.fromCharCode(key) : "";
+        return text.toLowerCase() !== text.toUpperCase();
+    }
+
     // Whether Shift is a real modifier on this key, as KDE's recorder decides
     // it (KKeySequenceRecorder's isShiftAsModifierAllowed): letters, function
     // keys and keys that type nothing. On a key that types a symbol, Shift is
@@ -108,10 +115,7 @@ TextField {
     function _shiftIsModifier(key) {
         if (key >= Qt.Key_F1 && key <= Qt.Key_F35)
             return true;
-        // A letter has two cases. The regular expressions of the QML engine
-        // do not know \p{L}.
-        const text = key > 0 && key <= 0xffff ? String.fromCharCode(key) : "";
-        if (text.toLowerCase() !== text.toUpperCase())
+        if (root._isLetter(key))
             return true;
         switch (key) {
         case Qt.Key_Return:
@@ -307,7 +311,9 @@ TextField {
         if (built.length === 0)
             return;
         var canonical = root.shortcuts ? root.shortcuts.canonical(built) : built;
-        var refusal = root._refusalFor(canonical, mods !== Qt.NoModifier);
+        // Shift with a letter types the capital letter.
+        var hasModifier = mods !== Qt.NoModifier && !(mods === Qt.ShiftModifier && root._isLetter(key));
+        var refusal = root._refusalFor(canonical, hasModifier);
         if (refusal !== "") {
             // Stay in capture mode so the next attempt needs no extra step.
             root.message = refusal;

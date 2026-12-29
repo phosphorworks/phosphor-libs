@@ -480,8 +480,9 @@ list does not have stays in the setting, and the control shows it. `SettingsReor
 
 A card and a row with a `searchAnchor` register it with the nearest `SettingsFlickable` above them. The anchor is the
 part after `#` of a search address. The strings of the kit go through `qsTr()`, so the file name of each part is its
-translation context. The context of `FontFamilies` is `PhosphorControl::FontFamilies`. The library has no catalog for them. A host that translates its settings app adds these contexts
-to its own catalog, as it does for the strings of the chrome.
+translation context. The context of `FontFamilies` is `PhosphorControl::FontFamilies`. The library has no catalog for
+them. A host that translates its settings app adds these contexts to its own catalog, as it does for the strings of the
+chrome.
 
 A page that shows a dialog of its own that does not block the input of the window (an inline prompt or a native file
 dialog) calls `holdHistoryInput(owner)` of `SettingsAppWindow` while the dialog is open. It reaches the window through
