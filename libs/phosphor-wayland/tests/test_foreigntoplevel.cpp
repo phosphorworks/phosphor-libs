@@ -38,8 +38,7 @@ public:
         wl_display_init_shm(m_display);
         wl_global_create(m_display, &wl_compositor_interface, 4, this, &bindNothing<&wl_compositor_interface>);
         // The integration loads only when the server has a layer shell or a session lock.
-        wl_global_create(m_display, &ext_session_lock_manager_v1_interface, 1, this,
-                         &bindNothing<&ext_session_lock_manager_v1_interface>);
+        wl_global_create(m_display, &ext_session_lock_manager_v1_interface, 1, this, &bindSessionLockManager);
         wl_global_create(m_display, &wl_output_interface, 2, this, &bindOutput);
         createManagerGlobal();
     }
@@ -121,6 +120,20 @@ private:
     {
         wl_resource_set_implementation(wl_resource_create(client, Interface, static_cast<int>(version), id), nullptr,
                                        nullptr, nullptr);
+    }
+
+    static void bindSessionLockManager(wl_client* client, void*, uint32_t version, uint32_t id)
+    {
+        static const struct ext_session_lock_manager_v1_interface kManager = {
+            .destroy =
+                [](wl_client*, wl_resource* resource) {
+                    wl_resource_destroy(resource);
+                },
+            .lock = [](wl_client*, wl_resource*, uint32_t) { },
+        };
+        wl_resource* const resource =
+            wl_resource_create(client, &ext_session_lock_manager_v1_interface, static_cast<int>(version), id);
+        wl_resource_set_implementation(resource, &kManager, nullptr, nullptr);
     }
 
     static void bindOutput(wl_client* client, void*, uint32_t version, uint32_t id)
