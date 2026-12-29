@@ -62,6 +62,7 @@ if(EXISTS "${_phosphorsurfaces_layer_mocks}/mocks/mocktransport.h")
             PhosphorLayer::PhosphorLayer
             Qt6::Test
             Qt6::Gui
+            Qt6::GuiPrivate
             Qt6::Quick
     )
     add_test(NAME test_shared_device COMMAND test_shared_device)
