@@ -66,6 +66,19 @@ struct PHOSPHORSURFACES_EXPORT SurfaceManagerConfig
     // pipelineCachePath then seeds and saves the pipeline cache of the shared
     // QRhi, in place of the per-window cache of each window.
     bool shareGraphicsDevice = false;
+
+    // Maximum number of attempts to recreate the shared QRhi after device loss.
+    // The first attempt runs right after teardown, and later attempts wait with
+    // exponential backoff. A value of 0 disables automatic retries and reports
+    // recovery failure at once.
+    int deviceLossMaxAttempts = 5;
+
+    // Delay in milliseconds before the first backoff retry after device loss.
+    // Each later retry doubles the delay, up to deviceLossMaxBackoffMs.
+    int deviceLossInitialBackoffMs = 100;
+
+    // Maximum delay in milliseconds between device-loss recovery attempts.
+    int deviceLossMaxBackoffMs = 4000;
 };
 
 } // namespace PhosphorSurfaces

@@ -112,6 +112,32 @@ private Q_SLOTS:
         QVERIFY(spy.isValid());
     }
 
+    void testDeviceLossSignalsAndInactiveNoOp()
+    {
+        PhosphorSurfaces::SurfaceManagerConfig config;
+        PhosphorSurfaces::SurfaceManager manager(std::move(config));
+
+        QCOMPARE(manager.sharedGraphicsDeviceState(),
+                 PhosphorSurfaces::SurfaceManager::SharedGraphicsDeviceState::Inactive);
+        QCOMPARE(manager.sharedGraphicsDeviceGeneration(), 0u);
+
+        QSignalSpy aboutToReset(&manager, &PhosphorSurfaces::SurfaceManager::sharedGraphicsDeviceAboutToReset);
+        QSignalSpy recreated(&manager, &PhosphorSurfaces::SurfaceManager::sharedGraphicsDeviceRecreated);
+        QSignalSpy failed(&manager, &PhosphorSurfaces::SurfaceManager::sharedGraphicsDeviceRecoveryFailed);
+        QVERIFY(aboutToReset.isValid());
+        QVERIFY(recreated.isValid());
+        QVERIFY(failed.isValid());
+
+        manager.notifyGraphicsDeviceLost();
+        QCoreApplication::processEvents();
+
+        QCOMPARE(aboutToReset.count(), 0);
+        QCOMPARE(recreated.count(), 0);
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(manager.sharedGraphicsDeviceState(),
+                 PhosphorSurfaces::SurfaceManager::SharedGraphicsDeviceState::Inactive);
+    }
+
     void testKeepAliveNotActiveWithoutFactory()
     {
         PhosphorSurfaces::SurfaceManagerConfig config;
