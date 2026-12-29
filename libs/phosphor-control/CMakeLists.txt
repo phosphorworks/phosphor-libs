@@ -139,6 +139,7 @@ qt_policy(SET QTP0004 NEW)
 
 set(phosphorcontrol_public_HDRS
     include/PhosphorControl/PhosphorControl.h
+    include/PhosphorControl/AccessibleExpansion.h
     include/PhosphorControl/StagingDomain.h
     include/PhosphorControl/PageController.h
     include/PhosphorControl/PageRegistry.h
@@ -167,6 +168,7 @@ set(phosphorcontrol_public_HDRS
 
 set(phosphorcontrol_SRCS
     src/phosphorcontrol.cpp
+    src/accessibleexpansion.cpp
     src/stagingdomain.cpp
     src/pagecontroller.cpp
     src/pageregistry.cpp
@@ -364,8 +366,10 @@ set(phosphorcontrol_qml_FILES
     qml/SettingsFlickable.qml
     qml/SettingsListEditor.qml
     qml/SettingsPathField.qml
+    qml/SettingsReorderList.qml
     qml/SettingsRow.qml
     qml/SettingsSeparator.qml
+    qml/SettingsShortcutField.qml
     qml/SettingsSlider.qml
     qml/SettingsSpinBox.qml
     qml/SettingsSwitch.qml

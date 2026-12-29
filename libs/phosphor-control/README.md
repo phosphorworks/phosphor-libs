@@ -467,16 +467,20 @@ adds a section to such a page uses the same parts, so that the section matches t
 | `SettingsSwitch`, `SettingsSlider`, `SettingsSpinBox`, `SettingsButtonGroup`, `WideComboBox`, `ColorButton` | The controls of a row. `WideComboBox` sizes its list to the longest entry and shows `storedValue`. |
 | `SettingsTextField`, `SettingsPathField`, `SettingsTimeField` | A text, a path with a Browse button, and a time of day in the format of the locale |
 | `SettingsCheckList`, `SettingsListEditor` | Several values of a set, with an optional `maximum`, and a list with one or two columns that the user adds to, changes and removes from |
+| `SettingsReorderList` | A list that the user sorts by dragging, or with Alt+Up and Alt+Down. The page gives the content of each row, and a row can expand. |
+| `SettingsShortcutField` | Records a keyboard shortcut. The page can give an object that knows the other shortcuts, for the check of a conflict. |
+| `AccessibleExpansion` | Tells the accessibility tree whether a row is expanded, on the Qt versions that have this state |
 | `FontFamilies` | The installed font families as the model of a `WideComboBox`, all or only the fixed-width ones |
 | `SettingsSeparator`, `ExpandChevron` | A line between rows, and the rotating indicator of an expandable row |
 
 The caller owns the value of a text, path, time or list control. The control shows the value and emits a signal for
 each edit. It never writes the value, so the binding stays and a reset shows at once. A value of the settings file that a
-list does not have stays in the setting, and the control shows it. These controls do not import Kirigami.
+list does not have stays in the setting, and the control shows it. `SettingsReorderList` and
+`SettingsShortcutField` import Kirigami, and the others do not.
 
 A card and a row with a `searchAnchor` register it with the nearest `SettingsFlickable` above them. The anchor is the
 part after `#` of a search address. The strings of the kit go through `qsTr()`, so the file name of each part is its
-translation context. The library has no catalog for them. A host that translates its settings app adds these contexts
+translation context. The context of `FontFamilies` is `PhosphorControl::FontFamilies`. The library has no catalog for them. A host that translates its settings app adds these contexts
 to its own catalog, as it does for the strings of the chrome.
 
 A page that shows a dialog of its own that does not block the input of the window (an inline prompt or a native file

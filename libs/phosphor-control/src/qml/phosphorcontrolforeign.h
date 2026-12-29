@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <PhosphorControl/AccessibleExpansion.h>
 #include <PhosphorControl/ApplicationController.h>
 #include <PhosphorControl/ConfigPageController.h>
 #include <PhosphorControl/ExtensionSlotModel.h>
@@ -27,6 +28,13 @@
 // of its code and of its meta-object.
 
 namespace PhosphorControl::QmlForeign {
+
+struct AccessibleExpansionForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::AccessibleExpansion)
+    QML_NAMED_ELEMENT(AccessibleExpansion)
+};
 
 struct ApplicationControllerForeign
 {

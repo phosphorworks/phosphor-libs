@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-control: add the controls `SettingsTextField`, `SettingsPathField`, `SettingsTimeField`, `SettingsCheckList`
   and `SettingsListEditor` to the settings page kit, and `FontFamilies`, the installed fonts for a `WideComboBox`.
   ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
+- phosphor-control: add `SettingsReorderList`, `SettingsShortcutField` and `AccessibleExpansion` to the settings page
+  kit. They come from the settings pages of phosphor-engine-libs. `SettingsShortcutField` also works without an object
+  that knows the other shortcuts. ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
 - phosphor-control: add `ModuleContext::moduleIds()`. A page can leave out a setting that another module shows.
   ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
 - phosphor-paths: add `appConfigDirFor()`, the writable config directory of another app. A settings module that runs in
