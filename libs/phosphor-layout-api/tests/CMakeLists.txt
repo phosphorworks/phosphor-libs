@@ -27,5 +27,7 @@ endfunction()
 phosphor_layout_api_add_test(test_layout_api_benchmark test_layout_api_benchmark.cpp)
 set_property(TEST test_layout_api_benchmark APPEND PROPERTY LABELS "bench")
 
+phosphor_layout_api_add_test(test_layout_id test_layout_id.cpp)
+
 phosphor_layout_api_add_test(test_layout_api_dod test_layout_api_dod.cpp)
 target_link_libraries(test_layout_api_dod PRIVATE ${CMAKE_DL_LIBS})

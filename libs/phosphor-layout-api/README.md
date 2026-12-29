@@ -33,7 +33,8 @@ the overlay and the settings UI preview must not depend on the source of a layou
 | `PhosphorLayout::LayoutSourceProviderRegistrar` | Registers a provider at static-init time, so a process declares "which providers exist" one time |
 | `PhosphorLayout::FactoryContext`             | The registries that a composition root gives to each provider builder |
 | `PhosphorLayout::LayoutSourceBundle`         | Per-process bundle that builds every registered provider into one `CompositeLayoutSource` |
-| `PhosphorLayout::LayoutId`                   | Namespace of helpers that build, parse and classify layout IDs (`"autotile:"`, `"scrolling:"`) |
+| `PhosphorLayout::ModeId`                     | Canonical placement mode identifiers (`"snapping"`, `"autotile"`, `"scrolling"`, and `[a-z0-9][a-z0-9-]*` validation) |
+| `PhosphorLayout::LayoutId`                   | Namespace of helpers that build, parse and classify layout IDs (`"<modeId>:<payload>"`, `"autotile:"`, `"scrolling:"`) |
 | `PhosphorLayout::AlgorithmMetadata`          | Capability and display metadata of one autotile algorithm, for a picker UI |
 | `PhosphorLayout::AspectRatioClass`           | Screen aspect class (`Any`, `Standard`, `Ultrawide`, `SuperUltrawide`, `Portrait`) |
 | `PhosphorLayout::EdgeGaps`                   | Per-side outer gap value type (top, bottom, left, right) |
@@ -88,9 +89,10 @@ alive while the composite exists.
 
 - **No Qt GUI dependency.** The library links only `QtCore` and phosphor-registry. A headless test or a
   command-line tool can link it without `QtGui`, QML or Quick.
-- **One set of `LayoutId` helpers.** IDs are `QString` values in three forms: a UUID for a manual layout,
-  `"autotile:<algorithmId>"` for an algorithm, and `"scrolling:"` for scrolling. Every consumer builds and
-  classifies IDs through `LayoutId`, so no other code writes these prefixes.
+- **One set of `ModeId` and `LayoutId` helpers.** Placement modes use canonical `ModeId` strings that match
+  `[a-z0-9][a-z0-9-]*`. Manual snapping layouts use an unprefixed UUID as their `QString` layout ID. Prefixed modes
+  use `"<modeId>:<payload>"` for built-in modes like `"autotile:<algorithmId>"` and `"scrolling:"` as well as custom
+  modes. Every consumer builds and classifies IDs through `LayoutId`, so no other code hardcodes prefixes.
 - **`CompositeLayoutSource`** lets a daemon handle mixed-source setups. The snap and autotile engines do not need
   special logic for each source.
 - **Provider registry pattern.** Both `phosphor-zones` and `phosphor-tiles` implement `ILayoutSourceFactory` and

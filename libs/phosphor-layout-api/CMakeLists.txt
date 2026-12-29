@@ -73,6 +73,7 @@ set(phosphorlayoutapi_public_HDRS
     include/PhosphorLayoutApi/ILayoutSourceRegistry.h
     include/PhosphorLayoutApi/LayoutSourceBundle.h
     include/PhosphorLayoutApi/LayoutSourceProviderRegistry.h
+    include/PhosphorLayoutApi/ModeId.h
     include/PhosphorLayoutApi/ZoneJsonKeys.h
 )
 
