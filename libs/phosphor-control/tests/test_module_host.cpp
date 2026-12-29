@@ -201,6 +201,7 @@ struct FixtureState
                                  "fakeProvidersAsked",
                                  "fakeNotifier",
                                  "fakeApplication",
+                                 "fakeModuleIds",
                                  "fakeDynamicTitle",
                                  "fakeEntryOnGroup",
                                  "fakeToggle",
@@ -4478,6 +4479,20 @@ private Q_SLOTS:
         h.host->start();
         QVERIFY(h.host->loadModule(QStringLiteral("composer")));
         QCOMPARE(qApp->property("fakeApplication").value<QObject*>(), static_cast<QObject*>(&h.controller));
+    }
+
+    /// A page leaves out a setting that another module shows, so the module
+    /// sees the others before their code loads, also one that failed.
+    void aModuleReadsTheIdsOfTheOthers()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("missingpage"), QStringLiteral("good"), QStringLiteral("composer")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QVERIFY(!h.host->loadModule(QStringLiteral("missingpage")));
+        QVERIFY(h.host->loadModule(QStringLiteral("composer")));
+        QCOMPARE(qApp->property("fakeModuleIds").toStringList(),
+                 QStringList({QStringLiteral("composer"), QStringLiteral("good"), QStringLiteral("missingpage")}));
     }
 
     void aModuleSetsWhatTheChromeShows()

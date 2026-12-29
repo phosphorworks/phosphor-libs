@@ -6,6 +6,7 @@
 #include <PhosphorControl/ApplicationController.h>
 #include <PhosphorControl/ConfigPageController.h>
 #include <PhosphorControl/ExtensionSlotModel.h>
+#include <PhosphorControl/FontFamilies.h>
 #include <PhosphorControl/LocalizedContext.h>
 #include <PhosphorControl/ModuleHost.h>
 #include <PhosphorControl/ModulePlaceholderPage.h>
@@ -48,6 +49,13 @@ struct ExtensionSlotModelForeign
     Q_GADGET
     QML_FOREIGN(PhosphorControl::ExtensionSlotModel)
     QML_NAMED_ELEMENT(ExtensionSlotModel)
+};
+
+struct FontFamiliesForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::FontFamilies)
+    QML_NAMED_ELEMENT(FontFamilies)
 };
 
 struct LocalizedContextForeign

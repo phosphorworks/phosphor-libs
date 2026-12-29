@@ -652,6 +652,11 @@ target_compile_definitions(test_module_test_host PRIVATE
     PHOSPHOR_CONTROL_GOOD_ANCHORS="$<TARGET_PROPERTY:phosphor_control_fixture_good,MODULE_ANCHORS_FILE>"
     PHOSPHOR_CONTROL_GOODNEXT_ANCHORS="$<TARGET_PROPERTY:phosphor_control_fixture_goodnext,MODULE_ANCHORS_FILE>")
 
+# The controls of the settings page kit that do not import Kirigami.
+phosphorcontrol_add_test(test_settings_fields)
+target_link_libraries(test_settings_fields PRIVATE
+    PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
+
 # ExtensionSlot, ExtensionFrame, AboutPageShell and the settings page kit,
 # through the static org.phosphor.control module the in-tree apps link. They
 # import org.kde.kirigami, and so does PageHost, so those tests need

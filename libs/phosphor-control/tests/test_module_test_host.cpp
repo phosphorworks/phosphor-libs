@@ -68,8 +68,8 @@ bool writeFile(const QString& path, const QByteArray& content)
 // before and after a test that loads one.
 void clearCompositionFixtureState()
 {
-    for (const char* name : {"fakeNotifier", "fakeApplication", "fakeDynamicTitle", "fakeEntryOnGroup", "fakeToggle",
-                             "fakeNotice", "fakeMessage", "fakeHeaderObject"}) {
+    for (const char* name : {"fakeNotifier", "fakeApplication", "fakeModuleIds", "fakeDynamicTitle", "fakeEntryOnGroup",
+                             "fakeToggle", "fakeNotice", "fakeMessage", "fakeHeaderObject"}) {
         qApp->setProperty(name, QVariant());
     }
 }

@@ -160,6 +160,7 @@ set(phosphorcontrol_public_HDRS
     include/PhosphorControl/ModuleReleaseNotes.h
     include/PhosphorControl/ConfigValueSource.h
     include/PhosphorControl/ConfigPageController.h
+    include/PhosphorControl/FontFamilies.h
     include/PhosphorControl/Notice.h
     include/PhosphorControl/PageToggle.h
 )
@@ -191,6 +192,7 @@ set(phosphorcontrol_SRCS
     src/configvaluesource.cpp
     src/configpagecontroller.cpp
     src/configvaluemap_p.h
+    src/fontfamilies.cpp
     src/notice.cpp
     src/pagetoggle.cpp
 )
@@ -358,12 +360,17 @@ set(phosphorcontrol_qml_FILES
     qml/ExpandChevron.qml
     qml/SettingsButtonGroup.qml
     qml/SettingsCard.qml
+    qml/SettingsCheckList.qml
     qml/SettingsFlickable.qml
+    qml/SettingsListEditor.qml
+    qml/SettingsPathField.qml
     qml/SettingsRow.qml
     qml/SettingsSeparator.qml
     qml/SettingsSlider.qml
     qml/SettingsSpinBox.qml
     qml/SettingsSwitch.qml
+    qml/SettingsTextField.qml
+    qml/SettingsTimeField.qml
     qml/WideComboBox.qml
 )
 
@@ -372,6 +379,7 @@ set(phosphorcontrol_qml_FILES
 # module.
 set(phosphorcontrol_qml_RESOURCES
     qml/LoaderHelpers.js
+    qml/PathHelpers.js
     qml/SearchAnchorHelpers.js
 )
 
