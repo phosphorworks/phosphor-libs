@@ -465,7 +465,14 @@ adds a section to such a page uses the same parts, so that the section matches t
 | `SettingsCard` | A card with a header and a body. It can collapse, and it can have an enable toggle in the header, a trailing hint, and a `headerAccessory` next to the title. A custom `header` item replaces the default header, with its hint and its accessory. |
 | `SettingsRow` | A row with a title, a description and a control. A disabled row hides. `advancedOnly` hides a row while `advancedMode` is false. |
 | `SettingsSwitch`, `SettingsSlider`, `SettingsSpinBox`, `SettingsButtonGroup`, `WideComboBox`, `ColorButton` | The controls of a row. `WideComboBox` sizes its list to the longest entry and shows `storedValue`. |
+| `SettingsTextField`, `SettingsPathField`, `SettingsTimeField` | A text, a path with a Browse button, and a time of day in the format of the locale |
+| `SettingsCheckList`, `SettingsListEditor` | Several values of a set, with an optional `maximum`, and a list with one or two columns that the user adds to, changes and removes from |
+| `FontFamilies` | The installed font families as the model of a `WideComboBox`, all or only the fixed-width ones |
 | `SettingsSeparator`, `ExpandChevron` | A line between rows, and the rotating indicator of an expandable row |
+
+The caller owns the value of a text, path, time or list control. The control shows the value and emits a signal for
+each edit. It never writes the value, so the binding stays and a reset shows at once. A value of the settings file that a
+list does not have stays in the setting, and the control shows it. These controls do not import Kirigami.
 
 A card and a row with a `searchAnchor` register it with the nearest `SettingsFlickable` above them. The anchor is the
 part after `#` of a search address. The strings of the kit go through `qsTr()`, so the file name of each part is its
@@ -511,7 +518,7 @@ destroyed.
 | --- | --- |
 | `QtCore`, `QtDBus`, `QtQml` | Linked publicly. |
 | `QtGui` | The library links it privately. Consumers get it through `phosphor-config`. |
-| `QtQuick` | The QML module adds it. At run time, the QML imports `QtQuick.Controls`, `QtQuick.Layouts`, `QtQuick.Templates`, `QtQuick.Window` and KF6 Kirigami (`org.kde.kirigami`). |
+| `QtQuick` | The QML module adds it. At run time, the QML imports `QtCore`, `QtQuick.Controls`, `QtQuick.Dialogs`, `QtQuick.Layouts`, `QtQuick.Templates`, `QtQuick.Window` and KF6 Kirigami (`org.kde.kirigami`). |
 | [`phosphor-animation`](../phosphor-animation/README.md) | The QML chrome imports `org.phosphor.animation` for the spring-physics motion profiles (panel fade and slide, accordion expand and collapse, widget fade, hover, press, toggle and tint). |
 | [`phosphor-registry`](../phosphor-registry/README.md) | `PluginCatalog`, the plugin loader that `ModuleHost` uses to find and load control modules. |
 | [`phosphor-config`](../phosphor-config/README.md) | `IBackend`, the config backend that `ModuleContext::configBackend` gives to control modules, one for each file. |

@@ -308,6 +308,11 @@ bool ModuleContext::isPrimaryModule() const
     return !m_metadata.id.isEmpty() && m_host->m_primaryModule == m_metadata.id;
 }
 
+QStringList ModuleContext::moduleIds() const
+{
+    return m_host->moduleIds();
+}
+
 bool ModuleContext::setPageToggle(const QString& localPageId, PageToggle* toggle)
 {
     if (!m_metadata.page(localPageId)) {

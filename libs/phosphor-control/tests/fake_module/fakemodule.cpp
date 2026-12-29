@@ -113,7 +113,8 @@
 //      register neither it nor its descendants. Attach the headless domain to
 //      general, and register a search provider with a notifier. Put
 //      context.application() into the application property fakeApplication,
-//      and the notifier into fakeNotifier. The provider lists an entity entry
+//      context.moduleIds() into fakeModuleIds, and the notifier into
+//      fakeNotifier. The provider lists an entity entry
 //      on general and one on missing. The application property
 //      fakeDynamicTitle gives the title of the first ("Dynamic entity" when
 //      it is not set). The provider also lists one on the group when the
@@ -760,6 +761,7 @@ public:
             context.registerSearchProvider(m_dynamicProvider.get(), m_notifier.data());
             qApp->setProperty("fakeNotifier", QVariant::fromValue<QObject*>(m_notifier.data()));
             qApp->setProperty("fakeApplication", QVariant::fromValue<QObject*>(context.application()));
+            qApp->setProperty("fakeModuleIds", context.moduleIds());
         }
         if (FAKE_MODE >= 65 && FAKE_MODE <= 71) {
             auto* const toggle = new PhosphorControl::PageToggle(this);

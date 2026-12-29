@@ -167,6 +167,13 @@ public:
     /// header is shown (setSidebarHeader).
     [[nodiscard]] bool isPrimaryModule() const;
 
+    /// The ids of the modules that the host knows now, sorted, with this one
+    /// (ModuleHost::moduleIds). A module that has no code loaded yet, that is
+    /// disabled or that failed is in the list too. A page uses it to leave
+    /// out a setting that another module shows. A module that the user
+    /// installs later is not in it.
+    [[nodiscard]] QStringList moduleIds() const;
+
     /// Give the sidebar row of the page @p localPageId a switch, for example
     /// the enable switch of the feature that the page and its children set
     /// up. A group page can have one too. The module owns @p toggle, sets
