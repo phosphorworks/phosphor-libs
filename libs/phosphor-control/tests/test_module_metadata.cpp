@@ -384,7 +384,7 @@ private Q_SLOTS:
             "Pages": [ { "Id": "p", "Name": "P", "Anchors": ["speed", "size"] } ],
             "ExtensionPoints": [ { "Page": "p", "Id": "panel", "Version": 3 } ],
             "Extensions": [ { "Id": "e", "Target": "other:page", "Slot": "after:x", "TargetVersion": 2,
-                              "Name": "E", "Name[de]": "Ee", "Keywords": ["k"], "Order": 5 } ] })",
+                              "Name": "E", "Name[de]": "Ee", "Icon": "view-grid", "Keywords": ["k"], "Order": 5 } ] })",
                      &object));
         QStringList errors;
         QStringList warnings;
@@ -405,6 +405,7 @@ private Q_SLOTS:
         QCOMPARE(extension->slot, QStringLiteral("after:x"));
         QCOMPARE(extension->targetVersion, 2);
         QCOMPARE(extension->name, QStringLiteral("Ee"));
+        QCOMPARE(extension->icon, QStringLiteral("view-grid"));
         QCOMPARE(extension->keywords, QStringList{QStringLiteral("k")});
         QCOMPARE(extension->order, 5);
         QVERIFY(!metadata.extension(QStringLiteral("nope")));
@@ -462,6 +463,10 @@ private Q_SLOTS:
         QTest::newRow("extension") << QByteArray(R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "p", "Name": "P" } ],
                           "Extensions": [ { "Id": "e", "Target": 3, "Slot": "top", "Name": "E" } ] })")
                                    << QStringLiteral("extension e: \"Target\" must be a string");
+        QTest::newRow("extension icon") << QByteArray(
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "p", "Name": "P" } ],
+                          "Extensions": [ { "Id": "e", "Target": "o:p", "Slot": "tabs", "Name": "E", "Icon": 42 } ] })")
+                                        << QStringLiteral("extension e: \"Icon\" must be a string");
         // A search entry's Title or Anchor of the wrong type is reported
         // once too, and not also as "has no Title" or "names anchor": the
         // rows of reportsEveryProblem pin that, as they count the problems.

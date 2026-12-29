@@ -501,6 +501,7 @@ private:
         QString localId;
         QString slot;
         QString name;
+        QString icon;
         int order = 0;
     };
 

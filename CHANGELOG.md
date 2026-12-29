@@ -12,6 +12,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-config: a host descriptor can declare an optional `Capabilities` array of capability tokens
+  (`HostDescriptor::capabilities` and `HostDescriptor::hasCapability()`), and `host-descriptor.schema.json` validates
+  it. ([workspace#195](https://github.com/phosphorworks/workspace/issues/195))
+- phosphor-control: add `TabExtensionModel` and `TabExtensionSlot` so pages can host ordered module-contributed tabs
+  alone or merged with built-in tabs. `SettingsFlickable` activates inactive tabs during deep-link reveals. Module
+  extension metadata accepts an optional `Icon` (`ModuleExtensionMetadata::icon`), and `ExtensionSlotModel` exposes
+  `IconRole`, `OrderRole` and `indexOfExtension()`.
+  ([workspace#195](https://github.com/phosphorworks/workspace/issues/195))
 - phosphor-control: add the controls `SettingsTextField`, `SettingsPathField`, `SettingsTimeField`, `SettingsCheckList`
   and `SettingsListEditor` to the settings page kit, and `FontFamilies`, the installed fonts for a `WideComboBox`.
   ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
@@ -196,6 +204,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- **Breaking:** phosphor-config: `HostDescriptor` adds `capabilities`. This changes the struct layout, so consumers of
+  `PhosphorConfig` must rebuild. ([workspace#195](https://github.com/phosphorworks/workspace/issues/195))
+- **Breaking:** phosphor-control: `ModuleExtensionMetadata` and `ModuleHost::ActiveExtension` add `icon`. This changes
+  their struct layouts, so consumers of `PhosphorControl` must rebuild.
+  ([workspace#195](https://github.com/phosphorworks/workspace/issues/195))
 - **Breaking:** phosphor-config: remove `HostDescriptor::busName` and the key `BusName` of a host descriptor. A
   descriptor must have a `SocketRole`. `HostDirectory` skips a descriptor that has only a `BusName`, with a warning.
   This changes the struct layout, so consumers of `PhosphorConfig` must rebuild.

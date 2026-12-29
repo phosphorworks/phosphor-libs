@@ -257,6 +257,10 @@ Flickable {
         settingsFlickable._pendingRevealAnchor = "";
         pendingRevealExpiry.stop();
 
+        // Activate any ancestor tab container (such as TabExtensionSlot) before
+        // expanding cards or checking effective visibility.
+        SearchAnchors.activateTabsFor(target);
+
         // Collapsed-card check FIRST, before any visibility bail. A row inside
         // a collapsed SettingsCard is invisible by construction. The card
         // drops `contentClip.enabled` when its body goes dead, `enabled`
@@ -409,6 +413,15 @@ Flickable {
         });
     }
 
+    function _clampArmedContentY() {
+        if (settingsFlickable._pendingRevealAnchor === "" && settingsFlickable._revealPendingItem === null)
+            return;
+        const minY = settingsFlickable.originY - settingsFlickable.topMargin;
+        const maxY = Math.max(minY, settingsFlickable.originY + settingsFlickable.contentHeight + settingsFlickable.bottomMargin - settingsFlickable.height);
+        if (settingsFlickable._armedContentY > maxY)
+            settingsFlickable._armedContentY = maxY;
+    }
+
     // Drives the post-expand reveal scroll (see revealAnchor). Interval ≈ the
     // SettingsCard expand animation so geometry is final. _scrollToReveal also
     // defers a frame via Qt.callLater for robustness against reduced-motion.
@@ -500,11 +513,19 @@ Flickable {
         // runs through revealScrollAnim, so the running check covers the rest,
         // and the expiry's fallback scroll has already cleared the anchor by
         // the time it runs.
+        function onContentHeightChanged() {
+            settingsFlickable._clampArmedContentY();
+        }
+
         function onContentYChanged() {
             if (revealScrollAnim.running)
                 return;
             if (settingsFlickable._pendingRevealAnchor === "" && settingsFlickable._revealPendingItem === null)
                 return;
+            // Lower _armedContentY when contentHeight shrinks (for example,
+            // switching from a taller tab to a shorter one during revealAnchor),
+            // so Flickable clamping contentY down does not cancel the reveal.
+            settingsFlickable._clampArmedContentY();
             // Only a MEANINGFUL move counts. A layout-driven nudge (content
             // growing as the expanding card claims its height, or a clamp when
             // content shrinks under a scrolled page) is not the user choosing

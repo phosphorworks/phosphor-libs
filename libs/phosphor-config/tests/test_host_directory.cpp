@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -126,6 +127,44 @@ private Q_SLOTS:
         QCOMPARE(parsed->resolvedConfigPath(), m_root->filePath(QStringLiteral("config/sample/config.json")));
         QCOMPARE(parsed->socketRole, QStringLiteral("phosphor-placement"));
         QCOMPARE(parsed->configVersion, std::nullopt);
+        QVERIFY(parsed->capabilities.isEmpty());
+    }
+
+    void parsesCapabilities()
+    {
+        QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "sample", "Name": "Sample",
+            "SocketRole": "phosphor-placement", "Backend": "json", "ConfigPath": "$HOME/x.json" })")
+                               .object();
+        QString error;
+        std::optional<HostDescriptor> parsed = HostDescriptor::parse(json, &error);
+        QVERIFY2(parsed, qPrintable(error));
+        QVERIFY(parsed->capabilities.isEmpty());
+        QVERIFY(!parsed->hasCapability(QStringLiteral("kwin-effect")));
+
+        json.insert(QStringLiteral("Capabilities"), QJsonArray{});
+        parsed = HostDescriptor::parse(json, &error);
+        QVERIFY2(parsed, qPrintable(error));
+        QVERIFY(parsed->capabilities.isEmpty());
+
+        json.insert(QStringLiteral("Capabilities"),
+                    QJsonArray{QStringLiteral("kwin-effect"), QStringLiteral("virtual-screens"),
+                               QStringLiteral("in-process-overlays"), QStringLiteral("api.v2_beta")});
+        parsed = HostDescriptor::parse(json, &error);
+        QVERIFY2(parsed, qPrintable(error));
+        QCOMPARE(parsed->capabilities,
+                 (QStringList{QStringLiteral("kwin-effect"), QStringLiteral("virtual-screens"),
+                              QStringLiteral("in-process-overlays"), QStringLiteral("api.v2_beta")}));
+        QVERIFY(parsed->hasCapability(QStringLiteral("kwin-effect")));
+        QVERIFY(parsed->hasCapability(QStringLiteral("virtual-screens")));
+        QVERIFY(parsed->hasCapability(QStringLiteral("api.v2_beta")));
+        QVERIFY(!parsed->hasCapability(QStringLiteral("KWIN-EFFECT")));
+        QVERIFY(!parsed->hasCapability(QStringLiteral("wayland-compositor")));
+        QVERIFY(!parsed->hasCapability(QString()));
+
+        HostDescriptor other = *parsed;
+        QCOMPARE(other, *parsed);
+        other.capabilities.append(QStringLiteral("scrolling"));
+        QVERIFY(!(other == *parsed));
     }
 
     void parsesConfigVersion()
@@ -285,6 +324,52 @@ private Q_SLOTS:
         QTest::newRow("config version exceeds int64 max")
             << (R"({ "Id": "a", "ConfigVersion": 999999999999999999999, )" + good + " }")
             << QStringLiteral("\"ConfigVersion\"");
+        QTest::newRow("capabilities is not an array")
+            << (R"({ "Id": "a", "Capabilities": "kwin-effect", )" + good + " }") << QStringLiteral("\"Capabilities\"");
+        QTest::newRow("capabilities is null")
+            << (R"({ "Id": "a", "Capabilities": null, )" + good + " }") << QStringLiteral("\"Capabilities\"");
+        QTest::newRow("capabilities is an object")
+            << (R"({ "Id": "a", "Capabilities": {}, )" + good + " }") << QStringLiteral("\"Capabilities\"");
+        QTest::newRow("capabilities is a number")
+            << (R"({ "Id": "a", "Capabilities": 42, )" + good + " }") << QStringLiteral("\"Capabilities\"");
+        QTest::newRow("a capability is not a string")
+            << (R"({ "Id": "a", "Capabilities": ["kwin-effect", 3], )" + good + " }")
+            << QStringLiteral("\"Capabilities\"");
+        QTest::newRow("a capability is null")
+            << (R"({ "Id": "a", "Capabilities": ["kwin-effect", null], )" + good + " }")
+            << QStringLiteral("\"Capabilities\"");
+        QTest::newRow("a capability is a boolean")
+            << (R"({ "Id": "a", "Capabilities": ["kwin-effect", true], )" + good + " }")
+            << QStringLiteral("\"Capabilities\"");
+        QTest::newRow("a capability is empty")
+            << (R"({ "Id": "a", "Capabilities": ["kwin-effect", ""], )" + good + " }")
+            << QStringLiteral("[a-z0-9][a-z0-9._-]*");
+        QTest::newRow("duplicate capability")
+            << (R"({ "Id": "a", "Capabilities": ["kwin-effect", "virtual-screens", "kwin-effect"], )" + good + " }")
+            << QStringLiteral("duplicate");
+        QTest::newRow("capability with uppercase")
+            << (R"({ "Id": "a", "Capabilities": ["Kwin-Effect"], )" + good + " }")
+            << QStringLiteral("[a-z0-9][a-z0-9._-]*");
+        QTest::newRow("capability with whitespace")
+            << (R"({ "Id": "a", "Capabilities": ["kwin effect"], )" + good + " }")
+            << QStringLiteral("[a-z0-9][a-z0-9._-]*");
+        QTest::newRow("capability with trailing newline")
+            << (R"({ "Id": "a", "Capabilities": ["kwin-effect\n"], )" + good + " }")
+            << QStringLiteral("[a-z0-9][a-z0-9._-]*");
+        QTest::newRow("capability with leading hyphen")
+            << (R"({ "Id": "a", "Capabilities": ["-kwin-effect"], )" + good + " }")
+            << QStringLiteral("[a-z0-9][a-z0-9._-]*");
+        QTest::newRow("capability with leading dot")
+            << (R"({ "Id": "a", "Capabilities": [".kwin-effect"], )" + good + " }")
+            << QStringLiteral("[a-z0-9][a-z0-9._-]*");
+        QTest::newRow("capability with leading underscore")
+            << (R"({ "Id": "a", "Capabilities": ["_kwin-effect"], )" + good + " }")
+            << QStringLiteral("[a-z0-9][a-z0-9._-]*");
+        QTest::newRow("capability with control character")
+            << (R"({ "Id": "a", "Capabilities": ["kwin\u001feffect"], )" + good + " }")
+            << QStringLiteral("[a-z0-9][a-z0-9._-]*");
+        QTest::newRow("capability with slash") << (R"({ "Id": "a", "Capabilities": ["kwin/effect"], )" + good + " }")
+                                               << QStringLiteral("[a-z0-9][a-z0-9._-]*");
     }
 
     void refusesABadDescriptor()
@@ -834,6 +919,50 @@ private Q_SLOTS:
         QVERIFY(resolved.host);
         QCOMPARE(resolved.host->id, QStringLiteral("beta"));
         QCOMPARE(resolved.host->configVersion, std::optional<int>(1));
+    }
+
+    void preservesCapabilitiesThroughDirectoryAndResolve()
+    {
+        QVERIFY(install(QStringLiteral("system"), QStringLiteral("alpha.json"),
+                        R"({ "Id": "alpha", "Name": "Alpha", "SocketRole": "b", "Backend": "json",
+                     "ConfigPath": "$XDG_CONFIG_HOME/alpha/config.json", "Desktops": ["KDE"],
+                     "Capabilities": ["kwin-effect", "virtual-screens", "activities"] })"));
+        QVERIFY(install(QStringLiteral("system"), QStringLiteral("beta.json"),
+                        R"({ "Id": "beta", "Name": "Beta", "SocketRole": "b", "Backend": "json",
+                     "ConfigPath": "$XDG_CONFIG_HOME/beta/config.json", "Desktops": ["Wayland"],
+                     "Capabilities": ["wayland-compositor", "in-process-overlays"] })"));
+        QVERIFY(install(QStringLiteral("system"), QStringLiteral("gamma.json"),
+                        R"({ "Id": "gamma", "Name": "Gamma", "SocketRole": "b", "Backend": "json",
+                     "ConfigPath": "$XDG_CONFIG_HOME/gamma/config.json", "Desktops": ["Other"] })"));
+        QVERIFY(install(QStringLiteral("system"), QStringLiteral("bad-caps.json"),
+                        R"({ "Id": "bad", "Name": "Bad", "SocketRole": "b", "Backend": "json",
+                     "ConfigPath": "$XDG_CONFIG_HOME/bad/config.json", "Capabilities": [123] })"));
+
+        const HostDirectory directory(QStringLiteral("placement"));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("skipping .*bad-caps.json")));
+        const QList<HostDescriptor> descriptors = directory.descriptors();
+        QCOMPARE(descriptors.size(), 3);
+        QCOMPARE(descriptors.at(0).id, QStringLiteral("alpha"));
+        QCOMPARE(descriptors.at(0).capabilities,
+                 (QStringList{QStringLiteral("kwin-effect"), QStringLiteral("virtual-screens"),
+                              QStringLiteral("activities")}));
+        QVERIFY(descriptors.at(0).hasCapability(QStringLiteral("activities")));
+        QCOMPARE(descriptors.at(1).id, QStringLiteral("beta"));
+        QCOMPARE(descriptors.at(1).capabilities,
+                 (QStringList{QStringLiteral("wayland-compositor"), QStringLiteral("in-process-overlays")}));
+        QCOMPARE(descriptors.at(2).id, QStringLiteral("gamma"));
+        QVERIFY(descriptors.at(2).capabilities.isEmpty());
+
+        HostResolution resolved = HostDirectory::resolve(descriptors, std::nullopt, 0, {QStringLiteral("KDE")});
+        QVERIFY(resolved.host);
+        QCOMPARE(resolved.host->id, QStringLiteral("alpha"));
+        QVERIFY(resolved.host->hasCapability(QStringLiteral("kwin-effect")));
+        QVERIFY(!resolved.host->hasCapability(QStringLiteral("wayland-compositor")));
+
+        resolved = HostDirectory::resolve(descriptors, record(QStringLiteral("beta"), 77), 77, {QStringLiteral("KDE")});
+        QVERIFY(resolved.host);
+        QCOMPARE(resolved.host->id, QStringLiteral("beta"));
+        QVERIFY(resolved.host->hasCapability(QStringLiteral("in-process-overlays")));
     }
 
 private:

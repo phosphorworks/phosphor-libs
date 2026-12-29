@@ -14,65 +14,14 @@ namespace PhosphorControl {
 
 namespace {
 
-const QString& keyId()
-{
-    static const QString k(ModuleExtensionEntry::Id);
-    return k;
-}
-const QString& keyModuleId()
-{
-    static const QString k(ModuleExtensionEntry::ModuleId);
-    return k;
-}
-const QString& keyModuleName()
-{
-    static const QString k(ModuleExtensionEntry::ModuleName);
-    return k;
-}
-const QString& keyName()
-{
-    static const QString k(ModuleExtensionEntry::Name);
-    return k;
-}
-const QString& keyModulePageId()
-{
-    static const QString k(ModuleExtensionEntry::ModulePageId);
-    return k;
-}
-const QString& keyQmlSource()
-{
-    static const QString k(ModuleExtensionEntry::QmlSource);
-    return k;
-}
-const QString& keyDomain()
-{
-    static const QString k(ModuleExtensionEntry::Domain);
-    return k;
-}
-const QString& keyModuleFailed()
-{
-    static const QString k(ModuleExtensionEntry::ModuleFailed);
-    return k;
-}
-const QString& keyDisabledAfterCrash()
-{
-    static const QString k(ModuleExtensionEntry::DisabledAfterCrash);
-    return k;
-}
-const QString& keyError()
-{
-    static const QString k(ModuleExtensionEntry::Error);
-    return k;
-}
-
 QString entryId(const QVariantMap& entry)
 {
-    return entry.value(keyId()).toString();
+    return entry.value(ModuleExtensionEntry::keyId()).toString();
 }
 
 QObject* entryDomain(const QVariantMap& entry)
 {
-    return entry.value(keyDomain()).value<QObject*>();
+    return entry.value(ModuleExtensionEntry::keyDomain()).value<QObject*>();
 }
 
 } // namespace
@@ -147,6 +96,16 @@ int ExtensionSlotModel::count() const
     return static_cast<int>(m_rows.size());
 }
 
+int ExtensionSlotModel::indexOfExtension(const QString& extensionId) const
+{
+    for (qsizetype row = 0; row < m_rows.size(); ++row) {
+        if (entryId(m_rows.at(row).entry) == extensionId) {
+            return static_cast<int>(row);
+        }
+    }
+    return -1;
+}
+
 int ExtensionSlotModel::rowCount(const QModelIndex& parent) const
 {
     return parent.isValid() ? 0 : count();
@@ -163,25 +122,29 @@ QVariant ExtensionSlotModel::data(const QModelIndex& index, int role) const
     case ExtensionIdRole:
         return entryId(entry);
     case ModuleIdRole:
-        return entry.value(keyModuleId()).toString();
+        return entry.value(ModuleExtensionEntry::keyModuleId()).toString();
     case ModuleNameRole:
-        return entry.value(keyModuleName()).toString();
+        return entry.value(ModuleExtensionEntry::keyModuleName()).toString();
     case NameRole:
-        return entry.value(keyName()).toString();
+        return entry.value(ModuleExtensionEntry::keyName()).toString();
     case ModulePageIdRole:
-        return entry.value(keyModulePageId()).toString();
+        return entry.value(ModuleExtensionEntry::keyModulePageId()).toString();
     case QmlSourceRole:
-        return entry.value(keyQmlSource()).toUrl();
+        return entry.value(ModuleExtensionEntry::keyQmlSource()).toUrl();
     case DomainRole:
         return QVariant::fromValue<QObject*>(row.domain.data());
     case FailedRole:
-        return entry.contains(keyError());
+        return entry.contains(ModuleExtensionEntry::keyError());
     case ModuleFailedRole:
-        return entry.value(keyModuleFailed()).toBool();
+        return entry.value(ModuleExtensionEntry::keyModuleFailed()).toBool();
     case DisabledAfterCrashRole:
-        return entry.value(keyDisabledAfterCrash()).toBool();
+        return entry.value(ModuleExtensionEntry::keyDisabledAfterCrash()).toBool();
     case ErrorRole:
-        return entry.value(keyError()).toString();
+        return entry.value(ModuleExtensionEntry::keyError()).toString();
+    case IconRole:
+        return entry.value(ModuleExtensionEntry::keyIcon()).toString();
+    case OrderRole:
+        return entry.value(ModuleExtensionEntry::keyOrder()).toInt();
     default:
         return QVariant();
     }
@@ -201,6 +164,8 @@ QHash<int, QByteArray> ExtensionSlotModel::roleNames() const
         {ModuleFailedRole, QByteArrayLiteral("moduleFailed")},
         {DisabledAfterCrashRole, QByteArrayLiteral("disabledAfterCrash")},
         {ErrorRole, QByteArrayLiteral("error")},
+        {IconRole, QByteArrayLiteral("iconName")},
+        {OrderRole, QByteArrayLiteral("order")},
     };
     return roles;
 }

@@ -140,6 +140,7 @@ inline constexpr Key Extension[] = {
     {QLatin1String("Slot")},
     {QLatin1String("TargetVersion")},
     {QLatin1String("Name"), Localizable::String},
+    {QLatin1String("Icon")},
     {QLatin1String("Keywords"), Localizable::List},
     {QLatin1String("Order")},
     {QLatin1String("Anchors")},

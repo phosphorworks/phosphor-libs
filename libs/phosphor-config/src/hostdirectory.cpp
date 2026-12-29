@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <ranges>
 #include <utility>
 
 namespace PhosphorConfig {
@@ -42,6 +43,13 @@ const QRegularExpression& idPattern()
 const QRegularExpression& socketRolePattern()
 {
     static const QRegularExpression pattern(QRegularExpression::anchoredPattern(QStringLiteral("[a-z][a-z0-9-]*")));
+    return pattern;
+}
+
+const QRegularExpression& capabilityPattern()
+{
+    static const QRegularExpression pattern(
+        QRegularExpression::anchoredPattern(QStringLiteral("[a-z0-9][a-z0-9._-]*")));
     return pattern;
 }
 
@@ -185,7 +193,36 @@ std::optional<HostDescriptor> HostDescriptor::parse(const QJsonObject& json, QSt
         }
         descriptor.configVersion = static_cast<int>(parsed);
     }
+    if (json.contains(QLatin1String("Capabilities"))) {
+        const QJsonValue capabilities = json.value(QLatin1String("Capabilities"));
+        if (!capabilities.isArray()) {
+            return fail(QStringLiteral("\"Capabilities\" must be an array of strings"));
+        }
+        const QJsonArray array = capabilities.toArray();
+        QSet<QString> seen;
+        seen.reserve(array.size());
+        descriptor.capabilities.reserve(array.size());
+        for (const QJsonValue& item : array) {
+            if (!item.isString()) {
+                return fail(QStringLiteral("\"Capabilities\" must be an array of strings"));
+            }
+            const QString token = item.toString();
+            if (!capabilityPattern().match(token).hasMatch()) {
+                return fail(QStringLiteral("\"Capabilities\" entries must match [a-z0-9][a-z0-9._-]*"));
+            }
+            if (seen.contains(token)) {
+                return fail(QStringLiteral("\"Capabilities\" must not contain duplicate entries"));
+            }
+            seen.insert(token);
+            descriptor.capabilities.append(token);
+        }
+    }
     return descriptor;
+}
+
+bool HostDescriptor::hasCapability(QStringView capability) const
+{
+    return std::ranges::contains(capabilities, capability);
 }
 
 QString HostDescriptor::resolvedConfigPath() const

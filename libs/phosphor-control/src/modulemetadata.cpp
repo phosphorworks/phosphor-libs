@@ -846,6 +846,7 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         baseKindOk(object, QLatin1String("Name"), Localizable::String, where, &problems);
         baseKindOk(object, QLatin1String("Keywords"), Localizable::List, where, &problems);
         extension.name = localized(object, QLatin1String("Name"), Localizable::String, variants).toString();
+        extension.icon = stringValue(object, QLatin1String("Icon"), where, &problems);
         extension.keywords = stringList(localized(object, QLatin1String("Keywords"), Localizable::List, variants));
         extension.order = integerValue(object, QLatin1String("Order"), 0, where, &problems);
         extension.anchors = anchorList(object, where, &problems);

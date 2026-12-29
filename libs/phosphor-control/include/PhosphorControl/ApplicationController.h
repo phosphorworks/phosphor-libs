@@ -225,13 +225,13 @@ public:
     void attachDomainToPage(StagingDomain* domain, const QString& pageId);
 
     /// The sections other modules add to slot @p slot of page @p pageId, for
-    /// the QML ExtensionSlot. Each entry is a map with id, moduleId, moduleName,
-    /// name and modulePageId (a page of the section's module, empty when it
-    /// has none in the sidebar), plus either qmlSource and domain for a
-    /// section that can be shown, or error for one that cannot, with
-    /// moduleFailed set when the reason is that its module did not load and
-    /// disabledAfterCrash when that module is turned off after a crash.
-    /// Empty without an extension provider.
+    /// ExtensionSlot and TabExtensionSlot. Each entry is a map with id,
+    /// moduleId, moduleName, name, icon, order and modulePageId (a page of the
+    /// section's module, empty when it has none in the sidebar), plus either
+    /// qmlSource and domain for a section that can be shown, or error for one
+    /// that cannot, with moduleFailed set when the reason is that its module
+    /// did not load and disabledAfterCrash when that module is turned off after
+    /// a crash. Empty without an extension provider.
     Q_INVOKABLE QVariantList extensionsFor(const QString& pageId, const QString& slot) const;
     using ExtensionProvider = std::function<QVariantList(const QString& pageId, const QString& slot)>;
     /// Install @p provider on behalf of @p owner. There is one provider: while

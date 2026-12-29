@@ -725,10 +725,12 @@ private Q_SLOTS:
         ExtensionSlotModel model;
         const QHash<int, QByteArray> first = model.roleNames();
         const QHash<int, QByteArray> second = model.roleNames();
-        QCOMPARE(first.size(), 11);
+        QCOMPARE(first.size(), 13);
         QCOMPARE(first, second);
         QCOMPARE(first.value(ExtensionSlotModel::ExtensionIdRole), QByteArrayLiteral("extensionId"));
         QCOMPARE(first.value(ExtensionSlotModel::ErrorRole), QByteArrayLiteral("error"));
+        QCOMPARE(first.value(ExtensionSlotModel::IconRole), QByteArrayLiteral("iconName"));
+        QCOMPARE(first.value(ExtensionSlotModel::OrderRole), QByteArrayLiteral("order"));
     }
 
     void hotPathsZeroHeapAllocations()
@@ -806,7 +808,7 @@ private Q_SLOTS:
 
         ExtensionSlotModel slotModel;
         // Warm up function-local static roleNames cache before measuring.
-        QCOMPARE(slotModel.roleNames().size(), 11);
+        QCOMPARE(slotModel.roleNames().size(), 13);
 
         std::size_t totalAllocs = 0;
         bool allChecksPassed = true;
@@ -829,7 +831,7 @@ private Q_SLOTS:
                 allChecksPassed = allChecksPassed && (meta.slotVersion(pageId, slotAfter) == 1);
 
                 const QHash<int, QByteArray> roles = slotModel.roleNames();
-                allChecksPassed = allChecksPassed && (roles.size() == 11);
+                allChecksPassed = allChecksPassed && (roles.size() == 13);
             }
             totalAllocs = counter.totalAllocs();
         }

@@ -9,6 +9,7 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 
 #include <optional>
 
@@ -55,11 +56,20 @@ struct PHOSPHORCONFIG_EXPORT HostDescriptor
     /// Schema version of the host's config file, or nullopt when omitted.
     /// When set, the value is a positive integer.
     std::optional<int> configVersion = std::nullopt;
+    /// Optional capability tokens that the host advertises, such as
+    /// `kwin-effect`, `wayland-compositor` or `virtual-screens`.
+    /// Each entry matches `[a-z0-9][a-z0-9._-]*`. parse() refuses invalid or
+    /// duplicate entries.
+    QStringList capabilities = {};
 
     /// Parse @p json. Returns nullopt and sets @p error when a field is
-    /// missing or invalid. `Desktops` and `ConfigVersion` may be left out,
-    /// and a key that is not one of the descriptor's is ignored.
+    /// missing or invalid. `Desktops`, `ConfigVersion` and `Capabilities`
+    /// may be left out, and a key that is not one of the descriptor's is
+    /// ignored.
     [[nodiscard]] static std::optional<HostDescriptor> parse(const QJsonObject& json, QString* error);
+
+    /// True when @p capability is listed in capabilities (exact match).
+    [[nodiscard]] bool hasCapability(QStringView capability) const;
 
     /// configPath with its leading variable expanded for this user. Empty
     /// when the variable is unknown, the result is not absolute, or it
@@ -67,6 +77,8 @@ struct PHOSPHORCONFIG_EXPORT HostDescriptor
     /// a segment of it is empty, or it holds an ASCII control character
     /// (U+0000 to U+001F, or U+007F).
     [[nodiscard]] QString resolvedConfigPath() const;
+
+    bool operator==(const HostDescriptor&) const = default;
 };
 
 /// What the last host of an API to start wrote about itself, or the choice

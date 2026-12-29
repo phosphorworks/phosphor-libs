@@ -179,10 +179,11 @@ whether the host runs or not:
 
 - The package of each host installs a descriptor. This is a `*.json` file in
   `<datadir>/phosphor-works/<api>-hosts/`. It holds the id, name, socket role, backend, config path, optional
-  config version and the desktops that the host serves. The socket role is the app name of the phosphor-ipc socket of
-  the host, such as `phosphor-placement`. The config path starts with `$XDG_CONFIG_HOME`,
+  config version, optional capabilities and the desktops that the host serves. The socket role is the app name of the
+  phosphor-ipc socket of the host, such as `phosphor-placement`. The config path starts with `$XDG_CONFIG_HOME`,
   `$XDG_DATA_HOME`, `$XDG_STATE_HOME` or `$HOME`. An optional `ConfigVersion` declares the positive integer schema
-  version of the host's config file. `HostDirectory::descriptors()` reads the descriptors. A per-user descriptor
+  version of the host's config file. An optional `Capabilities` array lists capability tokens that the host supports.
+  `HostDirectory::descriptors()` reads the descriptors. A per-user descriptor
   overrides a system one with the same id. The key of a descriptor is the `Id` in the file. The library does not
   compare the file name with it.
 - A host calls `writeRecord(id, configPath, pid)` when it starts. The record is at
