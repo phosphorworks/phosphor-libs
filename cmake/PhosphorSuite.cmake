@@ -860,7 +860,7 @@ function(_phosphor_stamp_seam_plugin_now target)
     endforeach()
 endfunction()
 
-# phosphor_write_abi_manifest(OUTPUT <file> [FOR <target>...])
+# phosphor_write_abi_manifest(OUTPUT <file> [FOR <target>...] [REPOSITORIES <name>...])
 #
 # Writes a sorted, machine-readable ABI manifest to <file> with one line for
 # each stamped Phosphor repository:
@@ -870,12 +870,17 @@ endfunction()
 # When FOR <target>... is given, lists every Phosphor repository in the link
 # closure of those targets, including installed libraries. When FOR is omitted,
 # lists every repository marked by phosphor_install_targets() in this build.
+# REPOSITORIES keeps only the lines of the named repositories, by the name in
+# the first column. A name that is not in the list stops the configure. Use it
+# for a plugin that brings a library which its host does not have. No package
+# of the host gives that capability, so the manifest must not ask for it.
 # Packaging recipes read this file so package capabilities use the exact digest
 # that AbiStamp checks at run time.
 function(phosphor_write_abi_manifest)
-    cmake_parse_arguments(arg "" "OUTPUT" "FOR" ${ARGN})
+    cmake_parse_arguments(arg "" "OUTPUT" "FOR;REPOSITORIES" ${ARGN})
     if(arg_UNPARSED_ARGUMENTS OR arg_KEYWORDS_MISSING_VALUES OR NOT arg_OUTPUT)
-        message(FATAL_ERROR "phosphor_write_abi_manifest: OUTPUT <file> [FOR <target>...], got: ${ARGN}")
+        message(FATAL_ERROR
+            "phosphor_write_abi_manifest: OUTPUT <file> [FOR <target>...] [REPOSITORIES <name>...], got: ${ARGN}")
     endif()
     foreach(_target IN LISTS arg_FOR)
         if(NOT TARGET "${_target}")
@@ -891,6 +896,7 @@ function(phosphor_write_abi_manifest)
     set_property(GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_COUNT ${_next})
     set_property(GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${_id}_OUTPUT "${_output}")
     set_property(GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${_id}_FOR ${arg_FOR})
+    set_property(GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${_id}_REPOSITORIES ${arg_REPOSITORIES})
     if(arg_FOR)
         cmake_language(EVAL CODE
             "cmake_language(DEFER CALL _phosphor_write_abi_manifest_read [[${_id}]])")
@@ -923,6 +929,7 @@ function(_phosphor_write_abi_manifest_now id)
     if(NOT _entries)
         message(FATAL_ERROR "phosphor_write_abi_manifest(${_output}): no stamped Phosphor repository found")
     endif()
+    get_property(_repositories GLOBAL PROPERTY _PHOSPHOR_ABI_MANIFEST_${id}_REPOSITORIES)
     set(_names)
     set(_content "")
     foreach(_entry IN LISTS _entries)
@@ -940,20 +947,31 @@ function(_phosphor_write_abi_manifest_now id)
                                 "one version or ABI digest: ${_entries}")
         endif()
         list(APPEND _names "${_name}")
-        string(APPEND _content "${_entry}\n")
+        if(NOT _repositories OR _name IN_LIST _repositories)
+            string(APPEND _content "${_entry}\n")
+        endif()
+    endforeach()
+    foreach(_repository IN LISTS _repositories)
+        if(NOT _repository IN_LIST _names)
+            message(FATAL_ERROR "phosphor_write_abi_manifest(${_output}): REPOSITORIES names ${_repository}, which is "
+                                "not one of: ${_names}")
+        endif()
     endforeach()
     file(CONFIGURE OUTPUT "${_output}" CONTENT "${_content}")
 endfunction()
 
-# phosphor_install_abi_manifest(DESTINATION <dir> [FOR <target>...] [FILENAME <name>])
+# phosphor_install_abi_manifest(DESTINATION <dir> [FOR <target>...] [REPOSITORIES <name>...]
+#                               [FILENAME <name>])
 #
 # Writes an ABI manifest with phosphor_write_abi_manifest() and installs it to
-# <dir>/<name> (default FILENAME: phosphor-abi-manifest.txt).
+# <dir>/<name> (default FILENAME: phosphor-abi-manifest.txt). FOR and
+# REPOSITORIES are those of phosphor_write_abi_manifest().
 function(phosphor_install_abi_manifest)
-    cmake_parse_arguments(arg "" "DESTINATION;FILENAME" "FOR" ${ARGN})
+    cmake_parse_arguments(arg "" "DESTINATION;FILENAME" "FOR;REPOSITORIES" ${ARGN})
     if(arg_UNPARSED_ARGUMENTS OR arg_KEYWORDS_MISSING_VALUES OR NOT arg_DESTINATION)
         message(FATAL_ERROR
-            "phosphor_install_abi_manifest: DESTINATION <dir> [FOR <target>...] [FILENAME <name>], got: ${ARGN}")
+            "phosphor_install_abi_manifest: DESTINATION <dir> [FOR <target>...] [REPOSITORIES <name>...] "
+            "[FILENAME <name>], got: ${ARGN}")
     endif()
     set(_filename "${arg_FILENAME}")
     if(NOT _filename)
@@ -970,6 +988,9 @@ function(phosphor_install_abi_manifest)
     set(_for_args)
     if(arg_FOR)
         set(_for_args FOR ${arg_FOR})
+    endif()
+    if(arg_REPOSITORIES)
+        list(APPEND _for_args REPOSITORIES ${arg_REPOSITORIES})
     endif()
     phosphor_write_abi_manifest(OUTPUT "${_generated}" ${_for_args})
     install(FILES "${_generated}" DESTINATION "${arg_DESTINATION}" RENAME "${_filename}")

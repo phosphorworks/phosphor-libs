@@ -12,6 +12,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-paths: add `appConfigDirFor()`, the writable config directory of another app. A settings module that runs in
+  another program finds the files of its app with it.
+  ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
+- build: `phosphor_write_abi_manifest()` and `phosphor_install_abi_manifest()` take `REPOSITORIES`, the names of the
+  repositories that the manifest keeps. A plugin that brings a library which its host does not have leaves it out.
+  ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
 - phosphor-config: a host descriptor can declare an optional `ConfigVersion`, the positive integer format version of its
   configuration file (`HostDescriptor::configVersion`).
   ([workspace#26](https://github.com/phosphorworks/workspace/issues/26))

@@ -33,6 +33,7 @@ It depends on Qt6::Core only.
 | `setAppDirectoryName(name)`, `appDirectoryName()` | `SuiteDirectories.h` | The folder name of the app. Set it one time at the top of `main()`. The process aborts if the name is read before it is set, or if `isValidDirectoryName()` refuses the name |
 | `appSubdir()` | `SuiteDirectories.h` | `phosphor-works/<app>`, relative to any XDG root |
 | `appConfigDir()`, `appDataDir()`, `appStateDir()`, `appCacheDir()` | `SuiteDirectories.h` | The writable config, data, state and cache directories of the app |
+| `appDataSubdirFor(app)`, `appStateDirFor(app)`, `appConfigDirFor(app)` | `SuiteDirectories.h` | The data folder of another app relative to the data roots, and its writable state and config directories. Empty if `isValidDirectoryName()` refuses the name |
 | `appPackagesSubdir()`, `appPackagesDir()` | `SuiteDirectories.h` | The package library of the app: `phosphor-works/<app>/packages` relative to the data roots, and its writable directory |
 | `appPackagesLockFile()` | `SuiteDirectories.h` | `packages.lock.json` beside the config of the app, which the package installer writes |
 | `appTranslationDirs()`, `commonTranslationDirs()` | `Translations.h` | The directories of the app's own Qt translation catalogs (installed in `share/phosphor-works/<app>/translations`, or in a build tree) and of the suite's shared ones (`share/phosphor-works/translations`), relative to the program's directory |

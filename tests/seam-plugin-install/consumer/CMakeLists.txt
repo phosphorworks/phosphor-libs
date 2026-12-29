@@ -60,6 +60,13 @@ phosphor_install_abi_manifest(
     DESTINATION "${CMAKE_INSTALL_DATADIR}/seam-plugin-consumer"
     FOR example_seam_plugin
 )
+# The same plugin, without the repository that only the plugin brings.
+phosphor_install_abi_manifest(
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/seam-plugin-consumer"
+    FOR example_seam_plugin
+    REPOSITORIES PhosphorLibs
+    FILENAME host-abi.txt
+)
 
 # The closure that a stamp reads. The probe is configured, never built. It
 # links ExampleRepoB, an installed Phosphor library that links ExampleRepoA

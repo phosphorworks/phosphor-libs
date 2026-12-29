@@ -122,6 +122,13 @@ foreach(mode IN ITEMS developer embedded)
     if(NOT manifest_text STREQUAL expected_manifest)
         message(FATAL_ERROR "${mode}: the ABI manifest is\n${manifest_text}\nnot\n${expected_manifest}")
     endif()
+    # REPOSITORIES leaves out the repository that only the plugin brings.
+    file(READ "${consumer_destdir}${consumer_prefix}/${SEAM_MANIFEST_DIR}/host-abi.txt" host_manifest_text)
+    set(expected_host_manifest "${PHOSPHOR_REPOSITORY} ${phosphor_major_minor} ${PHOSPHOR_REPOSITORY_DIGEST}\n")
+    if(NOT host_manifest_text STREQUAL expected_host_manifest)
+        message(FATAL_ERROR
+            "${mode}: the ABI manifest of one repository is\n${host_manifest_text}\nnot\n${expected_host_manifest}")
+    endif()
 
     # 6. The repository note of the consumer's installed library.
     run_step("${mode}: read the library's notes" "${PHOSPHOR_READELF}" -n "${library_dir}/libseam_consumer_core.so")

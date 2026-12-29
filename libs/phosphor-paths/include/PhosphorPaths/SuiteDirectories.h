@@ -50,6 +50,13 @@ PHOSPHORPATHS_EXPORT QString appDataSubdirFor(const QString& appDir);
 /// Returns an empty string when isValidDirectoryName(@p appDir) is false.
 PHOSPHORPATHS_EXPORT QString appStateDirFor(const QString& appDir);
 
+/// Another app's writable config directory:
+/// `<XDG_CONFIG_HOME>/phosphor-works/<appDir>`. A settings module that runs
+/// in another program finds the files of its app here, where appConfigDir()
+/// is the directory of that program.
+/// Returns an empty string when isValidDirectoryName(@p appDir) is false.
+PHOSPHORPATHS_EXPORT QString appConfigDirFor(const QString& appDir);
+
 /// The application's writable config, data, state and cache directories:
 /// `phosphor-works/<app>` under the generic config, data, state and cache
 /// locations. One per app, whichever of its executables asks.
