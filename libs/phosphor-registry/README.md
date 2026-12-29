@@ -278,8 +278,9 @@ the override.
   public headers. A `.cpp`-only patch release keeps the same digest, while any public header edit changes it.
   `phosphor_stamp_seam_plugin()` in `cmake/PhosphorSuite.cmake` writes the stamp from the plugin's link closure, and
   `phosphor_install_seam_plugin()` calls it. `phosphor_write_abi_manifest()` and `phosphor_install_abi_manifest()` write
-  the same `<repository> <major>.<minor> <digest>` lines for packaging recipes. The catalog refuses a plugin in these
-  cases:
+  the same `<repository> <major>.<minor> <digest>` lines for packaging recipes. Their option `REPOSITORIES` keeps only
+  the named repositories, for a plugin that brings a library which its host does not have. The catalog refuses a plugin
+  in these cases:
 
   | Case | Reason |
   | --- | --- |

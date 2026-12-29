@@ -146,3 +146,18 @@ file(READ "${build_other}/abi-manifest.txt" other_manifest)
 if(NOT other_manifest STREQUAL "phosphor_note_consumer 0.4 ${digest_initial}\n")
     message(FATAL_ERROR "Second copy at ${src_other} produced:\n${other_manifest}\nexpected:\nphosphor_note_consumer 0.4 ${digest_initial}\n")
 endif()
+
+# REPOSITORIES keeps the named repository. A name that the manifest does not
+# have, for example a wrong spelling, stops the configure.
+run_step("configure with a known repository" ${CMAKE_COMMAND} -S "${src_other}" -B "${build_other}"
+    -DNOTE_MANIFEST_REPOSITORIES=phosphor_note_consumer)
+file(READ "${build_other}/abi-manifest-some.txt" some_manifest)
+if(NOT some_manifest STREQUAL other_manifest)
+    message(FATAL_ERROR "REPOSITORIES phosphor_note_consumer produced:\n${some_manifest}\nexpected:\n${other_manifest}")
+endif()
+execute_process(COMMAND ${CMAKE_COMMAND} -S "${src_other}" -B "${build_other}"
+    "-DNOTE_MANIFEST_REPOSITORIES=phosphor_note_consumer;UnknownRepository"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+if(result EQUAL 0 OR NOT output MATCHES "REPOSITORIES[ \n]+names[ \n]+UnknownRepository")
+    message(FATAL_ERROR "An unknown name in REPOSITORIES did not stop the configure (${result}):\n${output}")
+endif()

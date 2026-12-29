@@ -94,6 +94,15 @@ QString appStateDirFor(const QString& appDir)
     return genericLocation(QStandardPaths::GenericStateLocation, ".local/state") + QLatin1Char('/') + subdir;
 }
 
+QString appConfigDirFor(const QString& appDir)
+{
+    const QString subdir = appDataSubdirFor(appDir);
+    if (subdir.isEmpty()) {
+        return {};
+    }
+    return genericLocation(QStandardPaths::GenericConfigLocation, ".config") + QLatin1Char('/') + subdir;
+}
+
 QString appConfigDir()
 {
     return genericLocation(QStandardPaths::GenericConfigLocation, ".config") + QLatin1Char('/') + appSubdir();

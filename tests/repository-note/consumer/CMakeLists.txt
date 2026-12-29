@@ -13,3 +13,8 @@ target_include_directories(note_consumer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inc
 phosphor_install_targets(TARGETS note_consumer)
 phosphor_write_abi_manifest(OUTPUT "${CMAKE_BINARY_DIR}/abi-manifest.txt" FOR note_consumer)
 phosphor_write_abi_manifest(OUTPUT "${CMAKE_BINARY_DIR}/abi-manifest-all.txt")
+# RunNoteTest.cmake also names a repository here that the project does not have.
+if(NOTE_MANIFEST_REPOSITORIES)
+    phosphor_write_abi_manifest(OUTPUT "${CMAKE_BINARY_DIR}/abi-manifest-some.txt"
+        REPOSITORIES ${NOTE_MANIFEST_REPOSITORIES})
+endif()

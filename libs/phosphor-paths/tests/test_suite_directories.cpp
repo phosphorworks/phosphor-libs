@@ -93,6 +93,7 @@ private Q_SLOTS:
         for (const QString& name : refused) {
             QVERIFY2(PhosphorPaths::appDataSubdirFor(name).isEmpty(), qPrintable(name));
             QVERIFY2(PhosphorPaths::appStateDirFor(name).isEmpty(), qPrintable(name));
+            QVERIFY2(PhosphorPaths::appConfigDirFor(name).isEmpty(), qPrintable(name));
         }
 
         QTemporaryDir stateHome;
@@ -113,6 +114,40 @@ private Q_SLOTS:
         QCOMPARE(PhosphorPaths::appStateDirFor(QStringLiteral("other-app")),
                  stateHome.path() + QStringLiteral("/phosphor-works/other-app"));
         QVERIFY(PhosphorPaths::appStateDirFor(QStringLiteral("..")).isEmpty());
+    }
+
+    void theConfigOfAnotherAppIsInConfigHomeOrInTheHome()
+    {
+        const auto keep = [](const char* name) {
+            const bool had = qEnvironmentVariableIsSet(name);
+            return qScopeGuard([name, had, old = qgetenv(name)] {
+                if (had) {
+                    qputenv(name, old);
+                } else {
+                    qunsetenv(name);
+                }
+            });
+        };
+        const auto keepConfigHome = keep("XDG_CONFIG_HOME");
+        const auto keepHome = keep("HOME");
+        const auto testMode = qScopeGuard([] {
+            QStandardPaths::setTestModeEnabled(true);
+        });
+        QStandardPaths::setTestModeEnabled(false);
+        QTemporaryDir configHome;
+        QTemporaryDir home;
+        QVERIFY(configHome.isValid() && home.isValid());
+        qputenv("HOME", home.path().toUtf8());
+
+        qputenv("XDG_CONFIG_HOME", configHome.path().toUtf8());
+        QCOMPARE(PhosphorPaths::appConfigDirFor(QStringLiteral("other-app")),
+                 configHome.path() + QStringLiteral("/phosphor-works/other-app"));
+        // The app's own name gives its own directory.
+        QCOMPARE(PhosphorPaths::appConfigDirFor(QStringLiteral("pathstest")), PhosphorPaths::appConfigDir());
+
+        qunsetenv("XDG_CONFIG_HOME");
+        QCOMPARE(PhosphorPaths::appConfigDirFor(QStringLiteral("other-app")),
+                 home.path() + QStringLiteral("/.config/phosphor-works/other-app"));
     }
 };
 
