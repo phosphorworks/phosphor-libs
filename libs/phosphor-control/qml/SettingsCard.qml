@@ -218,8 +218,7 @@ Item {
         }
     }
     function _unregisterSearchAnchor() {
-        if (root._anchorRegistry !== null && typeof root._anchorRegistry.unregisterSearchAnchor === "function")
-            root._anchorRegistry.unregisterSearchAnchor(root._registeredAnchor, root);
+        SearchAnchors.unregisterAnchor(root._anchorRegistry, root._registeredAnchor, root);
         root._anchorRegistry = null;
         root._registeredAnchor = "";
     }

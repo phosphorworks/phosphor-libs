@@ -8,6 +8,7 @@ import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 import org.phosphor.control
 import "LoaderHelpers.js" as PhosphorLoaderHelpers
+import "SearchAnchorHelpers.js" as SearchAnchors
 
 /**
  * One section another module adds to a page, as ExtensionSlot lists it. The
@@ -102,8 +103,7 @@ ColumnLayout {
     }
 
     function _unregisterSearchAnchor() {
-        if (root._anchorRegistry !== null && typeof root._anchorRegistry.unregisterSearchAnchor === "function")
-            root._anchorRegistry.unregisterSearchAnchor(root._registeredAnchor, root);
+        SearchAnchors.unregisterAnchor(root._anchorRegistry, root._registeredAnchor, root);
         root._anchorRegistry = null;
         root._registeredAnchor = "";
     }
