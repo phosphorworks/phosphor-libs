@@ -103,7 +103,14 @@ Flickable {
     /// Lower bound held over an in-flight rebuild. Zero means no hold.
     property real _contentHeightFloor: 0
 
+    /// The page is closing, and its functions do not work any more. A page is
+    /// often a type of its own, and QML closes the contexts of its base types
+    /// first. The items on the page close after that.
+    property bool searchAnchorsClosed: false
+
     contentHeight: Math.max(settingsFlickable.naturalContentHeight, settingsFlickable._contentHeightFloor)
+
+    Component.onDestruction: settingsFlickable.searchAnchorsClosed = true
 
     function holdContentHeight() {
         settingsFlickable._contentHeightFloor = settingsFlickable.contentHeight;

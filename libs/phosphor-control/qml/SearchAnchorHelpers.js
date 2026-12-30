@@ -7,16 +7,29 @@
 // which owns the registry.
 
 // The page's reveal registry: the first ancestor exposing registerSearchAnchor
-// (a SettingsFlickable). Returns null if none is found.
+// (a SettingsFlickable). Returns null if none is found, or if the page is
+// closing: its functions do not work any more.
 function pageFor(item) {
     var p = item ? item.parent : null;
     while (p) {
+        if (p.searchAnchorsClosed === true)
+            return null;
+
         if (typeof p.registerSearchAnchor === "function")
             return p;
 
         p = p.parent;
     }
     return null;
+}
+
+// Takes the anchor of an item that goes out of the page that has it. A page that
+// closes too gets no call: its functions do not work any more.
+function unregisterAnchor(registry, anchorId, item) {
+    if (!registry || registry.searchAnchorsClosed === true)
+        return;
+    if (typeof registry.unregisterSearchAnchor === "function")
+        registry.unregisterSearchAnchor(anchorId, item);
 }
 
 // Every SettingsCard ancestor, nearest first. A reveal must expand ALL of them:
