@@ -715,6 +715,9 @@ if(KF6Kirigami_FOUND)
     phosphorcontrol_add_test(test_settings_kit)
     target_link_libraries(test_settings_kit PRIVATE
         PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
+    phosphorcontrol_add_test(test_style_compat)
+    target_link_libraries(test_style_compat PRIVATE
+        PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
     phosphorcontrol_add_test(test_settings_shortcut_field)
     target_link_libraries(test_settings_shortcut_field PRIVATE
         PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)

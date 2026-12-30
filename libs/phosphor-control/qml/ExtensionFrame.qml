@@ -4,6 +4,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
+import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 import org.phosphor.control
 import "LoaderHelpers.js" as PhosphorLoaderHelpers
@@ -143,15 +144,31 @@ ColumnLayout {
         onTriggered: root._load()
     }
 
+    // Unshown styled label that carries the active style's and app's font
+    // family, weight and slant without taking space in the layout.
     QQC2.Label {
+        id: styleFontProbe
+
+        visible: false
+        Accessible.ignored: true
+    }
+
+    T.Label {
         objectName: "module-extension-caption"
         Layout.fillWidth: true
         visible: root.showCaption
         text: qsTr("From %1").arg(root.moduleName)
         textFormat: Text.PlainText
-        // Only the size: the family stays that of the app. A desktop that sets no small
-        // font gives the default font of Qt, which can be larger than the normal text.
-        font.pointSize: Math.min(Kirigami.Theme.smallFont.pointSize, Kirigami.Theme.defaultFont.pointSize)
+        // Use an unstyled T.Label with a fresh Qt.font() so the size never
+        // collides with a style's pixelSize or pointSize binding. Family,
+        // weight and slant follow styleFontProbe. A desktop with no small font
+        // returns Qt's default font, which can exceed body text.
+        font: Qt.font({
+            family: styleFontProbe.font.family,
+            weight: styleFontProbe.font.weight,
+            italic: styleFontProbe.font.italic,
+            pixelSize: Math.max(1, Math.min(Kirigami.Theme.smallFont.pixelSize, Kirigami.Theme.defaultFont.pixelSize))
+        })
         color: Kirigami.Theme.disabledTextColor
         elide: Text.ElideRight
     }

@@ -147,6 +147,7 @@ private Q_SLOTS:
     void init()
     {
         QTest::failOnWarning(QRegularExpression(QStringLiteral("(\\.(qml|js)|<Unknown File>):\\d+")));
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("Both point size and pixel size set")));
     }
 
     void aDeepLinkOpensEveryCardAroundItsTargetAndScrollsToIt_data()
@@ -221,7 +222,7 @@ import org.kde.kirigami as Kirigami
 import org.phosphor.control
 
 ApplicationWindow {
-    property real smallSize: Math.min(Kirigami.Theme.smallFont.pointSize, Qt.application.font.pointSize)
+    property int smallSize: Math.max(1, Math.min(Kirigami.Theme.smallFont.pixelSize, Qt.application.font.pixelSize))
 
     width: 600
     height: 200
@@ -262,8 +263,31 @@ ApplicationWindow {
         for (const QQuickItem* const text : {description, caption}) {
             const QFont font = text->property("font").value<QFont>();
             QCOMPARE(font.family(), QStringLiteral("Test Family"));
-            QCOMPARE(font.pointSizeF(), window->property("smallSize").toReal());
+            QCOMPARE(font.pixelSize(), window->property("smallSize").toInt());
         }
+    }
+
+    void settingsSliderLoadsWithoutStyleValueVisible()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import org.phosphor.control
+
+SettingsSlider {
+    from: 0
+    to: 100
+    value: 40
+    valueSuffix: "%"
+}
+)",
+                          QUrl(QStringLiteral("qrc:/test/SliderDefaultStyle.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto* const slider = root->property("slider").value<QQuickItem*>();
+        QVERIFY(slider);
+        QVERIFY(!slider->property("valueVisible").isValid());
     }
 
     void aCardMakesItsHeaderAccessoryOnlyWhenItHasOne()

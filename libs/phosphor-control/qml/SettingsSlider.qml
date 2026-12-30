@@ -80,6 +80,14 @@ RowLayout {
         // (for example a preset that sets the value) would no longer move the
         // handle.
         onMoved: root.moved(value)
+        // Turn off the style's own value readout when it exposes valueVisible.
+        // SettingsSlider already shows a formatted value Label beside the track.
+        Component.onCompleted: {
+            // qmllint disable missing-property
+            if ("valueVisible" in slider)
+                slider.valueVisible = false;
+            // qmllint enable missing-property
+        }
     }
 
     Label {
