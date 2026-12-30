@@ -16,6 +16,8 @@
 #include <QtWaylandClient/private/qwaylandinputdevice_p.h>
 
 #include <fcntl.h>
+#include <signal.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -47,10 +49,53 @@ struct ReadContext
 // One in-flight asynchronous write servicing a paste request.
 struct WriteContext
 {
+    QString mimeType;
     QByteArray data;
     qint64 offset = 0;
     int fd = -1;
     QSocketNotifier* notifier = nullptr;
+};
+
+// Blocks SIGPIPE in this thread around a write to a pipe, and takes back a
+// SIGPIPE that the write raised, so that a reader that went away is an EPIPE and
+// not the end of the program. What the whole process does with the signal stays.
+//
+// A copy of phosphor-channel's SigpipeBlock (libs/phosphor-channel/src/Stream.cpp),
+// as in phosphor-mcp. The libraries do not depend on each other. Keep them in step.
+class SigpipeBlock
+{
+public:
+    SigpipeBlock()
+    {
+        sigemptyset(&m_pipe);
+        sigaddset(&m_pipe, SIGPIPE);
+        m_wasPending = isPending();
+        m_blocked = pthread_sigmask(SIG_BLOCK, &m_pipe, &m_old) == 0;
+    }
+    ~SigpipeBlock()
+    {
+        if (!m_blocked)
+            return;
+        if (!m_wasPending && isPending()) {
+            const timespec now{};
+            while (sigtimedwait(&m_pipe, nullptr, &now) < 0 && errno == EINTR) { }
+        }
+        pthread_sigmask(SIG_SETMASK, &m_old, nullptr);
+    }
+    Q_DISABLE_COPY_MOVE(SigpipeBlock)
+
+private:
+    static bool isPending()
+    {
+        sigset_t pending;
+        sigpending(&pending);
+        return sigismember(&pending, SIGPIPE) == 1;
+    }
+
+    sigset_t m_pipe;
+    sigset_t m_old;
+    bool m_wasPending = false;
+    bool m_blocked = false;
 };
 
 // Release a context's notifier + fd. Closing the fd before deleteLater ensures
@@ -512,6 +557,7 @@ void ClipboardDevice::Private::startWrite(const QByteArray& data, int writeFd)
     ctx->notifier = new QSocketNotifier(writeFd, QSocketNotifier::Write, owner);
     WriteContext* raw = ctx.get();
     QObject::connect(ctx->notifier, &QSocketNotifier::activated, owner, [this, raw] {
+        const SigpipeBlock noSignal;
         while (raw->offset < raw->data.size()) {
             const qint64 n = ::write(raw->fd, raw->data.constData() + raw->offset, raw->data.size() - raw->offset);
             if (n > 0) {
@@ -522,7 +568,12 @@ void ClipboardDevice::Private::startWrite(const QByteArray& data, int writeFd)
                 continue;
             if (n < 0 && errno == EAGAIN) // == EWOULDBLOCK on Linux
                 return; // pipe full: wait for the next writability edge
-            // Reader went away (EPIPE) or hard error: stop.
+            // Reader went away (EPIPE) or hard error: stop. The pipe closes, and the
+            // reader has no other sign that the content is not complete.
+            const QByteArray reason = strerror(errno);
+            qCWarning(lcClipboardDevice).nospace()
+                << "the write of " << raw->mimeType << " stopped after " << raw->offset << " of " << raw->data.size()
+                << " bytes: " << reason.constData();
             break;
         }
         finishWrite(raw);
@@ -651,6 +702,7 @@ void ClipboardDevice::Private::handleSend(void* data, const char* mimeType, int3
         return;
     }
     self->startWrite(bytes, fd);
+    self->writes.back()->mimeType = mime; // for the log
 }
 
 void ClipboardDevice::Private::handleCancelled(void* data)
