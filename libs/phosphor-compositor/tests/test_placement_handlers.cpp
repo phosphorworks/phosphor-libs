@@ -1058,6 +1058,328 @@ private Q_SLOTS:
         QCoreApplication::processEvents();
         QVERIFY(f.handler.holdsUnclassifiedRecord(f.window));
     }
+
+    // A user output-move order during a screen change evaluates settle rows against the pre-order output state.
+    void userOutputMoveUsesPreOrderStateForSettle()
+    {
+        TwoOutputs f;
+        const OutputId out3 = OutputId::pack(3, 1);
+        const auto output3 = TwoOutputs::output(out3, QStringLiteral("DP-3"));
+
+        // Case 1: another output arrives while window stays on DP-1, then user moves window to DP-3 and then to HDMI-1.
+        f.host.outputList.append(output3);
+        f.handler.onOutputsChanged();
+        QVERIFY(f.handler.isScreenChangeInProgress());
+        f.handler.noteUserOutputMove(f.window);
+        f.put(out3, QStringLiteral("DP-3"));
+        // Second move keeps the first pre-order state (DP-1).
+        f.handler.noteUserOutputMove(f.window);
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+        QVERIFY(f.handler.buildSettleRows().isEmpty());
+        QVERIFY(f.settle());
+
+        // Case 2: DP-1 turns off (window stays on disabled DP-1), user moves window to DP-3 -> skipped (not floated).
+        f.put(f.out1, QStringLiteral("DP-1"));
+        f.handler.captureEvacuees(f.out1, QStringLiteral("DP-1"));
+        f.host.outputList = {TwoOutputs::output(f.out2, QStringLiteral("HDMI-1")), output3};
+        f.host.windows[f.window].screenId.clear();
+        f.handler.onOutputsChanged();
+        f.handler.noteUserOutputMove(f.window);
+        f.put(out3, QStringLiteral("DP-3"));
+        QVERIFY(f.handler.buildSettleRows().isEmpty());
+        QVERIFY(f.settle());
+
+        // Case 3: DP-1 comes back on (window returned to DP-1 with evacuee record), user moves window to DP-3 ->
+        // settle row still reports DP-1 with kwinOnly=true even after a later move/resize start or noteUserTouched().
+        f.host.outputList = {TwoOutputs::output(f.out1, QStringLiteral("DP-1")),
+                             TwoOutputs::output(f.out2, QStringLiteral("HDMI-1")), output3};
+        f.put(f.out1, QStringLiteral("DP-1"));
+        f.handler.onOutputsChanged();
+        f.handler.noteUserOutputMove(f.window);
+        f.put(out3, QStringLiteral("DP-3"));
+        f.handler.onWindowMoveResizeStarted(f.window, false, MoveResizeEdge::None);
+        f.handler.noteUserTouched(f.window);
+        // Target output departing does not capture a bogus evacuee record for DP-3.
+        f.handler.captureEvacuees(out3, QStringLiteral("DP-3"));
+        QVERIFY(!f.handler.holdsUnclassifiedRecord(f.window));
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.constFirst().screenId, QStringLiteral("DP-1"));
+        QCOMPARE(rows.constFirst().outputUuid, QStringLiteral("DP-1"));
+        QCOMPARE(rows.constFirst().s0ScreenId, QStringLiteral("DP-1"));
+        QVERIFY(rows.constFirst().kwinOnly);
+        QVERIFY(f.settle());
+    }
+
+    // Clearing a user output move and marking the window touched reports kwinOnly=false; clearing a deferred crossing
+    // suppresses replay.
+    void clearUserOutputMoveAndNoteUserTouchedReportUserMove()
+    {
+        TwoOutputs f;
+        f.handler.onOutputsChanged();
+        f.handler.noteUserOutputMove(f.window);
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+        QVERIFY(f.handler.buildSettleRows().isEmpty());
+
+        f.handler.clearUserOutputMove(f.window);
+        f.handler.noteUserTouched(f.window);
+        f.handler.deferCrossing(f.window, QStringLiteral("DP-1"));
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.constFirst().screenId, QStringLiteral("HDMI-1"));
+        QVERIFY(!rows.constFirst().kwinOnly);
+
+        f.handler.clearDeferredCrossing(f.window);
+        QVERIFY(!f.handler.crossingAwaitsSettle(f.window));
+
+        PhosphorProtocol::OutputSettleVerdict userMove;
+        userMove.windowId = QStringLiteral("a|1");
+        userMove.verdict = PhosphorProtocol::OutputSettleVerdict::UserMove;
+        userMove.screenId = QStringLiteral("HDMI-1");
+        f.transport.repliesByMethod.insert(
+            QStringLiteral("reportOutputSettle"),
+            TransportReply{true, {QVariant::fromValue(PhosphorProtocol::OutputSettleVerdictList{userMove})}, {}, {}});
+        QVERIFY(f.settle());
+        QVERIFY(f.observer.replayedCrossings.isEmpty());
+    }
+
+    // When all outputs vanish briefly and return with new handles, the pre-order output state survives and matches the
+    // returning physical screen.
+    void userOutputMoveSurvivesAllOutputsGoneBriefly()
+    {
+        TwoOutputs f;
+        f.handler.captureEvacuees(f.out1, QStringLiteral("DP-1"));
+        f.handler.onOutputsChanged();
+        f.handler.noteUserOutputMove(f.window);
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+
+        // All outputs vanish for a moment: handler does not wedge and keeps the pre-order state.
+        f.host.outputList.clear();
+        f.handler.onOutputsChanged();
+        QVERIFY(!f.handler.isScreenChangeInProgress());
+
+        // Outputs return with fresh OutputIds.
+        const OutputId newOut1 = OutputId::pack(10, 1);
+        const OutputId newOut2 = OutputId::pack(11, 1);
+        f.host.outputList = {TwoOutputs::output(newOut1, QStringLiteral("DP-1")),
+                             TwoOutputs::output(newOut2, QStringLiteral("HDMI-1"))};
+        f.put(newOut2, QStringLiteral("HDMI-1"));
+        f.handler.onOutputsChanged();
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.constFirst().screenId, QStringLiteral("DP-1"));
+        QCOMPARE(rows.constFirst().sourceScreenId, QStringLiteral("DP-1"));
+        QCOMPARE(rows.constFirst().outputUuid, QStringLiteral("DP-1"));
+        QVERIFY(f.settle());
+
+        // Without evacuee records, the same empty-outputs bounce keeps baseline aligned with DP-1 and emits no row.
+        TwoOutputs fNoEvac;
+        fNoEvac.handler.onOutputsChanged();
+        fNoEvac.handler.noteUserOutputMove(fNoEvac.window);
+        fNoEvac.put(fNoEvac.out2, QStringLiteral("HDMI-1"));
+        fNoEvac.host.outputList.clear();
+        fNoEvac.handler.onOutputsChanged();
+        QVERIFY(!fNoEvac.handler.isScreenChangeInProgress());
+        fNoEvac.host.outputList = {TwoOutputs::output(newOut1, QStringLiteral("DP-1")),
+                                   TwoOutputs::output(newOut2, QStringLiteral("HDMI-1"))};
+        fNoEvac.put(newOut2, QStringLiteral("HDMI-1"));
+        fNoEvac.handler.onOutputsChanged();
+        QVERIFY(fNoEvac.handler.buildSettleRows().isEmpty());
+        QVERIFY(fNoEvac.settle());
+    }
+
+    // noteUserOutputMove() and noteUserTouched() outside a screen change do not leak into the next settle.
+    void userOutputMoveAndTouchedIgnoredOutsideScreenChange()
+    {
+        TwoOutputs f;
+        QVERIFY(!f.handler.isScreenChangeInProgress());
+        f.handler.noteUserOutputMove(f.window);
+        f.handler.noteUserTouched(f.window);
+
+        f.handler.onOutputsChanged();
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.constFirst().screenId, QStringLiteral("HDMI-1"));
+        QCOMPARE(rows.constFirst().sourceScreenId, QStringLiteral("DP-1"));
+        QVERIFY(rows.constFirst().kwinOnly);
+        QVERIFY(f.settle());
+    }
+
+    // onWindowClosed() clears m_userOutputMoves so a closed window leaves no stale pre-order entry.
+    void windowClosedClearsUserOutputMove()
+    {
+        TwoOutputs f;
+        f.handler.onOutputsChanged();
+        f.handler.noteUserOutputMove(f.window);
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+        QVERIFY(f.handler.buildSettleRows().isEmpty());
+
+        f.handler.onWindowClosed(f.window);
+        f.handler.deferCrossing(f.window, QStringLiteral("DP-1"));
+        QVERIFY(f.handler.crossingAwaitsSettle(f.window));
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.constFirst().screenId, QStringLiteral("HDMI-1"));
+        QVERIFY(f.settle());
+    }
+
+    // captureEvacuees() captures a departing pre-order output using pre-order geometry/state and physical-screen match.
+    void captureEvacueesUsesPreOrderOutputAndState()
+    {
+        TwoOutputs f;
+        f.host.windows[f.window].frameGeometry = QRectF(30, 40, 600, 400);
+        f.host.windows[f.window].pendingGeometry = QRectF(30, 40, 600, 400);
+        f.host.windows[f.window].state |= WindowStateFlags::MaximizedVertical | WindowStateFlags::Fullscreen;
+        f.handler.onOutputsChanged();
+        f.handler.noteUserOutputMove(f.window);
+
+        // User moves the window to HDMI-1 and its live frame/state changes there.
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+        f.host.windows[f.window].frameGeometry = QRectF(1920, 0, 800, 600);
+        f.host.windows[f.window].pendingGeometry = QRectF(1920, 0, 800, 600);
+        f.host.windows[f.window].state = WindowStateFlags::UserCanSetNoBorder;
+
+        // Pre-order output DP-1 departs under a fresh OutputId handle (physical-screen match).
+        const OutputId freshOut1 = OutputId::pack(9, 1);
+        f.host.outputList = {TwoOutputs::output(freshOut1, QStringLiteral("DP-1")),
+                             TwoOutputs::output(f.out2, QStringLiteral("HDMI-1"))};
+        f.handler.captureEvacuees(freshOut1, QStringLiteral("DP-1"));
+
+        // Clear the user output move so buildSettleRows() exposes the captured evacuee record on HDMI-1.
+        f.handler.clearUserOutputMove(f.window);
+        f.host.outputList = {TwoOutputs::output(f.out2, QStringLiteral("HDMI-1"))};
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QVERIFY(rows.constFirst().hasS0);
+        QCOMPARE(rows.constFirst().s0ScreenId, QStringLiteral("DP-1"));
+        QCOMPARE(
+            QRect(rows.constFirst().s0X, rows.constFirst().s0Y, rows.constFirst().s0Width, rows.constFirst().s0Height),
+            QRect(30, 40, 600, 400));
+        QCOMPARE(rows.constFirst().s0MaximizeMode, 1);
+        QVERIFY(rows.constFirst().s0Fullscreen);
+        QVERIFY(f.settle());
+    }
+
+    // onReplayCrossing() is suppressed for a window in m_userOutputMoves, and deferCrossing() is ignored while active.
+    void userOutputMoveSuppressesDeferAndReplayCrossing()
+    {
+        // Case 1: deferCrossing() is ignored while m_userOutputMoves holds the window.
+        {
+            TwoOutputs f;
+            f.handler.onOutputsChanged();
+            f.handler.noteUserOutputMove(f.window);
+            f.put(f.out2, QStringLiteral("HDMI-1"));
+            f.handler.deferCrossing(f.window, QStringLiteral("DP-1"));
+            QVERIFY(!f.handler.crossingAwaitsSettle(f.window));
+            QVERIFY(f.settle());
+            QVERIFY(f.observer.replayedCrossings.isEmpty());
+        }
+
+        // Case 2: crossing deferred before noteUserOutputMove() is suppressed on settle reply (UserMove verdict).
+        {
+            TwoOutputs f;
+            PhosphorProtocol::OutputSettleVerdict userMove;
+            userMove.windowId = QStringLiteral("a|1");
+            userMove.verdict = PhosphorProtocol::OutputSettleVerdict::UserMove;
+            userMove.screenId = QStringLiteral("DP-1");
+            f.transport.repliesByMethod.insert(
+                QStringLiteral("reportOutputSettle"),
+                TransportReply{true,
+                               {QVariant::fromValue(PhosphorProtocol::OutputSettleVerdictList{userMove})},
+                               {},
+                               {}});
+
+            f.handler.onOutputsChanged();
+            f.handler.deferCrossing(f.window, QStringLiteral("DP-3"));
+            QVERIFY(f.handler.crossingAwaitsSettle(f.window));
+            f.handler.noteUserOutputMove(f.window);
+            f.put(f.out2, QStringLiteral("HDMI-1"));
+            QVERIFY(f.settle());
+            QVERIFY(f.observer.replayedCrossings.isEmpty());
+        }
+
+        // Case 3: crossing deferred before noteUserOutputMove() is also suppressed in finishScreenChange() when no
+        // settle report is sent (e.g. readyCheck returns false).
+        {
+            TwoOutputs f;
+            f.handler.setReadyCheck([]() {
+                return false;
+            });
+            f.handler.onOutputsChanged();
+            f.handler.deferCrossing(f.window, QStringLiteral("DP-1"));
+            f.handler.noteUserOutputMove(f.window);
+            f.put(f.out2, QStringLiteral("HDMI-1"));
+            QVERIFY(f.settle());
+            QVERIFY(f.observer.replayedCrossings.isEmpty());
+        }
+    }
+
+    // Overlapping onOutputsChanged() while a settle is in flight preserves the pre-order baseline for windows in
+    // m_userOutputMoves instead of snapping baseline to the post-move output.
+    void takeBaselinePreservesPreOrderOnOverlappingOutputsChanged()
+    {
+        TwoOutputs f;
+        const OutputId out3 = OutputId::pack(3, 1);
+        const auto output3 = TwoOutputs::output(out3, QStringLiteral("DP-3"));
+        f.host.outputList.append(output3);
+
+        // Baseline starts on DP-1. Compositor moves window to HDMI-1, then user orders HDMI-1 -> DP-3.
+        f.handler.onOutputsChanged();
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+        f.handler.noteUserOutputMove(f.window);
+        f.put(out3, QStringLiteral("DP-3"));
+
+        // Fire timer to send settle #1 (in-flight; m_pendingScreenChange is now false).
+        f.host.fireAllTimers();
+        QVERIFY(f.handler.isScreenChangeInProgress());
+
+        // Second outputs change runs takeBaseline() while window is live on DP-3.
+        f.handler.onOutputsChanged();
+        const auto rows = f.handler.buildSettleRows();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.constFirst().sourceScreenId, QStringLiteral("DP-1"));
+        QCOMPARE(rows.constFirst().screenId, QStringLiteral("HDMI-1"));
+        QVERIFY(f.settle());
+    }
+
+    // clearDeferredCrossing() cancels an in-flight settle replay without disturbing a newer overlapping settle.
+    void clearDeferredCrossingCancelsInFlightSettleReplay()
+    {
+        TwoOutputs f;
+        PhosphorProtocol::OutputSettleVerdict userMove;
+        userMove.windowId = QStringLiteral("a|1");
+        userMove.verdict = PhosphorProtocol::OutputSettleVerdict::UserMove;
+        userMove.screenId = QStringLiteral("HDMI-1");
+        f.transport.repliesByMethod.insert(
+            QStringLiteral("reportOutputSettle"),
+            TransportReply{true, {QVariant::fromValue(PhosphorProtocol::OutputSettleVerdictList{userMove})}, {}, {}});
+
+        // Settle #1 is sent with deferred crossing DP-1 -> HDMI-1.
+        f.handler.onOutputsChanged();
+        f.put(f.out2, QStringLiteral("HDMI-1"));
+        f.handler.deferCrossing(f.window, QStringLiteral("DP-1"));
+        f.host.fireAllTimers();
+        QVERIFY(f.handler.crossingAwaitsSettle(f.window));
+
+        // Clear the deferred crossing while settle #1 is in flight.
+        f.handler.clearDeferredCrossing(f.window);
+        QVERIFY(!f.handler.crossingAwaitsSettle(f.window));
+
+        // Start overlapping settle #2 with a new deferred crossing DP-3 -> HDMI-1 before settle #1 replies.
+        f.handler.onOutputsChanged();
+        f.handler.deferCrossing(f.window, QStringLiteral("DP-3"));
+        f.host.fireAllTimers();
+        QVERIFY(f.handler.crossingAwaitsSettle(f.window));
+
+        // Process both replies: settle #1 must not replay or disturb settle #2; settle #2 replays DP-3 -> HDMI-1.
+        QCoreApplication::processEvents();
+        QVERIFY(!f.handler.isScreenChangeInProgress());
+        QVERIFY(!f.handler.crossingAwaitsSettle(f.window));
+        QCOMPARE(f.observer.replayedCrossings.size(), 1);
+        QCOMPARE(std::get<1>(f.observer.replayedCrossings.first()), QStringLiteral("DP-3"));
+        QCOMPARE(std::get<2>(f.observer.replayedCrossings.first()), QStringLiteral("HDMI-1"));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestPlacementHandlers)

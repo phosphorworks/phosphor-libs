@@ -115,6 +115,7 @@ void PlacementScreenChangeHandler::stop()
     m_deferredCrossings.clear();
     m_settleCrossings.clear();
     m_heldDragCrossings.clear();
+    m_userOutputMoves.clear();
 }
 
 void PlacementScreenChangeHandler::onOutputsChanged()
@@ -133,6 +134,7 @@ void PlacementScreenChangeHandler::onWindowClosed(WindowId id)
     m_deferredCrossings.remove(id);
     m_settleCrossings.remove(id);
     m_heldDragCrossings.remove(id);
+    m_userOutputMoves.remove(id);
 }
 
 void PlacementScreenChangeHandler::onWindowMoveResizeStarted(WindowId id, bool /*isResize*/, MoveResizeEdge /*edges*/)
@@ -189,15 +191,25 @@ void PlacementScreenChangeHandler::captureEvacuees(OutputId outputId, const QStr
         if (!isManagedWindow(snap)) {
             continue;
         }
-        if (snap.outputId != outputId && physicalScreenKeyView(snap.screenId) != QStringView(physKey)) {
+        const auto userMoveIt = m_userOutputMoves.constFind(snap.id);
+        const bool hasUserMove = userMoveIt != m_userOutputMoves.constEnd();
+        if (hasUserMove) {
+            const bool matchesUserMove = userMoveIt->outputId == outputId
+                || (!userMoveIt->screenId.isEmpty()
+                    && physicalScreenKeyView(userMoveIt->screenId) == QStringView(physKey));
+            if (!matchesUserMove) {
+                continue;
+            }
+        } else if (snap.outputId != outputId && physicalScreenKeyView(snap.screenId) != QStringView(physKey)) {
             continue;
         }
         // Each departure sets the state again, because the user can have changed the window since the last one. It does
         // not when the compositor and not the user put the window here: this change brought it back, or the window came
         // from another output that went away in this change or in one that no report has told of.
         const auto baseIt = m_baseline.constFind(snap.id);
-        const bool isBroughtBack = m_pendingScreenChange && !m_touchedInDebounce.contains(snap.id)
-            && baseIt != m_baseline.constEnd() && physicalScreenKeyView(baseIt->screenId) != QStringView(physKey);
+        const bool touched = hasUserMove ? userMoveIt->touched : m_touchedInDebounce.contains(snap.id);
+        const bool isBroughtBack = m_pendingScreenChange && !touched && baseIt != m_baseline.constEnd()
+            && physicalScreenKeyView(baseIt->screenId) != QStringView(physKey);
         auto& perScreen = m_evacuees[snap.id];
         const auto old = perScreen.constFind(physKey);
         if (std::ranges::contains(perScreen, change, &EvacueeRecord::change)
@@ -211,9 +223,9 @@ void PlacementScreenChangeHandler::captureEvacuees(OutputId outputId, const QStr
         // An output that is off gives no name.
         rec.outputName = outputName.isEmpty() && old != perScreen.constEnd() ? old->outputName : outputName;
         rec.screenId = physKey;
-        rec.frame = snap.frameGeometry.toRect();
-        rec.maximizeMode = encodeMaximize(snap.state);
-        rec.fullscreen = hasState(snap.state, WindowStateFlags::Fullscreen);
+        rec.frame = hasUserMove ? userMoveIt->frame : snap.frameGeometry.toRect();
+        rec.maximizeMode = hasUserMove ? userMoveIt->maximizeMode : encodeMaximize(snap.state);
+        rec.fullscreen = hasUserMove ? userMoveIt->fullscreen : hasState(snap.state, WindowStateFlags::Fullscreen);
         rec.change = change;
         perScreen.insert(physKey, std::move(rec));
     }
@@ -221,7 +233,7 @@ void PlacementScreenChangeHandler::captureEvacuees(OutputId outputId, const QStr
 
 void PlacementScreenChangeHandler::deferCrossing(WindowId windowId, const QString& oldScreenId)
 {
-    if (!windowId.isValid() || oldScreenId.isEmpty()) {
+    if (!windowId.isValid() || oldScreenId.isEmpty() || m_userOutputMoves.contains(windowId)) {
         return;
     }
     if (!m_deferredCrossings.contains(windowId)) {
@@ -231,7 +243,14 @@ void PlacementScreenChangeHandler::deferCrossing(WindowId windowId, const QStrin
 
 bool PlacementScreenChangeHandler::crossingAwaitsSettle(WindowId windowId) const
 {
-    return windowId.isValid() && (m_deferredCrossings.contains(windowId) || m_settleCrossings.value(windowId, 0) > 0);
+    if (!windowId.isValid()) {
+        return false;
+    }
+    if (m_deferredCrossings.contains(windowId)) {
+        return true;
+    }
+    const auto it = m_settleCrossings.constFind(windowId);
+    return it != m_settleCrossings.constEnd() && !it->isEmpty();
 }
 
 void PlacementScreenChangeHandler::holdDragCrossing(WindowId windowId, const QString& startScreenId)
@@ -343,7 +362,55 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
 
     rows.reserve(snapshots.size());
     for (const WindowSnapshot& snap : std::as_const(snapshots)) {
-        if (!isManagedWindow(snap) || snap.screenId.isEmpty()) {
+        if (!isManagedWindow(snap)) {
+            continue;
+        }
+        const auto userMoveIt = m_userOutputMoves.constFind(snap.id);
+        OutputId effectiveOutputId = snap.outputId;
+        QString effectiveScreenId = snap.screenId;
+        QRect effectiveGeo =
+            snap.pendingGeometry.isValid() ? snap.pendingGeometry.toRect() : snap.frameGeometry.toRect();
+        int effectiveMaxMode = encodeMaximize(snap.state);
+        bool effectiveFullscreen = hasState(snap.state, WindowStateFlags::Fullscreen);
+        bool effectiveKwinOnly = !m_touchedInDebounce.contains(snap.id)
+            && !hasAnyState(snap.state, WindowStateFlags::InteractiveMove | WindowStateFlags::InteractiveResize);
+        const QVector<QString>* effectiveDesktops = &snap.desktops;
+        if (userMoveIt != m_userOutputMoves.constEnd()) {
+            effectiveOutputId = userMoveIt->outputId;
+            effectiveGeo = userMoveIt->frame;
+            effectiveMaxMode = userMoveIt->maximizeMode;
+            effectiveFullscreen = userMoveIt->fullscreen;
+            effectiveKwinOnly = !userMoveIt->touched;
+            effectiveDesktops = &userMoveIt->desktops;
+            const OutputSnapshot* matchedOut = nullptr;
+            if (userMoveIt->outputId.isValid()) {
+                for (const OutputSnapshot& out : liveOutputs) {
+                    if (out.id == userMoveIt->outputId) {
+                        matchedOut = &out;
+                        break;
+                    }
+                }
+            }
+            if (!matchedOut && !userMoveIt->screenId.isEmpty()) {
+                const QStringView prePhys = physicalScreenKeyView(userMoveIt->screenId);
+                for (const OutputSnapshot& out : liveOutputs) {
+                    if (physicalScreenKeyView(out.screenId) == prePhys) {
+                        matchedOut = &out;
+                        break;
+                    }
+                }
+            }
+            if (matchedOut) {
+                effectiveOutputId = matchedOut->id;
+                effectiveScreenId = !userMoveIt->screenId.isEmpty()
+                        && physicalScreenKeyView(userMoveIt->screenId) == physicalScreenKeyView(matchedOut->screenId)
+                    ? userMoveIt->screenId
+                    : matchedOut->screenId;
+            } else {
+                effectiveScreenId.clear();
+            }
+        }
+        if (effectiveScreenId.isEmpty()) {
             continue;
         }
         const auto baseIt = m_baseline.constFind(snap.id);
@@ -352,7 +419,7 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
 
         // A window that was on no output did not leave one that went away.
         const bool screenChanged =
-            (baseIt != m_baseline.constEnd() && !baseIt->screenId.isEmpty() && baseIt->screenId != snap.screenId)
+            (baseIt != m_baseline.constEnd() && !baseIt->screenId.isEmpty() && baseIt->screenId != effectiveScreenId)
             || crossIt != m_deferredCrossings.constEnd();
         const bool hasEvac = evacIt != m_evacuees.constEnd() && !evacIt->isEmpty();
         if (!screenChanged && !hasEvac) {
@@ -361,22 +428,21 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
 
         PhosphorProtocol::OutputSettleRow row;
         row.windowId = snap.stableId;
-        row.outputUuid = outputNameFor(snap.outputId);
-        row.screenId = snap.screenId;
+        row.outputUuid = outputNameFor(effectiveOutputId);
+        row.screenId = effectiveScreenId;
         if (crossIt != m_deferredCrossings.constEnd()) {
             row.sourceScreenId = crossIt.value();
         } else if (baseIt != m_baseline.constEnd()) {
             row.sourceScreenId = baseIt->screenId;
         } else {
-            row.sourceScreenId = snap.screenId;
+            row.sourceScreenId = effectiveScreenId;
         }
         row.sourceConnected = containsView(connectedPhysicalIds, physicalScreenKeyView(row.sourceScreenId));
 
-        const QRect geo = snap.pendingGeometry.isValid() ? snap.pendingGeometry.toRect() : snap.frameGeometry.toRect();
-        row.x = geo.x();
-        row.y = geo.y();
-        row.width = geo.width();
-        row.height = geo.height();
+        row.x = effectiveGeo.x();
+        row.y = effectiveGeo.y();
+        row.width = effectiveGeo.width();
+        row.height = effectiveGeo.height();
 
         if (baseIt != m_baseline.constEnd()) {
             row.baseX = baseIt->frame.x();
@@ -384,26 +450,25 @@ PlacementScreenChangeHandler::buildSettleRows(QHash<QString, QString>* outSource
             row.baseWidth = baseIt->frame.width();
             row.baseHeight = baseIt->frame.height();
         } else {
-            row.baseX = geo.x();
-            row.baseY = geo.y();
-            row.baseWidth = geo.width();
-            row.baseHeight = geo.height();
+            row.baseX = effectiveGeo.x();
+            row.baseY = effectiveGeo.y();
+            row.baseWidth = effectiveGeo.width();
+            row.baseHeight = effectiveGeo.height();
         }
 
-        row.maximizeMode = encodeMaximize(snap.state);
-        row.fullscreen = hasState(snap.state, WindowStateFlags::Fullscreen);
-        row.kwinOnly = !m_touchedInDebounce.contains(snap.id)
-            && !hasAnyState(snap.state, WindowStateFlags::InteractiveMove | WindowStateFlags::InteractiveResize);
+        row.maximizeMode = effectiveMaxMode;
+        row.fullscreen = effectiveFullscreen;
+        row.kwinOnly = effectiveKwinOnly;
 
-        const QString& currentDesk = desktopForOutput(snap.outputId);
+        const QString& currentDesk = desktopForOutput(effectiveOutputId);
         const bool onDesk = currentDesk.isEmpty() || hasState(snap.state, WindowStateFlags::OnAllDesktops)
-            || snap.desktops.isEmpty() || snap.desktops.contains(currentDesk);
+            || effectiveDesktops->isEmpty() || effectiveDesktops->contains(currentDesk);
         const bool onAct = activeActivity.isEmpty() || hasState(snap.state, WindowStateFlags::OnAllActivities)
             || snap.activities.isEmpty() || snap.activities.contains(activeActivity);
         row.placeableNow = !hasState(snap.state, WindowStateFlags::Minimized) && onDesk && onAct;
 
         if (hasEvac) {
-            const QStringView snapPhys = physicalScreenKeyView(snap.screenId);
+            const QStringView snapPhys = physicalScreenKeyView(effectiveScreenId);
             // The state of the last departure is new to the engine, so it goes first. Then comes the output that the
             // window is on, and last the smallest id, so that the result does not depend on the order in the hash.
             const EvacueeRecord* chosen = nullptr;
@@ -489,9 +554,53 @@ void PlacementScreenChangeHandler::noteParkDropped(const QString& stableWindowId
     }
 }
 
+void PlacementScreenChangeHandler::noteUserOutputMove(WindowId windowId)
+{
+    if (!windowId.isValid() || !m_host || !isScreenChangeInProgress() || m_userOutputMoves.contains(windowId)) {
+        return;
+    }
+    const auto snap = m_host->windowSnapshot(windowId);
+    if (!snap.has_value()) {
+        return;
+    }
+    PreUserMoveEntry entry;
+    entry.outputId = snap->outputId;
+    entry.screenId = snap->screenId;
+    entry.frame = snap->pendingGeometry.isValid() ? snap->pendingGeometry.toRect() : snap->frameGeometry.toRect();
+    entry.desktops = snap->desktops;
+    entry.maximizeMode = encodeMaximize(snap->state);
+    entry.fullscreen = hasState(snap->state, WindowStateFlags::Fullscreen);
+    entry.touched = m_touchedInDebounce.contains(windowId)
+        || hasAnyState(snap->state, WindowStateFlags::InteractiveMove | WindowStateFlags::InteractiveResize);
+    m_userOutputMoves.insert(windowId, std::move(entry));
+}
+
+void PlacementScreenChangeHandler::clearUserOutputMove(WindowId windowId)
+{
+    if (windowId.isValid()) {
+        m_userOutputMoves.remove(windowId);
+    }
+}
+
+void PlacementScreenChangeHandler::noteUserTouched(WindowId windowId)
+{
+    if (windowId.isValid() && isScreenChangeInProgress()) {
+        m_touchedInDebounce.insert(windowId);
+    }
+}
+
+void PlacementScreenChangeHandler::clearDeferredCrossing(WindowId windowId)
+{
+    if (windowId.isValid()) {
+        m_deferredCrossings.remove(windowId);
+        m_settleCrossings.remove(windowId);
+    }
+}
+
 void PlacementScreenChangeHandler::takeBaseline()
 {
     ++m_change;
+    const QHash<WindowId, BaselineEntry> priorBaseline = std::move(m_baseline);
     m_baseline.clear();
     m_touchedInDebounce.clear();
     if (!m_host) {
@@ -502,6 +611,20 @@ void PlacementScreenChangeHandler::takeBaseline()
     m_host->fillWindowSnapshots(order, snapshots);
     for (const WindowSnapshot& snap : std::as_const(snapshots)) {
         if (!isManagedWindow(snap)) {
+            continue;
+        }
+        if (const auto userMoveIt = m_userOutputMoves.constFind(snap.id); userMoveIt != m_userOutputMoves.constEnd()) {
+            if (const auto priorIt = priorBaseline.constFind(snap.id); priorIt != priorBaseline.constEnd()) {
+                m_baseline.insert(snap.id, *priorIt);
+            } else {
+                BaselineEntry entry;
+                entry.outputId = userMoveIt->outputId;
+                entry.screenId = userMoveIt->screenId;
+                entry.frame = userMoveIt->frame;
+                entry.maximizeMode = userMoveIt->maximizeMode;
+                entry.fullscreen = userMoveIt->fullscreen;
+                m_baseline.insert(snap.id, std::move(entry));
+            }
             continue;
         }
         BaselineEntry entry;
@@ -561,10 +684,11 @@ void PlacementScreenChangeHandler::sendSettleReport()
         return;
     }
 
+    const std::uint64_t settleId = ++m_nextSettleId;
     QHash<WindowId, QString> crossings = std::move(m_deferredCrossings);
     m_deferredCrossings.clear();
     for (auto it = crossings.constBegin(); it != crossings.constEnd(); ++it) {
-        ++m_settleCrossings[it.key()];
+        m_settleCrossings[it.key()].append(settleId);
     }
 
     const std::uint64_t expectedGen = m_generation;
@@ -572,7 +696,7 @@ void PlacementScreenChangeHandler::sendSettleReport()
     ++m_settlesInFlight;
     m_transport->callAsync(m_replyGuard.get(), PhosphorProtocol::Service::Interface::WindowTracking,
                            QStringLiteral("reportOutputSettle"), {QVariant::fromValue(rows)},
-                           [this, expectedGen, reportedChange, crossings = std::move(crossings),
+                           [this, expectedGen, reportedChange, settleId, crossings = std::move(crossings),
                             sources = std::move(sources)](const TransportReply& reply) {
                                if (m_generation != expectedGen) {
                                    return;
@@ -580,10 +704,13 @@ void PlacementScreenChangeHandler::sendSettleReport()
                                if (m_settlesInFlight > 0) {
                                    --m_settlesInFlight;
                                }
+                               QSet<WindowId> liveCrossings;
+                               liveCrossings.reserve(crossings.size());
                                for (auto it = crossings.constBegin(); it != crossings.constEnd(); ++it) {
                                    auto scIt = m_settleCrossings.find(it.key());
-                                   if (scIt != m_settleCrossings.end()) {
-                                       if (--(*scIt) <= 0) {
+                                   if (scIt != m_settleCrossings.end() && scIt->removeOne(settleId)) {
+                                       liveCrossings.insert(it.key());
+                                       if (scIt->isEmpty()) {
                                            m_settleCrossings.erase(scIt);
                                        }
                                    }
@@ -665,6 +792,9 @@ void PlacementScreenChangeHandler::sendSettleReport()
                                        if (alive.isNull() || m_generation != expectedGen || !m_host || !m_observer) {
                                            return;
                                        }
+                                       if (!liveCrossings.contains(it.key()) || m_userOutputMoves.contains(it.key())) {
+                                           continue;
+                                       }
                                        const auto snap = m_host->windowSnapshot(it.key());
                                        if (!snap.has_value() || handledByVerdict.contains(snap->stableId)) {
                                            continue;
@@ -691,6 +821,14 @@ void PlacementScreenChangeHandler::finishScreenChange()
     m_deferredCrossings.clear();
     m_baseline.clear();
     m_touchedInDebounce.clear();
+    QSet<WindowId> userMovedWindows;
+    userMovedWindows.reserve(m_userOutputMoves.size());
+    for (auto it = m_userOutputMoves.constBegin(); it != m_userOutputMoves.constEnd(); ++it) {
+        userMovedWindows.insert(it.key());
+    }
+    if (!m_host || !m_host->outputs().isEmpty()) {
+        m_userOutputMoves.clear();
+    }
 
     const std::uint64_t expectedGen = m_generation;
     const QPointer<QObject> alive(m_replyGuard.get());
@@ -699,6 +837,9 @@ void PlacementScreenChangeHandler::finishScreenChange()
         for (auto it = crossings.constBegin(); it != crossings.constEnd(); ++it) {
             if (alive.isNull() || m_generation != expectedGen || !m_host || !m_observer) {
                 return;
+            }
+            if (userMovedWindows.contains(it.key())) {
+                continue;
             }
             const auto snap = m_host->windowSnapshot(it.key());
             if (snap.has_value() && !snap->screenId.isEmpty() && snap->screenId != it.value()) {
