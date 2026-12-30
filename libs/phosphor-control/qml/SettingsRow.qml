@@ -4,6 +4,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 import "SearchAnchorHelpers.js" as SearchAnchors
 
@@ -121,19 +122,28 @@ Item {
             spacing: Kirigami.Units.smallSpacing / 2
 
             Label {
+                id: titleLabel
+
                 text: root.title
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
 
-            Label {
+            T.Label {
                 text: root.description
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                // Only the size: the family stays that of the app. A desktop that sets no small
-                // font gives the default font of Qt, which can be larger than the normal text.
-                font.pointSize: Math.min(Kirigami.Theme.smallFont.pointSize, Kirigami.Theme.defaultFont.pointSize)
+                // Use an unstyled T.Label with a fresh Qt.font() so the size
+                // never collides with a style's pixelSize or pointSize binding.
+                // Family, weight and slant follow titleLabel. A desktop with no
+                // small font returns Qt's default font, which can exceed body text.
+                font: Qt.font({
+                    family: titleLabel.font.family,
+                    weight: titleLabel.font.weight,
+                    italic: titleLabel.font.italic,
+                    pixelSize: Math.max(1, Math.min(Kirigami.Theme.smallFont.pixelSize, Kirigami.Theme.defaultFont.pixelSize))
+                })
                 color: Kirigami.Theme.disabledTextColor
                 visible: root.description.length > 0
                 wrapMode: Text.Wrap
