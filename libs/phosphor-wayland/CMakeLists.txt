@@ -318,6 +318,8 @@ set(phosphorwayland_layershell_SRCS
     src/idleinhibitor.cpp
     src/surfaceidentity.cpp
     src/clipboarddevice.cpp
+    src/clipboardpipereader.cpp
+    src/clipboardpipereader.h
     src/sessionlock.cpp
     src/locksurface.cpp
     src/compositorlost.cpp

@@ -32,8 +32,10 @@ namespace PhosphorWayland {
  * Threading: every method MUST be called from the GUI thread.
  *
  * Reads are asynchronous: `receive()` returns immediately and the bytes arrive
- * later via `dataReceived()`, read off a pipe on the event loop so a large or
- * slow producer never blocks the UI.
+ * later via `dataReceived()`. A thread of the device reads the pipe, from the
+ * first read on, so a large or slow producer never blocks the UI. That is also
+ * so when this program owns the clipboard through Qt, which writes its content in
+ * the GUI thread.
  */
 class PHOSPHORWAYLAND_EXPORT ClipboardDevice : public QObject
 {
@@ -55,9 +57,15 @@ public:
     [[nodiscard]] QStringList mimeTypes() const;
 
     /// Asynchronously read the current clipboard selection as @p mimeType. The
-    /// result arrives via `dataReceived(mimeType, data)` (with empty @p data on
-    /// failure or when @p mimeType is not offered). A no-op with no current
-    /// selection.
+    /// result arrives via `dataReceived(mimeType, data)`. @p data is empty on
+    /// failure, or when the selection does not offer @p mimeType. In these cases
+    /// the signal can also come before this function returns.
+    ///
+    /// Each call gets one answer in the GUI thread, unless the device ends first. A
+    /// change of the selection does not stop a read: its answer still comes, with
+    /// the old content or with none. Two reads of the same type at one time cannot
+    /// be told apart, because the answer has only the type and can come in another
+    /// order. Wait for the first answer before you ask again.
     void receive(const QString& mimeType);
 
     /// Take ownership of the clipboard selection, offering @p data keyed by MIME

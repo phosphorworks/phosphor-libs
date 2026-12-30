@@ -3,6 +3,7 @@
 
 #include <PhosphorWayland/ClipboardDevice.h>
 
+#include "clipboardpipereader.h"
 #include "qpa/data_control_protocol.h"
 #include "qpa/layershellintegration.h"
 
@@ -20,8 +21,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 Q_LOGGING_CATEGORY(lcClipboardDevice, "phosphorwayland.clipboarddevice")
@@ -37,13 +40,11 @@ namespace {
 // or document is never recorded.
 constexpr qint64 kMaxReadBytes = 100 * 1024 * 1024; // 100 MiB
 
-// One in-flight asynchronous read of an offer over a pipe.
-struct ReadContext
+// A read that the reader thread has, and that waits for its answer.
+struct PendingRead
 {
+    quint64 id = 0;
     QString mimeType;
-    int fd = -1;
-    QSocketNotifier* notifier = nullptr;
-    QByteArray buffer;
 };
 
 // One in-flight asynchronous write servicing a paste request.
@@ -225,7 +226,11 @@ public:
     struct wl_proxy* source = nullptr;
     QMap<QString, QByteArray> sourceData;
 
-    std::vector<std::unique_ptr<ReadContext>> reads;
+    // Reads the pipes in its own thread, from the first receive() on.
+    std::unique_ptr<ClipboardPipeReader> reader;
+    QSocketNotifier* resultNotifier = nullptr;
+    std::vector<PendingRead> reads;
+    quint64 lastReadId = 0;
     std::vector<std::unique_ptr<WriteContext>> writes;
 
     // The protocol whose manager the compositor advertises, ext first, or
@@ -240,7 +245,6 @@ public:
     void flush();
 
     void startRead(const QString& mimeType, int readFd);
-    void finishRead(ReadContext* ctx);
     void startWrite(const QByteArray& data, int writeFd);
     void finishWrite(WriteContext* ctx);
 
@@ -452,12 +456,15 @@ void ClipboardDevice::Private::destroySource()
 
 void ClipboardDevice::Private::teardownDevice()
 {
-    // Finalize every in-flight read/write, then clear the vectors in one shot.
-    // We must NOT call finishRead/finishWrite here: those erase the context from
-    // the vector being iterated, which would invalidate the loop's iterator.
-    for (auto& ctx : reads)
-        finalizeIo(ctx->fd, ctx->notifier);
+    // The end of the reader closes the pipes of all reads. No result comes after it.
+    if (resultNotifier) {
+        resultNotifier->setEnabled(false);
+        resultNotifier->deleteLater();
+        resultNotifier = nullptr;
+    }
+    reader.reset();
     reads.clear();
+    // Not finishWrite() here: it takes the context out of the vector of this loop.
     for (auto& ctx : writes)
         finalizeIo(ctx->fd, ctx->notifier);
     writes.clear();
@@ -480,74 +487,8 @@ void ClipboardDevice::Private::teardownDevice()
 
 void ClipboardDevice::Private::startRead(const QString& mimeType, int readFd)
 {
-    auto ctx = std::make_unique<ReadContext>();
-    ctx->mimeType = mimeType;
-    ctx->fd = readFd;
-    ctx->notifier = new QSocketNotifier(readFd, QSocketNotifier::Read, owner);
-    ReadContext* raw = ctx.get();
-    QObject::connect(ctx->notifier, &QSocketNotifier::activated, owner, [this, raw] {
-        char chunk[4096];
-        for (;;) {
-            const ssize_t n = ::read(raw->fd, chunk, sizeof(chunk));
-            if (n > 0) {
-                if (raw->buffer.size() + n > kMaxReadBytes) {
-                    const QString mime = raw->mimeType;
-                    QPointer<ClipboardDevice> deviceGuard(owner);
-                    qCWarning(lcClipboardDevice) << "clipboard payload for" << mime << "exceeds" << kMaxReadBytes
-                                                 << "bytes; dropping the selection";
-                    finishRead(raw);
-                    if (deviceGuard) {
-                        Q_EMIT deviceGuard->dataReceived(mime, QByteArray());
-                    }
-                    return;
-                }
-                raw->buffer.append(chunk, static_cast<int>(n));
-                continue;
-            }
-            if (n == 0) { // EOF: the producer closed its end
-                const QString mime = raw->mimeType;
-                const QByteArray payload = std::move(raw->buffer);
-                QPointer<ClipboardDevice> deviceGuard(owner);
-                finishRead(raw);
-                if (deviceGuard) {
-                    Q_EMIT deviceGuard->dataReceived(mime, payload);
-                }
-                return;
-            }
-            if (errno == EINTR)
-                continue;
-            if (errno == EAGAIN) // == EWOULDBLOCK on Linux
-                return; // wait for the next readiness edge
-            // Hard error: deliver what we have as a failure.
-            const int err = errno;
-            const QString mime = raw->mimeType;
-            QPointer<ClipboardDevice> deviceGuard(owner);
-            qCWarning(lcClipboardDevice) << "clipboard read failed for" << mime << ":" << strerror(err);
-            finishRead(raw);
-            if (deviceGuard) {
-                Q_EMIT deviceGuard->dataReceived(mime, QByteArray());
-            }
-            return;
-        }
-    });
-    reads.push_back(std::move(ctx));
-}
-
-void ClipboardDevice::Private::finishRead(ReadContext* ctx)
-{
-    if (!ctx)
-        return;
-    finalizeIo(ctx->fd, ctx->notifier);
-    for (std::size_t i = 0; i < reads.size(); ++i) {
-        if (reads[i].get() == ctx) {
-            std::unique_ptr<ReadContext> removed = std::move(reads[i]);
-            if (i + 1 < reads.size()) {
-                reads[i] = std::move(reads.back());
-            }
-            reads.pop_back();
-            return;
-        }
-    }
+    reads.push_back({++lastReadId, mimeType});
+    reader->add(lastReadId, readFd);
 }
 
 // ─── writes (servicing paste requests) ────────────────────────────────────
@@ -644,7 +585,9 @@ void ClipboardDevice::Private::handleSelection(void* data, struct wl_proxy* offe
     self->currentMimes = self->pendingOffers.take(offer); // claim its mimes + remove its pending slot
     self->clearPendingOffers(offer); // destroy any other still-pending offers
     self->currentOffer = offer;
-    Q_EMIT self->owner->selectionChanged(self->currentMimes);
+    // A copy, because a slot can delete the device, or bring the next selection with the flush of a read.
+    const QStringList mimeTypes = self->currentMimes;
+    Q_EMIT self->owner->selectionChanged(mimeTypes);
 }
 
 void ClipboardDevice::Private::handleFinished(void* data)
@@ -661,17 +604,22 @@ void ClipboardDevice::Private::handleFinished(void* data)
     // history model) would wait forever for a reply that never comes.
     QStringList unfinishedReads;
     unfinishedReads.reserve(static_cast<int>(self->reads.size()));
-    for (const auto& ctx : self->reads)
-        unfinishedReads.append(ctx->mimeType);
+    for (const PendingRead& read : self->reads)
+        unfinishedReads.append(read.mimeType);
 
     // Teardown first, so these failure emits — and any read the consumer issues
     // in response — see a torn-down device (no current offer) and resolve
     // immediately rather than touching the proxy we just destroyed.
     self->teardownDevice();
 
-    Q_EMIT self->owner->selectionChanged(QStringList());
-    for (const QString& mimeType : unfinishedReads)
-        Q_EMIT self->owner->dataReceived(mimeType, QByteArray());
+    // A slot can delete the device, and self with it.
+    const QPointer<ClipboardDevice> guard(self->owner);
+    Q_EMIT guard->selectionChanged(QStringList());
+    for (const QString& mimeType : unfinishedReads) {
+        if (!guard)
+            return;
+        Q_EMIT guard->dataReceived(mimeType, QByteArray());
+    }
 }
 
 void ClipboardDevice::Private::handleOfferMime(void* data, struct wl_proxy* offer, const char* mimeType)
@@ -748,6 +696,38 @@ void ClipboardDevice::receive(const QString& mimeType)
         Q_EMIT dataReceived(mimeType, QByteArray());
         return;
     }
+    if (!d->reader) {
+        d->reader = ClipboardPipeReader::create(kMaxReadBytes);
+        if (!d->reader) {
+            const QByteArray reason = strerror(errno);
+            qCWarning(lcClipboardDevice) << "the read of" << mimeType
+                                         << "failed, no thread for it:" << reason.constData();
+            Q_EMIT dataReceived(mimeType, QByteArray());
+            return;
+        }
+        d->resultNotifier = new QSocketNotifier(d->reader->resultFd(), QSocketNotifier::Read, this);
+        connect(d->resultNotifier, &QSocketNotifier::activated, this, [this] {
+            std::optional<ClipboardPipeReader::Result> result = d->reader->takeResult();
+            if (!result)
+                return;
+            // Not std::ranges::find, which would be one more exported symbol of this library.
+            const auto read = std::find_if(d->reads.begin(), d->reads.end(), [&result](const PendingRead& pending) {
+                return pending.id == result->id;
+            });
+            if (read == d->reads.end())
+                return;
+            const QString mime = read->mimeType;
+            d->reads.erase(read);
+            if (result->end == ClipboardPipeReader::End::TooLarge) {
+                qCWarning(lcClipboardDevice)
+                    << "clipboard payload for" << mime << "exceeds" << kMaxReadBytes << "bytes; dropping the selection";
+            } else if (result->end == ClipboardPipeReader::End::Failed) {
+                qCWarning(lcClipboardDevice) << "clipboard read failed for" << mime << ":" << strerror(result->error);
+            }
+            // Last, because a slot can delete the device.
+            Q_EMIT dataReceived(mime, result->data);
+        });
+    }
     int fds[2] = {-1, -1};
     // Only our end does not block. The other program gets the write end, and one that
     // does not expect a full pipe would stop there, so its content would come cut.
@@ -763,8 +743,9 @@ void ClipboardDevice::receive(const QString& mimeType)
     }
     d->ops->receive(d->currentOffer, mimeType.toUtf8().constData(), fds[1]);
     ::close(fds[1]); // the compositor keeps its dup of the write end
-    d->flush();
     d->startRead(mimeType, fds[0]);
+    // Last: the flush also dispatches events, so a slot can run here, or the device can end.
+    d->flush();
 }
 
 void ClipboardDevice::setSelection(const QMap<QString, QByteArray>& data)
