@@ -578,6 +578,20 @@ private Q_SLOTS:
         QTRY_COMPARE(received.count(), 1);
         QCOMPARE(received.at(0).at(1).toByteArray().size(), Large);
     }
+
+    /// Nobody reads the primary selection, and still each offer of it belongs to the device.
+    void thePrimarySelectionLeavesNoOffer()
+    {
+#ifdef TEST_WLR_DATA_CONTROL
+        QSKIP("The library binds version 1 of wlr-data-control, which has no primary selection.");
+#endif
+        for (int i = 0; i < 5; ++i) {
+            s_server->mark();
+        }
+        settle();
+        QCOMPARE(s_server->offers(), 1);
+        QCOMPARE(m_device->mimeTypes(), QStringList({Plain, List}));
+    }
 };
 
 int main(int argc, char** argv)
