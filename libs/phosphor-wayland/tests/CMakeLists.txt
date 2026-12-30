@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 # PhosphorWayland unit tests. Most tests run on the offscreen platform without a
-# compositor. test_outputpowermanager, test_xdgactivation and
-# test_backgroundeffectbinding run an in-process libwayland server over a
-# socket pair.
+# compositor. The tests that need one run an in-process libwayland server.
 
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
@@ -20,8 +18,13 @@ else()
     endfunction()
 endif()
 
+# phosphorwayland_add_test(<name> [<source>]): the source is <name>.cpp when it is not given.
 function(phosphorwayland_add_test _name)
-    add_executable(${_name} ${_name}.cpp)
+    set(_source ${ARGN})
+    if(NOT _source)
+        set(_source ${_name}.cpp)
+    endif()
+    add_executable(${_name} ${_source})
     set_target_properties(${_name} PROPERTIES AUTOMOC ON)
     target_compile_features(${_name} PRIVATE cxx_std_20)
     target_link_libraries(${_name}
@@ -219,3 +222,33 @@ target_link_libraries(test_foreigntoplevel
 )
 add_dependencies(test_foreigntoplevel phosphorwayland-qpa)
 set_tests_properties(test_foreigntoplevel PROPERTIES TIMEOUT 60)
+
+# ClipboardDevice with the Wayland platform of Qt and the QPA plugin of this build against an in-process server, which
+# is the only clipboard of the test. The program sets QT_QPA_PLATFORM itself. One source file tests both protocols.
+phosphorwayland_test_server_protocol(ext-data-control-v1)
+phosphorwayland_test_server_protocol(wlr-data-control-unstable-v1)
+add_library(phosphorwayland_test_clipboard_server STATIC
+    ${_pw_test_gen_dir}/ext-data-control-v1-server-protocol.h
+    ${_pw_test_gen_dir}/ext-data-control-v1-protocol.c
+    ${_pw_test_gen_dir}/wlr-data-control-unstable-v1-server-protocol.h
+    ${_pw_test_gen_dir}/wlr-data-control-unstable-v1-protocol.c
+)
+set_target_properties(phosphorwayland_test_clipboard_server PROPERTIES UNITY_BUILD OFF AUTOMOC OFF)
+target_include_directories(phosphorwayland_test_clipboard_server PUBLIC ${_pw_test_gen_dir})
+target_link_libraries(phosphorwayland_test_clipboard_server PUBLIC Wayland::Server)
+
+phosphorwayland_add_test(test_clipboarddevice)
+phosphorwayland_add_test(test_clipboarddevice_wlr test_clipboarddevice.cpp)
+target_compile_definitions(test_clipboarddevice_wlr PRIVATE TEST_WLR_DATA_CONTROL)
+foreach(_test test_clipboarddevice test_clipboarddevice_wlr)
+    target_compile_definitions(${_test} PRIVATE
+        PHOSPHORWAYLAND_QPA_PLUGIN="$<TARGET_FILE:phosphorwayland-qpa>")
+    target_link_libraries(${_test}
+        PRIVATE
+            phosphorwayland_test_clipboard_server
+            phosphorwayland_test_surfaceoutput_server
+            Wayland::Client
+    )
+    add_dependencies(${_test} phosphorwayland-qpa)
+    set_tests_properties(${_test} PROPERTIES TIMEOUT 60)
+endforeach()
