@@ -745,9 +745,16 @@ void ClipboardDevice::receive(const QString& mimeType)
         Q_EMIT dataReceived(mimeType, QByteArray());
         return;
     }
-    int fds[2];
-    if (::pipe2(fds, O_CLOEXEC | O_NONBLOCK) != 0) {
-        qCWarning(lcClipboardDevice) << "pipe2 failed for clipboard receive:" << strerror(errno);
+    int fds[2] = {-1, -1};
+    // Only our end does not block. The other program gets the write end, and one that
+    // does not expect a full pipe would stop there, so its content would come cut.
+    if (::pipe2(fds, O_CLOEXEC) != 0 || ::fcntl(fds[0], F_SETFL, O_NONBLOCK) == -1) {
+        const QByteArray reason = strerror(errno);
+        qCWarning(lcClipboardDevice) << "no pipe for clipboard receive:" << reason.constData();
+        for (const int fd : fds) {
+            if (fd >= 0)
+                ::close(fd);
+        }
         Q_EMIT dataReceived(mimeType, QByteArray());
         return;
     }
