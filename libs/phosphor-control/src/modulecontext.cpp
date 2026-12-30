@@ -129,9 +129,11 @@ bool recordNotice(Notice* notice, QList<QPointer<Notice>>& out, QStringList& err
 
 } // namespace
 
-ModuleContext::ModuleContext(ModuleHost* host, const ModuleMetadata& metadata)
+ModuleContext::ModuleContext(ModuleHost* host, const ModuleMetadata& metadata,
+                             const QList<ConfigFileEntry>* pendingPrepareConfigFiles)
     : m_host(host)
     , m_metadata(metadata)
+    , m_pendingPrepareConfigFiles(pendingPrepareConfigFiles)
 {
 }
 
@@ -438,6 +440,108 @@ bool ModuleContext::recordShortcutProvider(IShortcutReferenceProvider* provider,
     return true;
 }
 
+bool ModuleContext::recordShortcutTableProvider(IShortcutTableProvider* provider,
+                                                ShortcutTableProviderNotifier* notifier, bool hasNotifier,
+                                                QList<ShortcutTableProviderRegistration>& out, QStringList& errors)
+{
+    if (!provider) {
+        errors.append(QStringLiteral("registered a null shortcut table provider"));
+        return false;
+    }
+    const bool duplicate =
+        std::any_of(out.cbegin(), out.cend(), [provider](const ShortcutTableProviderRegistration& reg) {
+            return reg.provider == provider;
+        });
+    if (duplicate) {
+        errors.append(QStringLiteral("registered a shortcut table provider twice"));
+        return false;
+    }
+    QObject* const object = dynamic_cast<QObject*>(provider);
+    if (object && object->thread() != QThread::currentThread()) {
+        errors.append(QStringLiteral("registered a shortcut table provider that lives in another thread"));
+        return false;
+    }
+    if (hasNotifier && !notifier) {
+        errors.append(QStringLiteral("registered a shortcut table provider with a null notifier"));
+        return false;
+    }
+    if (notifier && notifier->thread() != QThread::currentThread()) {
+        errors.append(QStringLiteral("registered a shortcut table provider whose notifier lives in another thread"));
+        return false;
+    }
+    out.append(ShortcutTableProviderRegistration{provider, object, object != nullptr,
+                                                 QPointer<ShortcutTableProviderNotifier>(notifier), hasNotifier});
+    return true;
+}
+
+bool ModuleContext::recordConfigFile(const ModuleMetadata& metadata, const ConfigFileEntry& entry,
+                                     QList<ConfigFileEntry>& out, QStringList& errors)
+{
+    if (!QDir::isAbsolutePath(entry.filePath) || entry.filePath.startsWith(QLatin1Char(':'))
+        || ModuleMetadataKeys::hasControlCharacter(entry.filePath)) {
+        errors.append(QStringLiteral("registered config file %1 with an invalid path").arg(entry.filePath));
+        return false;
+    }
+    const QString fileName = QFileInfo(entry.filePath).fileName();
+    if (fileName.isEmpty() || fileName == QLatin1String(".") || fileName == QLatin1String("..")) {
+        errors.append(QStringLiteral("registered config file %1 with no file name").arg(entry.filePath));
+        return false;
+    }
+    if (!entry.ownerId.isEmpty() && entry.ownerId != metadata.id) {
+        errors.append(QStringLiteral("registered config file %1 with ownerId %2 instead of %3")
+                          .arg(entry.filePath, entry.ownerId, metadata.id));
+        return false;
+    }
+    ConfigFileEntry normalized = entry;
+    normalized.ownerId = metadata.id;
+    if (normalized.ownerName.isEmpty()) {
+        normalized.ownerName = metadata.name.isEmpty() ? normalized.ownerId : metadata.name;
+    }
+    normalized.hasError = normalized.hasError || !normalized.error.isEmpty();
+
+    const bool duplicate = std::any_of(out.cbegin(), out.cend(), [&normalized](const ConfigFileEntry& existing) {
+        return existing.ownerId == normalized.ownerId && existing.filePath == normalized.filePath;
+    });
+    if (duplicate) {
+        errors.append(QStringLiteral("registered config file %1 twice").arg(normalized.filePath));
+        return false;
+    }
+    out.append(std::move(normalized));
+    return true;
+}
+
+bool ModuleContext::recordConfigFileErrorUpdate(const ModuleHost* host, const ModuleMetadata& metadata,
+                                                const QString& filePath, const QString& error,
+                                                QList<ConfigFileEntry>& entries,
+                                                const QList<ConfigFileEntry>* pendingPrepareConfigFiles,
+                                                QList<QPair<QString, QString>>& updates, QStringList& errors)
+{
+    for (ConfigFileEntry& entry : entries) {
+        if (entry.filePath == filePath) {
+            entry.error = error;
+            entry.hasError = !error.isEmpty();
+            return true;
+        }
+    }
+    if (pendingPrepareConfigFiles) {
+        const bool inPendingPrepare =
+            std::any_of(pendingPrepareConfigFiles->cbegin(), pendingPrepareConfigFiles->cend(),
+                        [&filePath](const ConfigFileEntry& entry) {
+                            return entry.filePath == filePath;
+                        });
+        if (inPendingPrepare) {
+            updates.append({filePath, error});
+            return true;
+        }
+    }
+    if (host && host->hasModuleConfigFile(metadata.id, filePath)) {
+        updates.append({filePath, error});
+        return true;
+    }
+    errors.append(QStringLiteral("updated error for unregistered config file %1").arg(filePath));
+    return false;
+}
+
 bool ModuleContext::registerHeaderControl(const QUrl& qmlSource, QObject* object, int order)
 {
     return recordHeaderControl(qmlSource, object, order, m_headerControls, m_errors);
@@ -461,6 +565,28 @@ bool ModuleContext::registerShortcutReference(const ShortcutReferenceEntry& entr
 bool ModuleContext::registerShortcutReferenceProvider(IShortcutReferenceProvider* provider)
 {
     return recordShortcutProvider(provider, m_shortcutProviders, m_errors);
+}
+
+bool ModuleContext::registerShortcutTableProvider(IShortcutTableProvider* provider)
+{
+    return recordShortcutTableProvider(provider, nullptr, false, m_shortcutTableProviders, m_errors);
+}
+
+bool ModuleContext::registerShortcutTableProvider(IShortcutTableProvider* provider,
+                                                  ShortcutTableProviderNotifier* notifier)
+{
+    return recordShortcutTableProvider(provider, notifier, true, m_shortcutTableProviders, m_errors);
+}
+
+bool ModuleContext::registerConfigFile(const ConfigFileEntry& entry)
+{
+    return recordConfigFile(m_metadata, entry, m_configFiles, m_errors);
+}
+
+bool ModuleContext::updateConfigFileError(const QString& filePath, const QString& error)
+{
+    return recordConfigFileErrorUpdate(m_host, m_metadata, filePath, error, m_configFiles, m_pendingPrepareConfigFiles,
+                                       m_configFileErrorUpdates, m_errors);
 }
 
 bool ModuleContext::registerReleaseNotes(const ReleaseNotesSource& source)
@@ -651,6 +777,28 @@ bool ModulePrepareContext::registerShortcutReference(const ShortcutReferenceEntr
 bool ModulePrepareContext::registerShortcutReferenceProvider(IShortcutReferenceProvider* provider)
 {
     return ModuleContext::recordShortcutProvider(provider, m_shortcutProviders, m_errors);
+}
+
+bool ModulePrepareContext::registerShortcutTableProvider(IShortcutTableProvider* provider)
+{
+    return ModuleContext::recordShortcutTableProvider(provider, nullptr, false, m_shortcutTableProviders, m_errors);
+}
+
+bool ModulePrepareContext::registerShortcutTableProvider(IShortcutTableProvider* provider,
+                                                         ShortcutTableProviderNotifier* notifier)
+{
+    return ModuleContext::recordShortcutTableProvider(provider, notifier, true, m_shortcutTableProviders, m_errors);
+}
+
+bool ModulePrepareContext::registerConfigFile(const ConfigFileEntry& entry)
+{
+    return ModuleContext::recordConfigFile(m_metadata, entry, m_configFiles, m_errors);
+}
+
+bool ModulePrepareContext::updateConfigFileError(const QString& filePath, const QString& error)
+{
+    return ModuleContext::recordConfigFileErrorUpdate(m_host, m_metadata, filePath, error, m_configFiles, nullptr,
+                                                      m_configFileErrorUpdates, m_errors);
 }
 
 bool ModulePrepareContext::registerReleaseNotes(const ReleaseNotesSource& source)

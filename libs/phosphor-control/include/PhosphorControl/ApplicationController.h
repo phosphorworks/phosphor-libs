@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include "PhosphorControl/ConfigFileEntry.h"
 #include "PhosphorControl/Notice.h"
 #include "PhosphorControl/PageRegistry.h"
 #include "PhosphorControl/PageToggle.h"
@@ -70,6 +71,7 @@ class PHOSPHORCONTROL_EXPORT ApplicationController : public QObject
     Q_PROPERTY(QUrl sidebarHeaderSource READ sidebarHeaderSource NOTIFY sidebarHeaderChanged)
     Q_PROPERTY(QObject* sidebarHeaderObject READ sidebarHeaderObject NOTIFY sidebarHeaderChanged)
     Q_PROPERTY(QVariantList headerControls READ headerControlsData NOTIFY headerControlsChanged)
+    Q_PROPERTY(QVariantList configFiles READ configFilesData NOTIFY configFilesChanged)
 
 public:
     /// A QML control contributed to the trailing area of the window's header
@@ -400,6 +402,32 @@ public:
     [[nodiscard]] QList<HeaderControl> headerControls() const;
     [[nodiscard]] QVariantList headerControlsData() const;
 
+    /// Register a configuration file owned by @p entry.ownerId so the settings
+    /// shell can display each owner's config files and error banners.
+    ///
+    /// Returns false, with a warning, for an empty or control-character
+    /// `ownerId`, a `filePath` that is not an absolute non-resource file path
+    /// or contains control characters, or an @p owner living in another thread.
+    /// Re-registering the same `(ownerId, filePath)` for the same owner updates
+    /// the entry in place. When @p owner is destroyed, its entries are pruned
+    /// on a queued turn.
+    bool registerConfigFile(const ConfigFileEntry& entry, QObject* owner = nullptr);
+    /// Update the error message for the config file matching (@p ownerId,
+    /// @p filePath). Passing an empty @p error clears `hasError`. Returns true
+    /// when a matching live entry was found, false otherwise.
+    Q_INVOKABLE bool updateConfigFileError(const QString& ownerId, const QString& filePath, const QString& error);
+    /// Remove config files registered for @p ownerId (and matching @p owner
+    /// when non-null).
+    void removeConfigFiles(const QString& ownerId, const QObject* owner = nullptr);
+    /// Remove every config file registered with @p owner.
+    void removeConfigFilesForOwner(const QObject* owner);
+    /// Every live registered configuration file, ordered by `ownerId` then
+    /// registration order.
+    [[nodiscard]] QList<ConfigFileEntry> configFiles() const;
+    /// QML-facing list of maps (`ownerId`, `ownerName`, `filePath`, `error`,
+    /// `hasError`, `canOpen`) matching configFiles().
+    [[nodiscard]] QVariantList configFilesData() const;
+
 public Q_SLOTS:
     void applyAll();
     void discardAll();
@@ -488,6 +516,7 @@ Q_SIGNALS:
     void pageTogglesChanged();
     void sidebarHeaderChanged();
     void headerControlsChanged();
+    void configFilesChanged();
 
 private Q_SLOTS:
     void onDomainDirtyChanged();
@@ -531,6 +560,7 @@ private:
     void prunePageToggles();
     void pruneSidebarHeader();
     void pruneHeaderControls();
+    void pruneConfigFiles();
 
     void trackDomain(StagingDomain* domain);
     void untrackDomain(StagingDomain* domain);
@@ -696,6 +726,15 @@ private:
     };
     QList<HeaderControlEntry> m_headerControls;
     quint64 m_headerControlSequence = 0;
+    struct ConfigFileRecord
+    {
+        ConfigFileEntry entry;
+        QPointer<QObject> owner;
+        bool hasOwner = false;
+        quint64 sequence = 0;
+    };
+    QList<ConfigFileRecord> m_configFiles;
+    quint64 m_configFileSequence = 0;
 };
 
 } // namespace PhosphorControl

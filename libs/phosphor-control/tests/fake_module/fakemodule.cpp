@@ -156,6 +156,9 @@
 //      a static shortcut entry and a QObject shortcut provider in registerInto
 //  78  registers release notes from FAKE_RELEASE_NOTES_PATH in registerInto
 //  79  registers a header control with a missing QML file in registerInto
+//  80  registers a staged shortcut table provider and config file in registerInto
+//  81  implements IControlModulePrepare and registers a shortcut table provider
+//      and config file in prepare(), updating its error on load when configured
 //
 // Every mode but 58 registers no group page.
 //
@@ -179,6 +182,7 @@
 #include "fake_module_config.h"
 
 #include <PhosphorControl/ApplicationController.h>
+#include <PhosphorControl/ConfigFileEntry.h>
 #include <PhosphorControl/ModuleContext.h>
 #include <PhosphorControl/ControlModule.h>
 #include <PhosphorControl/ISearchProvider.h>
@@ -186,6 +190,7 @@
 #include <PhosphorControl/PageController.h>
 #include <PhosphorControl/PageToggle.h>
 #include <PhosphorControl/ShortcutReference.h>
+#include <PhosphorControl/ShortcutTable.h>
 #include <PhosphorControl/StagingDomain.h>
 
 #include <PhosphorConfig/IBackend.h>
@@ -207,7 +212,7 @@
 #include <utility>
 
 static_assert((FAKE_MODE >= 0 && FAKE_MODE <= 10) || (FAKE_MODE >= 12 && FAKE_MODE <= 14)
-                  || (FAKE_MODE >= 16 && FAKE_MODE <= 79),
+                  || (FAKE_MODE >= 16 && FAKE_MODE <= 81),
               "FAKE_MODE must be one of the modes listed above");
 
 #if FAKE_MODE == 44
@@ -500,6 +505,91 @@ private:
     int m_order = 0;
 };
 
+class FakeShortcutTableDomain : public PhosphorControl::StagingDomain, public PhosphorControl::IShortcutTableProvider
+{
+    Q_OBJECT
+public:
+    FakeShortcutTableDomain(QString moduleId, QString initialSeq, QObject* parent)
+        : StagingDomain(parent)
+        , m_moduleId(std::move(moduleId))
+        , m_committedSeq(initialSeq)
+        , m_stagedSeq(std::move(initialSeq))
+        , m_defaultSeq(QStringLiteral("Meta+Alt+1"))
+        , m_notifier(this)
+    {
+    }
+
+    PhosphorControl::ShortcutTableProviderNotifier* notifier()
+    {
+        return &m_notifier;
+    }
+
+    bool isDirty() const override
+    {
+        return m_stagedSeq != m_committedSeq;
+    }
+
+    void apply() override
+    {
+        const bool wasDirty = isDirty();
+        m_committedSeq = m_stagedSeq;
+        if (wasDirty) {
+            Q_EMIT dirtyChanged();
+        }
+        Q_EMIT applyResult(true, QString());
+    }
+
+    void discard() override
+    {
+        const bool wasDirty = isDirty();
+        m_stagedSeq = m_committedSeq;
+        if (wasDirty) {
+            Q_EMIT dirtyChanged();
+        }
+        Q_EMIT m_notifier.entriesChanged();
+        Q_EMIT discardResult(true, QString());
+    }
+
+    QList<PhosphorControl::ShortcutTableEntry> shortcutTableEntries() const override
+    {
+        PhosphorControl::ShortcutTableEntry entry;
+        entry.source = m_moduleId;
+        entry.subject = QStringLiteral("Navigation");
+        entry.actionId = QStringLiteral("jump-") + m_moduleId;
+        entry.label = QStringLiteral("Jump ") + m_moduleId;
+        entry.sequence = m_stagedSeq;
+        entry.defaultSequence = m_defaultSeq;
+        entry.editable = true;
+        entry.order = 10;
+        return {entry};
+    }
+
+    bool setShortcutSequence(const QString& actionId, const QString& sequence) override
+    {
+        if (actionId != QStringLiteral("jump-") + m_moduleId) {
+            return false;
+        }
+        const bool wasDirty = isDirty();
+        m_stagedSeq = sequence;
+        if (isDirty() != wasDirty) {
+            Q_EMIT dirtyChanged();
+        }
+        return true;
+    }
+
+    bool resetShortcut(const QString& actionId) override
+    {
+        return setShortcutSequence(actionId, m_defaultSeq);
+    }
+
+private:
+    QString m_moduleId;
+    QString m_committedSeq;
+    QString m_stagedSeq;
+    QString m_defaultSeq;
+    PhosphorControl::ShortcutTableProviderNotifier m_notifier;
+};
+
 void recordOrder(const QString& entry)
 {
     QStringList order = qApp->property("fakeOrder").toStringList();
@@ -539,7 +629,7 @@ std::unique_ptr<PhosphorConfig::IBackend> makeConfigBackend(const QString& file)
 
 } // namespace
 
-#if FAKE_MODE == 73 || FAKE_MODE == 75 || FAKE_MODE == 76
+#if FAKE_MODE == 73 || FAKE_MODE == 75 || FAKE_MODE == 76 || FAKE_MODE == 81
 class FakeControlModule : public QObject,
                           public PhosphorControl::IControlModule,
                           public PhosphorControl::IControlModulePrepare
@@ -551,6 +641,20 @@ class FakeControlModule : public QObject,
 public:
     void prepare(PhosphorControl::ModulePrepareContext& context) override
     {
+        if (FAKE_MODE == 81) {
+            const QString seqProp = QStringLiteral("fakeShortcutSeq_") + context.moduleId();
+            const QString seq = qApp->property(seqProp.toUtf8().constData()).toString();
+            if (!m_shortcutTableDomain) {
+                m_shortcutTableDomain = new FakeShortcutTableDomain(
+                    context.moduleId(), seq.isEmpty() ? QStringLiteral("Meta+Alt+1") : seq, this);
+            }
+            context.registerShortcutTableProvider(m_shortcutTableDomain.data(), m_shortcutTableDomain->notifier());
+            PhosphorControl::ConfigFileEntry cfg;
+            cfg.filePath = QStringLiteral("/tmp/prepared-%1.json").arg(context.moduleId());
+            cfg.canOpen = true;
+            context.registerConfigFile(cfg);
+            return;
+        }
         recordOrder(QStringLiteral("prepare:") + context.moduleId());
         if (FAKE_MODE == 76) {
             context.registerHeaderControl(QUrl(QStringLiteral("Header.qml")), nullptr, 0);
@@ -1018,6 +1122,36 @@ public:
         if (FAKE_MODE == 79) {
             context.registerHeaderControl(QUrl(QStringLiteral("qrc:/fake/MissingHeaderControl.qml")), nullptr, 0);
         }
+        if (FAKE_MODE == 80) {
+            const QString seqProp = QStringLiteral("fakeShortcutSeq_") + context.moduleId();
+            const QString seq = qApp->property(seqProp.toUtf8().constData()).toString();
+            auto* const tableDomain = new FakeShortcutTableDomain(
+                context.moduleId(), seq.isEmpty() ? QStringLiteral("Meta+Alt+1") : seq, this);
+            context.registerDomain(tableDomain);
+            context.registerShortcutTableProvider(tableDomain, tableDomain->notifier());
+
+            PhosphorControl::ConfigFileEntry cfg;
+            const QString ownerProp = QStringLiteral("fakeConfigOwnerId_") + context.moduleId();
+            const QString customOwner = qApp->property(ownerProp.toUtf8().constData()).toString();
+            if (!customOwner.isEmpty()) {
+                cfg.ownerId = customOwner;
+            }
+            cfg.filePath = QStringLiteral("/tmp/module-%1.json").arg(context.moduleId());
+            cfg.canOpen = true;
+            context.registerConfigFile(cfg);
+            const QString errProp = QStringLiteral("fakeConfigError_") + context.moduleId();
+            const QString err = qApp->property(errProp.toUtf8().constData()).toString();
+            if (!err.isEmpty()) {
+                context.updateConfigFileError(cfg.filePath, err);
+            }
+        }
+        if (FAKE_MODE == 81) {
+            const QString errProp = QStringLiteral("fakeConfigErrorOnLoad_") + context.moduleId();
+            const QString err = qApp->property(errProp.toUtf8().constData()).toString();
+            if (!err.isEmpty()) {
+                context.updateConfigFileError(QStringLiteral("/tmp/prepared-%1.json").arg(context.moduleId()), err);
+            }
+        }
     }
 
 private:
@@ -1026,6 +1160,7 @@ private:
     std::unique_ptr<DynamicProvider> m_dynamicProvider;
     QPointer<PhosphorControl::SearchProviderNotifier> m_notifier;
     QPointer<FakeShortcutProvider> m_shortcutProvider;
+    QPointer<FakeShortcutTableDomain> m_shortcutTableDomain;
 };
 
 #include "fakemodule.moc"

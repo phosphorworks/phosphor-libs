@@ -5,9 +5,9 @@
 
 #include "phosphorcontrol_export.h"
 
-// Full definition, not a forward declaration: the QPointer<PageRegistry>
-// member and the QML-registered Q_PROPERTY over PageRegistry* both need the
-// complete type, not just a forward declaration.
+// Full definition, not a forward declaration: the QPointer members and
+// QML-registered Q_PROPERTYs need complete types.
+#include "ApplicationController.h"
 #include "PageRegistry.h"
 
 #include <QObject>
@@ -57,6 +57,8 @@ class PHOSPHORCONTROL_EXPORT SidebarRows : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(PhosphorControl::PageRegistry* registry READ registry WRITE setRegistry NOTIFY registryChanged)
+    Q_PROPERTY(
+        PhosphorControl::ApplicationController* controller READ controller WRITE setController NOTIFY controllerChanged)
 
 public:
     explicit SidebarRows(QObject* parent = nullptr);
@@ -64,6 +66,9 @@ public:
 
     PageRegistry* registry() const;
     void setRegistry(PageRegistry* registry);
+
+    ApplicationController* controller() const;
+    void setController(ApplicationController* controller);
 
     /** The prefix stamped onto a synthetic divider row's pageId. Shared by the
      *  producers here and by the navigation guard that must refuse to route
@@ -130,8 +135,38 @@ public:
      *  green when it diverged. */
     Q_INVOKABLE QString resolveDrillScope(const QString& currentParentId) const;
 
+    /** Build the nested navigation model consumed by Phosphor.Design.NavList.
+     *
+     *  Converts `@category/<id>` nodes into subject headings (`{ heading: true, text }`),
+     *  multi-leaf drill parents into drill scopes (`{ text, icon, drill: true,
+     *  count, children: [...] }`, emitting `id` only when the parent also has a
+     *  `qmlSource`), leaf-only collapsible nodes into inline
+     *  categories (`{ id, text, icon, count, children: [...] }`), and navigable
+     *  pages into leaf items (`{ id, text, icon, count }`). Single-leaf drill
+     *  parents collapse directly to that leaf, matching build().
+     *
+     *  When `controller` is set, dirty page counts fold into `count` and sum
+     *  upward onto parent entries. Optional @p badgeCounts adds per-page
+     *  counts (for example unseen release notes). When `registry` is null and
+     *  `controller` is set, uses `controller->registry()`.
+     *
+     *  This method is pull-only, so callers query it again on
+     *  ApplicationController::dirtyPagesChanged, PageRegistry::visibleSetChanged,
+     *  and PageRegistry::pageRegistered.
+     *
+     *  @param flattenTree         Replace drill scopes with inline categories
+     *                             and dissolve non-heading collapsible nodes.
+     *  @param flatTitleOverrides  id -> display title overrides used when
+     *                             @p flattenTree is true.
+     *  @param badgeCounts         id -> non-negative integer badge count added
+     *                             to each matching entry.
+     */
+    Q_INVOKABLE QVariantList navModel(bool flattenTree = false, const QVariantMap& flatTitleOverrides = {},
+                                      const QVariantMap& badgeCounts = {}) const;
+
 Q_SIGNALS:
     void registryChanged();
+    void controllerChanged();
 
 private:
     /// QPointer, not a raw pointer: the registry is set from QML
@@ -147,6 +182,8 @@ private:
     /// started returning an empty list. Held so setRegistry can drop the old
     /// registry's relay before wiring the new one.
     QMetaObject::Connection m_registryDestroyed;
+    QPointer<ApplicationController> m_controller;
+    QMetaObject::Connection m_controllerDestroyed;
 };
 
 } // namespace PhosphorControl

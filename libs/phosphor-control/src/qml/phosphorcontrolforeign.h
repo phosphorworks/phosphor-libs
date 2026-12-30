@@ -16,6 +16,7 @@
 #include <PhosphorControl/PageController.h>
 #include <PhosphorControl/PageRegistry.h>
 #include <PhosphorControl/PageToggle.h>
+#include <PhosphorControl/ShortcutTableModel.h>
 #include <PhosphorControl/SidebarRows.h>
 #include <PhosphorControl/StagingDomain.h>
 #include <PhosphorControl/TabExtensionModel.h>
@@ -128,6 +129,13 @@ struct PageToggleForeign
     QML_FOREIGN(PhosphorControl::PageToggle)
     QML_NAMED_ELEMENT(PageToggle)
     QML_UNCREATABLE("PageToggle is created in C++ by the object that owns it.")
+};
+
+struct ShortcutTableModelForeign
+{
+    Q_GADGET
+    QML_FOREIGN(PhosphorControl::ShortcutTableModel)
+    QML_NAMED_ELEMENT(ShortcutTableModel)
 };
 
 struct SidebarRowsForeign

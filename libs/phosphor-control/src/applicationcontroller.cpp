@@ -3,11 +3,15 @@
 
 #include "PhosphorControl/ApplicationController.h"
 
+#include "modulemetadatakeys_p.h"
+
 #include "PhosphorControl/PageController.h"
 #include "PhosphorControl/PageRegistry.h"
 #include "PhosphorControl/StagingDomain.h"
 
 #include <QDebug>
+#include <QDir>
+#include <QFileInfo>
 #include <QJSEngine>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
@@ -1274,6 +1278,166 @@ void ApplicationController::pruneHeaderControls()
     });
     if (removed > 0) {
         Q_EMIT headerControlsChanged();
+    }
+}
+
+bool ApplicationController::registerConfigFile(const ConfigFileEntry& entry, QObject* owner)
+{
+    if (entry.ownerId.trimmed().isEmpty() || ModuleMetadataKeys::hasControlCharacter(entry.ownerId)) {
+        qWarning() << "ApplicationController::registerConfigFile: refused an empty or invalid ownerId";
+        return false;
+    }
+    if (!QDir::isAbsolutePath(entry.filePath) || entry.filePath.startsWith(QLatin1Char(':'))
+        || ModuleMetadataKeys::hasControlCharacter(entry.filePath)) {
+        qWarning() << "ApplicationController::registerConfigFile: refused an invalid filePath" << entry.filePath;
+        return false;
+    }
+    const QString fileName = QFileInfo(entry.filePath).fileName();
+    if (fileName.isEmpty() || fileName == QLatin1String(".") || fileName == QLatin1String("..")) {
+        qWarning() << "ApplicationController::registerConfigFile: refused a filePath with no file name"
+                   << entry.filePath;
+        return false;
+    }
+    if (owner && owner->thread() != thread()) {
+        qWarning() << "ApplicationController::registerConfigFile: refused an owner from another thread";
+        return false;
+    }
+
+    ConfigFileEntry normalized = entry;
+    if (normalized.ownerName.isEmpty()) {
+        normalized.ownerName = normalized.ownerId;
+    }
+    normalized.hasError = normalized.hasError || !normalized.error.isEmpty();
+
+    for (ConfigFileRecord& existing : m_configFiles) {
+        if (existing.hasOwner && existing.owner.isNull()) {
+            continue;
+        }
+        const bool sameOwner =
+            (existing.hasOwner == (owner != nullptr)) && (!existing.hasOwner || existing.owner.data() == owner);
+        if (sameOwner && existing.entry.ownerId == normalized.ownerId
+            && existing.entry.filePath == normalized.filePath) {
+            if (existing.entry == normalized) {
+                return true;
+            }
+            existing.entry = std::move(normalized);
+            Q_EMIT configFilesChanged();
+            return true;
+        }
+    }
+
+    if (owner) {
+        connect(owner, &QObject::destroyed, this, &ApplicationController::pruneConfigFiles,
+                static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+    }
+
+    ConfigFileRecord record;
+    record.entry = std::move(normalized);
+    record.owner = owner;
+    record.hasOwner = owner != nullptr;
+    record.sequence = ++m_configFileSequence;
+    m_configFiles.append(std::move(record));
+    std::stable_sort(m_configFiles.begin(), m_configFiles.end(),
+                     [](const ConfigFileRecord& a, const ConfigFileRecord& b) {
+                         if (a.entry.ownerId != b.entry.ownerId) {
+                             return a.entry.ownerId < b.entry.ownerId;
+                         }
+                         return a.sequence < b.sequence;
+                     });
+    Q_EMIT configFilesChanged();
+    return true;
+}
+
+bool ApplicationController::updateConfigFileError(const QString& ownerId, const QString& filePath, const QString& error)
+{
+    bool found = false;
+    bool changed = false;
+    const bool hasError = !error.isEmpty();
+    for (ConfigFileRecord& record : m_configFiles) {
+        if (record.hasOwner && record.owner.isNull()) {
+            continue;
+        }
+        if (record.entry.ownerId == ownerId && record.entry.filePath == filePath) {
+            found = true;
+            if (record.entry.error != error || record.entry.hasError != hasError) {
+                record.entry.error = error;
+                record.entry.hasError = hasError;
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        Q_EMIT configFilesChanged();
+    }
+    return found;
+}
+
+void ApplicationController::removeConfigFiles(const QString& ownerId, const QObject* owner)
+{
+    const qsizetype removed = m_configFiles.removeIf([&ownerId, owner](const ConfigFileRecord& record) {
+        if (record.entry.ownerId != ownerId) {
+            return false;
+        }
+        return owner == nullptr || (record.hasOwner && record.owner.data() == owner);
+    });
+    if (removed > 0) {
+        Q_EMIT configFilesChanged();
+    }
+}
+
+void ApplicationController::removeConfigFilesForOwner(const QObject* owner)
+{
+    if (!owner) {
+        return;
+    }
+    const qsizetype removed = m_configFiles.removeIf([owner](const ConfigFileRecord& record) {
+        return record.hasOwner && record.owner.data() == owner;
+    });
+    if (removed > 0) {
+        Q_EMIT configFilesChanged();
+    }
+}
+
+QList<ConfigFileEntry> ApplicationController::configFiles() const
+{
+    QList<ConfigFileEntry> list;
+    list.reserve(m_configFiles.size());
+    for (const ConfigFileRecord& record : m_configFiles) {
+        if (record.hasOwner && !record.owner) {
+            continue;
+        }
+        list.append(record.entry);
+    }
+    return list;
+}
+
+QVariantList ApplicationController::configFilesData() const
+{
+    QVariantList list;
+    list.reserve(m_configFiles.size());
+    for (const ConfigFileRecord& record : m_configFiles) {
+        if (record.hasOwner && !record.owner) {
+            continue;
+        }
+        QVariantMap map;
+        map.insert(QStringLiteral("ownerId"), record.entry.ownerId);
+        map.insert(QStringLiteral("ownerName"), record.entry.ownerName);
+        map.insert(QStringLiteral("filePath"), record.entry.filePath);
+        map.insert(QStringLiteral("error"), record.entry.error);
+        map.insert(QStringLiteral("hasError"), record.entry.hasError);
+        map.insert(QStringLiteral("canOpen"), record.entry.canOpen);
+        list.append(std::move(map));
+    }
+    return list;
+}
+
+void ApplicationController::pruneConfigFiles()
+{
+    const qsizetype removed = m_configFiles.removeIf([](const ConfigFileRecord& record) {
+        return record.hasOwner && record.owner.isNull();
+    });
+    if (removed > 0) {
+        Q_EMIT configFilesChanged();
     }
 }
 

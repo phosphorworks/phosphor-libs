@@ -8,7 +8,9 @@
 
 #include <QSet>
 
+#include <algorithm>
 #include <functional>
+#include <ranges>
 
 namespace PhosphorControl {
 
@@ -189,6 +191,102 @@ NavigableProbe firstTwoNavigableUnder(const PageRegistry* registry, const QList<
     return probe;
 }
 
+bool isCategoryHeading(const PageRegistry::Entry& entry)
+{
+    return entry.qmlSource.isEmpty() && entry.id.startsWith(QLatin1String("@category/"));
+}
+
+int badgeCountFor(const QVariantMap& badgeCounts, const QString& id)
+{
+    const int value = badgeCounts.value(id).toInt();
+    return value > 0 ? value : 0;
+}
+
+int ownDirtyFor(const ApplicationController* controller, const PageRegistry::Entry& entry)
+{
+    return (controller && !entry.qmlSource.isEmpty() && controller->isPageOwnDirty(entry.id)) ? 1 : 0;
+}
+
+QVariantMap makeNavHeading(const QString& text)
+{
+    QVariantMap item;
+    item.insert(QStringLiteral("heading"), true);
+    item.insert(QStringLiteral("text"), text);
+    return item;
+}
+
+QVariantMap makeNavDivider()
+{
+    QVariantMap item;
+    item.insert(QStringLiteral("divider"), true);
+    return item;
+}
+
+QVariantMap makeNavLeaf(const QString& id, const QString& text, const QString& icon, int count)
+{
+    QVariantMap item;
+    item.insert(QStringLiteral("id"), id);
+    item.insert(QStringLiteral("text"), text);
+    item.insert(QStringLiteral("icon"), icon);
+    item.insert(QStringLiteral("count"), count);
+    return item;
+}
+
+QVariantMap makeNavParent(const QString& id, const QString& text, const QString& icon, bool drill, int count,
+                          QVariantList children)
+{
+    QVariantMap item;
+    if (!id.isEmpty()) {
+        item.insert(QStringLiteral("id"), id);
+    }
+    item.insert(QStringLiteral("text"), text);
+    item.insert(QStringLiteral("icon"), icon);
+    if (drill) {
+        item.insert(QStringLiteral("drill"), true);
+    }
+    item.insert(QStringLiteral("count"), count);
+    item.insert(QStringLiteral("children"), std::move(children));
+    return item;
+}
+
+bool isPlainNavLeaf(const QVariantMap& item)
+{
+    return !item.value(QStringLiteral("heading")).toBool() && !item.value(QStringLiteral("divider")).toBool()
+        && !item.contains(QStringLiteral("children"));
+}
+
+void trimNavDividers(QVariantList& items)
+{
+    QVariantList cleaned;
+    cleaned.reserve(items.size());
+    for (const QVariant& value : std::as_const(items)) {
+        const QVariantMap map = value.toMap();
+        const bool isDiv = map.value(QStringLiteral("divider")).toBool();
+        const bool isHead = map.value(QStringLiteral("heading")).toBool();
+        if (isDiv) {
+            if (cleaned.isEmpty()) {
+                continue;
+            }
+            const QVariantMap prev = cleaned.last().toMap();
+            if (prev.value(QStringLiteral("divider")).toBool() || prev.value(QStringLiteral("heading")).toBool()) {
+                continue;
+            }
+            cleaned.append(value);
+            continue;
+        }
+        if (isHead) {
+            while (!cleaned.isEmpty() && cleaned.last().toMap().value(QStringLiteral("divider")).toBool()) {
+                cleaned.removeLast();
+            }
+        }
+        cleaned.append(value);
+    }
+    while (!cleaned.isEmpty() && cleaned.last().toMap().value(QStringLiteral("divider")).toBool()) {
+        cleaned.removeLast();
+    }
+    items = std::move(cleaned);
+}
+
 } // namespace
 
 SidebarRows::SidebarRows(QObject* parent)
@@ -216,14 +314,36 @@ void SidebarRows::setRegistry(PageRegistry* registry)
     disconnect(m_registryDestroyed);
     m_registry = registry;
     if (registry != nullptr) {
-        // Relay the registry's death as a property change. m_registry is a
-        // QPointer, so it self-nulls when the owning ApplicationController is
-        // torn down, but silently: a QML binding on `registry` would keep the
-        // stale value while build() had already begun returning an empty list.
-        // Signal-to-signal, so the binding re-evaluates and reads null.
-        m_registryDestroyed = connect(registry, &QObject::destroyed, this, &SidebarRows::registryChanged);
+        // Relay the registry's death as a property change. QObject::destroyed()
+        // fires before QPointer clears, so clear m_registry first so slots
+        // reading registry() during teardown never see a half-destroyed object.
+        m_registryDestroyed = connect(registry, &QObject::destroyed, this, [this]() {
+            m_registry.clear();
+            Q_EMIT registryChanged();
+        });
     }
     Q_EMIT registryChanged();
+}
+
+ApplicationController* SidebarRows::controller() const
+{
+    return m_controller;
+}
+
+void SidebarRows::setController(ApplicationController* controller)
+{
+    if (m_controller == controller) {
+        return;
+    }
+    disconnect(m_controllerDestroyed);
+    m_controller = controller;
+    if (controller != nullptr) {
+        m_controllerDestroyed = connect(controller, &QObject::destroyed, this, [this]() {
+            m_controller.clear();
+            Q_EMIT controllerChanged();
+        });
+    }
+    Q_EMIT controllerChanged();
 }
 
 QVariantList SidebarRows::build(bool flattenTree, const QString& searchText, const QString& currentParentId,
@@ -552,6 +672,185 @@ QVariantMap SidebarRows::flatPageData(const QString& pageId, const QVariantMap& 
     const QLatin1String titleKey = PageRegistry::titleKey();
     data.insert(titleKey, flatTitleOf(pageId, data.value(titleKey).toString(), flatTitleOverrides));
     return data;
+}
+
+QVariantList SidebarRows::navModel(bool flattenTree, const QVariantMap& flatTitleOverrides,
+                                   const QVariantMap& badgeCounts) const
+{
+    const PageRegistry* const reg =
+        m_registry ? m_registry.data() : (m_controller ? m_controller->registry() : nullptr);
+    if (!reg) {
+        return {};
+    }
+    const ApplicationController* const ctrl = m_controller.data();
+
+    if (flattenTree) {
+        const std::function<void(const QList<PageRegistry::Entry>&, QVariantList&, int&)> collectFlatLeaves =
+            [&](const QList<PageRegistry::Entry>& kids, QVariantList& leaves, int& countOut) {
+                for (const PageRegistry::Entry& child : kids) {
+                    const QList<PageRegistry::Entry> childKids = reg->visibleChildPages(child.id);
+                    if (!child.qmlSource.isEmpty()) {
+                        const int count = ownDirtyFor(ctrl, child) + badgeCountFor(badgeCounts, child.id);
+                        countOut += count;
+                        leaves.append(makeNavLeaf(child.id, flatTitleOf(child.id, child.title, flatTitleOverrides),
+                                                  child.iconSource, count));
+                    } else {
+                        countOut += badgeCountFor(badgeCounts, child.id);
+                    }
+                    if (!childKids.isEmpty()) {
+                        collectFlatLeaves(childKids, leaves, countOut);
+                    }
+                }
+            };
+
+        const std::function<QVariantList(const QList<PageRegistry::Entry>&, int, int&)> buildFlat =
+            [&](const QList<PageRegistry::Entry>& kids, int depth, int& subtotalOut) {
+                QVariantList out;
+                for (const PageRegistry::Entry& child : kids) {
+                    const qsizetype before = out.size();
+                    const QList<PageRegistry::Entry> childKids = reg->visibleChildPages(child.id);
+
+                    if (isCategoryHeading(child)) {
+                        if (childKids.isEmpty()) {
+                            continue;
+                        }
+                        int subCount = 0;
+                        QVariantList subItems = buildFlat(childKids, depth + 1, subCount);
+                        if (subItems.isEmpty()) {
+                            continue;
+                        }
+                        out.append(makeNavHeading(child.title));
+                        for (QVariant& item : subItems) {
+                            out.append(std::move(item));
+                        }
+                        subtotalOut += subCount + badgeCountFor(badgeCounts, child.id);
+                        continue;
+                    }
+
+                    const bool asCategory = child.qmlSource.isEmpty() && !child.isCollapsible
+                        && firstTwoNavigableUnder(reg, childKids).count > 1;
+                    if (asCategory) {
+                        QVariantList leaves;
+                        int leafCount = 0;
+                        collectFlatLeaves(childKids, leaves, leafCount);
+                        if (!leaves.isEmpty()) {
+                            const int total = leafCount + badgeCountFor(badgeCounts, child.id);
+                            subtotalOut += total;
+                            out.append(makeNavParent(child.id, flatTitleOf(child.id, child.title, flatTitleOverrides),
+                                                     child.iconSource, false, total, std::move(leaves)));
+                        }
+                    } else {
+                        if (!child.qmlSource.isEmpty()) {
+                            const int count = ownDirtyFor(ctrl, child) + badgeCountFor(badgeCounts, child.id);
+                            subtotalOut += count;
+                            out.append(makeNavLeaf(child.id, flatTitleOf(child.id, child.title, flatTitleOverrides),
+                                                   child.iconSource, count));
+                        } else {
+                            subtotalOut += badgeCountFor(badgeCounts, child.id);
+                        }
+                        if (!childKids.isEmpty()) {
+                            int subCount = 0;
+                            QVariantList subItems = buildFlat(childKids, depth + 1, subCount);
+                            for (QVariant& item : subItems) {
+                                out.append(std::move(item));
+                            }
+                            subtotalOut += subCount;
+                        }
+                    }
+
+                    if (depth == 0 && child.hasDividerAfter && out.size() > before) {
+                        out.append(makeNavDivider());
+                    }
+                }
+                trimNavDividers(out);
+                return out;
+            };
+
+        int rootCount = 0;
+        return buildFlat(reg->visibleChildPages(QString()), 0, rootCount);
+    }
+
+    const std::function<QVariantList(const QList<PageRegistry::Entry>&, int&)> buildTree =
+        [&](const QList<PageRegistry::Entry>& kids, int& subtotalOut) {
+            QVariantList out;
+            for (const PageRegistry::Entry& child : kids) {
+                const QList<PageRegistry::Entry> childKids = reg->visibleChildPages(child.id);
+                const bool hasKids = !childKids.isEmpty();
+
+                if (isCategoryHeading(child)) {
+                    if (!hasKids) {
+                        continue;
+                    }
+                    int subCount = 0;
+                    QVariantList subItems = buildTree(childKids, subCount);
+                    if (subItems.isEmpty()) {
+                        continue;
+                    }
+                    out.append(makeNavHeading(child.title));
+                    for (QVariant& item : subItems) {
+                        out.append(std::move(item));
+                    }
+                    subtotalOut += subCount + badgeCountFor(badgeCounts, child.id);
+                    if (child.hasDividerAfter) {
+                        out.append(makeNavDivider());
+                    }
+                    continue;
+                }
+
+                if (!hasKids) {
+                    if (child.qmlSource.isEmpty()) {
+                        continue;
+                    }
+                    const int count = ownDirtyFor(ctrl, child) + badgeCountFor(badgeCounts, child.id);
+                    subtotalOut += count;
+                    out.append(makeNavLeaf(child.id, child.title, child.iconSource, count));
+                    if (child.hasDividerAfter) {
+                        out.append(makeNavDivider());
+                    }
+                    continue;
+                }
+
+                if (!child.isCollapsible && child.qmlSource.isEmpty()) {
+                    const NavigableProbe found = firstTwoNavigableUnder(reg, childKids);
+                    if (found.count == 0) {
+                        continue;
+                    }
+                    if (found.count == 1) {
+                        const int count = ownDirtyFor(ctrl, found.first) + badgeCountFor(badgeCounts, found.first.id)
+                            + badgeCountFor(badgeCounts, child.id);
+                        subtotalOut += count;
+                        out.append(makeNavLeaf(found.first.id, child.title, child.iconSource, count));
+                        if (child.hasDividerAfter) {
+                            out.append(makeNavDivider());
+                        }
+                        continue;
+                    }
+                }
+
+                int subCount = 0;
+                QVariantList subItems = buildTree(childKids, subCount);
+                if (subItems.isEmpty() && child.qmlSource.isEmpty()) {
+                    continue;
+                }
+                const int total = ownDirtyFor(ctrl, child) + badgeCountFor(badgeCounts, child.id) + subCount;
+                subtotalOut += total;
+                const bool allPlainLeaves = std::ranges::all_of(subItems, [](const QVariant& item) {
+                    return isPlainNavLeaf(item.toMap());
+                });
+                const bool asAccordion = child.isCollapsible && child.qmlSource.isEmpty() && allPlainLeaves;
+                const bool drill = !asAccordion;
+                const QString parentId = (drill && child.qmlSource.isEmpty()) ? QString() : child.id;
+                out.append(makeNavParent(parentId, child.title, child.iconSource, drill, total, std::move(subItems)));
+                if (child.hasDividerAfter) {
+                    out.append(makeNavDivider());
+                }
+            }
+            trimNavDividers(out);
+            return out;
+        };
+
+    int rootCount = 0;
+    return buildTree(reg->visibleChildPages(QString()), rootCount);
 }
 
 } // namespace PhosphorControl

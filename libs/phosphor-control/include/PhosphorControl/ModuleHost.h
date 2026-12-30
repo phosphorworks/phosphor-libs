@@ -3,9 +3,11 @@
 #pragma once
 
 #include "PhosphorControl/ApplicationController.h"
+#include "PhosphorControl/ConfigFileEntry.h"
 #include "PhosphorControl/ModuleMetadata.h"
 #include "PhosphorControl/ModuleReleaseNotes.h"
 #include "PhosphorControl/ShortcutReference.h"
+#include "PhosphorControl/ShortcutTableModel.h"
 #include "phosphorcontrol_export.h"
 
 #include <PhosphorRegistry/PluginCatalog.h>
@@ -168,6 +170,11 @@ class PHOSPHORCONTROL_EXPORT ModuleHost : public QObject
     Q_OBJECT
     Q_PROPERTY(QString hostDisplayName READ hostDisplayName WRITE setHostDisplayName NOTIFY hostDisplayNameChanged)
     Q_PROPERTY(QVariantList shortcutReferences READ shortcutReferencesData NOTIFY shortcutReferencesChanged)
+    Q_PROPERTY(
+        QUrl placeholderPageUrl READ placeholderPageUrl WRITE setPlaceholderPageSource NOTIFY placeholderPageUrlChanged)
+    Q_PROPERTY(QVariantList moduleSummaries READ moduleSummaries NOTIFY moduleSummariesChanged)
+    Q_PROPERTY(PhosphorControl::ShortcutTableModel* shortcutTable READ shortcutTable CONSTANT)
+    Q_PROPERTY(QVariantList configFiles READ configFiles NOTIFY configFilesChanged)
 public:
     enum class ModuleState : quint8 {
         /// Found and on the sidebar, not loaded yet.
@@ -278,6 +285,15 @@ public:
     void setHostDisplayName(const QString& name);
     [[nodiscard]] QString hostDisplayName() const;
 
+    /// Set the QML URL used for placeholder and refused module pages created
+    /// by this host. Must be called before start(); ignored with a warning
+    /// after. Passing an empty URL restores placeholderPageSource(). Invalid
+    /// or relative URLs are ignored with a warning.
+    void setPlaceholderPageSource(const QUrl& url);
+    /// Effective placeholder QML URL for this host: the URL passed to
+    /// setPlaceholderPageSource(), or placeholderPageSource() when unset.
+    [[nodiscard]] QUrl placeholderPageUrl() const;
+
     /// Find the modules and build the placeholder sidebar. Call once.
     void start();
 
@@ -301,7 +317,9 @@ public:
     /// disable it again. A retry that cannot run now, for the reasons
     /// loadModule() gives, changes nothing: the module keeps its state, and
     /// one turned off after a crash stays off in the load record.
-    bool retryModule(const QString& moduleId, QString* errorString = nullptr);
+    Q_INVOKABLE bool retryModule(const QString& moduleId);
+    /// Overload of retryModule() that writes the failure reason to @p errorString.
+    bool retryModule(const QString& moduleId, QString* errorString);
     /// True when retryModule() would try to load @p moduleId again: it is
     /// DisabledAfterCrash, or it failed while loading and its file has not
     /// changed since. False for a module that is Available, which
@@ -345,6 +363,12 @@ public:
     [[nodiscard]] std::optional<ModuleMetadata> metadata(const QString& moduleId) const;
     /// Module files the catalog refused, with the reason.
     [[nodiscard]] QList<PhosphorRegistry::RefusedPlugin> refusedModules() const;
+
+    /// QML-facing list of known and refused modules in deterministic order.
+    /// Each map contains `id`, `name`, `version`, `state` (`"available"`,
+    /// `"loaded"`, `"failed"`, `"stopped"`, `"refused"`), `reason`, and
+    /// `canRetry`.
+    [[nodiscard]] QVariantList moduleSummaries() const;
 
     /// An extension that will not be shown, and why: its target module is
     /// installed but could not be placed, its target page does not exist or
@@ -443,6 +467,19 @@ public:
     /// shortcutReferencesChanged() if the aggregated list changed.
     Q_INVOKABLE void refreshShortcutReferences();
 
+    /// Unified cross-module editable shortcut table model aggregating all
+    /// registered IShortcutTableProvider instances.
+    [[nodiscard]] ShortcutTableModel* shortcutTable() const;
+
+    /// QML-facing list of registered per-owner configuration files (`ownerId`,
+    /// `ownerName`, `filePath`, `error`, `hasError`, `canOpen`).
+    [[nodiscard]] QVariantList configFiles() const;
+    /// Registered per-owner configuration files in deterministic order.
+    [[nodiscard]] QList<ConfigFileEntry> configFileEntries() const;
+    /// Update the error message for (@p ownerId, @p filePath). Passing an
+    /// empty @p error clears `hasError`.
+    Q_INVOKABLE bool updateConfigFileError(const QString& ownerId, const QString& filePath, const QString& error);
+
     /// Runtime release-notes source registered by @p moduleId during prepare
     /// or load, or nullopt when none was registered.
     [[nodiscard]] std::optional<ReleaseNotesSource> releaseNotes(const QString& moduleId) const;
@@ -476,6 +513,9 @@ Q_SIGNALS:
     void pageAliasesChanged();
     void shortcutReferencesChanged();
     void releaseNotesChanged();
+    void placeholderPageUrlChanged();
+    void moduleSummariesChanged();
+    void configFilesChanged();
 
 private:
     // For sharedConfigBackend and m_controller (ModuleContext::application).
@@ -491,6 +531,7 @@ private:
         bool addedReleaseNotes = false;
         bool addedAliases = false;
         bool addedShortcuts = false;
+        bool addedShortcutTable = false;
     };
     class ModuleSearch;
     struct SearchBatch;
@@ -532,6 +573,14 @@ private:
     void rebuildPageAliases();
     /// Recompute m_cachedShortcuts across installed modules.
     void rebuildShortcutReferences(bool emitSignal);
+    /// Synchronize m_shortcutTable with all active module shortcut table
+    /// providers in deterministic order.
+    void rebuildShortcutTable();
+    /// Recompute m_cachedModuleSummaries and emit moduleSummariesChanged()
+    /// only when the list changed.
+    void updateModuleSummaries(bool emitSignal = true);
+    /// True when @p moduleId already registered @p filePath on this host.
+    [[nodiscard]] bool hasModuleConfigFile(const QString& moduleId, const QString& filePath) const;
     /// Fail @p module as one the catalog no longer offers: its extensions go
     /// inactive, as if it were not installed.
     void withdrawModule(Module& module);
@@ -723,6 +772,13 @@ private:
     /// Set by ModuleTestHost so target modules are never prepared or loaded.
     bool m_prepareRestricted = false;
     QString m_prepareOnlyModule;
+    /// Custom placeholder QML URL set via setPlaceholderPageSource(). Empty
+    /// uses placeholderPageSource().
+    QUrl m_placeholderPageSource;
+    /// Cached QML-facing summary list for moduleSummaries().
+    QVariantList m_cachedModuleSummaries;
+    /// Unified cross-module editable shortcut table model (parented to this).
+    ShortcutTableModel* m_shortcutTable = nullptr;
 };
 
 } // namespace PhosphorControl
