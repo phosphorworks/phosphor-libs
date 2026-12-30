@@ -323,6 +323,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-wayland: `ClipboardDevice` destroys the offers of the primary selection of ext-data-control. Before, each
+  text that the user marked left one in the client and in the compositor until the next change of the clipboard.
+  ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))
 - phosphor-wayland: `ClipboardDevice` gives the other program a pipe that waits when it is full. Before, a program with
   no check for a full pipe stopped after 64 KiB, and the device gave the cut content as a complete one.
   ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))

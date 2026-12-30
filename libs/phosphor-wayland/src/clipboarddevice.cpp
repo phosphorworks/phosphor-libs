@@ -279,10 +279,13 @@ struct ClipboardDevice::Private::Protocol
     {
         handleFinished(data);
     }
-    static void primarySelection(void*, typename P::Device*, typename P::Offer*)
+    static void primarySelection(void* data, typename P::Device*, typename P::Offer* offer)
     {
-        // Only the clipboard selection is consumed. The primary selection is
-        // ignored, and its offer stays with the compositor.
+        // Nobody reads the primary selection here. Its offer is ours to destroy, or
+        // one would stay for each text that the user marks.
+        auto* self = static_cast<Private*>(data);
+        if (self && offer && self->pendingOffers.remove(proxy(offer)))
+            self->destroyOffer(proxy(offer));
     }
     static void offerMime(void* data, typename P::Offer* offer, const char* mimeType)
     {
