@@ -5,9 +5,10 @@
 // clipboard here: no test reads or writes the one of the session. Qt waits for the server when it starts, so the server
 // runs in a thread of its own.
 //
-// CMake builds this file two times: for ext-data-control, and with TEST_WLR_DATA_CONTROL for the older
+// CMake builds this file three times: for ext-data-control, and with TEST_WLR_DATA_CONTROL for the older
 // wlr-data-control. Both protocols have the same requests and events in the same order, so the server uses the types
-// and the functions of ext for both, and only the names of the interfaces are different.
+// and the functions of ext for both, and only the names of the interfaces are different. A third build has
+// TEST_QT_DATA_CONTROL too, and there the clipboard of Qt itself also uses the server, from Qt 6.12 on.
 
 #include <PhosphorWayland/ClipboardDevice.h>
 
@@ -15,16 +16,23 @@
 #include "ext-session-lock-v1-server-protocol.h"
 #include "wlr-data-control-unstable-v1-server-protocol.h"
 
+#include <QClipboard>
 #include <QDeadlineTimer>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
+#include <QVersionNumber>
 
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -165,6 +173,20 @@ public:
         m_goOn.release();
     }
 
+    /// The test itself is the program that answers the next read. handedOver() gives its end of the pipe, or -1.
+    void handOverNextRead()
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_nextIsHandedOver = true;
+        m_handedOver = -1;
+    }
+
+    int handedOver()
+    {
+        const std::scoped_lock lock(m_mutex);
+        return m_handedOver;
+    }
+
     /// Another client asks for the content of the device. Returns the end of the pipe where it comes, or -1.
     int paste(const QString& type)
     {
@@ -195,6 +217,16 @@ public:
     {
         const std::scoped_lock lock(m_mutex);
         return m_offers;
+    }
+
+    /// The seat goes away.
+    void finishDevices()
+    {
+        const std::scoped_lock lock(m_mutex);
+        for (wl_resource* const device : m_devices) {
+            ext_data_control_device_v1_send_finished(device);
+        }
+        wl_display_flush_clients(m_display);
     }
 
 private:
@@ -280,6 +312,9 @@ private:
     {
         if (serial == m_serial && m_source) {
             ext_data_control_source_v1_send_send(m_source, type, fd);
+        } else if (serial == m_serial && std::exchange(m_nextIsHandedOver, false)) {
+            m_handedOver = fd;
+            return;
         } else if (serial == m_serial) {
             // As a simple program does it: it writes until a write fails.
             const bool stops = std::exchange(m_nextStops, false);
@@ -412,6 +447,8 @@ private:
     Contents m_foreign;
     quint64 m_serial = 0;
     int m_offers = 0;
+    bool m_nextIsHandedOver = false;
+    int m_handedOver = -1;
     bool m_nextStops = false;
     std::counting_semaphore<> m_goOn{0};
     std::vector<std::thread> m_writers;
@@ -446,6 +483,56 @@ QByteArray takeAll(int fd, qsizetype size)
     return data;
 }
 
+/// Content where each part is different, so that a lost or a repeated part shows.
+QByteArray pattern(qsizetype size)
+{
+    QByteArray data(size, Qt::Uninitialized);
+    for (qsizetype i = 0; i < size; ++i) {
+        data[i] = static_cast<char>((i * 31 + (i >> 8)) & 0xff);
+    }
+    return data;
+}
+
+/// Writes @p data in this thread with no event loop, as Qt does it for its own clipboard. Returns how much it wrote
+/// before nobody made room for 10 seconds.
+qsizetype writeAndWait(int fd, const QByteArray& data)
+{
+    ::fcntl(fd, F_SETFL, O_NONBLOCK);
+    qsizetype done = 0;
+    while (done < data.size()) {
+        pollfd room{.fd = fd, .events = POLLOUT, .revents = 0};
+        if (::poll(&room, 1, 10000) != 1) {
+            break;
+        }
+        const ssize_t n = ::write(fd, data.constData() + done, static_cast<std::size_t>(data.size() - done));
+        if (n < 0 && errno != EAGAIN) {
+            break;
+        }
+        done += std::max<ssize_t>(n, 0);
+    }
+    return done;
+}
+
+int openFiles()
+{
+    return static_cast<int>(
+        QDir(QStringLiteral("/proc/self/fd")).entryList(QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot).size());
+}
+
+/// The folders in /proc of the threads that read for a device.
+QStringList readerThreads()
+{
+    QStringList found;
+    const QDir tasks(QStringLiteral("/proc/self/task"));
+    for (const QString& id : tasks.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        QFile name(tasks.filePath(id + QStringLiteral("/comm")));
+        if (name.open(QIODevice::ReadOnly) && name.readAll().trimmed() == "clipboard-read") {
+            found.append(tasks.filePath(id));
+        }
+    }
+    return found;
+}
+
 /// Wait until the server has all requests of the client and the client has handled the answers.
 void settle()
 {
@@ -457,13 +544,54 @@ void settle()
     QCoreApplication::processEvents();
 }
 
+/// Wait until the client has the events that the server sent, and leave them in the queue of the thread of the device.
+void queueEvents()
+{
+    wl_display* const display = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()->display();
+    wl_event_queue* const queue = wl_display_create_queue(display);
+    wl_display_roundtrip_queue(display, queue);
+    wl_event_queue_destroy(queue);
+}
+
 } // namespace
+
+#ifdef TEST_QT_DATA_CONTROL
+/// Qt 6.12.1 never frees the data control manager that it makes with its switch. The other builds check for leaks.
+extern "C" Q_DECL_EXPORT int __lsan_is_turned_off()
+{
+    return 1;
+}
+#endif
 
 class TestClipboardDevice : public QObject
 {
     Q_OBJECT
 
 private:
+    /// A read when the system gives no more of @p resource, and one after that.
+    void tryWithout(__rlimit_resource resource)
+    {
+        const int files = openFiles();
+        rlimit before{};
+        QCOMPARE(::getrlimit(resource, &before), 0);
+        const auto restore = qScopeGuard([&before, resource] {
+            ::setrlimit(resource, &before);
+        });
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("text/plain.*no thread")));
+        rlimit none = before;
+        none.rlim_cur = 0;
+        QCOMPARE(::setrlimit(resource, &none), 0);
+        m_device->receive(Plain);
+        QCOMPARE(::setrlimit(resource, &before), 0);
+        QCOMPARE(received.count(), 1);
+        QCOMPARE(received.at(0), QVariantList({Plain, QByteArray()}));
+        QCOMPARE(openFiles(), files);
+        m_device->receive(Plain);
+        QTRY_COMPARE(received.count(), 2);
+        QCOMPARE(received.at(1), QVariantList({Plain, QByteArray("words")}));
+    }
+
     std::unique_ptr<ClipboardDevice> m_device;
 
 private Q_SLOTS:
@@ -568,6 +696,400 @@ private Q_SLOTS:
         QCOMPARE(received.at(1), QVariantList({Plain, QByteArray("words")}));
     }
 
+    void aContentFromTheThreadOfTheDevice_data()
+    {
+        QTest::addColumn<qsizetype>("size");
+        QTest::newRow("65 KiB") << qsizetype(65 * 1024);
+        QTest::newRow("1 MiB") << Large;
+        QTest::newRow("20 MiB") << 20 * Large;
+    }
+
+    /// The program of the device can own the clipboard through Qt, which writes in the thread of the device.
+    void aContentFromTheThreadOfTheDevice()
+    {
+        QFETCH(const qsizetype, size);
+        const QByteArray content = pattern(size);
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        s_server->handOverNextRead();
+        m_device->receive(Plain);
+        int fd = -1;
+        QTRY_VERIFY((fd = s_server->handedOver()) >= 0);
+        const qsizetype written = writeAndWait(fd, content);
+        ::close(fd);
+        QCOMPARE(written, size);
+        QTRY_COMPARE(received.count(), 1);
+        QVERIFY(received.at(0).at(1).toByteArray() == content);
+    }
+
+    void theOwnClipboardOfQt_data()
+    {
+        aContentFromTheThreadOfTheDevice_data();
+    }
+
+    void theOwnClipboardOfQt()
+    {
+#ifndef TEST_QT_DATA_CONTROL
+        QSKIP("The clipboard of Qt uses this server only with its switch.");
+#endif
+        if (QVersionNumber::fromString(QString::fromLatin1(qVersion())) < QVersionNumber(6, 12)) {
+            QSKIP("This Qt has no data control.");
+        }
+        QFETCH(const qsizetype, size);
+        const QString type = QStringLiteral("application/x-test");
+        const QByteArray content = pattern(size);
+        auto* const data = new QMimeData;
+        data->setData(type, content);
+        QGuiApplication::clipboard()->setMimeData(data);
+        QTRY_VERIFY(m_device->mimeTypes().contains(type));
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        m_device->receive(type);
+        QTRY_COMPARE(received.count(), 1);
+        QVERIFY(received.at(0).at(1).toByteArray() == content);
+    }
+
+    /// A caller that has one read at a time gets the old content first, and then only the last of the new ones.
+    void aSelectionThatChangesInARead_data()
+    {
+        QTest::addColumn<int>("changes");
+        QTest::newRow("once") << 1;
+        QTest::newRow("twice") << 2;
+    }
+
+    void aSelectionThatChangesInARead()
+    {
+        QFETCH(const int, changes);
+        QStringList seen;
+        bool isReading = true;
+        bool isChanged = false;
+        connect(m_device.get(), &ClipboardDevice::selectionChanged, this, [&] {
+            seen.append(QStringLiteral("changed"));
+            isChanged = true;
+        });
+        connect(m_device.get(), &ClipboardDevice::dataReceived, this, [&](const QString& type, const QByteArray& data) {
+            seen.append(type + QLatin1Char(' ') + QString::fromUtf8(data));
+            isReading = std::exchange(isChanged, false);
+            if (isReading) {
+                m_device->receive(Plain);
+            }
+        });
+        s_server->stopInNextRead();
+        m_device->receive(Plain);
+        settle();
+        for (int i = 1; i <= changes; ++i) {
+            s_server->copyFromAnotherClient({{Plain, "new " + QByteArray::number(i)}});
+            QTRY_COMPARE(seen.size(), i);
+        }
+        s_server->goOn();
+        QTRY_VERIFY(!isReading);
+        settle();
+        QStringList expected(changes, QStringLiteral("changed"));
+        expected << QStringLiteral("text/plain words") << QStringLiteral("text/plain new %1").arg(changes);
+        QCOMPARE(seen, expected);
+    }
+
+    void aSourceThatSendsNothing()
+    {
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        s_server->handOverNextRead();
+        m_device->receive(Plain);
+        int fd = -1;
+        QTRY_VERIFY((fd = s_server->handedOver()) >= 0);
+        ::close(fd);
+        QTRY_COMPARE(received.count(), 1);
+        QCOMPARE(received.at(0), QVariantList({Plain, QByteArray()}));
+        settle();
+        QCOMPARE(received.count(), 1);
+    }
+
+    /// The limit of a read is 100 MiB.
+    void aSourceThatSendsTooMuch()
+    {
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        s_server->handOverNextRead();
+        m_device->receive(Plain);
+        int fd = -1;
+        QTRY_VERIFY((fd = s_server->handedOver()) >= 0);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("text/plain.*exceeds")));
+        qsizetype written = 0;
+        std::thread([&written, fd] {
+            blockPipeSignal();
+            const QByteArray part(Large, 'a');
+            for (int i = 0; i < 102 && written == i * Large; ++i) {
+                written += writeAndWait(fd, part);
+            }
+        }).join();
+        ::close(fd);
+        QVERIFY(written > 100 * Large);
+        QVERIFY(written < 101 * Large);
+        QTRY_COMPARE(received.count(), 1);
+        QCOMPARE(received.at(0), QVariantList({Plain, QByteArray()}));
+    }
+
+    /// The source of one read never writes, and the one of the other read stops in the middle.
+    void aDeviceThatEndsInARead()
+    {
+        const int files = openFiles();
+        int calls = 0;
+        connect(m_device.get(), &ClipboardDevice::dataReceived, this, [&calls] {
+            ++calls;
+        });
+        s_server->handOverNextRead();
+        m_device->receive(Plain);
+        int silent = -1;
+        QTRY_VERIFY((silent = s_server->handedOver()) >= 0);
+        s_server->handOverNextRead();
+        m_device->receive(List);
+        int stopped = -1;
+        QTRY_VERIFY((stopped = s_server->handedOver()) >= 0);
+        QCOMPARE(writeAndWait(stopped, "begin"), 5);
+        settle();
+        QTRY_COMPARE(readerThreads().size(), 1);
+
+        QElapsedTimer time;
+        time.start();
+        m_device.reset();
+        QVERIFY(time.elapsed() < 10000);
+        QTRY_COMPARE(readerThreads(), QStringList());
+        // The device closed its ends, so each program sees that nobody reads.
+        for (const int fd : {silent, stopped}) {
+            pollfd end{.fd = fd, .events = 0, .revents = 0};
+            QCOMPARE(::poll(&end, 1, 0), 1);
+            QVERIFY(end.revents & POLLERR);
+            ::close(fd);
+        }
+        settle();
+        QCOMPARE(calls, 0);
+        QCOMPARE(openFiles(), files);
+    }
+
+    /// The read ended, but the device ends before the event loop runs.
+    void aDeviceThatEndsBeforeItsSignal()
+    {
+        const int files = openFiles();
+        int calls = 0;
+        connect(m_device.get(), &ClipboardDevice::dataReceived, this, [&calls] {
+            ++calls;
+        });
+        s_server->handOverNextRead();
+        m_device->receive(Plain);
+        int fd = -1;
+        const QDeadlineTimer limit(std::chrono::seconds(20));
+        while ((fd = s_server->handedOver()) < 0 && !limit.hasExpired()) {
+            std::this_thread::yield();
+        }
+        QVERIFY(fd >= 0);
+        const int filesInRead = openFiles();
+        ::close(fd);
+        // No event loop runs here. The read ends in its thread, which closes the pipe.
+        while (openFiles() > filesInRead - 2 && !limit.hasExpired()) {
+            std::this_thread::yield();
+        }
+        QCOMPARE(openFiles(), filesInRead - 2);
+        m_device.reset();
+        settle();
+        QCOMPARE(calls, 0);
+        QCOMPARE(openFiles(), files);
+    }
+
+    void aSlotDeletesTheDevice()
+    {
+        int calls = 0;
+        connect(m_device.get(), &ClipboardDevice::dataReceived, this, [this, &calls] {
+            ++calls;
+            m_device.reset();
+        });
+        m_device->receive(Plain);
+        m_device->receive(List);
+        QTRY_COMPARE(calls, 1);
+        settle();
+        QCOMPARE(calls, 1);
+        QTRY_COMPARE(readerThreads(), QStringList());
+    }
+
+    /// The slot of the first answer runs an event loop, and the second answer comes in it.
+    void aSlotRunsAnEventLoop()
+    {
+        QStringList seen;
+        connect(m_device.get(), &ClipboardDevice::dataReceived, this, [&seen](const QString& type) {
+            seen.append(QStringLiteral("begin ") + type);
+            const QDeadlineTimer limit(std::chrono::seconds(20));
+            while (seen.size() < 2 && !limit.hasExpired()) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            }
+            seen.append(QStringLiteral("end ") + type);
+        });
+        m_device->receive(Plain);
+        m_device->receive(List);
+        QTRY_COMPARE(seen.size(), 4);
+        QCOMPARE(seen.at(0).mid(6), seen.at(3).mid(4));
+        QCOMPARE(seen.at(1).mid(6), seen.at(2).mid(4));
+        QVERIFY(seen.at(0) != seen.at(1));
+    }
+
+    /// The device handles these events inside of receive(), because the flush of Qt dispatches them.
+    void aSeatThatGoesAwayBeforeTheRead()
+    {
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        s_server->finishDevices();
+        queueEvents();
+        QCOMPARE(m_device->mimeTypes(), QStringList({Plain, List}));
+        m_device->receive(Plain);
+        QTRY_COMPARE(received.count(), 1);
+        QCOMPARE(received.at(0), QVariantList({Plain, QByteArray()}));
+        settle();
+        QCOMPARE(received.count(), 1);
+    }
+
+    void aSlotKeepsItsTypesWithoutTheDevice()
+    {
+        QStringList seen;
+        connect(m_device.get(), &ClipboardDevice::selectionChanged, this, [this, &seen](const QStringList& types) {
+            m_device.reset();
+            seen = types;
+        });
+        s_server->copyFromAnotherClient({{Plain, "new"}});
+        QTRY_VERIFY(!m_device);
+        QCOMPARE(seen, QStringList{QString(Plain)});
+    }
+
+    void aSlotKeepsItsTypesInARead()
+    {
+        QStringList seen;
+        int changes = 0;
+        connect(m_device.get(), &ClipboardDevice::selectionChanged, this,
+                [this, &seen, &changes](const QStringList& types) {
+                    if (++changes > 1) {
+                        return;
+                    }
+                    // The flush of the read brings the next selection to the device, in this slot.
+                    s_server->copyFromAnotherClient({{QStringLiteral("text/html"), "later"}});
+                    queueEvents();
+                    m_device->receive(Plain);
+                    seen = types;
+                });
+        s_server->copyFromAnotherClient({{Plain, "new"}});
+        QTRY_COMPARE(changes, 2);
+        QCOMPARE(seen, QStringList{QString(Plain)});
+    }
+
+    void aSlotDeletesTheDeviceBeforeTheRead()
+    {
+        connect(m_device.get(), &ClipboardDevice::selectionChanged, this, [this] {
+            m_device.reset();
+        });
+        s_server->copyFromAnotherClient({{Plain, "new"}});
+        queueEvents();
+        m_device->receive(Plain);
+        QTRY_VERIFY(!m_device);
+        QTRY_COMPARE(readerThreads(), QStringList());
+    }
+
+    void aSlotDeletesTheDeviceWithTheSeat_data()
+    {
+        QTest::addColumn<bool>("isFirstSignal");
+        QTest::newRow("selectionChanged") << true;
+        QTest::newRow("dataReceived") << false;
+    }
+
+    void aSlotDeletesTheDeviceWithTheSeat()
+    {
+        QFETCH(const bool, isFirstSignal);
+        int answers = 0;
+        connect(m_device.get(), &ClipboardDevice::selectionChanged, this, [this, isFirstSignal] {
+            if (isFirstSignal) {
+                m_device.reset();
+            }
+        });
+        connect(m_device.get(), &ClipboardDevice::dataReceived, this, [this, &answers] {
+            ++answers;
+            m_device.reset();
+        });
+        std::array<int, 2> fds{-1, -1};
+        for (int& fd : fds) {
+            s_server->handOverNextRead();
+            m_device->receive(Plain);
+            QTRY_VERIFY((fd = s_server->handedOver()) >= 0);
+        }
+        s_server->finishDevices();
+        QTRY_VERIFY(!m_device);
+        settle();
+        QCOMPARE(answers, isFirstSignal ? 0 : 1);
+        for (const int fd : fds) {
+            ::close(fd);
+        }
+    }
+
+    /// The seat goes away in a read, and the read still has its answer.
+    void aSeatThatGoesAway()
+    {
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        s_server->handOverNextRead();
+        m_device->receive(Plain);
+        int fd = -1;
+        QTRY_VERIFY((fd = s_server->handedOver()) >= 0);
+        const auto close = qScopeGuard([fd] {
+            ::close(fd);
+        });
+        s_server->finishDevices();
+        QTRY_COMPARE(received.count(), 1);
+        QCOMPARE(received.at(0), QVariantList({Plain, QByteArray()}));
+        QCOMPARE(m_device->mimeTypes(), QStringList());
+        QTRY_COMPARE(readerThreads(), QStringList());
+        settle();
+        QCOMPARE(received.count(), 1);
+    }
+
+    void theThreadOfTheReads()
+    {
+        QTRY_COMPARE(readerThreads(), QStringList());
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        m_device->receive(Plain);
+        m_device->receive(List);
+        QTRY_COMPARE(received.count(), 2);
+        QTRY_COMPARE(readerThreads().size(), 1);
+        const QStringList threads = readerThreads();
+        // A signal of the program goes to another thread, but a fault in this one still reaches its handler.
+        QFile status(threads.first() + QStringLiteral("/status"));
+        QVERIFY(status.open(QIODevice::ReadOnly));
+        const QByteArray all = status.readAll();
+        const quint64 blocked = all.mid(all.indexOf("SigBlk:") + 7, 17).trimmed().toULongLong(nullptr, 16);
+        for (const int signal : {SIGINT, SIGTERM, SIGHUP, SIGCHLD, SIGUSR1, SIGALRM, SIGPIPE}) {
+            QVERIFY(blocked & (quint64(1) << (signal - 1)));
+        }
+        QVERIFY(!(blocked & (quint64(1) << (SIGSEGV - 1))));
+        // The thread of the test keeps its own signals.
+        sigset_t own;
+        pthread_sigmask(SIG_BLOCK, nullptr, &own);
+        QCOMPARE(sigismember(&own, SIGTERM), 0);
+    }
+
+    void noFileForTheRead()
+    {
+        tryWithout(RLIMIT_NOFILE);
+    }
+
+    void noThreadForTheRead()
+    {
+        rlimit before{};
+        QCOMPARE(::getrlimit(RLIMIT_NPROC, &before), 0);
+        rlimit none = before;
+        none.rlim_cur = 0;
+        QCOMPARE(::setrlimit(RLIMIT_NPROC, &none), 0);
+        pthread_t probe{};
+        const int refused = ::pthread_create(
+            &probe, nullptr,
+            [](void*) -> void* {
+                return nullptr;
+            },
+            nullptr);
+        QCOMPARE(::setrlimit(RLIMIT_NPROC, &before), 0);
+        if (refused == 0) {
+            ::pthread_join(probe, nullptr);
+            QSKIP("The system has no limit of threads for this user, for example for root.");
+        }
+        tryWithout(RLIMIT_NPROC);
+    }
+
     /// A program that does not expect a full pipe stops there, and its content comes cut.
     void aLargeContentOfASimpleProgram()
     {
@@ -604,6 +1126,9 @@ int main(int argc, char** argv)
     s_server = &server;
     qputenv("WAYLAND_SOCKET", QByteArray::number(fd));
     qputenv("QT_QPA_PLATFORM", "wayland");
+#ifdef TEST_QT_DATA_CONTROL
+    qputenv("QT_WAYLAND_USE_DATA_CONTROL", "1");
+#endif
     // The plugin of this build, and not one of the system.
     qputenv("QT_WAYLAND_SHELL_INTEGRATION", "phosphorwayland");
     QCoreApplication::addLibraryPath(QFileInfo(QStringLiteral(PHOSPHORWAYLAND_QPA_PLUGIN)).path()
