@@ -749,6 +749,56 @@ private Q_SLOTS:
         QVERIFY(log.registered.isEmpty());
     }
 
+    // A page takes the anchor of each part of it that goes. When the page closes, nothing calls it any more: QML closes
+    // the contexts of a page from its base type outward, so its functions no longer work when its parts close.
+    void aPartClosesWithItsPage_data()
+    {
+        QTest::addColumn<QByteArray>("part");
+        QTest::addColumn<QString>("anchor");
+        QTest::newRow("section") << QByteArray(
+            "ExtensionSlot { settingsApp: appController; pageId: \"good:general\"; slot: \"top\" }")
+                                 << QStringLiteral("extender:ok");
+        QTest::newRow("card") << QByteArray("SettingsCard { headerText: \"Card\"; searchAnchor: \"card\" }")
+                              << QStringLiteral("card");
+        QTest::newRow("row") << QByteArray("SettingsRow { title: \"Row\"; searchAnchor: \"row\" }")
+                             << QStringLiteral("row");
+    }
+    void aPartClosesWithItsPage()
+    {
+        QFETCH(const QByteArray, part);
+        QFETCH(const QString, anchor);
+        QTest::failOnWarning();
+        m_listed = {section(QStringLiteral("extender:ok"), QStringLiteral("Section.qml"))};
+        writeQml(QStringLiteral("BasePage.qml"),
+                 "import QtQuick\n"
+                 "import org.phosphor.control\n"
+                 "SettingsFlickable { default property alias parts: column.data; width: 400; height: 300;\n"
+                 "                    Column { id: column; width: parent.width } }\n");
+        writeQml(QStringLiteral("PartPage.qml"),
+                 "import QtQuick\n"
+                 "import org.phosphor.control\n"
+                 "BasePage { id: page; property bool isThere: true;\n"
+                 "           Loader { width: 300; active: page.isThere; sourceComponent: Component { "
+                     + part + " } } }\n");
+        QQmlEngine* const engine = makeEngine();
+        engine->rootContext()->setContextProperty(QStringLiteral("appController"), m_controller.get());
+        QQmlComponent component(engine, QUrl::fromLocalFile(qml(QStringLiteral("PartPage.qml"))));
+        m_root.reset(component.create());
+        QVERIFY2(m_root, qPrintable(component.errorString()));
+        QVERIFY(placeOnPage(m_root.get()));
+        const auto anchors = [this] {
+            return m_root->property("_searchAnchors").toMap().keys();
+        };
+        QTRY_COMPARE(anchors(), QStringList{anchor});
+
+        QVERIFY(m_root->setProperty("isThere", false));
+        QTRY_COMPARE(anchors(), QStringList());
+        QVERIFY(m_root->setProperty("isThere", true));
+        QTRY_COMPARE(anchors(), QStringList{anchor});
+
+        m_root.reset();
+    }
+
     void changingThePageOrSlotRereadsTheList()
     {
         m_listed = {section(QStringLiteral("extender:ok"), QStringLiteral("Section.qml"))};
