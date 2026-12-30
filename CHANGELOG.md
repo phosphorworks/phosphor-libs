@@ -26,6 +26,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-control: `ExtensionSlot`, `SettingsCard` and `SettingsRow` no longer call a function of a page that is already
+  closing. Before, QML wrote "attempted to evaluate a function in an invalid context" to the log.
 - phosphor-paths: `moveTreeContents()` moves each symbolic link as a link, also one to a directory or to nothing. The
   link keeps its target, or points to the moved one when the target is in the same tree.
 - phosphor-config: a save after a failed migration no longer marks the old settings file as current. Before, a program
