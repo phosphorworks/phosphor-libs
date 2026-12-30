@@ -223,6 +223,11 @@ target_link_libraries(test_foreigntoplevel
 add_dependencies(test_foreigntoplevel phosphorwayland-qpa)
 set_tests_properties(test_foreigntoplevel PROPERTIES TIMEOUT 60)
 
+# The read thread of ClipboardDevice. The library does not export it, so the test builds its source.
+phosphorwayland_add_test(test_clipboardpipereader)
+target_sources(test_clipboardpipereader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/clipboardpipereader.cpp)
+target_include_directories(test_clipboardpipereader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+
 # ClipboardDevice with the Wayland platform of Qt and the QPA plugin of this build against an in-process server, which
 # is the only clipboard of the test. The program sets QT_QPA_PLATFORM itself. One source file tests both protocols.
 phosphorwayland_test_server_protocol(ext-data-control-v1)
@@ -240,7 +245,10 @@ target_link_libraries(phosphorwayland_test_clipboard_server PUBLIC Wayland::Serv
 phosphorwayland_add_test(test_clipboarddevice)
 phosphorwayland_add_test(test_clipboarddevice_wlr test_clipboarddevice.cpp)
 target_compile_definitions(test_clipboarddevice_wlr PRIVATE TEST_WLR_DATA_CONTROL)
-foreach(_test test_clipboarddevice test_clipboarddevice_wlr)
+# With the switch of Qt that makes its clipboard use the wlr-data-control of the server.
+phosphorwayland_add_test(test_clipboarddevice_qt test_clipboarddevice.cpp)
+target_compile_definitions(test_clipboarddevice_qt PRIVATE TEST_WLR_DATA_CONTROL TEST_QT_DATA_CONTROL)
+foreach(_test test_clipboarddevice test_clipboarddevice_wlr test_clipboarddevice_qt)
     target_compile_definitions(${_test} PRIVATE
         PHOSPHORWAYLAND_QPA_PLUGIN="$<TARGET_FILE:phosphorwayland-qpa>")
     target_link_libraries(${_test}
