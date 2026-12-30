@@ -1171,18 +1171,23 @@ private Q_SLOTS:
                                              {QStringLiteral("query"), QStringLiteral("play")}});
         }
         QVERIFY(server.listen(fixture.sockPath));
-        // One schema, and then nothing.
+        // One schema, and then nothing. The program ends when it asks the next connection, and not after a time: with
+        // one, a slow machine could reach the time limit of runCli() first. A wait for each query would reach it too.
+        QProcess* program = nullptr;
         bool hangs = false;
-        server.onSchema = [&hangs](QLocalSocket* /*socket*/, const std::function<void()>& answer) {
-            if (!hangs) {
-                hangs = true;
+        server.onSchema = [&](QLocalSocket* /*socket*/, const std::function<void()>& answer) {
+            if (!std::exchange(hangs, true)) {
                 answer();
+            } else if (server.connections == 2) {
+                program->terminate();
             }
         };
-        const Result result =
-            runCli(words("subscribe a.* --initial --reconnect --timeout 8"), fixture.sockPath, fixture.dir.path());
-        QCOMPARE(result.exitCode, 4);
-        QVERIFY2(server.connections >= 2, qPrintable(result.err));
+        const Result result = runCli(words("subscribe a.* --initial --reconnect"), fixture.sockPath, fixture.dir.path(),
+                                     [&program](QProcess& process) {
+                                         program = &process;
+                                     });
+        QVERIFY2(result.exitCode == 0, qPrintable(result.err));
+        QCOMPARE(server.connections, 2);
         QCOMPARE(result.err.count(QStringLiteral("timed out waiting for response")), 1);
         QCOMPARE(result.err.count(QStringLiteral("no answer to the query of")), 1);
     }
