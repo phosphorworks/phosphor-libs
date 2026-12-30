@@ -31,6 +31,8 @@ Window {
     property int blocks: 0
     property bool known: false
     property alias field: field
+    readonly property bool tipVisible: field !== null && field.ToolTip.toolTip.opened
+    readonly property string tipText: field !== null ? field.ToolTip.toolTip.text : ""
     property QtObject others: QtObject {
         function canonical(chord) { return chord === "Meta+X" ? "" : chord; }
         function conflict(chord, selfKey) {
@@ -159,6 +161,20 @@ private Q_SLOTS:
         m_field->setProperty("conflictKey", QStringLiteral("terminal"));
         QTest::keyClick(m_window, Qt::Key_T, Qt::MetaModifier);
         QCOMPARE(stored(), QStringLiteral("Meta+T"));
+    }
+
+    void theTipShowsTheMessage()
+    {
+        // Nothing can stop the other shortcuts here, so the field says so when it starts to record.
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_VERIFY(m_window->property("tipVisible").toBool());
+        QCOMPARE(m_window->property("tipText").toString(),
+                 QStringLiteral("Shortcuts already in use elsewhere cannot be recorded here."));
+        QTest::keyClick(m_window, Qt::Key_Y);
+        QCOMPARE(m_window->property("tipText").toString(),
+                 QStringLiteral("A global shortcut needs a modifier key such as Meta or Ctrl."));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!m_window->property("tipVisible").toBool());
     }
 
     void theBlockEndsWithEachWayOut_data()

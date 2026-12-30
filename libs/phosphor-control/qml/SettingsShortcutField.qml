@@ -350,7 +350,8 @@ TextField {
     }
     Component.onDestruction: root._releaseBlock()
 
-    ToolTip.visible: (root.message !== "" && root.activeFocus) || (hovered && !capturing && tooltipText.length > 0)
+    // The text comes first: a tip that opens before it has the text stays empty.
+    ToolTip.visible: ToolTip.text !== "" && (root.message !== "" ? root.activeFocus : hovered && !capturing)
     ToolTip.text: root.message !== "" ? root.message : tooltipText
     ToolTip.delay: root.message !== "" ? 0 : 700
 
