@@ -12,6 +12,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-control: add shell APIs for design-language settings hosts. `ModuleHost` adds `setPlaceholderPageSource()`
+  and `placeholderPageUrl()` for custom placeholder pages, `moduleSummaries` and `moduleSummariesChanged()`, a
+  `Q_INVOKABLE` `retryModule()` overload, `shortcutTable` (`ShortcutTableModel`), and `configFiles`
+  (`ConfigFileEntry`). `SidebarRows` adds a `controller` property and `navModel()` to build nested `NavList` trees with
+  subject headings and dirty or badge counts. `ModuleContext` and `ModulePrepareContext` add
+  `registerShortcutTableProvider()`, `registerConfigFile()`, and `updateConfigFileError()`. `ApplicationController` adds
+  `registerConfigFile()`, `updateConfigFileError()`, `removeConfigFiles()`, `removeConfigFilesForOwner()`,
+  `configFiles()`, and `configFilesData()`. ([workspace#55](https://github.com/phosphorworks/workspace/issues/55))
 - phosphor-surfaces: add shared `QRhi` device-loss recovery to `SurfaceManager`. It detects device loss from window
   scene-graph signals and `notifyGraphicsDeviceLost()`. It emits `sharedGraphicsDeviceAboutToReset()` before
   teardown, recreates the shared `QRhi` with bounded exponential backoff, and reattaches surviving windows. It then
@@ -210,6 +218,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- **Breaking:** phosphor-control: `ApplicationController`, `ModuleHost`, `ModuleContext`, `ModulePrepareContext`, and
+  `SidebarRows` add private fields for shell module summaries, config files, shortcut tables, and `navModel()`. This
+  changes their object layouts, so consumers of `PhosphorControl` must rebuild.
+  ([workspace#55](https://github.com/phosphorworks/workspace/issues/55))
 - **Breaking:** phosphor-surfaces: `SurfaceManagerConfig` adds `deviceLossMaxAttempts`,
   `deviceLossInitialBackoffMs` and `deviceLossMaxBackoffMs`. This changes the struct layout, so consumers of
   `PhosphorSurfaces` must rebuild. ([workspace#306](https://github.com/phosphorworks/workspace/issues/306))

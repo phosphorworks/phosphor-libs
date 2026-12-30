@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include "PhosphorControl/ConfigFileEntry.h"
 #include "PhosphorControl/ModuleMetadata.h"
 #include "PhosphorControl/ModuleReleaseNotes.h"
 #include "PhosphorControl/ShortcutReference.h"
+#include "PhosphorControl/ShortcutTable.h"
 #include "phosphorcontrol_export.h"
 
 #include <QHash>
@@ -247,6 +249,32 @@ public:
     /// a QObject living in another thread.
     bool registerShortcutReferenceProvider(IShortcutReferenceProvider* provider);
 
+    /// Contribute a dynamic provider of editable keyboard shortcut table rows
+    /// to ModuleHost::shortcutTable(). Refused, and recorded as a module error,
+    /// for a null provider, one registered twice, or one that is a QObject
+    /// living in another thread.
+    bool registerShortcutTableProvider(IShortcutTableProvider* provider);
+    /// registerShortcutTableProvider(), with @p notifier to announce staged or
+    /// reloaded shortcut changes. Refused, and recorded as a module error, for
+    /// the reasons above, a null notifier, or a notifier living in another
+    /// thread.
+    bool registerShortcutTableProvider(IShortcutTableProvider* provider, ShortcutTableProviderNotifier* notifier);
+
+    /// Register a configuration file owned by this module so the settings
+    /// shell can display its path and any read or parse error
+    /// (ModuleHost::configFiles). Empty `ownerId` and `ownerName` default to
+    /// this module's id and display name. Refused, and recorded as a module
+    /// error, for a non-empty `ownerId` that does not match this module's id,
+    /// a non-absolute, resource, or directory `filePath`, a path with control
+    /// characters, or a duplicate `filePath` in this registration.
+    bool registerConfigFile(const ConfigFileEntry& entry);
+
+    /// Update the error message for a configuration file registered by this
+    /// module during this registration or an earlier prepare phase. Passing an
+    /// empty @p error clears `hasError`. Refused, and recorded as a module
+    /// error, when @p filePath is not registered for this module.
+    bool updateConfigFileError(const QString& filePath, const QString& error);
+
     /// Contribute a release notes source for ModuleReleaseNotes aggregation.
     /// One per module. Refused, and recorded as a module error, for a second
     /// source, an invalid or empty `releaseFilePath`, or an invalid
@@ -323,7 +351,8 @@ public:
 private:
     friend class ModuleHost;
     friend class ModulePrepareContext;
-    ModuleContext(ModuleHost* host, const ModuleMetadata& metadata);
+    ModuleContext(ModuleHost* host, const ModuleMetadata& metadata,
+                  const QList<ConfigFileEntry>* pendingPrepareConfigFiles = nullptr);
 
     struct PageRegistration
     {
@@ -387,10 +416,29 @@ private:
         bool isObject = false;
     };
 
+    struct ShortcutTableProviderRegistration
+    {
+        IShortcutTableProvider* provider = nullptr;
+        QPointer<QObject> object;
+        bool isObject = false;
+        QPointer<ShortcutTableProviderNotifier> notifier;
+        bool hasNotifier = false;
+    };
+
     static bool recordHeaderControl(const QUrl& qmlSource, QObject* object, int order,
                                     QList<HeaderControlRegistration>& out, QStringList& errors);
     static bool recordShortcutProvider(IShortcutReferenceProvider* provider, QList<ShortcutProviderRegistration>& out,
                                        QStringList& errors);
+    static bool recordShortcutTableProvider(IShortcutTableProvider* provider, ShortcutTableProviderNotifier* notifier,
+                                            bool hasNotifier, QList<ShortcutTableProviderRegistration>& out,
+                                            QStringList& errors);
+    static bool recordConfigFile(const ModuleMetadata& metadata, const ConfigFileEntry& entry,
+                                 QList<ConfigFileEntry>& out, QStringList& errors);
+    static bool recordConfigFileErrorUpdate(const ModuleHost* host, const ModuleMetadata& metadata,
+                                            const QString& filePath, const QString& error,
+                                            QList<ConfigFileEntry>& entries,
+                                            const QList<ConfigFileEntry>* pendingPrepareConfigFiles,
+                                            QList<QPair<QString, QString>>& updates, QStringList& errors);
     static PhosphorConfig::IBackend* openConfigBackend(ModuleHost* host, const QString& path,
                                                        const ConfigBackendFactory& create, QStringList& errors);
 
@@ -402,6 +450,7 @@ private:
 
     ModuleHost* m_host;
     const ModuleMetadata& m_metadata;
+    const QList<ConfigFileEntry>* m_pendingPrepareConfigFiles = nullptr;
     QList<PageRegistration> m_pages;
     QList<ExtensionRegistration> m_extensions;
     QSet<QString> m_registeredPages;
@@ -424,6 +473,9 @@ private:
     QList<ShortcutProviderRegistration> m_shortcutProviders;
     std::optional<ReleaseNotesSource> m_releaseNotes;
     QStringList m_errors;
+    QList<ShortcutTableProviderRegistration> m_shortcutTableProviders;
+    QList<ConfigFileEntry> m_configFiles;
+    QList<QPair<QString, QString>> m_configFileErrorUpdates;
 };
 
 /// What the host hands a module during the pre-load prepare phase
@@ -460,6 +512,10 @@ public:
     bool registerPageAliases(const QHash<QString, QString>& aliases);
     bool registerShortcutReference(const ShortcutReferenceEntry& entry);
     bool registerShortcutReferenceProvider(IShortcutReferenceProvider* provider);
+    bool registerShortcutTableProvider(IShortcutTableProvider* provider);
+    bool registerShortcutTableProvider(IShortcutTableProvider* provider, ShortcutTableProviderNotifier* notifier);
+    bool registerConfigFile(const ConfigFileEntry& entry);
+    bool updateConfigFileError(const QString& filePath, const QString& error);
     bool registerReleaseNotes(const ReleaseNotesSource& source);
     bool registerNotice(Notice* notice);
     PhosphorConfig::IBackend* configBackend(const QString& path, const ConfigBackendFactory& create);
@@ -482,6 +538,9 @@ private:
     std::optional<ReleaseNotesSource> m_releaseNotes;
     QList<QPointer<Notice>> m_notices;
     QStringList m_errors;
+    QList<ModuleContext::ShortcutTableProviderRegistration> m_shortcutTableProviders;
+    QList<ConfigFileEntry> m_configFiles;
+    QList<QPair<QString, QString>> m_configFileErrorUpdates;
 };
 
 } // namespace PhosphorControl

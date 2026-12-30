@@ -151,7 +151,10 @@ set(phosphorcontrol_public_HDRS
     include/PhosphorControl/ISearchProvider.h
     include/PhosphorControl/SearchController.h
     include/PhosphorControl/ShortcutReference.h
+    include/PhosphorControl/ShortcutTable.h
+    include/PhosphorControl/ShortcutTableModel.h
     include/PhosphorControl/SidebarRows.h
+    include/PhosphorControl/ConfigFileEntry.h
     include/PhosphorControl/ControlModule.h
     include/PhosphorControl/ModuleMetadata.h
     include/PhosphorControl/ModuleContext.h
@@ -181,6 +184,7 @@ set(phosphorcontrol_SRCS
     src/dbusbridge.cpp
     src/searchranker.cpp
     src/searchcontroller.cpp
+    src/shortcuttablemodel.cpp
     src/sidebarrows.cpp
     src/modulemetadata.cpp
     src/modulecontext.cpp

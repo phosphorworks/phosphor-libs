@@ -71,6 +71,8 @@ phosphorcontrol_add_test(test_localized_context)
 phosphorcontrol_add_test(test_dbus_bridge)
 phosphorcontrol_add_test(test_search_ranker)
 phosphorcontrol_add_test(test_search_controller)
+phosphorcontrol_add_test(test_shortcut_table_model)
+phosphorcontrol_add_test(test_config_files)
 phosphorcontrol_add_test(test_sidebar_rows)
 phosphorcontrol_add_test(test_config_page_controller)
 # Parses metadata only, so it needs no fixture module.
@@ -652,8 +654,17 @@ phosphorcontrol_add_fake_module(tabextb MODE 0 METADATA [=[{
                       "Name": "Mode Tie", "Icon": "view-columns", "Order": 10 },
                     { "Id": "size-and-position", "Target": "tabtarget:screens", "Slot": "tabs",
                       "Name": "Size and position", "Icon": "transform-scale", "Order": 10 } ] }]=])
+# Shell API fixtures: editable shortcut table + config file registration (load and prepare).
+phosphorcontrol_add_fake_module(shell_a MODE 80 METADATA [=[{
+    "Id": "shell_a", "ApiVersion": 1, "Name": "Shell A", "Version": "1.2.3", "Order": 10,
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
+phosphorcontrol_add_fake_module(shell_b MODE 81 METADATA [=[{
+    "Id": "shell_b", "ApiVersion": 1, "Name": "Shell B", "Version": "2.0.0", "Order": 20,
+    "Prepare": true, "PrepareOrder": 10,
+    "Pages": [ { "Id": "general", "Name": "General" } ] }]=])
 
 phosphorcontrol_add_test(test_module_host)
+phosphorcontrol_add_test(test_module_host_shell_api)
 # Its page controller stub is simple_page.h, which declares Q_OBJECT in a
 # header: AUTOMOC runs moc on it only when it is one of the target's sources.
 target_sources(test_module_host PRIVATE simple_page.h)
@@ -723,7 +734,7 @@ if(KF6Kirigami_FOUND)
 else()
     message(STATUS "phosphor-control: KF6 Kirigami not found, so its QML tests are not built")
 endif()
-foreach(test test_module_host test_module_release_notes test_module_test_host test_tab_extension_model)
+foreach(test test_config_files test_module_host test_module_host_shell_api test_module_release_notes test_module_test_host test_tab_extension_model)
     target_compile_definitions(${test} PRIVATE
         PHOSPHOR_CONTROL_FIXTURE_DIR="${PHOSPHOR_CONTROL_FIXTURE_DIR}"
         PHOSPHOR_CONTROL_STAGING_DIR="${PHOSPHOR_CONTROL_STAGING_DIR}")

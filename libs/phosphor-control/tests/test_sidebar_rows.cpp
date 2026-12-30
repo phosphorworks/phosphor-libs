@@ -16,10 +16,12 @@
 
 #include <QSignalSpy>
 
+#include <PhosphorControl/ApplicationController.h>
 #include <PhosphorControl/PageController.h>
 #include <PhosphorControl/PageRegistry.h>
 #include <PhosphorControl/SidebarRows.h>
 
+using PhosphorControl::ApplicationController;
 using PhosphorControl::PageController;
 using PhosphorControl::PageRegistry;
 using PhosphorControl::SidebarRows;
@@ -37,7 +39,15 @@ public:
     }
     bool isDirty() const override
     {
-        return false;
+        return m_dirty;
+    }
+    void setDirty(bool dirty)
+    {
+        if (m_dirty == dirty) {
+            return;
+        }
+        m_dirty = dirty;
+        Q_EMIT dirtyChanged();
     }
     void apply() override
     {
@@ -45,6 +55,9 @@ public:
     void discard() override
     {
     }
+
+private:
+    bool m_dirty = false;
 };
 
 using PV = PageRegistry::PageVisibility;
@@ -782,14 +795,235 @@ private Q_SLOTS:
         // already begun returning an empty list. This spy is the only thing
         // in the suite that would fail if the relay connection were removed.
         QSignalSpy relaySpy(&rows, &SidebarRows::registryChanged);
+        PageRegistry* observedDuringDestroyed = reg;
+        connect(&rows, &SidebarRows::registryChanged, &rows, [&]() {
+            observedDuringDestroyed = rows.registry();
+        });
         delete reg;
         QCOMPARE(relaySpy.count(), 1);
+        QCOMPARE(observedDuringDestroyed, nullptr);
 
         QCOMPARE(rows.registry(), nullptr);
         QVERIFY(rows.build(false, QString(), QString(), {}, {}).isEmpty());
         QVERIFY(rows.build(true, QString(), QString(), {}, {}).isEmpty());
         QVERIFY(rows.flatPageData(QStringLiteral("a"), {}).isEmpty());
         QCOMPARE(rows.resolveDrillScope(QStringLiteral("a")), QString());
+    }
+
+    void survivesAControllerDestroyedWhileStillAssigned()
+    {
+        SidebarRows rows;
+        auto* app = new ApplicationController;
+        rows.setController(app);
+        QCOMPARE(rows.controller(), app);
+
+        QSignalSpy relaySpy(&rows, &SidebarRows::controllerChanged);
+        ApplicationController* observedDuringDestroyed = app;
+        connect(&rows, &SidebarRows::controllerChanged, &rows, [&]() {
+            observedDuringDestroyed = rows.controller();
+        });
+        delete app;
+        QCOMPARE(relaySpy.count(), 1);
+        QCOMPARE(observedDuringDestroyed, nullptr);
+        QCOMPARE(rows.controller(), nullptr);
+        QVERIFY(rows.navModel().isEmpty());
+    }
+
+    void navModelConvertsCategoryHeadingsDrillParentsAndCounts()
+    {
+        ApplicationController app;
+        PageRegistry* r = app.registry();
+
+        auto* catWin = new StubPage(QStringLiteral("@category/window"), &app);
+        auto* snapping = new StubPage(QStringLiteral("snapping"), &app);
+        auto* snapGen = new StubPage(QStringLiteral("snapping/general"), &app);
+        auto* snapZones = new StubPage(QStringLiteral("snapping/zones"), &app);
+        auto* tiling = new StubPage(QStringLiteral("tiling"), &app);
+        auto* catAdv = new StubPage(QStringLiteral("@category/advanced"), &app);
+        auto* advPage = new StubPage(QStringLiteral("adv-only"), &app);
+        auto* catSys = new StubPage(QStringLiteral("@category/system"), &app);
+        auto* about = new StubPage(QStringLiteral("about"), &app);
+
+        app.registerPage(catWin, {}, QStringLiteral("Window Management"), QUrl(), {}, /*isCollapsible=*/true);
+        app.registerPage(snapping, QStringLiteral("@category/window"), QStringLiteral("Snapping"), QUrl(),
+                         QStringLiteral("icon-snap"));
+        app.registerPage(snapGen, QStringLiteral("snapping"), QStringLiteral("General"),
+                         QUrl(QStringLiteral("qrc:/SnapGen.qml")), QStringLiteral("icon-gen"));
+        app.registerPage(snapZones, QStringLiteral("snapping"), QStringLiteral("Zones"),
+                         QUrl(QStringLiteral("qrc:/SnapZones.qml")), QStringLiteral("icon-zones"), false, false,
+                         PV::AdvancedOnly);
+        app.registerPage(tiling, QStringLiteral("@category/window"), QStringLiteral("Tiling"),
+                         QUrl(QStringLiteral("qrc:/Tiling.qml")), QStringLiteral("icon-tile"), false,
+                         /*hasDividerAfter=*/true);
+        app.registerPage(catAdv, {}, QStringLiteral("Advanced"), QUrl(), {}, /*isCollapsible=*/true);
+        app.registerPage(advPage, QStringLiteral("@category/advanced"), QStringLiteral("Hidden In Simple"),
+                         QUrl(QStringLiteral("qrc:/Adv.qml")), {}, false, false, PV::AdvancedOnly);
+        app.registerPage(catSys, {}, QStringLiteral("System"), QUrl(), {}, /*isCollapsible=*/true);
+        app.registerPage(about, QStringLiteral("@category/system"), QStringLiteral("About"),
+                         QUrl(QStringLiteral("qrc:/About.qml")), QStringLiteral("icon-about"));
+
+        snapZones->setDirty(true);
+
+        SidebarRows rows;
+        QSignalSpy ctrlSpy(&rows, &SidebarRows::controllerChanged);
+        rows.setController(&app);
+        QCOMPARE(ctrlSpy.count(), 1);
+        rows.setController(&app);
+        QCOMPARE(ctrlSpy.count(), 1);
+
+        const QVariantMap badges{{QStringLiteral("about"), 3}};
+        const QVariantList tree = rows.navModel(false, {}, badges);
+
+        // Expect: heading(Window Management), drill(snapping), leaf(tiling),
+        // heading(Advanced), leaf(adv-only), heading(System), leaf(about).
+        // Divider after tiling is trimmed because a heading immediately follows.
+        QCOMPARE(tree.size(), 7);
+        QVERIFY(tree.at(0).toMap().value(QStringLiteral("heading")).toBool());
+        QCOMPARE(tree.at(0).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Window Management"));
+
+        const QVariantMap snapRow = tree.at(1).toMap();
+        QVERIFY(!snapRow.contains(QStringLiteral("id")));
+        QCOMPARE(snapRow.value(QStringLiteral("text")).toString(), QStringLiteral("Snapping"));
+        QCOMPARE(snapRow.value(QStringLiteral("icon")).toString(), QStringLiteral("icon-snap"));
+        QVERIFY(snapRow.value(QStringLiteral("drill")).toBool());
+        QCOMPARE(snapRow.value(QStringLiteral("count")).toInt(), 1);
+        const QVariantList snapKids = snapRow.value(QStringLiteral("children")).toList();
+        QCOMPARE(snapKids.size(), 2);
+        QCOMPARE(snapKids.at(0).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("snapping/general"));
+        QCOMPARE(snapKids.at(0).toMap().value(QStringLiteral("count")).toInt(), 0);
+        QCOMPARE(snapKids.at(1).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("snapping/zones"));
+        QCOMPARE(snapKids.at(1).toMap().value(QStringLiteral("count")).toInt(), 1);
+
+        QCOMPARE(tree.at(2).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("tiling"));
+        QVERIFY(tree.at(3).toMap().value(QStringLiteral("heading")).toBool());
+        QCOMPARE(tree.at(3).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Advanced"));
+        QCOMPARE(tree.at(4).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("adv-only"));
+        QVERIFY(tree.at(5).toMap().value(QStringLiteral("heading")).toBool());
+        QCOMPARE(tree.at(5).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("System"));
+        const QVariantMap aboutRow = tree.at(6).toMap();
+        QCOMPARE(aboutRow.value(QStringLiteral("id")).toString(), QStringLiteral("about"));
+        QCOMPARE(aboutRow.value(QStringLiteral("count")).toInt(), 3);
+
+        // Simple mode hides snapZones and advPage:
+        // - "@category/advanced" heading disappears completely.
+        // - "snapping" collapses from a drill parent to a direct leaf targeting "snapping/general".
+        r->setShowAdvanced(false);
+        const QVariantList simpleTree = rows.navModel(false, {}, badges);
+        QCOMPARE(simpleTree.size(), 5);
+        QCOMPARE(simpleTree.at(0).toMap().value(QStringLiteral("text")).toString(),
+                 QStringLiteral("Window Management"));
+        const QVariantMap collapsedSnap = simpleTree.at(1).toMap();
+        QCOMPARE(collapsedSnap.value(QStringLiteral("id")).toString(), QStringLiteral("snapping/general"));
+        QCOMPARE(collapsedSnap.value(QStringLiteral("text")).toString(), QStringLiteral("Snapping"));
+        QVERIFY(!collapsedSnap.contains(QStringLiteral("drill")));
+        QVERIFY(!collapsedSnap.contains(QStringLiteral("children")));
+        QCOMPARE(simpleTree.at(2).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("tiling"));
+        QCOMPARE(simpleTree.at(3).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("System"));
+        QCOMPARE(simpleTree.at(4).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("about"));
+    }
+
+    void navModelFlatModeAndAccordionCategories()
+    {
+        PageRegistry r;
+        QVERIFY(reg(r, QStringLiteral("@category/work"), {}, QStringLiteral("Workspace"), {}, /*collapsible=*/true));
+        QVERIFY(reg(r, QStringLiteral("mod"), QStringLiteral("@category/work"), QStringLiteral("Module"), {},
+                    /*collapsible=*/true));
+        QVERIFY(reg(r, QStringLiteral("mod:a"), QStringLiteral("mod"), QStringLiteral("Alpha"),
+                    QStringLiteral("qrc:/A.qml")));
+        QVERIFY(reg(r, QStringLiteral("mod:b"), QStringLiteral("mod"), QStringLiteral("Beta"),
+                    QStringLiteral("qrc:/B.qml")));
+        QVERIFY(reg(r, QStringLiteral("drill"), QStringLiteral("@category/work"), QStringLiteral("Drill"), {},
+                    /*collapsible=*/false));
+        QVERIFY(reg(r, QStringLiteral("drill:1"), QStringLiteral("drill"), QStringLiteral("One"),
+                    QStringLiteral("qrc:/1.qml")));
+        QVERIFY(reg(r, QStringLiteral("drill:2"), QStringLiteral("drill"), QStringLiteral("Two"),
+                    QStringLiteral("qrc:/2.qml")));
+
+        SidebarRows rows;
+        rows.setRegistry(&r);
+
+        // Tree mode: collapsible "mod" with leaf-only children is an accordion (no drill: true),
+        // while non-collapsible "drill" has drill: true.
+        const QVariantList tree = rows.navModel(false);
+        QCOMPARE(tree.size(), 3);
+        QVERIFY(tree.at(0).toMap().value(QStringLiteral("heading")).toBool());
+        const QVariantMap modRow = tree.at(1).toMap();
+        QCOMPARE(modRow.value(QStringLiteral("id")).toString(), QStringLiteral("mod"));
+        QVERIFY(!modRow.value(QStringLiteral("drill")).toBool());
+        QCOMPARE(modRow.value(QStringLiteral("children")).toList().size(), 2);
+        const QVariantMap drillRow = tree.at(2).toMap();
+        QVERIFY(!drillRow.contains(QStringLiteral("id")));
+        QVERIFY(drillRow.value(QStringLiteral("drill")).toBool());
+
+        // Flat mode: collapsible "mod" dissolves, "drill" becomes a non-drill category,
+        // and flatTitleOverrides applies.
+        const QVariantMap overrides{{QStringLiteral("mod:a"), QStringLiteral("Custom Alpha")},
+                                    {QStringLiteral("drill:1"), QStringLiteral("Custom One")}};
+        const QVariantList flat = rows.navModel(true, overrides);
+        QCOMPARE(flat.size(), 4);
+        QVERIFY(flat.at(0).toMap().value(QStringLiteral("heading")).toBool());
+        QCOMPARE(flat.at(1).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("mod:a"));
+        QCOMPARE(flat.at(1).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Custom Alpha"));
+        QCOMPARE(flat.at(2).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("mod:b"));
+        const QVariantMap flatDrill = flat.at(3).toMap();
+        QCOMPARE(flatDrill.value(QStringLiteral("id")).toString(), QStringLiteral("drill"));
+        QVERIFY(!flatDrill.value(QStringLiteral("drill")).toBool());
+        const QVariantList flatDrillKids = flatDrill.value(QStringLiteral("children")).toList();
+        QCOMPARE(flatDrillKids.size(), 2);
+        QCOMPARE(flatDrillKids.at(0).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Custom One"));
+    }
+
+    void navModelOmitsIdForVirtualDrillParentAndIncludesIdForNavigableDrillParent()
+    {
+        PageRegistry r;
+        QVERIFY(reg(r, QStringLiteral("virtual-drill"), {}, QStringLiteral("Virtual Drill"), {},
+                    /*collapsible=*/false));
+        QVERIFY(reg(r, QStringLiteral("virtual-drill/a"), QStringLiteral("virtual-drill"), QStringLiteral("A"),
+                    QStringLiteral("qrc:/A.qml")));
+        QVERIFY(reg(r, QStringLiteral("virtual-drill/b"), QStringLiteral("virtual-drill"), QStringLiteral("B"),
+                    QStringLiteral("qrc:/B.qml")));
+
+        QVERIFY(reg(r, QStringLiteral("nav-drill"), {}, QStringLiteral("Navigable Drill"),
+                    QStringLiteral("qrc:/Parent.qml"), /*collapsible=*/false));
+        QVERIFY(reg(r, QStringLiteral("nav-drill/c"), QStringLiteral("nav-drill"), QStringLiteral("C"),
+                    QStringLiteral("qrc:/C.qml")));
+        QVERIFY(reg(r, QStringLiteral("nav-drill/d"), QStringLiteral("nav-drill"), QStringLiteral("D"),
+                    QStringLiteral("qrc:/D.qml")));
+
+        SidebarRows rows;
+        rows.setRegistry(&r);
+
+        const QVariantList tree = rows.navModel(false);
+        QCOMPARE(tree.size(), 2);
+
+        const QVariantMap virtualRow = tree.at(0).toMap();
+        QVERIFY(!virtualRow.contains(QStringLiteral("id")));
+        QCOMPARE(virtualRow.value(QStringLiteral("text")).toString(), QStringLiteral("Virtual Drill"));
+        QVERIFY(virtualRow.value(QStringLiteral("drill")).toBool());
+        QCOMPARE(virtualRow.value(QStringLiteral("children")).toList().size(), 2);
+
+        const QVariantMap navigableRow = tree.at(1).toMap();
+        QVERIFY(navigableRow.contains(QStringLiteral("id")));
+        QCOMPARE(navigableRow.value(QStringLiteral("id")).toString(), QStringLiteral("nav-drill"));
+        QCOMPARE(navigableRow.value(QStringLiteral("text")).toString(), QStringLiteral("Navigable Drill"));
+        QVERIFY(navigableRow.value(QStringLiteral("drill")).toBool());
+        QCOMPARE(navigableRow.value(QStringLiteral("children")).toList().size(), 2);
+    }
+
+    void navModelSurvivesDestroyedController()
+    {
+        SidebarRows rows;
+        auto* app = new ApplicationController;
+        auto* page = new StubPage(QStringLiteral("home"), app);
+        app->registerPage(page, {}, QStringLiteral("Home"), QUrl(QStringLiteral("qrc:/H.qml")));
+        rows.setController(app);
+        QCOMPARE(rows.navModel().size(), 1);
+
+        QSignalSpy spy(&rows, &SidebarRows::controllerChanged);
+        delete app;
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(rows.controller(), nullptr);
+        QVERIFY(rows.navModel().isEmpty());
     }
 };
 
