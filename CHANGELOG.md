@@ -26,6 +26,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-wayland: a program that pastes from a `ClipboardDevice` and stops early no longer ends the program of the
+  device with SIGPIPE.
+  ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))
 - phosphor-control: `ExtensionSlot`, `SettingsCard` and `SettingsRow` no longer call a function of a page that is already
   closing. Before, QML wrote "attempted to evaluate a function in an invalid context" to the log.
 - phosphor-paths: `moveTreeContents()` moves each symbolic link as a link, also one to a directory or to nothing. The
