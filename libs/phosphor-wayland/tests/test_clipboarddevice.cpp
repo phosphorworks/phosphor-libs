@@ -567,6 +567,17 @@ private Q_SLOTS:
         QTRY_COMPARE(received.count(), 2);
         QCOMPARE(received.at(1), QVariantList({Plain, QByteArray("words")}));
     }
+
+    /// A program that does not expect a full pipe stops there, and its content comes cut.
+    void aLargeContentOfASimpleProgram()
+    {
+        s_server->copyFromAnotherClient({{Png, QByteArray(Large, 'a')}});
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList(Png));
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        m_device->receive(Png);
+        QTRY_COMPARE(received.count(), 1);
+        QCOMPARE(received.at(0).at(1).toByteArray().size(), Large);
+    }
 };
 
 int main(int argc, char** argv)
