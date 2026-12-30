@@ -129,7 +129,8 @@ public:
     void captureEvacuees(OutputId outputId, const QString& screenId);
 
     /// Defer a window crossing until the current screen change finishes settling.
-    /// Repeated crossings keep the original @p oldScreenId.
+    /// Repeated crossings keep the original @p oldScreenId. Calls for a window with an active noteUserOutputMove()
+    /// entry do nothing.
     void deferCrossing(WindowId windowId, const QString& oldScreenId);
 
     [[nodiscard]] bool crossingAwaitsSettle(WindowId windowId) const;
@@ -162,6 +163,23 @@ public:
     /// the name of the output, which the settle rows give as its uuid.
     void noteParkDropped(const QString& stableWindowId, const QString& outputScreenId);
 
+    /// Record the pre-order output state of @p windowId before a user output-move order runs during a screen change.
+    /// Repeated calls during the same screen change keep the first pre-order state.
+    /// buildSettleRows() evaluates @p windowId from this state against the live outputs, and onReplayCrossing() skips
+    /// it so the host completes the move after onScreenChangeFinished().
+    void noteUserOutputMove(WindowId windowId);
+
+    /// Remove a recorded pre-order output state for @p windowId when a later user order supersedes the move.
+    void clearUserOutputMove(WindowId windowId);
+
+    /// Mark @p windowId as touched by a user placement order during the current screen change, so buildSettleRows()
+    /// reports kwinOnly as false. While an active noteUserOutputMove() entry exists for @p windowId, its recorded
+    /// touched state freezes kwinOnly until clearUserOutputMove() removes that entry.
+    void noteUserTouched(WindowId windowId);
+
+    /// Drop a deferred crossing for @p windowId, for example after an engine placement already moved the window.
+    void clearDeferredCrossing(WindowId windowId);
+
 private:
     struct BaselineEntry
     {
@@ -182,6 +200,17 @@ private:
         bool fullscreen = false;
         bool classified = false;
         std::uint64_t change = 0; ///< the screen change that made the record
+    };
+
+    struct PreUserMoveEntry
+    {
+        OutputId outputId;
+        QString screenId;
+        QRect frame;
+        QVector<QString> desktops;
+        int maximizeMode = 0;
+        bool fullscreen = false;
+        bool touched = false;
     };
 
     [[nodiscard]] bool isReady() const;
@@ -210,13 +239,15 @@ private:
     int m_settlesInFlight = 0;
     std::uint64_t m_generation = 0;
     std::uint64_t m_change = 0; ///< counts the screen changes, see takeBaseline()
+    std::uint64_t m_nextSettleId = 0;
 
     QHash<WindowId, BaselineEntry> m_baseline;
     QSet<WindowId> m_touchedInDebounce;
     QHash<WindowId, QHash<QString, EvacueeRecord>> m_evacuees; ///< window -> (physicalScreenKey -> record)
     QHash<WindowId, QString> m_deferredCrossings; ///< window -> first oldScreenId
-    QHash<WindowId, int> m_settleCrossings; ///< window -> in-flight settle refcount
+    QHash<WindowId, QVector<std::uint64_t>> m_settleCrossings; ///< window -> in-flight settle ids
     QHash<WindowId, QString> m_heldDragCrossings; ///< window -> drag startScreenId
+    QHash<WindowId, PreUserMoveEntry> m_userOutputMoves; ///< window -> state before a user output move
     std::unique_ptr<QObject> m_replyGuard;
 };
 
