@@ -323,6 +323,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-wayland: a slot can delete a `ClipboardDevice` also when its seat goes away. The types of
+  `selectionChanged()` stay as they are for the whole slot, also when it deletes the device or starts a read. Before,
+  both used memory that was already free.
+  ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))
+- phosphor-wayland: `ClipboardDevice` reads in a thread of its own. Before, a program that owned the clipboard through
+  Qt and also read it with this device stopped at content above the size of a pipe, usually 64 KiB. With Qt 6.11 it
+  waited forever. With Qt 6.12 it waited 5 seconds, and the content came cut.
+  ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))
 - phosphor-wayland: a program that an app starts no longer inherits the `QT_WAYLAND_SHELL_INTEGRATION` that
   `registerLayerShellPlugin()` set. Another Qt program did not find the plugin, and stopped or fell back to X11. The
   library now restores the value of the session before the `QGuiApplication` constructor returns. A call after that
