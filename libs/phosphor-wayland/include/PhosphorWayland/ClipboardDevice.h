@@ -8,8 +8,10 @@
 #include <QByteArray>
 #include <QMap>
 #include <QObject>
+#include <QString>
 #include <QStringList>
 
+#include <expected>
 #include <memory>
 
 namespace PhosphorWayland {
@@ -31,8 +33,8 @@ namespace PhosphorWayland {
  *
  * Threading: every method MUST be called from the GUI thread.
  *
- * Reads are asynchronous: `receive()` returns immediately and the bytes arrive
- * later via `dataReceived()`. A thread of the device reads the pipe, from the
+ * Reads are asynchronous: `read()` and `receive()` return immediately and the bytes
+ * arrive later via `readFinished()` and `dataReceived()`. A thread of the device reads the pipe, from the
  * first read on, so a large or slow producer never blocks the UI. That is also
  * so when this program owns the clipboard through Qt, which writes its content in
  * the GUI thread.
@@ -65,12 +67,41 @@ public:
     /// change of the selection does not stop a read: its answer still comes, with
     /// the old content or with none. Two reads of the same type at one time cannot
     /// be told apart, because the answer has only the type and can come in another
-    /// order. Wait for the first answer before you ask again.
+    /// order. Use `read()` for this, or wait for the first answer.
     void receive(const QString& mimeType);
+
+    /// Asynchronously read the current clipboard selection as @p mimeType. The result
+    /// arrives via `readFinished()` with the id that this function returns. The ids of
+    /// a device are not zero and never repeat. Without a read it returns the reason,
+    /// one short English sentence for the log.
+    ///
+    /// A content with more than @p maxBytes ends the read as a failure. A limit above
+    /// 100 MiB counts as 100 MiB, and one below zero gives no read.
+    ///
+    /// Each started read gets one `readFinished()` in the GUI thread, never before this
+    /// function returns, unless `cancelRead()` or the end of the device comes first. A
+    /// change of the selection does not stop it. The other program can also wait
+    /// forever in the middle of its content, and only `cancelRead()` ends such a read.
+    [[nodiscard]] std::expected<quint64, QString> read(const QString& mimeType, qint64 maxBytes);
+
+    /// End the read @p id. After this call it gets no `readFinished()`, also when its
+    /// content was already there. The other program then finds that nobody reads. An
+    /// id with no running read does nothing.
+    void cancelRead(quint64 id);
+
+    /// True from `setSelection()` until the compositor tells that another client took
+    /// the clipboard, or until `clearSelection()` or the end of the seat. Another client can already have
+    /// taken it a moment ago.
+    [[nodiscard]] bool ownsSelection() const;
+
+    /// Clear the clipboard when it still has the selection of this device. The
+    /// selection of another client stays, also when it came a moment ago.
+    void clearSelection();
 
     /// Take ownership of the clipboard selection, offering @p data keyed by MIME
     /// type; when a client pastes, the bytes for the requested type are written.
-    /// Replaces any previous selection this device set. Pass at least one type.
+    /// Replaces any previous selection this device set, with no empty clipboard
+    /// between them. Pass at least one type.
     void setSelection(const QMap<QString, QByteArray>& data);
 
 Q_SIGNALS:
@@ -80,6 +111,13 @@ Q_SIGNALS:
 
     /// Asynchronous result of `receive()`. @p data is empty on failure.
     void dataReceived(const QString& mimeType, const QByteArray& data);
+
+    /// The end of the read @p id of `read()`. @p ok is false, and @p data is empty,
+    /// when the read failed, when the content was above the limit, or when the seat
+    /// went away. The protocol tells no fault of the other program: @p ok is also true
+    /// when that program stopped in the middle, or when the selection was already gone
+    /// and @p data is empty for that reason.
+    void readFinished(quint64 id, bool ok, const QByteArray& data);
 
 private:
     class Private;

@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-wayland: `ClipboardDevice::read()` reads the clipboard with an id and a size limit. `readFinished()` gives
+  the id back, so a caller can tell two contents of the same type apart. `cancelRead()` ends a read of a program that
+  never finishes. `ownsSelection()` tells if the clipboard still has the selection of the device, and
+  `clearSelection()` takes only that one away.
+  ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))
 - phosphor-control: add shell APIs for design-language settings hosts. `ModuleHost` adds `setPlaceholderPageSource()`
   and `placeholderPageUrl()` for custom placeholder pages, `moduleSummaries` and `moduleSummariesChanged()`, a
   `Q_INVOKABLE` `retryModule()` overload, `shortcutTable` (`ShortcutTableModel`), and `configFiles`
@@ -323,6 +328,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-wayland: a second `setSelection()` of a `ClipboardDevice` replaces the first one with no empty clipboard
+  between them. ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))
 - phosphor-wayland: a read of `ClipboardDevice` fails when the system gives the program no more files. Before, it could
   end the connection to the compositor, and Qt then ended the program.
   ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))

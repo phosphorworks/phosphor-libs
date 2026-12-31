@@ -41,8 +41,8 @@ public:
     };
 
     /// Starts the thread. Returns nullptr, with the reason in errno, when the system
-    /// gives no file or no thread. A pipe with more than @p maxBytes ends as TooLarge.
-    static std::unique_ptr<ClipboardPipeReader> create(qint64 maxBytes);
+    /// gives no file or no thread.
+    static std::unique_ptr<ClipboardPipeReader> create();
 
     /// Ends the thread and closes each pipe. It waits for no other program.
     ~ClipboardPipeReader();
@@ -57,7 +57,11 @@ public:
     }
 
     /// Reads @p fd, which must not block, and closes it. The result has the same @p id.
-    void add(quint64 id, int fd);
+    /// More than @p maxBytes end the read as TooLarge.
+    void add(quint64 id, int fd, qint64 maxBytes);
+
+    /// Closes the pipe of @p id, in the thread. A result that is already there stays.
+    void cancel(quint64 id);
 
     /// The next result. Each one makes resultFd() readable once, so take one for each time.
     std::optional<Result> takeResult();
@@ -67,17 +71,17 @@ private:
     {
         quint64 id = 0;
         int fd = -1;
+        qint64 maxBytes = 0;
         QByteArray data;
     };
 
-    explicit ClipboardPipeReader(qint64 maxBytes);
+    ClipboardPipeReader() = default;
 
     bool start();
     void run();
     bool readSome(Pipe& pipe);
     void finish(Pipe& pipe, End end, int error = 0);
 
-    const qint64 m_maxBytes;
     int m_wakeFd = -1;
     int m_resultFd = -1;
     pthread_t m_thread{};
@@ -87,6 +91,7 @@ private:
     std::mutex m_mutex;
     bool m_isStopping = false;
     std::vector<Pipe> m_added;
+    std::vector<quint64> m_canceled;
     std::deque<Result> m_results;
 };
 

@@ -54,20 +54,15 @@ sigset_t signalsOfTheProgram()
 
 } // namespace
 
-std::unique_ptr<ClipboardPipeReader> ClipboardPipeReader::create(qint64 maxBytes)
+std::unique_ptr<ClipboardPipeReader> ClipboardPipeReader::create()
 {
-    std::unique_ptr<ClipboardPipeReader> reader(new ClipboardPipeReader(maxBytes));
+    std::unique_ptr<ClipboardPipeReader> reader(new ClipboardPipeReader);
     if (!reader->start()) {
         const int error = errno;
         reader.reset();
         errno = error;
     }
     return reader;
-}
-
-ClipboardPipeReader::ClipboardPipeReader(qint64 maxBytes)
-    : m_maxBytes(maxBytes)
-{
 }
 
 ClipboardPipeReader::~ClipboardPipeReader()
@@ -119,11 +114,20 @@ bool ClipboardPipeReader::start()
     return true;
 }
 
-void ClipboardPipeReader::add(quint64 id, int fd)
+void ClipboardPipeReader::add(quint64 id, int fd, qint64 maxBytes)
 {
     {
         const std::scoped_lock lock(m_mutex);
-        m_added.push_back({id, fd, {}});
+        m_added.push_back({id, fd, maxBytes, {}});
+    }
+    addOne(m_wakeFd);
+}
+
+void ClipboardPipeReader::cancel(quint64 id)
+{
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_canceled.push_back(id);
     }
     addOne(m_wakeFd);
 }
@@ -178,6 +182,17 @@ void ClipboardPipeReader::run()
                 pipes.push_back(std::move(pipe));
             }
             m_added.clear();
+            // After the new pipes, because the same round can bring a read and its end.
+            for (const quint64 id : m_canceled) {
+                std::erase_if(pipes, [id](Pipe& pipe) {
+                    if (pipe.id != id) {
+                        return false;
+                    }
+                    closeFd(pipe.fd);
+                    return true;
+                });
+            }
+            m_canceled.clear();
         }
     }
     for (Pipe& pipe : pipes) {
@@ -201,7 +216,7 @@ bool ClipboardPipeReader::readSome(Pipe& pipe)
         finish(pipe, End::Complete);
         return false;
     }
-    if (pipe.data.size() + n > m_maxBytes) {
+    if (pipe.data.size() + n > pipe.maxBytes) {
         finish(pipe, End::TooLarge);
         return false;
     }

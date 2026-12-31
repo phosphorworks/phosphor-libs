@@ -52,6 +52,13 @@ bool hasResult(const ClipboardPipeReader& reader, int milliseconds = 20000)
     return ::poll(&ready, 1, milliseconds) == 1;
 }
 
+/// True when nobody can read what goes into @p writeEnd.
+bool isUnread(int writeEnd, int milliseconds = 20000)
+{
+    pollfd end{.fd = writeEnd, .events = 0, .revents = 0};
+    return ::poll(&end, 1, milliseconds) == 1 && (end.revents & POLLERR);
+}
+
 int openFiles()
 {
     return static_cast<int>(
@@ -79,7 +86,7 @@ private Q_SLOTS:
     {
         QFETCH(const int, size);
         QFETCH(const bool, isComplete);
-        const auto reader = ClipboardPipeReader::create(Limit);
+        const auto reader = ClipboardPipeReader::create();
         QVERIFY(reader);
         QVERIFY(!hasResult(*reader, 0));
         QVERIFY(!reader->takeResult());
@@ -87,7 +94,7 @@ private Q_SLOTS:
         const QByteArray content(size, 'a');
         QCOMPARE(::write(pipe.write, content.constData(), static_cast<std::size_t>(size)), ssize_t(size));
         ::close(pipe.write);
-        reader->add(7, pipe.read);
+        reader->add(7, pipe.read, Limit);
         QVERIFY(hasResult(*reader));
         const auto result = reader->takeResult();
         QVERIFY(result);
@@ -99,10 +106,10 @@ private Q_SLOTS:
 
     void aReadThatFails()
     {
-        const auto reader = ClipboardPipeReader::create(Limit);
+        const auto reader = ClipboardPipeReader::create();
         QVERIFY(reader);
         // The system reads no bytes from a folder.
-        reader->add(1, ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        reader->add(1, ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC), Limit);
         QVERIFY(hasResult(*reader));
         const auto result = reader->takeResult();
         QVERIFY(result);
@@ -111,14 +118,73 @@ private Q_SLOTS:
         QCOMPARE(result->data, QByteArray());
     }
 
+    void eachReadHasItsLimit()
+    {
+        const auto reader = ClipboardPipeReader::create();
+        QVERIFY(reader);
+        for (const qint64 limit : {4, 5}) {
+            const Ends pipe = makePipe();
+            QCOMPARE(::write(pipe.write, "words", 5), ssize_t(5));
+            ::close(pipe.write);
+            reader->add(quint64(limit), pipe.read, limit);
+        }
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY(hasResult(*reader));
+            const auto result = reader->takeResult();
+            QVERIFY(result);
+            QVERIFY(result->end == (result->id == 5 ? End::Complete : End::TooLarge));
+        }
+    }
+
+    void aCanceledRead()
+    {
+        const int files = openFiles();
+        const auto reader = ClipboardPipeReader::create();
+        QVERIFY(reader);
+        const Ends silent = makePipe();
+        const Ends other = makePipe();
+        reader->add(1, silent.read, Limit);
+        reader->add(2, other.read, Limit);
+        QVERIFY(!isUnread(silent.write, 0));
+        reader->cancel(1);
+        reader->cancel(1);
+        reader->cancel(7);
+        QVERIFY(isUnread(silent.write));
+        QCOMPARE(::write(other.write, "words", 5), ssize_t(5));
+        ::close(other.write);
+        ::close(silent.write);
+        QVERIFY(hasResult(*reader));
+        const auto result = reader->takeResult();
+        QVERIFY(result);
+        QCOMPARE(result->id, quint64(2));
+        QCOMPARE(result->data, QByteArray("words"));
+        QVERIFY(!hasResult(*reader, 0));
+        // The two files of the reader stay.
+        QCOMPARE(openFiles(), files + 2);
+    }
+
+    void aReadCanceledAtOnce()
+    {
+        const auto reader = ClipboardPipeReader::create();
+        QVERIFY(reader);
+        for (quint64 id = 1; id <= 500; ++id) {
+            const Ends pipe = makePipe();
+            reader->add(id, pipe.read, Limit);
+            reader->cancel(id);
+            QVERIFY(isUnread(pipe.write));
+            ::close(pipe.write);
+        }
+        QVERIFY(!hasResult(*reader, 0));
+    }
+
     void aResultThatNobodyTakes()
     {
         const int files = openFiles();
-        auto reader = ClipboardPipeReader::create(Limit);
+        auto reader = ClipboardPipeReader::create();
         QVERIFY(reader);
         const Ends pipe = makePipe();
         ::close(pipe.write);
-        reader->add(1, pipe.read);
+        reader->add(1, pipe.read, Limit);
         QVERIFY(hasResult(*reader));
         reader.reset();
         QCOMPARE(openFiles(), files);
@@ -128,7 +194,7 @@ private Q_SLOTS:
     void manyReads()
     {
         constexpr quint64 Count = 2000;
-        const auto reader = ClipboardPipeReader::create(Limit);
+        const auto reader = ClipboardPipeReader::create();
         QVERIFY(reader);
         QSet<quint64> ids;
         const auto take = [&] {
@@ -144,7 +210,7 @@ private Q_SLOTS:
             QCOMPARE(::write(pipe.write, content.constData(), static_cast<std::size_t>(content.size())),
                      ssize_t(content.size()));
             ::close(pipe.write);
-            reader->add(id, pipe.read);
+            reader->add(id, pipe.read, Limit);
             take();
             // The system has a limit of open files.
             while (id - quint64(ids.size()) > 100 && hasResult(*reader)) {
@@ -163,9 +229,9 @@ private Q_SLOTS:
         const int files = openFiles();
         for (int i = 0; i < 200; ++i) {
             const Ends pipe = makePipe();
-            auto reader = ClipboardPipeReader::create(Limit);
+            auto reader = ClipboardPipeReader::create();
             QVERIFY(reader);
-            reader->add(1, pipe.read);
+            reader->add(1, pipe.read, Limit);
             reader.reset();
             ::close(pipe.write);
         }
@@ -177,7 +243,7 @@ private Q_SLOTS:
     {
         const int files = openFiles();
         const std::array<Ends, 2> pipes{makePipe(), makePipe()};
-        auto reader = ClipboardPipeReader::create(Limit);
+        auto reader = ClipboardPipeReader::create();
         QVERIFY(reader);
         rlimit before{};
         QCOMPARE(::getrlimit(RLIMIT_NOFILE, &before), 0);
@@ -189,7 +255,7 @@ private Q_SLOTS:
         QCOMPARE(::setrlimit(RLIMIT_NOFILE, &none), 0);
         // The second one comes while the thread already cannot wait.
         for (const Ends& pipe : pipes) {
-            reader->add(quint64(pipe.read), pipe.read);
+            reader->add(quint64(pipe.read), pipe.read, Limit);
             std::optional<ClipboardPipeReader::Result> result;
             const QDeadlineTimer limit(std::chrono::seconds(20));
             while (!(result = reader->takeResult()) && !limit.hasExpired()) {
