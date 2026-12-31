@@ -213,6 +213,7 @@ void LayerSurface::setScreen(QScreen* screen)
         qCWarning(lcLayerSurface) << "setScreen() called after show(); output binding is immutable";
         return;
     }
+    m_compositorChoosesScreen = false;
     QScreen* resolved = screen ? screen : QGuiApplication::primaryScreen();
     if (m_screen == resolved)
         return;
@@ -227,6 +228,24 @@ void LayerSurface::setScreen(QScreen* screen)
 QScreen* LayerSurface::screen() const
 {
     return m_screen;
+}
+
+void LayerSurface::letCompositorChooseScreen()
+{
+    if (m_window && m_window->isVisible()) {
+        qCWarning(lcLayerSurface) << "letCompositorChooseScreen() called after show(); output binding is immutable";
+        return;
+    }
+    m_compositorChoosesScreen = true;
+    if (!m_screen)
+        return;
+    m_screen = nullptr;
+    Q_EMIT screenChanged();
+}
+
+bool LayerSurface::isScreenChosenByCompositor() const
+{
+    return m_compositorChoosesScreen;
 }
 
 void LayerSurface::setMargins(const QMargins& margins)
