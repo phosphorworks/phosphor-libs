@@ -1068,6 +1068,61 @@ private Q_SLOTS:
         tryWithout(RLIMIT_NOFILE);
     }
 
+    void aReadWithFewFiles_data()
+    {
+        QTest::addColumn<int>("files");
+        QTest::addColumn<bool>("isOk");
+        QTest::newRow("none") << 0 << false;
+        QTest::newRow("one") << 1 << false;
+        QTest::newRow("the pipe") << 2 << false;
+        QTest::newRow("the pipe and its copy for the compositor") << 3 << true;
+    }
+
+    /// The thread is there, but the system gives only some more files. The library of Wayland copies the pipe, and it
+    /// ends the connection, and Qt the program, when it gets no file for that.
+    void aReadWithFewFiles()
+    {
+        QFETCH(const int, files);
+        QFETCH(const bool, isOk);
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        m_device->receive(Plain);
+        QTRY_COMPARE(received.count(), 1);
+        settle();
+
+        // The system gives the lowest free numbers, and the limit is the first number that it does not give.
+        const int before = openFiles();
+        std::array<int, 3> next{};
+        for (int& number : next) {
+            number = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+            QVERIFY(number >= 0);
+        }
+        for (const int number : next) {
+            ::close(number);
+        }
+        rlimit usual{};
+        QCOMPARE(::getrlimit(RLIMIT_NOFILE, &usual), 0);
+        rlimit few = usual;
+        few.rlim_cur = files == 0 ? 0 : static_cast<rlim_t>(next[static_cast<std::size_t>(files) - 1]) + 1;
+        const auto restore = qScopeGuard([&usual] {
+            ::setrlimit(RLIMIT_NOFILE, &usual);
+        });
+        if (!isOk) {
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("no pipe")));
+        }
+        QCOMPARE(::setrlimit(RLIMIT_NOFILE, &few), 0);
+        m_device->receive(Plain);
+        QCOMPARE(::setrlimit(RLIMIT_NOFILE, &usual), 0);
+        QTRY_COMPARE(received.count(), 2);
+        QCOMPARE(received.at(1), QVariantList({Plain, isOk ? QByteArray("words") : QByteArray()}));
+        if (!isOk) {
+            QCOMPARE(openFiles(), before);
+        }
+        // The connection still works.
+        m_device->receive(Plain);
+        QTRY_COMPARE(received.count(), 3);
+        QCOMPARE(received.at(2), QVariantList({Plain, QByteArray("words")}));
+    }
+
     void noThreadForTheRead()
     {
         rlimit before{};
