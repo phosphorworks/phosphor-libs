@@ -156,6 +156,13 @@ public:
         wl_display_flush_clients(m_display);
     }
 
+    /// The output on which the server puts a layer surface that requests none.
+    void setActiveOutput(const QByteArray& model)
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_active = model;
+    }
+
     /// The outputs of the surface requests since the last call, in order.
     QByteArrayList takeRequests()
     {
@@ -207,7 +214,14 @@ private:
                 static const struct wl_surface_interface kSurface = []() {
                     struct wl_surface_interface surfaceImpl{};
                     surfaceImpl.destroy = destroyResource;
-                    surfaceImpl.attach = [](wl_client*, wl_resource*, wl_resource*, int32_t, int32_t) { };
+                    surfaceImpl.attach = [](wl_client*, wl_resource* waiting, wl_resource* buffer, int32_t, int32_t) {
+                        auto* const server = static_cast<OutputServer*>(wl_resource_get_user_data(waiting));
+                        // A compositor puts a surface on an output with its first content.
+                        if (buffer && server->m_waiting == waiting) {
+                            server->m_waiting = nullptr;
+                            server->forActiveOutput(waiting, &wl_surface_send_enter);
+                        }
+                    };
                     surfaceImpl.damage = [](wl_client*, wl_resource*, int32_t, int32_t, int32_t, int32_t) { };
                     surfaceImpl.frame = [](wl_client* fc, wl_resource*, uint32_t callbackId) {
                         wl_resource* const callback = wl_resource_create(fc, &wl_callback_interface, 1, callbackId);
@@ -225,7 +239,7 @@ private:
                 }();
                 wl_resource* const surface =
                     wl_resource_create(c, &wl_surface_interface, wl_resource_get_version(resource), surfaceId);
-                wl_resource_set_implementation(surface, &kSurface, nullptr, nullptr);
+                wl_resource_set_implementation(surface, &kSurface, wl_resource_get_user_data(resource), nullptr);
             };
             i.create_region = [](wl_client* c, wl_resource*, uint32_t regionId) {
                 static const struct wl_region_interface kRegion = {
@@ -247,6 +261,18 @@ private:
     {
         m_requests.append(output ? static_cast<Output*>(wl_resource_get_user_data(output))->model
                                  : QByteArrayLiteral("none"));
+    }
+
+    /// Calls @p send for the output on which a surface without an output of its own is.
+    void forActiveOutput(wl_resource* surface, void (*send)(wl_resource*, wl_resource*)) const
+    {
+        for (const std::unique_ptr<Output>& output : m_outputs) {
+            if (output->global && output->model == m_active) {
+                for (wl_resource* const resource : output->resources) {
+                    send(surface, resource);
+                }
+            }
+        }
     }
 
     static void bindLockManager(wl_client* client, void* data, uint32_t version, uint32_t id)
@@ -291,19 +317,29 @@ private:
             .set_keyboard_interactivity = [](wl_client*, wl_resource*, uint32_t) { },
             .get_popup = [](wl_client*, wl_resource*, wl_resource*) { },
             .ack_configure = [](wl_client*, wl_resource*, uint32_t) { },
-            .destroy = destroyResource,
+            .destroy =
+                [](wl_client*, wl_resource* resource) {
+                    // A surface that hides leaves its output.
+                    if (auto* const wlSurface = static_cast<wl_resource*>(wl_resource_get_user_data(resource))) {
+                        static_cast<OutputServer*>(wl_resource_get_user_data(wlSurface))
+                            ->forActiveOutput(wlSurface, &wl_surface_send_leave);
+                    }
+                    wl_resource_destroy(resource);
+                },
             .set_layer = [](wl_client*, wl_resource*, uint32_t) { },
             .set_exclusive_edge = [](wl_client*, wl_resource*, uint32_t) { },
         };
         static const struct zwlr_layer_shell_v1_interface kShell = {
             .get_layer_surface =
-                [](wl_client* c, wl_resource* shell, uint32_t surfaceId, wl_resource*, wl_resource* output, uint32_t,
-                   const char*) {
-                    static_cast<OutputServer*>(wl_resource_get_user_data(shell))->record(output);
+                [](wl_client* c, wl_resource* shell, uint32_t surfaceId, wl_resource* wlSurface, wl_resource* output,
+                   uint32_t, const char*) {
+                    auto* const server = static_cast<OutputServer*>(wl_resource_get_user_data(shell));
+                    server->record(output);
                     wl_resource* const surface = wl_resource_create(c, &zwlr_layer_surface_v1_interface,
                                                                     wl_resource_get_version(shell), surfaceId);
-                    wl_resource_set_implementation(surface, &kLayerSurface, nullptr, nullptr);
+                    wl_resource_set_implementation(surface, &kLayerSurface, output ? nullptr : wlSurface, nullptr);
                     zwlr_layer_surface_v1_send_configure(surface, 1, OutputWidth, OutputHeight);
+                    server->m_waiting = output ? nullptr : wlSurface;
                 },
             .destroy = destroyResource,
         };
@@ -318,6 +354,8 @@ private:
     wl_display* m_display = nullptr;
     std::vector<std::unique_ptr<Output>> m_outputs;
     QByteArrayList m_requests;
+    QByteArray m_active;
+    wl_resource* m_waiting = nullptr; ///< a layer surface without an output, before its first content
 };
 
 OutputServer* s_server = nullptr;
@@ -436,6 +474,55 @@ private Q_SLOTS:
             QCOMPARE(onA->position(), a);
             QCOMPARE(onB->position(), b);
         }
+    }
+
+    /// The compositor chooses the output of each show, and Qt then knows the screen and the position. Qt moves a plain
+    /// window by itself, but not a tool window.
+    void layerSurfaceForTheOutputOfTheCompositor_data()
+    {
+        QTest::addColumn<bool>("tool");
+        QTest::newRow("window") << false;
+        QTest::newRow("tool") << true;
+    }
+
+    void layerSurfaceForTheOutputOfTheCompositor()
+    {
+        QFETCH(const bool, tool);
+        setOutputs(QPoint(0, 0), QPoint(OutputWidth, 0));
+        const std::unique_ptr<QWindow> window = windowOn<LayerSurface>(screenOf("A"));
+        if (tool) {
+            window->setFlags(Qt::Tool);
+        }
+        LayerSurface* const surface = LayerSurface::get(window.get());
+        surface->setAnchors(LayerSurface::AnchorAll);
+        QSignalSpy changed(surface, &LayerSurface::screenChanged);
+        surface->letCompositorChooseScreen();
+        QVERIFY(surface->isScreenChosenByCompositor());
+        QCOMPARE(surface->screen(), nullptr);
+        QCOMPARE(changed.size(), 1);
+        surface->letCompositorChooseScreen();
+        QCOMPARE(changed.size(), 1);
+        for (const char* const active : {"B", "A", "B"}) {
+            s_server->setActiveOutput(active);
+            window->show();
+            settle();
+            QCOMPARE(s_server->takeRequests(), QByteArrayList({"none"}));
+            QTRY_COMPARE(window->screen(), screenOf(active));
+            QCOMPARE(window->position(), screenOf(active)->geometry().topLeft());
+            window->hide();
+            settle();
+        }
+        // A screen of the program wins again.
+        surface->setScreen(screenOf("A"));
+        QVERIFY(!surface->isScreenChosenByCompositor());
+        window->show();
+        settle();
+        QCOMPARE(s_server->takeRequests(), QByteArrayList({"A"}));
+        // The output of a shown surface does not change.
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("called after show")));
+        surface->letCompositorChooseScreen();
+        QVERIFY(!surface->isScreenChosenByCompositor());
+        QCOMPARE(surface->screen(), screenOf("A"));
     }
 
     /// The outputs change places after the window got its screen.

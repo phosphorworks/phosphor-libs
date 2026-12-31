@@ -36,7 +36,7 @@ surface registry for each screen, the topology coordinator). Application code us
 
 | Type | Purpose |
 |------|---------|
-| `PhosphorWayland::LayerSurface`            | `QObject` wrapper around a `zwlr_layer_shell_v1` surface, with a `Q_PROPERTY` for layer, anchors, exclusive zone, keyboard, scope, screen and margins |
+| `PhosphorWayland::LayerSurface`            | `QObject` wrapper around a `zwlr_layer_shell_v1` surface, with a `Q_PROPERTY` for layer, anchors, exclusive zone, keyboard, scope, screen and margins. `letCompositorChooseScreen()` requests no output |
 | `PhosphorWayland::LayerSurface::Layer`     | Background / Bottom / Top / Overlay |
 | `PhosphorWayland::LayerSurface::Anchors`   | `Q_FLAGS` of `AnchorTop / Bottom / Left / Right`, and the `AnchorAll` constant for full-screen anchors |
 | `PhosphorWayland::LayerSurface::KeyboardInteractivity` | None / Exclusive / OnDemand |

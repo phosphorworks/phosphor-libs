@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-wayland: `LayerSurface::letCompositorChooseScreen()` requests no output, so that the compositor puts the
+  surface on the output that it prefers, which usually is the active one.
+  ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
 - phosphor-wayland: `ClipboardDevice::read()` reads the clipboard with an id and a size limit. `readFinished()` gives
   the id back, so a caller can tell two contents of the same type apart. `cancelRead()` ends a read of a program that
   never finishes. `ownsSelection()` tells if the clipboard still has the selection of the device, and

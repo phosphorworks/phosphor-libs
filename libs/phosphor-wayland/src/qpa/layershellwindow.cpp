@@ -54,12 +54,16 @@ LayerShellWindow::LayerShellWindow(LayerShellIntegration* integration, QtWayland
 
     // The output that LayerSurface::setScreen() chose. QWindow::screen() can name another one, because Qt
     // derives it from the position of the window (see windowscreen.h). It is the answer only when no screen was
-    // chosen, or when the chosen one is gone. A null output lets the compositor choose.
+    // chosen, or when the chosen one is gone. A null output lets the compositor choose. QWaylandWindow then sets the
+    // screen of the window when the surface enters an output.
     // Not stored as a member since it is not referenced after construction.
     struct wl_output* output = nullptr;
     const auto* const boundSurface = qwindow->property(LayerSurfaceProps::Surface).value<LayerSurface*>();
+    const bool compositorChooses = boundSurface && boundSurface->isScreenChosenByCompositor();
     QScreen* const chosenScreen = boundSurface ? boundSurface->screen() : nullptr;
-    QScreen* const targetScreen = isConnectedScreen(chosenScreen) ? chosenScreen : qwindow->screen();
+    QScreen* const targetScreen = compositorChooses ? nullptr
+        : isConnectedScreen(chosenScreen)           ? chosenScreen
+                                                    : qwindow->screen();
     if (targetScreen) {
         syncWindowScreen(qwindow, targetScreen);
         auto* waylandScreen = dynamic_cast<QtWaylandClient::QWaylandScreen*>(targetScreen->handle());
@@ -96,6 +100,11 @@ LayerShellWindow::LayerShellWindow(LayerShellIntegration* integration, QtWayland
                 updatePosition();
             }
         });
+    }
+
+    if (compositorChooses) {
+        // The surface enters its output after the first configure event. Qt then moves only some types of windows.
+        connect(qwindow, &QWindow::screenChanged, this, &LayerShellWindow::updatePosition);
     }
 
     // If the compositor removes the layer-shell global (crash/restart), stop

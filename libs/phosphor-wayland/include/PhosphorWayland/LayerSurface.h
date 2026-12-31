@@ -114,7 +114,13 @@ public:
     QString scope() const;
 
     void setScreen(QScreen* screen);
+    /// The screen of setScreen(). Null before the first setScreen() and while the compositor chooses the output.
     QScreen* screen() const;
+
+    /// Request no output, so that the compositor chooses one. Most compositors take the output that the user used
+    /// last. QWindow::screen() gives that output after the surface shows on it. setScreen() ends this.
+    void letCompositorChooseScreen();
+    bool isScreenChosenByCompositor() const;
 
     /// Get or create a LayerSurface for the given window (call before first show()).
     static LayerSurface* get(QWindow* window);
@@ -189,6 +195,7 @@ private:
     KeyboardInteractivity m_keyboard = KeyboardInteractivityNone;
     QString m_scope;
     QPointer<QScreen> m_screen;
+    bool m_compositorChoosesScreen = false;
     QMargins m_margins;
     Anchors m_exclusiveEdge;
     QSize m_desiredSize; ///< Override for set_size; QSize() = use qwindow.size()
