@@ -212,6 +212,14 @@ class TestForeignToplevel : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    /// A manager that goes sends `stop`, and it frees its object when the answer of the compositor comes. Read this
+    /// answer, or the object looks like a leak when the program ends first.
+    void cleanup()
+    {
+        QTRY_COMPARE(s_server->managerCount(), 0);
+        wl_display_roundtrip(qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()->display());
+    }
+
     void theManagerListsTheWindowsThatWereOpenBefore()
     {
         QCOMPARE(QGuiApplication::platformName(), QStringLiteral("wayland"));
