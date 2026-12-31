@@ -375,6 +375,7 @@ foreach(_test test_clipboarddevice test_clipboarddevice_wlr test_clipboarddevice
             phosphorwayland_test_clipboard_server
             phosphorwayland_test_surfaceoutput_server
             Wayland::Client
+            ${CMAKE_DL_LIBS}
     )
     add_dependencies(${_test} phosphorwayland-qpa)
     set_tests_properties(${_test} PROPERTIES TIMEOUT 60)

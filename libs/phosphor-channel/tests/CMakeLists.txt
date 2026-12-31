@@ -38,6 +38,7 @@ endfunction()
 
 phosphorchannel_add_test(phosphorchannel_test_ring test_ring.cpp)
 phosphorchannel_add_test(phosphorchannel_test_handshake test_handshake.cpp)
+target_link_libraries(phosphorchannel_test_handshake PRIVATE ${CMAKE_DL_LIBS})
 phosphorchannel_add_test(phosphorchannel_test_stream test_stream.cpp)
 phosphorchannel_add_test(phosphorchannel_test_benchmark test_channel_benchmark.cpp)
 set_target_properties(phosphorchannel_test_benchmark PROPERTIES UNITY_BUILD OFF)

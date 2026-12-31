@@ -68,6 +68,7 @@ phosphoripc_add_test(test_phosphor_ipc_engine)
 phosphoripc_add_test(test_phosphor_ipc_deferred)
 phosphoripc_add_test(test_phosphor_ipc_client)
 phosphoripc_add_test(test_phosphor_ipc_descriptors)
+target_link_libraries(test_phosphor_ipc_descriptors PRIVATE ${CMAKE_DL_LIBS})
 
 # The Phosphor.Ipc QML module, linked as an application links it. That is
 # the static module and the plugin that qt_add_qml_module makes for it.
