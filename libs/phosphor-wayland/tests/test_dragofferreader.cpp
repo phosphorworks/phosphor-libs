@@ -33,7 +33,10 @@
 #include <QTest>
 #include <QUrl>
 #include <QWindow>
+#include <QtWaylandClient/private/qwaylanddatadevice_p.h>
+#include <QtWaylandClient/private/qwaylanddataoffer_p.h>
 #include <QtWaylandClient/private/qwaylanddisplay_p.h>
+#include <QtWaylandClient/private/qwaylandinputdevice_p.h>
 #include <QtWaylandClient/private/qwaylandintegration_p.h>
 
 #include <fcntl.h>
@@ -62,6 +65,9 @@ using End = DragOfferReader::End;
 namespace DragTest {
 
 using Contents = QMap<QString, QByteArray>;
+
+/// The actions that the window allows, and the one that it prefers.
+using Actions = std::pair<uint32_t, uint32_t>;
 
 const QString Plain = QStringLiteral("text/plain");
 const QString List = QStringLiteral("text/uri-list");
@@ -145,6 +151,9 @@ public:
         m_moved = moved;
         m_chosen = 0;
         m_isAccepted = false;
+        m_isDropped = false;
+        m_isFinished = false;
+        m_answers.clear();
         static const struct wl_data_offer_interface kOffer = {
             .accept =
                 [](wl_client*, wl_resource* resource, uint32_t, const char* type) {
@@ -161,7 +170,7 @@ public:
                 },
             .set_actions =
                 [](wl_client*, wl_resource* resource, uint32_t allowed, uint32_t preferred) {
-                    of(resource)->choose(resource, allowed, preferred);
+                    of(resource)->takeAnswer(resource, {allowed, preferred});
                 },
         };
         wl_resource* const offer = wl_resource_create(wl_resource_get_client(m_device), &wl_data_offer_interface, 3, 0);
@@ -175,11 +184,54 @@ public:
         wl_display_flush_clients(m_display);
     }
 
-    void motion()
+    enum class Last {
+        Motion,
+        Drop,
+        Leave
+    };
+    /// @p count motions, and then a drop or a leave when @p last says so. The window gets all of them at once.
+    void motion(int count = 1, Last last = Last::Motion)
     {
         const std::scoped_lock lock(m_mutex);
-        wl_data_device_send_motion(m_device, ++m_time, at(), at());
+        for (int i = 0; i < count; ++i) {
+            wl_data_device_send_motion(m_device, ++m_time, at(), at());
+        }
+        if (last == Last::Drop) {
+            m_isDropped = true;
+            wl_data_device_send_drop(m_device);
+        } else if (last == Last::Leave) {
+            wl_data_device_send_leave(m_device);
+        }
         wl_display_flush_clients(m_display);
+    }
+
+    /// The user holds Shift. This compositor then takes "move" when both sides allow it, and only without a key the
+    /// action that the window prefers.
+    void holdShift(bool isHeld)
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_hasShift = isHeld;
+    }
+
+    /// The action that the source of the drag knows now.
+    uint32_t chosen()
+    {
+        const std::scoped_lock lock(m_mutex);
+        return m_chosen;
+    }
+
+    /// The answers to the drag since the last call, in order.
+    QList<Actions> takeAnswers()
+    {
+        const std::scoped_lock lock(m_mutex);
+        return std::exchange(m_answers, {});
+    }
+
+    /// True when the window answered a drag after it finished it. The protocol does not allow that.
+    bool hasLateAnswer()
+    {
+        const std::scoped_lock lock(m_mutex);
+        return m_hasLateAnswer;
     }
 
     void leave()
@@ -194,6 +246,7 @@ public:
     {
         const std::scoped_lock lock(m_mutex);
         if (m_isAccepted && m_chosen != 0) {
+            m_isDropped = true;
             wl_data_device_send_drop(m_device);
         } else {
             wl_data_device_send_leave(m_device);
@@ -266,16 +319,26 @@ private:
         });
     }
 
-    /// As the protocol says it: the action that the window prefers, or another one that both allow.
-    void choose(wl_resource* offer, uint32_t allowed, uint32_t preferred)
+    /// Shift first, then the action that the window prefers, then another one that both allow. The drop fixes it.
+    void takeAnswer(wl_resource* offer, Actions answer)
     {
+        m_answers.append(answer);
+        m_hasLateAnswer |= m_isFinished;
+        if (m_isDropped) {
+            return;
+        }
+        const auto [allowed, preferred] = answer;
         const uint32_t both = allowed & m_actions;
-        m_chosen = (both & preferred) ? preferred : (both & Copy) ? Copy : (both & Move);
+        m_chosen = (m_hasShift && (both & Move)) ? Move
+            : (both & preferred)                 ? preferred
+            : (both & Copy)                      ? Copy
+                                                 : (both & Move);
         wl_data_offer_send_action(offer, m_chosen);
     }
 
     void finish()
     {
+        m_isFinished = true;
         m_finished.append(m_chosen);
         if (m_chosen == Move && !m_moved.isEmpty()) {
             QFile::remove(m_moved);
@@ -430,6 +493,11 @@ private:
     QString m_moved;
     uint32_t m_chosen = 0;
     bool m_isAccepted = false;
+    bool m_hasShift = false;
+    bool m_isDropped = false;
+    bool m_isFinished = false;
+    bool m_hasLateAnswer = false;
+    QList<Actions> m_answers;
 
     bool m_handsOver = false;
     std::vector<int> m_handedOver;
@@ -438,6 +506,45 @@ private:
 };
 
 DragServer* s_server = nullptr;
+
+#ifndef TEST_ANOTHER_QT
+/// The member where Qt keeps the offer of the drag, named as in the class under test.
+struct OfferTag
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    using Pointer = std::unique_ptr<QtWaylandClient::QWaylandDataOffer>;
+#else
+    using Pointer = QScopedPointer<QtWaylandClient::QWaylandDataOffer>;
+#endif
+    using Member = Pointer QtWaylandClient::QWaylandDataDevice::*;
+    friend Member offerMember(OfferTag);
+};
+
+template<OfferTag::Member member>
+struct OfferMember
+{
+    friend OfferTag::Member offerMember(OfferTag)
+    {
+        return member;
+    }
+};
+template struct OfferMember<&QtWaylandClient::QWaylandDataDevice::m_dragOffer>;
+
+OfferTag::Pointer& offerOfQt()
+{
+    auto* const display = QtWaylandClient::QWaylandIntegration::instance()->display();
+    return display->inputDevices().constFirst()->dataDevice()->*offerMember(OfferTag{});
+}
+
+/// QScopedPointer, which Qt before 6.12 uses, has no way to take the offer that is not deprecated.
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+void swapOffers(OfferTag::Pointer& one, OfferTag::Pointer& other)
+{
+    one.swap(other);
+}
+QT_WARNING_POP
+#endif
 
 /// Wait until the server has all requests of the client and the client has handled the answers.
 void settle()
@@ -499,6 +606,7 @@ public:
     bool refuses = false; ///< Accepts no drag that gives no read.
     std::function<void(const QDropEvent&)> onEnter; ///< In place of the read.
     std::function<void()> onAnswer;
+    std::function<void(QDropEvent&)> onAccepted; ///< In each event of a drag that the window accepts.
     std::unique_ptr<DragOfferReader> reader;
     std::expected<quint64, QString> started = std::unexpected(QStringLiteral("no enter"));
     QList<Answer> answers;
@@ -527,6 +635,9 @@ protected:
             } else {
                 drag->setDropAction(Qt::CopyAction);
                 drag->accept();
+                if (onAccepted) {
+                    onAccepted(*drag);
+                }
             }
             return true;
         }
@@ -546,6 +657,14 @@ class TestDragOfferReader : public QObject
 
 private:
     std::unique_ptr<QWindow> m_modalWindow;
+
+    /// The target answers "only copy" in each event, also in the drop.
+    static void answerOnlyCopy(Target& target)
+    {
+        target.onAccepted = [&target](const QDropEvent& event) {
+            target.reader->answerOnlyCopy(event);
+        };
+    }
 
     void openModalWindow()
     {
@@ -576,6 +695,7 @@ private Q_SLOTS:
     {
         m_modalWindow.reset();
         s_server->handOverReads(false);
+        s_server->holdShift(false);
         for (const int end : s_server->handedOver()) {
             ::close(end);
         }
@@ -583,6 +703,7 @@ private Q_SLOTS:
         settle();
         s_server->takeReceived();
         s_server->takeFinished();
+        QVERIFY(!s_server->hasLateAnswer());
     }
 
 #ifdef TEST_ANOTHER_QT
@@ -601,9 +722,14 @@ private Q_SLOTS:
         const qsizetype first = warnings.size();
         Target target;
         target.refuses = true;
+        target.onEnter = [&](const QDropEvent& event) {
+            target.started = target.read(event);
+            target.reader->answerOnlyCopy(event);
+        };
         for (int i = 0; i < 3; ++i) {
             s_server->enter({{List, "file:///a\r\n"}});
             settle();
+            QCOMPARE(s_server->takeAnswers(), QList<Actions>());
             s_server->drop();
             settle();
         }
@@ -1008,6 +1134,182 @@ private Q_SLOTS:
         QCOMPARE(s_server->takeFinished(), refuses ? QList<uint32_t>() : QList<uint32_t>({Move}));
         QCOMPARE(QFile::exists(file.fileName()), refuses);
         QCOMPARE(target.answers, QList<Answer>());
+    }
+
+    /// The source deletes its file when it hears "move".
+    void aCompositorThatLooksAtTheKeysFirst_data()
+    {
+        QTest::addColumn<bool>("onlyCopy");
+        QTest::newRow("only the answer of Qt") << false;
+        QTest::newRow("only a copy") << true;
+    }
+
+    void aCompositorThatLooksAtTheKeysFirst()
+    {
+        QFETCH(const bool, onlyCopy);
+        QTemporaryDir folder;
+        QFile file(folder.filePath(QStringLiteral("a")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        Target target;
+        if (onlyCopy) {
+            answerOnlyCopy(target);
+        }
+        const uint32_t heard = onlyCopy ? Copy : Move;
+        s_server->holdShift(true);
+        s_server->enter({{List, QUrl::fromLocalFile(file.fileName()).toEncoded() + "\r\n"}}, Copy | Move,
+                        file.fileName());
+        settle();
+        QVERIFY(target.started);
+        QCOMPARE(s_server->chosen(), heard);
+        // Qt gives all actions again after each motion.
+        for (int i = 0; i < 3; ++i) {
+            s_server->takeAnswers();
+            s_server->motion();
+            settle();
+            QCOMPARE(s_server->takeAnswers(),
+                     onlyCopy ? QList<Actions>({{Copy | Move, Copy}, {Copy, Copy}})
+                              : QList<Actions>({{Copy | Move, Copy}}));
+            QCOMPARE(s_server->chosen(), heard);
+        }
+        s_server->drop();
+        settle();
+        QCOMPARE(target.drops, 1);
+        QCOMPARE(s_server->takeFinished(), QList<uint32_t>({heard}));
+        QCOMPARE(QFile::exists(file.fileName()), onlyCopy);
+    }
+
+    /// The drop comes with the motion, so it is there before any event of the reader. The answer to the motion must
+    /// still be complete before Qt finishes the drag, and nothing may come after that.
+    void aDropDirectlyAfterAMotion()
+    {
+        Target target;
+        answerOnlyCopy(target);
+        s_server->holdShift(true);
+        s_server->enter({{List, "file:///a\r\n"}});
+        settle();
+        s_server->takeAnswers();
+        s_server->motion(1, DragServer::Last::Drop);
+        settle();
+        QCOMPARE(target.drops, 1);
+        QCOMPARE(s_server->takeAnswers(), QList<Actions>({{Copy | Move, Copy}, {Copy, Copy}}));
+        QCOMPARE(s_server->takeFinished(), QList<uint32_t>({Copy}));
+        QVERIFY(!s_server->hasLateAnswer());
+    }
+
+    /// Qt after 6.12.1 takes the offer out of its member before the window gets the drop.
+    void aDropWhereQtHasNoOffer()
+    {
+        struct Taker : QObject
+        {
+            OfferTag::Pointer offer;
+            bool eventFilter(QObject*, QEvent* event) override
+            {
+                if (event->type() == QEvent::Drop) {
+                    swapOffers(offer, offerOfQt());
+                }
+                return false;
+            }
+        } taker;
+        Target target;
+        target.onAccepted = [&](const QDropEvent& event) {
+            target.reader->answerOnlyCopy(event);
+            if (event.type() == QEvent::Drop) {
+                swapOffers(offerOfQt(), taker.offer);
+            }
+        };
+        // The last filter is the first one that gets the event.
+        target.installEventFilter(&taker);
+        s_server->enter({{List, "file:///a\r\n"}});
+        settle();
+        s_server->takeAnswers();
+        s_server->motion(1, DragServer::Last::Drop);
+        settle();
+        QCOMPARE(target.drops, 1);
+        QCOMPARE(s_server->takeAnswers(), QList<Actions>({{Copy | Move, Copy}, {Copy, Copy}}));
+        QCOMPARE(s_server->takeFinished(), QList<uint32_t>({Copy}));
+        QVERIFY(!s_server->hasLateAnswer());
+    }
+
+    /// The offer is gone before the reader could answer.
+    void aLeaveDirectlyAfterAMotion()
+    {
+        Target target;
+        answerOnlyCopy(target);
+        s_server->enter({{List, "file:///a\r\n"}});
+        settle();
+        s_server->takeAnswers();
+        s_server->motion(1, DragServer::Last::Leave);
+        settle();
+        QCOMPARE(s_server->takeAnswers(), QList<Actions>({{Copy | Move, Copy}}));
+        // The next drag has its own answers.
+        s_server->enter({{List, "file:///b\r\n"}});
+        settle();
+        QCOMPARE(s_server->takeAnswers(), QList<Actions>({{Copy | Move, Copy}, {Copy, Copy}}));
+    }
+
+    /// Two motions come at once. The first one is over an item that copies, the second one over an item that moves.
+    void anotherItemTakesTheDragAsAMove()
+    {
+        Target target;
+        s_server->enter({{List, "file:///a\r\n"}});
+        settle();
+        s_server->takeAnswers();
+        int motions = 0;
+        target.onAccepted = [&](QDropEvent& event) {
+            if (++motions == 1) {
+                target.reader->answerOnlyCopy(event);
+            } else {
+                event.setDropAction(Qt::MoveAction);
+            }
+        };
+        s_server->motion(2);
+        settle();
+        QCOMPARE(motions, 2);
+        QCOMPARE(s_server->takeAnswers(), QList<Actions>({{Copy | Move, Copy}, {Copy | Move, Move}}));
+        QCOMPARE(s_server->chosen(), Move);
+        s_server->drop();
+        settle();
+        QCOMPARE(s_server->takeFinished(), QList<uint32_t>({Move}));
+    }
+
+    void onlyTheAnswerOfQt_data()
+    {
+        QTest::addColumn<QString>("what");
+        QTest::addColumn<uint32_t>("actions");
+        QTest::newRow("a drag that nobody read") << QStringLiteral("no read") << (Copy | Move);
+        QTest::newRow("a drag of this program") << QStringLiteral("own") << (Copy | Move);
+        QTest::newRow("a source that allows only a copy") << QStringLiteral("read") << Copy;
+    }
+
+    void onlyTheAnswerOfQt()
+    {
+        QFETCH(const QString, what);
+        QFETCH(const uint32_t, actions);
+        Target target;
+        QMimeData own;
+        own.setUrls({QUrl(QStringLiteral("file:///a"))});
+        if (what == QLatin1String("no read")) {
+            target.onEnter = [](const QDropEvent&) { };
+        }
+        target.onAccepted = [&](const QDropEvent& event) {
+            if (what == QLatin1String("own")) {
+                target.reader->answerOnlyCopy(QDropEvent(QPointF(), Qt::CopyAction | Qt::MoveAction, &own,
+                                                         Qt::LeftButton, Qt::NoModifier, QEvent::DragMove));
+            } else {
+                target.reader->answerOnlyCopy(event);
+            }
+        };
+        s_server->enter({{List, "file:///a\r\n"}}, actions);
+        settle();
+        QCOMPARE(s_server->takeAnswers(), QList<Actions>({{actions, Copy}}));
+        s_server->motion();
+        settle();
+        QCOMPARE(s_server->takeAnswers(), QList<Actions>({{actions, Copy}}));
+        s_server->drop();
+        settle();
+        QCOMPARE(target.drops, 1);
+        QCOMPARE(s_server->takeAnswers(), QList<Actions>());
     }
 
     void noRead()

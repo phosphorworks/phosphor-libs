@@ -20,6 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-wayland: add `DragOfferReader`. It reads what another program drags over a window, before the drop and in a
   thread. It works only with the exact version of Qt that the library was built with, and `isSupported()` tells that.
   `endsWithLineEnd()` tells if a list was cut in its last line.
+  `answerOnlyCopy()` tells the compositor that the window can only copy, so that a source does not hear "move" while
+  the user holds Shift.
   ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))
 - phosphor-control: add shell APIs for design-language settings hosts. `ModuleHost` adds `setPlaceholderPageSource()`
   and `placeholderPageUrl()` for custom placeholder pages, `moduleSummaries` and `moduleSummariesChanged()`, a
