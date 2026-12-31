@@ -24,17 +24,24 @@
 #include <QJsonValue>
 #include <QObject>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QString>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <array>
+#include <atomic>
+#include <cerrno>
 #include <cstring>
 #include <ctime>
 #include <memory>
+#include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -47,9 +54,30 @@ using namespace PhosphorIpc;
 
 namespace {
 
+using SendMessage = ssize_t (*)(int, const msghdr*, int);
+const SendMessage s_realSend = reinterpret_cast<SendMessage>(::dlsym(RTLD_NEXT, "sendmsg"));
+/// The error of each message that carries a file. Zero: the system sends it.
+std::atomic<int> s_errorForFiles = 0;
+
 int openDescriptors()
 {
     return static_cast<int>(QDir(QStringLiteral("/proc/self/fd")).entryList(QDir::Files | QDir::System).size());
+}
+
+/// The name of each open socket, with its inode number. A new socket gets a new number, also after the old one closed.
+QStringList openSockets()
+{
+    QStringList sockets;
+    const QDir open(QStringLiteral("/proc/self/fd"));
+    const QStringList numbers = open.entryList(QDir::Files | QDir::System);
+    for (const QString& number : numbers) {
+        const QString name = QFileInfo(open.filePath(number)).readSymLink();
+        if (name.startsWith(QLatin1String("socket:"))) {
+            sockets.append(name);
+        }
+    }
+    sockets.sort();
+    return sockets;
 }
 
 UniqueFd openNull()
@@ -65,7 +93,7 @@ bool isSameFile(int a, int b)
         && first.st_ino == second.st_ino;
 }
 
-void expectWarning(const char* pattern)
+void expectWarning(const QByteArray& pattern)
 {
     QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QString::fromUtf8(pattern)));
 }
@@ -167,6 +195,17 @@ private:
 };
 
 } // namespace
+
+/// The libraries call this one in place of the one of the system.
+extern "C" __attribute__((visibility("default"))) ssize_t sendmsg(int socket, const msghdr* message, int flags)
+{
+    const int error = message->msg_controllen > 0 ? s_errorForFiles.load() : 0;
+    if (error != 0) {
+        errno = error;
+        return -1;
+    }
+    return s_realSend(socket, message, flags);
+}
 
 class TestPhosphorIpcDescriptors : public QObject
 {
@@ -603,6 +642,30 @@ private Q_SLOTS:
         const int before = openDescriptors();
         QTRY_VERIFY(openDescriptors() > before);
         QCOMPARE(m_server->take(token, ::getpid()).size(), 1);
+    }
+
+    // The kernel refuses a message when the programs of the user have more
+    // descriptors on their way than one program may open.
+    void tooManyDescriptorsOnTheirWay()
+    {
+        QCOMPARE(m_server->take(send(), ::getpid()).size(), 1);
+        const QStringList connected = openSockets();
+        // The client and the two of the server.
+        QVERIFY(connected.size() >= 3);
+        s_errorForFiles = ETOOMANYREFS;
+        const auto restore = qScopeGuard([] {
+            s_errorForFiles = 0;
+        });
+        // The text of the system, in the language of the user.
+        const std::string reason = std::generic_category().message(ETOOMANYREFS);
+        expectWarning("cannot send to .*: " + QRegularExpression::escape(QString::fromStdString(reason)).toUtf8());
+        QVERIFY(send().isEmpty());
+        // One warning until the next success.
+        QVERIFY(send().isEmpty());
+        s_errorForFiles = 0;
+        // The connection stays.
+        QCOMPARE(openSockets(), connected);
+        QCOMPARE(m_server->take(send(), ::getpid()).size(), 1);
     }
 
     void serverRestarts()

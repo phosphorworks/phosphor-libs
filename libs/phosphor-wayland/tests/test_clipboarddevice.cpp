@@ -30,6 +30,7 @@
 #include <QTest>
 #include <QVersionNumber>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/resource.h>
@@ -41,6 +42,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <expected>
@@ -56,6 +58,12 @@
 using PhosphorWayland::ClipboardDevice;
 
 namespace {
+
+using SendMessage = ssize_t (*)(int, const msghdr*, int);
+const SendMessage s_realSend = reinterpret_cast<SendMessage>(::dlsym(RTLD_NEXT, "sendmsg"));
+/// The error of each message that carries a file. Zero: the system sends it.
+std::atomic<int> s_errorForFiles = 0;
+std::atomic<int> s_refusedSends = 0;
 
 using Contents = QMap<QString, QByteArray>;
 
@@ -578,6 +586,18 @@ extern "C" Q_DECL_EXPORT int __lsan_is_turned_off()
     return 1;
 }
 #endif
+
+/// The libraries call this one in place of the one of the system.
+extern "C" __attribute__((visibility("default"))) ssize_t sendmsg(int socket, const msghdr* message, int flags)
+{
+    const int error = message->msg_controllen > 0 ? s_errorForFiles.load() : 0;
+    if (error != 0) {
+        ++s_refusedSends;
+        errno = error;
+        return -1;
+    }
+    return s_realSend(socket, message, flags);
+}
 
 class TestClipboardDevice : public QObject
 {
@@ -1275,6 +1295,9 @@ private Q_SLOTS:
 
     /// The thread is there, but the system gives only some more files. The library of Wayland copies the pipe, and it
     /// ends the connection, and Qt the program, when it gets no file for that.
+    ///
+    /// No file goes to the server while the limit is low. The kernel compares the limit also with the files that all
+    /// programs of the user have on their way. The server has the same limit when it takes the file.
     void aReadWithFewFiles()
     {
         QFETCH(const int, files);
@@ -1304,7 +1327,10 @@ private Q_SLOTS:
         few.rlim_cur = files == 0 ? 0 : static_cast<rlim_t>(next[static_cast<std::size_t>(files) - 1]) + 1;
         const auto restore = qScopeGuard([&usual] {
             ::setrlimit(RLIMIT_NOFILE, &usual);
+            s_errorForFiles = 0;
         });
+        s_refusedSends = 0;
+        s_errorForFiles = EAGAIN;
         if (!isOk) {
             QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("text/plain.*no pipe")));
             QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("text/plain.*no pipe")));
@@ -1315,7 +1341,10 @@ private Q_SLOTS:
             m_device->receive(Plain);
         }
         QCOMPARE(::setrlimit(RLIMIT_NOFILE, &usual), 0);
+        s_errorForFiles = 0;
         QCOMPARE(id.has_value(), isOk);
+        // The library of Wayland still sends files through the function of this test, and sends this one later.
+        QCOMPARE(s_refusedSends > 0, isOk);
         if (isOk) {
             QTRY_COMPARE(finished.count(), 2);
             QCOMPARE(finished.at(1), QVariantList({*id, true, QByteArray("words")}));

@@ -5,6 +5,8 @@
 
 #include <QTest>
 
+#include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -12,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -26,6 +29,11 @@ namespace {
 constexpr std::uint32_t Magic = 0x48434850;
 constexpr std::uint32_t RingOffer = 1;
 constexpr std::uint32_t Refused = 1;
+
+using SendMessage = ssize_t (*)(int, const msghdr*, int);
+const SendMessage s_realSend = reinterpret_cast<SendMessage>(::dlsym(RTLD_NEXT, "sendmsg"));
+/// The error of each message that carries a file. Zero: the system sends it.
+std::atomic<int> s_errorForFiles = 0;
 
 struct SocketPair
 {
@@ -99,6 +107,17 @@ std::size_t openFds()
 
 } // namespace
 
+/// The libraries call this one in place of the one of the system.
+extern "C" __attribute__((visibility("default"))) ssize_t sendmsg(int socket, const msghdr* message, int flags)
+{
+    const int error = message->msg_controllen > 0 ? s_errorForFiles.load() : 0;
+    if (error != 0) {
+        errno = error;
+        return -1;
+    }
+    return s_realSend(socket, message, flags);
+}
+
 class TestHandshake : public QObject
 {
     Q_OBJECT
@@ -108,6 +127,7 @@ private Q_SLOTS:
     void ringCrossesASocketThatPassesCredentials();
     void ringCrossesASocketThatPassesPidfds();
     void ringIsOfferedOnce();
+    void writer_reportsTooManyFdsOnTheirWay();
     void reader_refusesAnotherVersionAndNamesBoth();
     void writer_namesBothVersionsOfARefusal();
     void writer_reportsARefusalOfItsOwnVersion();
@@ -219,6 +239,32 @@ void TestHandshake::ringIsOfferedOnce()
     std::string error;
     QVERIFY(!offerRing(again.a, *writer, 1000, &error));
     QVERIFY2(error.find("offered already") != std::string::npos, error.c_str());
+}
+
+void TestHandshake::writer_reportsTooManyFdsOnTheirWay()
+{
+    // The kernel refuses the offer when the programs of the user have more
+    // fds on their way than one program may open.
+    SocketPair pair;
+    QVERIFY(pair.a >= 0);
+    auto writer = RingWriter::create(1 << 16, "t.v1", nullptr);
+    QVERIFY(writer);
+    std::string error;
+    s_errorForFiles = ETOOMANYREFS;
+    const bool isRefused = !offerRing(pair.a, *writer, 5000, &error);
+    s_errorForFiles = 0;
+    QVERIFY(isRefused);
+    QCOMPARE(error, std::string("cannot send the ring: ") + std::strerror(ETOOMANYREFS));
+    // No reader holds the ring, so the writer can offer it again.
+    bool offered = false;
+    std::string offerError;
+    std::thread offer([&] {
+        offered = offerRing(pair.a, *writer, 5000, &offerError);
+    });
+    auto reader = acceptRing(pair.b, AcceptOptions(), 5000, &error);
+    offer.join();
+    QVERIFY2(reader, error.c_str());
+    QVERIFY2(offered, offerError.c_str());
 }
 
 void TestHandshake::reader_refusesAnotherVersionAndNamesBoth()
