@@ -32,6 +32,8 @@
 #include <QUrl>
 #include <QUuid>
 
+#include <cmath>
+
 namespace PhosphorShaders {
 
 Q_DECLARE_LOGGING_CATEGORY(lcShaderRegistry)
@@ -294,6 +296,21 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
             qCWarning(lcShaderRegistry) << "Shader pack" << dir.dirName() << "param" << param.id
                                         << "declares unknown unit" << param.unit << "- ignoring it";
             param.unit.clear();
+        }
+        const QJsonArray options = paramObj.value(QLatin1String("options")).toArray();
+        for (const QJsonValue& option : options) {
+            param.options.append(option.toString());
+        }
+        // A host picks a value by the place of its name, so a list that does not name each value is no list.
+        const double first = param.minValue.toDouble();
+        const bool namesEachValue = param.type == QLatin1String("int") && param.maxValue.isValid()
+            && first == std::floor(first) && !param.options.contains(QString())
+            && param.options.size() == param.maxValue.toDouble() - first + 1;
+        if (paramObj.contains(QLatin1String("options")) && !namesEachValue) {
+            qCWarning(lcShaderRegistry) << "Shader pack" << dir.dirName() << "param" << param.id
+                                        << "has options that do not name each value of an int from min to max"
+                                        << "- ignoring them";
+            param.options.clear();
         }
 
         if (!param.id.isEmpty()) {

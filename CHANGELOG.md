@@ -229,6 +229,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `phosphor_gtest_discover_tests()`, which give a test the folders of the data that it reads.
 - `cmake/PhosphorTestIsolation.cmake`: add the `NO_LAUNCHER` option of `phosphor_check_test_isolation()`, for a
   project whose tests start the buses that they need.
+- phosphor-shaders: a parameter of type `int` can have `options`, the names of its values, so that a settings page
+  shows a list instead of a number. `ShaderRegistry::ParameterInfo::options` and the map of `shaderInfo()` have them.
+  An older release does not load a pack that has the key.
+  ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
 
 ### Changed
 

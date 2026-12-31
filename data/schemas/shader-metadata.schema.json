@@ -66,6 +66,10 @@
                 },
                 "min": { "type": "number" },
                 "max": { "type": "number" },
+                "options": {
+                    "type": "array",
+                    "description": "The names of the values of an int parameter, one text for each value from min (0 when absent) to max. A host shows them as a list of choices. The items are not checked here, because the parser ignores a list that does not name each value and logs a warning. The pack still loads."
+                },
                 "slot": {
                     "type": "integer",
                     "minimum": 0,

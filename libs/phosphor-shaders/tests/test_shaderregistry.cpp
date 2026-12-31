@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSize>
 #include <QTemporaryDir>
 #include <QTest>
@@ -75,6 +76,77 @@ private Q_SLOTS:
     void initTestCase()
     {
         QVERIFY(m_dir.isValid());
+    }
+
+    /// The names of the values of an int. A list that does not name each value gives a host the wrong value for a name,
+    /// so the pack loads without it.
+    void testOptionsNameEachValueOfAnInt_data()
+    {
+        QTest::addColumn<QString>("type");
+        QTest::addColumn<QJsonValue>("min");
+        QTest::addColumn<QJsonValue>("max");
+        QTest::addColumn<QStringList>("options");
+        QTest::addColumn<bool>("isTaken");
+        const QStringList two{QStringLiteral("Slide"), QStringLiteral("Fade")};
+        const QJsonValue none(QJsonValue::Undefined);
+        QTest::newRow("from 0") << QStringLiteral("int") << QJsonValue(0) << QJsonValue(1) << two << true;
+        QTest::newRow("from 2") << QStringLiteral("int") << QJsonValue(2) << QJsonValue(3) << two << true;
+        QTest::newRow("no min") << QStringLiteral("int") << none << QJsonValue(1) << two << true;
+        QTest::newRow("no names") << QStringLiteral("int") << QJsonValue(0) << QJsonValue(1) << QStringList() << false;
+        QTest::newRow("broken values") << QStringLiteral("int") << QJsonValue(0.5) << QJsonValue(1.5) << two << false;
+        QTest::newRow("too few") << QStringLiteral("int") << QJsonValue(0) << QJsonValue(2) << two << false;
+        QTest::newRow("too many") << QStringLiteral("int") << QJsonValue(1) << QJsonValue(1) << two << false;
+        QTest::newRow("no max") << QStringLiteral("int") << QJsonValue(0) << none << two << false;
+        QTest::newRow("float") << QStringLiteral("float") << QJsonValue(0) << QJsonValue(1) << two << false;
+        QTest::newRow("no name") << QStringLiteral("int") << QJsonValue(0) << QJsonValue(1)
+                                 << QStringList{QStringLiteral("Slide"), QString()} << false;
+    }
+
+    void testOptionsNameEachValueOfAnInt()
+    {
+        QFETCH(QString, type);
+        QFETCH(QJsonValue, min);
+        QFETCH(QJsonValue, max);
+        QFETCH(QStringList, options);
+        QFETCH(bool, isTaken);
+        QJsonObject style = param(QStringLiteral("style"), type);
+        // insert() with an undefined value adds nothing.
+        style.insert(QLatin1String("min"), min);
+        style.insert(QLatin1String("max"), max);
+        style.insert(QLatin1String("options"), QJsonArray::fromStringList(options));
+        QJsonObject meta = baseMeta();
+        meta.insert(QLatin1String("parameters"), QJsonArray{style});
+        if (!isTaken) {
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("options that do not name")));
+        }
+        QString error;
+        const auto info = ShaderRegistry::parsePackMetadata(makePack(meta, QStringLiteral("options")), &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(info.parameters.size(), 1);
+        QCOMPARE(info.parameters.constFirst().options, isTaken ? options : QStringList());
+    }
+
+    /// The live scan takes the key, and a settings page gets it with the parameter.
+    void testOptionsReachTheParameterMap()
+    {
+        QJsonObject style = param(QStringLiteral("style"), QStringLiteral("int"));
+        style.insert(QLatin1String("max"), 1);
+        style.insert(QLatin1String("options"), QJsonArray{QStringLiteral("Slide"), QStringLiteral("Fade")});
+        QJsonObject meta = baseMeta();
+        meta.insert(QLatin1String("parameters"),
+                    QJsonArray{style, param(QStringLiteral("plain"), QStringLiteral("int"))});
+        QVERIFY(QDir().mkpath(m_dir.filePath(QStringLiteral("scan"))));
+        makePack(meta, QStringLiteral("scan/test-pack"));
+        ShaderRegistry registry;
+        registry.addSearchPath(m_dir.filePath(QStringLiteral("scan")), PhosphorFsLoader::LiveReload::Off);
+        const auto shaders = registry.availableShaders();
+        QCOMPARE(shaders.size(), 1);
+        const QVariantList parameters =
+            registry.shaderInfo(shaders.constFirst().id).value(QStringLiteral("parameters")).toList();
+        QCOMPARE(parameters.size(), 2);
+        QCOMPARE(parameters.at(0).toMap().value(QStringLiteral("options")),
+                 QVariant(QStringList{QStringLiteral("Slide"), QStringLiteral("Fade")}));
+        QVERIFY(!parameters.at(1).toMap().contains(QStringLiteral("options")));
     }
 
     void testParsesAMinimalPack()
