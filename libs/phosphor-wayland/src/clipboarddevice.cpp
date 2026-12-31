@@ -731,7 +731,9 @@ void ClipboardDevice::receive(const QString& mimeType)
     int fds[2] = {-1, -1};
     // Only our end does not block. The other program gets the write end, and one that
     // does not expect a full pipe would stop there, so its content would come cut.
-    if (::pipe2(fds, O_CLOEXEC) != 0 || ::fcntl(fds[0], F_SETFL, O_NONBLOCK) == -1) {
+    int copy = -1;
+    if (::pipe2(fds, O_CLOEXEC) != 0 || ::fcntl(fds[0], F_SETFL, O_NONBLOCK) == -1
+        || (copy = ::fcntl(fds[1], F_DUPFD_CLOEXEC, 0)) == -1) {
         const QByteArray reason = strerror(errno);
         qCWarning(lcClipboardDevice) << "no pipe for clipboard receive:" << reason.constData();
         for (const int fd : fds) {
@@ -741,6 +743,10 @@ void ClipboardDevice::receive(const QString& mimeType)
         Q_EMIT dataReceived(mimeType, QByteArray());
         return;
     }
+    // The library of Wayland makes such a copy for the request. When the system has no
+    // file for it, the connection ends, and Qt ends the program. So this one keeps the
+    // place until the request.
+    ::close(copy);
     d->ops->receive(d->currentOffer, mimeType.toUtf8().constData(), fds[1]);
     ::close(fds[1]); // the compositor keeps its dup of the write end
     d->startRead(mimeType, fds[0]);
