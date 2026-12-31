@@ -88,6 +88,9 @@ public:
         /// faithful miniature rather than an effect several times too coarse.
         /// The runtime paths draw at true size and scale nothing.
         QString unit;
+        /// The names of the values of an `int` parameter, from `minValue` on (0 when the pack gives none), one for
+        /// each value. A host shows them as a list of choices. Empty for a parameter whose values have no names.
+        QStringList options;
 
         /// Convert slot to uniform name (e.g., slot 0 → "customParams1_x")
         QString uniformName() const;

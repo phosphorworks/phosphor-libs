@@ -495,6 +495,9 @@ QVariantMap ShaderRegistry::parameterInfoToVariantMap(const ParameterInfo& param
     if (param.maxValue.isValid()) {
         map[QStringLiteral("max")] = param.maxValue;
     }
+    if (!param.options.isEmpty()) {
+        map[QStringLiteral("options")] = param.options;
+    }
 
     return map;
 }
