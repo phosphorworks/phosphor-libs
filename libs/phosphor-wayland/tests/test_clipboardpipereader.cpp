@@ -17,9 +17,11 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <expected>
 #include <optional>
 #include <thread>
 
@@ -30,20 +32,11 @@ namespace {
 
 constexpr qint64 Limit = 1000;
 
-struct Ends
-{
-    int read = -1;
-    int write = -1;
-};
+using Ends = ClipboardPipeReader::Ends;
 
 Ends makePipe()
 {
-    std::array<int, 2> fds{-1, -1};
-    if (::pipe2(fds.data(), O_CLOEXEC) != 0) {
-        return {};
-    }
-    ::fcntl(fds[0], F_SETFL, O_NONBLOCK);
-    return {fds[0], fds[1]};
+    return ClipboardPipeReader::makePipe().value_or(Ends{});
 }
 
 bool hasResult(const ClipboardPipeReader& reader, int milliseconds = 20000)
@@ -72,6 +65,49 @@ class TestClipboardPipeReader : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    /// Only the read end does not block, and no program that this one starts gets an end.
+    void thePipeForARequest()
+    {
+        const Ends pipe = makePipe();
+        QVERIFY(pipe.read >= 0 && pipe.write >= 0);
+        QVERIFY(::fcntl(pipe.read, F_GETFL) & O_NONBLOCK);
+        QVERIFY(!(::fcntl(pipe.write, F_GETFL) & O_NONBLOCK));
+        QVERIFY(::fcntl(pipe.read, F_GETFD) & FD_CLOEXEC);
+        QVERIFY(::fcntl(pipe.write, F_GETFD) & FD_CLOEXEC);
+        ::close(pipe.read);
+        ::close(pipe.write);
+    }
+
+    /// The request to the other program needs a third file, so two free places are not enough.
+    void aPipeNeedsAPlaceForTheRequest()
+    {
+        const int files = openFiles();
+        const Ends probe = makePipe();
+        const int third = ::fcntl(probe.read, F_DUPFD_CLOEXEC, 0);
+        QVERIFY(third > std::max(probe.read, probe.write));
+        ::close(third);
+        ::close(probe.read);
+        ::close(probe.write);
+        rlimit before{};
+        QCOMPARE(::getrlimit(RLIMIT_NOFILE, &before), 0);
+        const auto makeWith = [&before](int limit) {
+            rlimit few = before;
+            few.rlim_cur = rlim_t(limit);
+            ::setrlimit(RLIMIT_NOFILE, &few);
+            const std::expected<Ends, int> made = ClipboardPipeReader::makePipe();
+            ::setrlimit(RLIMIT_NOFILE, &before);
+            return made;
+        };
+        const std::expected<Ends, int> refused = makeWith(third);
+        QVERIFY(!refused);
+        QCOMPARE(refused.error(), EMFILE);
+        QCOMPARE(openFiles(), files);
+        const std::expected<Ends, int> made = makeWith(third + 1);
+        QVERIFY(made);
+        ::close(made->read);
+        ::close(made->write);
+    }
+
     void theEndOfARead_data()
     {
         QTest::addColumn<int>("size");

@@ -298,6 +298,7 @@ set(phosphorwayland_public_HDRS
     include/PhosphorWayland/IdleInhibitor.h
     include/PhosphorWayland/CompositorLost.h
     include/PhosphorWayland/ClipboardDevice.h
+    include/PhosphorWayland/DragOfferReader.h
     include/PhosphorWayland/SessionLock.h
     include/PhosphorWayland/LockSurface.h
     include/PhosphorWayland/BackgroundEffect.h
@@ -320,6 +321,8 @@ set(phosphorwayland_layershell_SRCS
     src/clipboarddevice.cpp
     src/clipboardpipereader.cpp
     src/clipboardpipereader.h
+    src/dragofferreader.cpp
+    src/qtwaylandclientglobal_p.h
     src/sessionlock.cpp
     src/locksurface.cpp
     src/compositorlost.cpp

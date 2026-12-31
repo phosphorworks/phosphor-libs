@@ -8,6 +8,7 @@
 #include <pthread.h>
 
 #include <deque>
+#include <expected>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -15,7 +16,7 @@
 
 namespace PhosphorWayland {
 
-/// Reads pipes to their end in a thread of its own.
+/// Reads pipes to their end in a thread of its own. The clipboard and the drags of other programs use it.
 ///
 /// The owner of the clipboard can be this program: Qt writes its content in the
 /// GUI thread and waits there when the pipe is full. A read in the same thread
@@ -39,6 +40,21 @@ public:
         int error = 0; ///< The errno of a read that failed.
         QByteArray data; ///< Empty when the read is not complete.
     };
+
+    /// The two ends of a pipe. Its owner closes them.
+    struct Ends
+    {
+        int read = -1;
+        int write = -1;
+    };
+
+    /// A pipe for add() and for the request to the other program, or the errno. The other program gets the write end,
+    /// and one that does not expect a full pipe would stop there, so only the read end does not block.
+    ///
+    /// The library of Wayland copies the write end for the request. When the system has no file for that copy, the
+    /// connection ends, and Qt ends the program. So there is no pipe when only its two ends have a place. Send the
+    /// request before anything else opens a file.
+    static std::expected<Ends, int> makePipe();
 
     /// Starts the thread. Returns nullptr, with the reason in errno, when the system
     /// gives no file or no thread.

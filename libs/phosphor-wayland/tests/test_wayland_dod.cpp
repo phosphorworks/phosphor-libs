@@ -3,6 +3,7 @@
 
 #include <PhosphorWayland/BackgroundEffect.h>
 #include <PhosphorWayland/CompositorLost.h>
+#include <PhosphorWayland/DragOfferReader.h>
 #include <PhosphorWayland/ForeignToplevel.h>
 #include <PhosphorWayland/LayerSurface.h>
 
@@ -536,6 +537,16 @@ private Q_SLOTS:
             QCOMPARE(sink, qsizetype(64) * (2 + 1 + 0));
         }
 #endif
+    }
+
+    /// Another platform is no fault, so it gives no warning.
+    void noDragReaderWithoutWayland()
+    {
+        QTest::failOnWarning();
+        QVERIFY(!DragOfferReader::isSupported());
+        QWindow window;
+        DragOfferReader reader(&window);
+        reader.cancel();
     }
 };
 
