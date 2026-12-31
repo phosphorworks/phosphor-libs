@@ -306,6 +306,19 @@ target_link_libraries(test_surfaceoutput
 add_dependencies(test_surfaceoutput phosphorwayland-qpa)
 set_tests_properties(test_surfaceoutput PROPERTIES TIMEOUT 60)
 
+# The environment that a program gets from an app that registered the plugin. The test starts itself as that app, with
+# the QPA plugin of this build against an in-process server, and sets QT_QPA_PLATFORM for it.
+phosphorwayland_add_test(test_layershellpluginloader)
+target_compile_definitions(test_layershellpluginloader PRIVATE
+    PHOSPHORWAYLAND_QPA_PLUGIN="$<TARGET_FILE:phosphorwayland-qpa>")
+target_link_libraries(test_layershellpluginloader
+    PRIVATE
+        phosphorwayland_test_surfaceoutput_server
+        Wayland::Client
+)
+add_dependencies(test_layershellpluginloader phosphorwayland-qpa)
+set_tests_properties(test_layershellpluginloader PROPERTIES TIMEOUT 60)
+
 # ForeignToplevelManager with windows that are open before it exists, with the Wayland platform of Qt and the QPA plugin
 # of this build against an in-process server. The program sets QT_QPA_PLATFORM itself.
 phosphorwayland_test_server_protocol(wlr-foreign-toplevel-management-unstable-v1)

@@ -22,10 +22,10 @@ give them.
   `Q_PROPERTY`s and never see Wayland types. The wrapper talks to the QPA plugin through a small set of dynamic
   property keys (`LayerSurfaceProps::*`). Thus a build that does not link this library can still construct a
   `QWindow` with the same properties, and the plugin reads them.
-- **`registerLayerShellPlugin()`**, a header-only helper. It sets the QPA environment variable when a Wayland
-  compositor runs. It keeps an existing `QT_WAYLAND_SHELL_INTEGRATION`, so that a developer can override it for
-  debugging. For compositors such as COSMIC that do not set `WAYLAND_DISPLAY`, it falls back to a check of
-  `XDG_RUNTIME_DIR/wayland-{0,1}`.
+- **`registerLayerShellPlugin()`**, a helper for `main()`. It sets the QPA environment variable when a Wayland
+  compositor runs, and restores it when Qt has read it. It keeps an existing `QT_WAYLAND_SHELL_INTEGRATION`, so that a
+  developer can override it for debugging. For compositors such as COSMIC that do not set `WAYLAND_DISPLAY`, it falls
+  back to a check of `XDG_RUNTIME_DIR/wayland-{0,1}`.
 
 [`phosphor-layer`](../phosphor-layer/README.md) is one level higher. It supplies the policy layer (roles, the
 surface registry for each screen, the topology coordinator). Application code usually uses `phosphor-layer` or
@@ -41,7 +41,7 @@ surface registry for each screen, the topology coordinator). Application code us
 | `PhosphorWayland::LayerSurface::Anchors`   | `Q_FLAGS` of `AnchorTop / Bottom / Left / Right`, and the `AnchorAll` constant for full-screen anchors |
 | `PhosphorWayland::LayerSurface::KeyboardInteractivity` | None / Exclusive / OnDemand |
 | `PhosphorWayland::LayerSurfaceProps`       | Property-key constants for `LayerSurface` ↔ QPA plugin |
-| `PhosphorWayland::registerLayerShellPlugin`| Header-only setup of the environment variable before `QGuiApplication` |
+| `PhosphorWayland::registerLayerShellPlugin`| Setup of the environment variable before `QGuiApplication` |
 | `PhosphorWayland::addCompositorLostCallback` / `removeCompositorLostCallback` | Process-wide subscription to the global removal of `zwlr_layer_shell_v1` (one-shot, thread-safe) |
 | `PhosphorWayland::BackgroundEffect`        | Compositor blur behind a region of a window (`ext-background-effect-v1`). `blurSupported` says if the compositor applies it. The region has no effect until the compositor applies it |
 | `PhosphorWayland::OutputPowerManager`      | Per-output DPMS power control over `zwlr_output_power_manager_v1`. Tracks outputs across hotplug, reports `Mode::On` or `Mode::Off`, and sends `set_mode` requests |
@@ -83,9 +83,12 @@ int main(int argc, char** argv) {
 
 - **The API is only Qt.** No Wayland types come through `LayerSurface`. Callers see `QMargins`, `QScreen*` and Qt
   enums. The QPA plugin reads the dynamic properties on the `QWindow` below and drives `wl_layer_shell` itself.
-- **Header-only setup of the environment variable.** `registerLayerShellPlugin()` is inline. Thus callers do not
-  link the library of the QPA plugin only to set one environment variable. When the variable is set, the plugin
-  loads through the standard QPA discovery of Qt.
+- **The environment variable is for one process.** Qt loads the plugin through its standard QPA discovery, and only an
+  environment variable selects it. A Qt program that inherits the variable does not find the plugin, and stops or
+  falls back to X11. The library therefore restores the value of the session before the `QGuiApplication` constructor
+  returns, and an app does nothing for the programs that it starts. Qt reads the variable once, and not again when it
+  reconnects. With `QT_WAYLAND_DONT_CHECK_SHELL_INTEGRATION`, Qt reads it at the first window, and the library
+  restores it then.
 - **The check for a running compositor is conservative.** `WAYLAND_DISPLAY` proves that a compositor runs. The
   library does not use `XDG_SESSION_TYPE`, because it can be `wayland` in SSH sessions or before the compositor
   starts. The fallback checks `$XDG_RUNTIME_DIR/wayland-{0,1}` for COSMIC and for socket-activation setups that do

@@ -323,6 +323,8 @@ set(phosphorwayland_layershell_SRCS
     src/compositorlost.cpp
     src/compositorlost_internal.h
     src/pluginlocation.cpp
+    src/layershellpluginloader.cpp
+    src/layershellpluginloader_internal.h
     src/backgroundeffect.cpp
     src/backgroundeffect_internal.h
     src/qtwaylanddisplay_internal.h
