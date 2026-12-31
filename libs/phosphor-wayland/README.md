@@ -45,6 +45,7 @@ surface registry for each screen, the topology coordinator). Application code us
 | `PhosphorWayland::addCompositorLostCallback` / `removeCompositorLostCallback` | Process-wide subscription to the global removal of `zwlr_layer_shell_v1` (one-shot, thread-safe) |
 | `PhosphorWayland::BackgroundEffect`        | Compositor blur behind a region of a window (`ext-background-effect-v1`). `blurSupported` says if the compositor applies it. The region has no effect until the compositor applies it |
 | `PhosphorWayland::ClipboardDevice`         | The clipboard over `ext-data-control-v1` or the older `wlr-data-control`. `read()` has an id, a size limit and `cancelRead()`. `clearSelection()` takes only the own selection away |
+| `PhosphorWayland::DragOfferReader`         | Reads what another program drags over a window, before the drop and in a thread. Each read has an id, a size limit and exactly one answer |
 | `PhosphorWayland::OutputPowerManager`      | Per-output DPMS power control over `zwlr_output_power_manager_v1`. Tracks outputs across hotplug, reports `Mode::On` or `Mode::Off`, and sends `set_mode` requests |
 | `PhosphorWayland::XdgActivation`           | Activation tokens over `xdg-activation-v1`, for a program that starts or wakes another program. A request carries the app ID, the surface and the serial of the input event, and a `QFuture<QString>` gives the token. It works with any Qt Wayland shell integration |
 | `PhosphorWayland::ExtForeignToplevelList` / `ExtForeignToplevelHandle` | Lists mapped toplevel windows over `ext-foreign-toplevel-list-v1` with atomic `done` updates, opaque identifiers, and raw handle access for capture sources |
@@ -79,6 +80,42 @@ int main(int argc, char** argv) {
     return app.exec();
 }
 ```
+
+### Read a drag before the drop
+
+`QMimeData::data()` of a drag waits for the other program in the GUI thread. `DragOfferReader` reads the same offer in a
+thread. Make one reader for each window, and call `read()` when the drag enters:
+
+```cpp
+// m_reader is a PhosphorWayland::DragOfferReader for the window of this item.
+void Item::dragEnterEvent(QDragEnterEvent* event) {
+    m_list.reset();
+    const auto id = m_reader.read(*event, QStringLiteral("text/uri-list"), 1024 * 1024);
+    m_readId = id.value_or(0);   // 0: refuse this drag, and show nothing for it
+    event->setAccepted(id.has_value());
+}
+```
+
+Refuse the moves until `readFinished()` gives the list, and accept them with `Qt::CopyAction` after that. Use the list
+only while `isReadOf(m_readId, *event)` is true. Qt can lose the leave and the next enter when a modal window opens in a
+drag, and the old list would then stand for another drag. These rules and limits apply:
+
+- **It works only with the exact version of Qt that the library was built with.** Qt has no public function for the
+  offer, so the library uses a private member. After an update of Qt, build the library again. Until then,
+  `isSupported()` is false, each `read()` gives a reason, and the log has one warning for each run of the program.
+- **A source that allows no copy gets no read.** Qt answers "move" to such a source, also when the window asked for a
+  copy, and the source can then delete its files. Refuse the drag.
+- **`End::Complete` does not prove that the list is whole.** A source that stops in the middle also closes the pipe.
+  Before you move or delete the files of a list, ask `endsWithLineEnd()`. It is false for a list that was cut in a
+  line. It is also false for each list of Chromium, which does not end its last line. A list that was cut exactly
+  between two lines gives true, and nothing shows that a part is missing.
+- **The read has no time limit.** It ends with the drag, with the window or with `cancel()`.
+- **Do not also call `data()`, `text()` or `urls()` of the `QMimeData`.** Qt then asks the source a second time, and
+  waits in the GUI thread. `formats()` and `hasFormat()` are safe.
+- **The types have the names of the source.** Qt shows `text/x-moz-url` as `text/uri-list`, and
+  `text/plain;charset=utf-8` as `text/plain`. `read()` does not, so a source with only `text/x-moz-url` gives no list.
+- **The files of a sandboxed program can have other paths.** Such a source can also offer
+  `application/vnd.portal.filetransfer`. Qt asks the portal for the real paths then, and this class does not.
 
 ## Design notes
 

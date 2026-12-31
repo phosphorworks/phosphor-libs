@@ -379,3 +379,32 @@ foreach(_test test_clipboarddevice test_clipboarddevice_wlr test_clipboarddevice
     add_dependencies(${_test} phosphorwayland-qpa)
     set_tests_properties(${_test} PROPERTIES TIMEOUT 60)
 endforeach()
+
+# DragOfferReader with the Wayland platform of Qt and the QPA plugin of this build against an in-process server, which
+# plays the program that drags. The program sets QT_QPA_PLATFORM itself.
+phosphorwayland_add_test(test_dragofferreader)
+# The class as built for another version of Qt. It has another name there, because the library also has one.
+phosphorwayland_add_test(test_dragofferreader_anotherqt test_dragofferreader.cpp)
+target_sources(test_dragofferreader_anotherqt PRIVATE
+    ../include/PhosphorWayland/DragOfferReader.h
+    ../src/dragofferreader.cpp
+    ../src/clipboardpipereader.cpp
+)
+target_include_directories(test_dragofferreader_anotherqt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(test_dragofferreader_anotherqt PRIVATE
+    TEST_ANOTHER_QT
+    PHOSPHORWAYLAND_DRAG_OFFER_QT_VERSION="6.0.1"
+    DragOfferReader=DragOfferReaderOfAnotherQt)
+set_target_properties(test_dragofferreader_anotherqt PROPERTIES UNITY_BUILD OFF)
+foreach(_test test_dragofferreader test_dragofferreader_anotherqt)
+    target_compile_definitions(${_test} PRIVATE
+        PHOSPHORWAYLAND_QPA_PLUGIN="$<TARGET_FILE:phosphorwayland-qpa>")
+    target_link_libraries(${_test}
+        PRIVATE
+            Qt6::WaylandClientPrivate
+            phosphorwayland_test_surfaceoutput_server
+            Wayland::Client
+    )
+    add_dependencies(${_test} phosphorwayland-qpa)
+    set_tests_properties(${_test} PROPERTIES TIMEOUT 60)
+endforeach()

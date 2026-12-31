@@ -3,6 +3,7 @@
 
 #include "clipboardpipereader.h"
 
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/eventfd.h>
@@ -53,6 +54,23 @@ sigset_t signalsOfTheProgram()
 }
 
 } // namespace
+
+std::expected<ClipboardPipeReader::Ends, int> ClipboardPipeReader::makePipe()
+{
+    std::array<int, 2> fds{-1, -1};
+    int copy = -1;
+    if (::pipe2(fds.data(), O_CLOEXEC) != 0 || ::fcntl(fds[0], F_SETFL, O_NONBLOCK) == -1
+        || (copy = ::fcntl(fds[1], F_DUPFD_CLOEXEC, 0)) == -1) {
+        const int error = errno;
+        for (int& fd : fds) {
+            closeFd(fd);
+        }
+        return std::unexpected(error);
+    }
+    // It kept the place for the copy of the request.
+    ::close(copy);
+    return Ends{fds[0], fds[1]};
+}
 
 std::unique_ptr<ClipboardPipeReader> ClipboardPipeReader::create()
 {

@@ -527,29 +527,17 @@ std::expected<quint64, QString> ClipboardDevice::Private::startRead(const QStrin
         qCWarning(lcClipboardDevice).noquote() << "the read of" << mimeType << "failed, no thread for it:" << reason;
         return std::unexpected(QStringLiteral("The system gives no thread for the read: %1.").arg(reason));
     }
-    int fds[2] = {-1, -1};
-    // Only our end does not block. The other program gets the write end, and one that
-    // does not expect a full pipe would stop there, so its content would come cut.
-    int copy = -1;
-    if (::pipe2(fds, O_CLOEXEC) != 0 || ::fcntl(fds[0], F_SETFL, O_NONBLOCK) == -1
-        || (copy = ::fcntl(fds[1], F_DUPFD_CLOEXEC, 0)) == -1) {
-        const QString reason = QString::fromLocal8Bit(strerror(errno));
+    const std::expected<ClipboardPipeReader::Ends, int> pipe = ClipboardPipeReader::makePipe();
+    if (!pipe) {
+        const QString reason = QString::fromLocal8Bit(strerror(pipe.error()));
         qCWarning(lcClipboardDevice).noquote() << "the read of" << mimeType << "failed, no pipe for it:" << reason;
-        for (const int fd : fds) {
-            if (fd >= 0)
-                ::close(fd);
-        }
         return std::unexpected(QStringLiteral("The system gives no pipe for the read: %1.").arg(reason));
     }
-    // The library of Wayland makes such a copy for the request. When the system has no
-    // file for it, the connection ends, and Qt ends the program. So this one keeps the
-    // place until the request.
-    ::close(copy);
-    ops->receive(currentOffer, mimeType.toUtf8().constData(), fds[1]);
-    ::close(fds[1]); // the compositor keeps its dup of the write end
+    ops->receive(currentOffer, mimeType.toUtf8().constData(), pipe->write);
+    ::close(pipe->write); // the compositor keeps its dup of the write end
     const quint64 id = ++lastReadId;
     reads.push_back({id, mimeType, maxBytes, hasId});
-    reader->add(id, fds[0], maxBytes);
+    reader->add(id, pipe->read, maxBytes);
     return id;
 }
 
