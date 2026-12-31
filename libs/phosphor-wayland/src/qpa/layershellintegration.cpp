@@ -5,6 +5,7 @@
 #include "layershellwindow.h"
 #include "sessionlockwindow.h"
 #include "../compositorlost_internal.h"
+#include "../layershellpluginloader_internal.h"
 #include <PhosphorWayland/LayerSurface.h>
 #include <PhosphorWayland/LockSurface.h>
 
@@ -30,6 +31,8 @@ static const struct wl_registry_listener s_registryListener = {
 
 LayerShellIntegration* LayerShellIntegration::create()
 {
+    // Qt read the variable to get here, and reads it no more.
+    restoreShellIntegrationVariable();
     return new LayerShellIntegration();
 }
 

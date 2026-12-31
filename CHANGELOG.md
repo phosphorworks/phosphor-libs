@@ -323,6 +323,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-wayland: a program that an app starts no longer inherits the `QT_WAYLAND_SHELL_INTEGRATION` that
+  `registerLayerShellPlugin()` set. Another Qt program did not find the plugin, and stopped or fell back to X11. The
+  library now restores the value of the session before the `QGuiApplication` constructor returns. A call after that
+  sets nothing. The function is no longer inline, so rebuild an app to get this.
 - phosphor-wayland: `ClipboardDevice` destroys the offers of the primary selection of ext-data-control. Before, each
   text that the user marked left one in the client and in the compositor until the next change of the clipboard.
   ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))
