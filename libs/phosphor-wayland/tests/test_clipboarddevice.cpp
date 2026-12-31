@@ -43,6 +43,8 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <expected>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -210,6 +212,13 @@ public:
             ext_data_control_device_v1_send_primary_selection(device, makeOffer(device, {Plain}));
         }
         wl_display_flush_clients(m_display);
+    }
+
+    /// The types of the clipboard, or nothing when it is empty.
+    std::optional<QStringList> clipboard()
+    {
+        const std::scoped_lock lock(m_mutex);
+        return isEmpty() ? std::nullopt : std::optional(types());
     }
 
     /// The offers that the clients still hold.
@@ -513,6 +522,13 @@ qsizetype writeAndWait(int fd, const QByteArray& data)
     return done;
 }
 
+/// True when nobody can read what goes into @p writeEnd. The thread of the device closes the other end.
+bool isUnread(int writeEnd, int milliseconds = 20000)
+{
+    pollfd end{.fd = writeEnd, .events = 0, .revents = 0};
+    return ::poll(&end, 1, milliseconds) == 1 && (end.revents & POLLERR);
+}
+
 int openFiles()
 {
     return static_cast<int>(
@@ -590,6 +606,35 @@ private:
         m_device->receive(Plain);
         QTRY_COMPARE(received.count(), 2);
         QCOMPARE(received.at(1), QVariantList({Plain, QByteArray("words")}));
+    }
+
+    /// Starts a read where the test is the program that answers. Returns its end of the pipe, or -1.
+    template<typename Start>
+    int handOver(Start start)
+    {
+        s_server->handOverNextRead();
+        start();
+        int fd = -1;
+        const QDeadlineTimer limit(std::chrono::seconds(20));
+        // No event loop, so that no result comes here.
+        while ((fd = s_server->handedOver()) < 0 && !limit.hasExpired()) {
+            std::this_thread::yield();
+        }
+        return fd;
+    }
+
+    /// The same with read(), which gives its number in @p id, or 0.
+    int handOverRead(quint64& id, const QString& type = Plain, qint64 maxBytes = 100)
+    {
+        return handOver([&] {
+            id = m_device->read(type, maxBytes).value_or(0);
+        });
+    }
+
+    static void answer(int fd, const QByteArray& data)
+    {
+        QCOMPARE(::write(fd, data.constData(), static_cast<std::size_t>(data.size())), ssize_t(data.size()));
+        ::close(fd);
     }
 
     std::unique_ptr<ClipboardDevice> m_device;
@@ -801,14 +846,24 @@ private Q_SLOTS:
         QCOMPARE(received.count(), 1);
     }
 
-    /// The limit of a read is 100 MiB.
+    void aSourceThatSendsTooMuch_data()
+    {
+        QTest::addColumn<bool>("hasId");
+        QTest::newRow("receive") << false;
+        QTest::newRow("read") << true;
+    }
+
+    /// The limit of a read is 100 MiB, also when the caller asks for more.
     void aSourceThatSendsTooMuch()
     {
+        QFETCH(const bool, hasId);
         QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
-        s_server->handOverNextRead();
-        m_device->receive(Plain);
-        int fd = -1;
-        QTRY_VERIFY((fd = s_server->handedOver()) >= 0);
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        quint64 id = 0;
+        const int fd = hasId ? handOverRead(id, Plain, std::numeric_limits<qint64>::max()) : handOver([this] {
+            m_device->receive(Plain);
+        });
+        QVERIFY(fd >= 0);
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("text/plain.*exceeds")));
         qsizetype written = 0;
         std::thread([&written, fd] {
@@ -821,8 +876,12 @@ private Q_SLOTS:
         ::close(fd);
         QVERIFY(written > 100 * Large);
         QVERIFY(written < 101 * Large);
-        QTRY_COMPARE(received.count(), 1);
-        QCOMPARE(received.at(0), QVariantList({Plain, QByteArray()}));
+        QTRY_COMPARE(received.count() + finished.count(), 1);
+        if (hasId) {
+            QCOMPARE(finished.at(0), QVariantList({id, false, QByteArray()}));
+        } else {
+            QCOMPARE(received.at(0), QVariantList({Plain, QByteArray()}));
+        }
     }
 
     /// The source of one read never writes, and the one of the other read stops in the middle.
@@ -1068,61 +1127,6 @@ private Q_SLOTS:
         tryWithout(RLIMIT_NOFILE);
     }
 
-    void aReadWithFewFiles_data()
-    {
-        QTest::addColumn<int>("files");
-        QTest::addColumn<bool>("isOk");
-        QTest::newRow("none") << 0 << false;
-        QTest::newRow("one") << 1 << false;
-        QTest::newRow("the pipe") << 2 << false;
-        QTest::newRow("the pipe and its copy for the compositor") << 3 << true;
-    }
-
-    /// The thread is there, but the system gives only some more files. The library of Wayland copies the pipe, and it
-    /// ends the connection, and Qt the program, when it gets no file for that.
-    void aReadWithFewFiles()
-    {
-        QFETCH(const int, files);
-        QFETCH(const bool, isOk);
-        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
-        m_device->receive(Plain);
-        QTRY_COMPARE(received.count(), 1);
-        settle();
-
-        // The system gives the lowest free numbers, and the limit is the first number that it does not give.
-        const int before = openFiles();
-        std::array<int, 3> next{};
-        for (int& number : next) {
-            number = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
-            QVERIFY(number >= 0);
-        }
-        for (const int number : next) {
-            ::close(number);
-        }
-        rlimit usual{};
-        QCOMPARE(::getrlimit(RLIMIT_NOFILE, &usual), 0);
-        rlimit few = usual;
-        few.rlim_cur = files == 0 ? 0 : static_cast<rlim_t>(next[static_cast<std::size_t>(files) - 1]) + 1;
-        const auto restore = qScopeGuard([&usual] {
-            ::setrlimit(RLIMIT_NOFILE, &usual);
-        });
-        if (!isOk) {
-            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("no pipe")));
-        }
-        QCOMPARE(::setrlimit(RLIMIT_NOFILE, &few), 0);
-        m_device->receive(Plain);
-        QCOMPARE(::setrlimit(RLIMIT_NOFILE, &usual), 0);
-        QTRY_COMPARE(received.count(), 2);
-        QCOMPARE(received.at(1), QVariantList({Plain, isOk ? QByteArray("words") : QByteArray()}));
-        if (!isOk) {
-            QCOMPARE(openFiles(), before);
-        }
-        // The connection still works.
-        m_device->receive(Plain);
-        QTRY_COMPARE(received.count(), 3);
-        QCOMPARE(received.at(2), QVariantList({Plain, QByteArray("words")}));
-    }
-
     void noThreadForTheRead()
     {
         rlimit before{};
@@ -1145,6 +1149,429 @@ private Q_SLOTS:
         tryWithout(RLIMIT_NPROC);
     }
 
+    void aReadHasAnId()
+    {
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        const std::expected<quint64, QString> words = m_device->read(Plain, 100);
+        const std::expected<quint64, QString> list = m_device->read(List, 100);
+        QVERIFY(words && list);
+        QVERIFY(*words != 0 && *list != 0 && *words != *list);
+        QTRY_COMPARE(finished.count(), 2);
+        QMap<quint64, QByteArray> data;
+        for (const QVariantList& arguments : std::as_const(finished)) {
+            QVERIFY(arguments.at(1).toBool());
+            data.insert(arguments.at(0).toULongLong(), arguments.at(2).toByteArray());
+        }
+        QCOMPARE(data, (QMap<quint64, QByteArray>{{*words, "words"}, {*list, "file:///a"}}));
+        settle();
+        QCOMPARE(received.count(), 0);
+        QCOMPARE(finished.count(), 2);
+    }
+
+    /// Reads with and without an id of the same type at the same time.
+    void bothKindsOfReads()
+    {
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        quint64 first = 0;
+        quint64 second = 0;
+        const auto receive = [this] {
+            m_device->receive(Plain);
+        };
+        const std::array<int, 4> fds{handOverRead(first), handOver(receive), handOverRead(second), handOver(receive)};
+        QVERIFY(first != 0 && second > first);
+        // The numbers of receive() inside of the device belong to nobody.
+        for (quint64 id = 0; id < second + 10; ++id) {
+            if (id != first && id != second) {
+                m_device->cancelRead(id);
+            }
+        }
+        for (std::size_t i = 0; i < fds.size(); ++i) {
+            QVERIFY(fds[i] >= 0);
+            answer(fds[i], "content " + QByteArray::number(i));
+        }
+        QTRY_COMPARE(finished.count(), 2);
+        QTRY_COMPARE(received.count(), 2);
+        settle();
+        QMap<quint64, QByteArray> data;
+        for (const QVariantList& arguments : std::as_const(finished)) {
+            data.insert(arguments.at(0).toULongLong(), arguments.at(2).toByteArray());
+        }
+        QCOMPARE(data, (QMap<quint64, QByteArray>{{first, "content 0"}, {second, "content 2"}}));
+        QStringList others;
+        for (const QVariantList& arguments : std::as_const(received)) {
+            QCOMPARE(arguments.at(0).toString(), Plain);
+            others.append(arguments.at(1).toString());
+        }
+        others.sort();
+        QCOMPARE(others, QStringList({QStringLiteral("content 1"), QStringLiteral("content 3")}));
+        QCOMPARE(finished.count(), 2);
+    }
+
+    void aReadHasALimit_data()
+    {
+        QTest::addColumn<qint64>("limit");
+        QTest::addColumn<bool>("isOk");
+        QTest::newRow("the size") << qint64(5) << true;
+        QTest::newRow("one less") << qint64(4) << false;
+        QTest::newRow("zero") << qint64(0) << false;
+    }
+
+    void aReadHasALimit()
+    {
+        QFETCH(const qint64, limit);
+        QFETCH(const bool, isOk);
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        if (!isOk) {
+            QTest::ignoreMessage(QtWarningMsg,
+                                 QRegularExpression(QStringLiteral("text/plain.*exceeds %1 bytes").arg(limit)));
+        }
+        quint64 id = 0;
+        const int fd = handOverRead(id, Plain, limit);
+        QVERIFY(fd >= 0);
+        answer(fd, "words");
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0), QVariantList({id, isOk, isOk ? QByteArray("words") : QByteArray()}));
+    }
+
+    void aReadThatDoesNotStart()
+    {
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        const std::expected<quint64, QString> noType = m_device->read(Png, 100);
+        QVERIFY(!noType);
+        QVERIFY(noType.error().contains(Png));
+        const std::expected<quint64, QString> noLimit = m_device->read(Plain, -1);
+        QVERIFY(!noLimit);
+        QVERIFY(noLimit.error().contains(QStringLiteral("limit")));
+
+        const int files = openFiles();
+        rlimit before{};
+        QCOMPARE(::getrlimit(RLIMIT_NOFILE, &before), 0);
+        rlimit none = before;
+        none.rlim_cur = 0;
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("text/plain.*no thread")));
+        QCOMPARE(::setrlimit(RLIMIT_NOFILE, &none), 0);
+        const std::expected<quint64, QString> noFile = m_device->read(Plain, 100);
+        QCOMPARE(::setrlimit(RLIMIT_NOFILE, &before), 0);
+        QVERIFY(!noFile);
+        QVERIFY(!noFile.error().isEmpty());
+        QCOMPARE(openFiles(), files);
+        settle();
+        QCOMPARE(finished.count(), 0);
+        QCOMPARE(received.count(), 0);
+    }
+
+    void aReadWithFewFiles_data()
+    {
+        QTest::addColumn<int>("files");
+        QTest::addColumn<bool>("isOk");
+        QTest::newRow("none") << 0 << false;
+        QTest::newRow("one") << 1 << false;
+        QTest::newRow("the pipe") << 2 << false;
+        QTest::newRow("the pipe and its copy for the compositor") << 3 << true;
+    }
+
+    /// The thread is there, but the system gives only some more files. The library of Wayland copies the pipe, and it
+    /// ends the connection, and Qt the program, when it gets no file for that.
+    void aReadWithFewFiles()
+    {
+        QFETCH(const int, files);
+        QFETCH(const bool, isOk);
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        quint64 first = 0;
+        const int fd = handOverRead(first);
+        QVERIFY(fd >= 0);
+        answer(fd, "words");
+        QTRY_COMPARE(finished.count(), 1);
+        settle();
+
+        // The system gives the lowest free numbers, and the limit is the first number that it does not give.
+        const int before = openFiles();
+        std::array<int, 3> next{};
+        for (int& number : next) {
+            number = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+            QVERIFY(number >= 0);
+        }
+        for (const int number : next) {
+            ::close(number);
+        }
+        rlimit usual{};
+        QCOMPARE(::getrlimit(RLIMIT_NOFILE, &usual), 0);
+        rlimit few = usual;
+        few.rlim_cur = files == 0 ? 0 : static_cast<rlim_t>(next[static_cast<std::size_t>(files) - 1]) + 1;
+        const auto restore = qScopeGuard([&usual] {
+            ::setrlimit(RLIMIT_NOFILE, &usual);
+        });
+        if (!isOk) {
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("text/plain.*no pipe")));
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("text/plain.*no pipe")));
+        }
+        QCOMPARE(::setrlimit(RLIMIT_NOFILE, &few), 0);
+        const std::expected<quint64, QString> id = m_device->read(Plain, 100);
+        if (!isOk) {
+            m_device->receive(Plain);
+        }
+        QCOMPARE(::setrlimit(RLIMIT_NOFILE, &usual), 0);
+        QCOMPARE(id.has_value(), isOk);
+        if (isOk) {
+            QTRY_COMPARE(finished.count(), 2);
+            QCOMPARE(finished.at(1), QVariantList({*id, true, QByteArray("words")}));
+            return;
+        }
+        QVERIFY(!id.error().isEmpty());
+        QCOMPARE(received.count(), 1);
+        QCOMPARE(received.at(0), QVariantList({Plain, QByteArray()}));
+        QCOMPARE(openFiles(), before);
+        // The connection still works.
+        const std::expected<quint64, QString> later = m_device->read(Plain, 100);
+        QVERIFY(later);
+        QTRY_COMPARE(finished.count(), 2);
+        QCOMPARE(finished.at(1), QVariantList({*later, true, QByteArray("words")}));
+    }
+
+    void aCanceledRead()
+    {
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        quint64 first = 0;
+        quint64 second = 0;
+        const int canceled = handOverRead(first);
+        const int other = handOverRead(second);
+        QVERIFY(canceled >= 0 && other >= 0);
+        QVERIFY(!isUnread(canceled, 0));
+        m_device->cancelRead(first);
+        m_device->cancelRead(first);
+        QVERIFY(isUnread(canceled));
+        ::close(canceled);
+        QVERIFY(!isUnread(other, 0));
+        answer(other, "other");
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0), QVariantList({second, true, QByteArray("other")}));
+        settle();
+        QCOMPARE(finished.count(), 1);
+    }
+
+    /// The content is there, but the signal is not.
+    void aReadCanceledBeforeItsSignal()
+    {
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        quint64 id = 0;
+        const int fd = handOverRead(id);
+        QVERIFY(fd >= 0);
+        const int files = openFiles();
+        answer(fd, "words");
+        // No event loop runs here. The thread closes its end when it has all.
+        const QDeadlineTimer limit(std::chrono::seconds(20));
+        while (openFiles() > files - 2 && !limit.hasExpired()) {
+            std::this_thread::yield();
+        }
+        QCOMPARE(openFiles(), files - 2);
+        m_device->cancelRead(id);
+        const std::expected<quint64, QString> next = m_device->read(Plain, 100);
+        QVERIFY(next);
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0), QVariantList({*next, true, QByteArray("words")}));
+        settle();
+        QCOMPARE(finished.count(), 1);
+    }
+
+    void aSlotCancelsTheOtherRead()
+    {
+        QList<quint64> ended;
+        std::array<quint64, 2> ids{};
+        std::array<int, 2> fds{};
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            fds[i] = handOverRead(ids[i]);
+            QVERIFY(fds[i] >= 0);
+        }
+        connect(m_device.get(), &ClipboardDevice::readFinished, this, [&](quint64 id) {
+            ended.append(id);
+            m_device->cancelRead(ids[0]);
+            m_device->cancelRead(ids[1]);
+        });
+        for (const int fd : fds) {
+            answer(fd, "words");
+        }
+        QTRY_VERIFY(!ended.isEmpty());
+        settle();
+        QCOMPARE(ended.size(), 1);
+    }
+
+    /// The type is the same, and the new content comes first. Only the id tells which one it is.
+    void twoContentsOfOneType()
+    {
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        quint64 before = 0;
+        const int old = handOverRead(before);
+        QVERIFY(old >= 0);
+        s_server->copyFromAnotherClient({{Plain, "new"}});
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList(Plain));
+        const std::expected<quint64, QString> after = m_device->read(Plain, 100);
+        QVERIFY(after);
+        QTRY_COMPARE(finished.count(), 1);
+        answer(old, "old");
+        QTRY_COMPARE(finished.count(), 2);
+        QCOMPARE(finished.at(0), QVariantList({*after, true, QByteArray("new")}));
+        QCOMPARE(finished.at(1), QVariantList({before, true, QByteArray("old")}));
+    }
+
+    /// Another program starts an answer and never ends it.
+    void aSourceThatNeverEnds()
+    {
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        quint64 id = 0;
+        const int stuck = handOverRead(id);
+        QVERIFY(stuck >= 0);
+        QCOMPARE(::write(stuck, "begin", 5), ssize_t(5));
+        s_server->copyFromAnotherClient({{Plain, "new"}});
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList(Plain));
+        const std::expected<quint64, QString> next = m_device->read(Plain, 100);
+        QVERIFY(next);
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0), QVariantList({*next, true, QByteArray("new")}));
+        m_device->cancelRead(id);
+        QVERIFY(isUnread(stuck));
+        ::close(stuck);
+        settle();
+        QCOMPARE(finished.count(), 1);
+    }
+
+    /// The events are there before the read starts, but a signal in read() would have an id that the caller does not
+    /// know yet.
+    void noSignalBeforeTheId()
+    {
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        QSignalSpy changed(m_device.get(), &ClipboardDevice::selectionChanged);
+        s_server->finishDevices();
+        queueEvents();
+        quint64 id = 0;
+        const int fd = handOverRead(id);
+        QCOMPARE(finished.count(), 0);
+        QCOMPARE(changed.count(), 0);
+        QVERIFY(id != 0);
+        QVERIFY(fd >= 0);
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0), QVariantList({id, false, QByteArray()}));
+        ::close(fd);
+    }
+
+    void eachReadEndsWithTheSeat()
+    {
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        QSignalSpy received(m_device.get(), &ClipboardDevice::dataReceived);
+        quint64 id = 0;
+        const int read = handOverRead(id);
+        const int other = handOver([this] {
+            m_device->receive(Plain);
+        });
+        QVERIFY(read >= 0 && other >= 0);
+        s_server->finishDevices();
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0), QVariantList({id, false, QByteArray()}));
+        QCOMPARE(received.count(), 1);
+        QCOMPARE(received.at(0), QVariantList({Plain, QByteArray()}));
+        QVERIFY(!m_device->read(Plain, 100));
+        settle();
+        QCOMPARE(finished.count(), 1);
+        for (const int fd : {read, other}) {
+            QVERIFY(isUnread(fd));
+            ::close(fd);
+        }
+    }
+
+    /// A slot of the last signals can still cancel a read.
+    void aReadCanceledWithTheSeat()
+    {
+        std::array<quint64, 3> ids{};
+        std::array<int, 3> fds{};
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            fds[i] = handOverRead(ids[i]);
+            QVERIFY(fds[i] >= 0);
+        }
+        QList<quint64> ended;
+        connect(m_device.get(), &ClipboardDevice::selectionChanged, this, [&] {
+            m_device->cancelRead(ids[0]);
+        });
+        connect(m_device.get(), &ClipboardDevice::readFinished, this, [&](quint64 id) {
+            ended.append(id);
+            m_device->cancelRead(ids[2]);
+        });
+        s_server->finishDevices();
+        QTRY_VERIFY(!ended.isEmpty());
+        settle();
+        QCOMPARE(ended, QList<quint64>{ids[1]});
+        for (const int fd : fds) {
+            ::close(fd);
+        }
+    }
+
+    void theOwnSelection()
+    {
+        QVERIFY(!m_device->ownsSelection());
+        m_device->setSelection({{List, "file:///b"}});
+        QVERIFY(m_device->ownsSelection());
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList(List));
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        QVERIFY(m_device->read(List, 100));
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(2).toByteArray(), QByteArray("file:///b"));
+        s_server->copyFromAnotherClient({{Plain, "new"}});
+        QTRY_VERIFY(!m_device->ownsSelection());
+        m_device->setSelection({{List, "file:///c"}});
+        QVERIFY(m_device->ownsSelection());
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList(List));
+        s_server->finishDevices();
+        QTRY_VERIFY(!m_device->ownsSelection());
+    }
+
+    void aSecondOwnSelectionLeavesNoGap()
+    {
+        m_device->setSelection({{List, "file:///b"}});
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList(List));
+        QList<QStringList> changes;
+        connect(m_device.get(), &ClipboardDevice::selectionChanged, this, [&changes](const QStringList& types) {
+            changes.append(types);
+        });
+        m_device->setSelection({{Plain, "c"}});
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList(Plain));
+        settle();
+        QCOMPARE(changes, QList<QStringList>{QStringList(Plain)});
+        QVERIFY(m_device->ownsSelection());
+        QCOMPARE(s_server->clipboard(), QStringList(Plain));
+        QSignalSpy finished(m_device.get(), &ClipboardDevice::readFinished);
+        QVERIFY(m_device->read(Plain, 100));
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(2).toByteArray(), QByteArray("c"));
+    }
+
+    void clearTakesTheOwnSelectionAway()
+    {
+        m_device->setSelection({{List, "file:///b"}});
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList(List));
+        m_device->clearSelection();
+        QVERIFY(!m_device->ownsSelection());
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList());
+        QCOMPARE(s_server->clipboard(), std::nullopt);
+    }
+
+    void clearKeepsTheSelectionOfAnotherClient()
+    {
+        m_device->clearSelection();
+        settle();
+        QCOMPARE(s_server->clipboard(), QStringList({Plain, List}));
+        m_device->setSelection({{List, "file:///b"}});
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList(List));
+        // The device does not know yet that another client was faster.
+        s_server->copyFromAnotherClient({{Plain, "new"}});
+        QVERIFY(m_device->ownsSelection());
+        m_device->clearSelection();
+        QTRY_COMPARE(m_device->mimeTypes(), QStringList(Plain));
+        settle();
+        QCOMPARE(s_server->clipboard(), QStringList(Plain));
+    }
+
     /// A program that does not expect a full pipe stops there, and its content comes cut.
     void aLargeContentOfASimpleProgram()
     {
@@ -1162,11 +1589,13 @@ private Q_SLOTS:
 #ifdef TEST_WLR_DATA_CONTROL
         QSKIP("The library binds version 1 of wlr-data-control, which has no primary selection.");
 #endif
+        settle();
+        const int before = s_server->offers();
         for (int i = 0; i < 5; ++i) {
             s_server->mark();
         }
         settle();
-        QCOMPARE(s_server->offers(), 1);
+        QCOMPARE(s_server->offers(), before);
         QCOMPARE(m_device->mimeTypes(), QStringList({Plain, List}));
     }
 };
