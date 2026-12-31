@@ -27,9 +27,16 @@ namespace PhosphorWayland {
  * foundation primitive a clipboard-history service composes; it carries no
  * policy, persistence, or model of its own.
  *
- * Construct one per process. The device binds the protocol global on the first
- * instance and Wayland keeps a per-binding event stream, so a second device
- * would receive a duplicate stream of selections.
+ * A process can have more than one device. They share the binding of the protocol
+ * global, and each one costs this:
+ * - It gets the news of each selection, so the compositor sends that once for each
+ *   device. A content that two devices read is also sent twice.
+ * - From its first read on, it has a thread of its own.
+ * - It knows only its own selection. The one of another device in the same process
+ *   counts as the selection of another client, also for `ownsSelection()` and
+ *   `clearSelection()`.
+ *
+ * So use one device where the parts of a program can share it.
  *
  * Threading: every method MUST be called from the GUI thread.
  *
