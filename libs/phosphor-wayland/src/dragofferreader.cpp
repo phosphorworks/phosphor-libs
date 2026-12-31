@@ -6,6 +6,7 @@
 #include "clipboardpipereader.h"
 #include "qtwaylanddisplay_internal.h"
 
+#include <QCoreApplication>
 #include <QDropEvent>
 #include <QLoggingCategory>
 #include <QMimeData>
@@ -129,6 +130,21 @@ public:
     bool ensureReader();
     void takeResult();
     void finish(End end, const QByteArray& data = {});
+    void sendOnlyCopy();
+
+    /// Gets its event when Qt has sent its own answer.
+    struct AfterAnswer : QObject
+    {
+        explicit AfterAnswer(Private* self)
+            : d(self)
+        {
+        }
+        void customEvent(QEvent*) override
+        {
+            d->sendOnlyCopy();
+        }
+        Private* const d;
+    };
 
     DragOfferReader* const owner;
     std::unique_ptr<ClipboardPipeReader> reader;
@@ -136,6 +152,10 @@ public:
     QPointer<const QMimeData> content; ///< Of the last read.
     quint64 lastId = 0;
     quint64 runningId = 0; ///< Zero without a read.
+    QPointer<const QMimeData> onlyCopy; ///< Of the drag that waits for sendOnlyCopy(). Null without one.
+    /// The offer that owns onlyCopy, so it lives as long. A Qt after 6.12.1 takes it away from offerOf() for the drop.
+    QWaylandDataOffer* onlyCopyOffer = nullptr;
+    AfterAnswer afterAnswer{this};
 };
 
 DragOfferReader::DragOfferReader(QWindow* window, QObject* parent)
@@ -218,6 +238,24 @@ bool DragOfferReader::isReadOf(quint64 id, const QDropEvent& event) const
     return id != 0 && id == d->lastId && d->content && d->content == event.mimeData();
 }
 
+void DragOfferReader::answerOnlyCopy(const QDropEvent& event)
+{
+    if (event.type() == QEvent::Drop || !d->content || d->content != event.mimeData()) {
+        return;
+    }
+    // Without another action, the answer of Qt is already this one.
+    if (event.possibleActions() == Qt::CopyAction || !event.possibleActions().testFlag(Qt::CopyAction)) {
+        return;
+    }
+    d->onlyCopyOffer = offerOf(event.mimeData());
+    if (!d->onlyCopyOffer || d->onlyCopyOffer->version() < WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION) {
+        return;
+    }
+    d->onlyCopy = event.mimeData();
+    // Qt answers when the handler of the event returned. The priority keeps the time between the two answers short.
+    QCoreApplication::postEvent(&d->afterAnswer, new QEvent(QEvent::User), Qt::HighEventPriority);
+}
+
 bool DragOfferReader::endsWithLineEnd(QByteArrayView list)
 {
     return list.endsWith('\n');
@@ -225,6 +263,19 @@ bool DragOfferReader::endsWithLineEnd(QByteArrayView list)
 
 bool DragOfferReader::eventFilter(QObject*, QEvent* event)
 {
+    switch (event->type()) {
+    case QEvent::DragEnter:
+    case QEvent::DragMove:
+        // Qt answers this event too, and another item can take it.
+        d->onlyCopy = nullptr;
+        break;
+    case QEvent::Drop:
+        // Qt answered the last move, and finishes the drag after this event. No answer is allowed then.
+        d->sendOnlyCopy();
+        break;
+    default:
+        break;
+    }
     switch (event->type()) {
     case QEvent::DragLeave:
     case QEvent::Drop: // The answer to a drop cannot wait, and no leave comes after it.
@@ -276,6 +327,16 @@ void DragOfferReader::Private::takeResult()
         finish(End::Failed);
         break;
     }
+}
+
+void DragOfferReader::Private::sendOnlyCopy()
+{
+    if (!std::exchange(onlyCopy, nullptr)) {
+        return;
+    }
+    onlyCopyOffer->set_actions(WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    // Qt does it too, but only after the other events that wait.
+    wl_display_flush(qtWaylandDisplay()->wl_display());
 }
 
 /// Last in each caller, because a slot can delete the owner.

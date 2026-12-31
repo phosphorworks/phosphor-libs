@@ -98,13 +98,25 @@ void Item::dragEnterEvent(QDragEnterEvent* event) {
 
 Refuse the moves until `readFinished()` gives the list, and accept them with `Qt::CopyAction` after that. Use the list
 only while `isReadOf(m_readId, *event)` is true. Qt can lose the leave and the next enter when a modal window opens in a
-drag, and the old list would then stand for another drag. These rules and limits apply:
+drag, and the old list would then stand for another drag.
+
+Also call `answerOnlyCopy()` in the handler of each enter and each move that you accept as a copy. Qt always answers
+with all actions of the source, and only prefers "copy". A compositor that follows the preferred action of the target
+then tells the source "copy". A compositor that looks at the keys first tells it "move" while the user holds Shift, and
+the source can delete its files. After `answerOnlyCopy()`, the only possible action is "copy".
+
+These rules and limits apply:
 
 - **It works only with the exact version of Qt that the library was built with.** Qt has no public function for the
   offer, so the library uses a private member. After an update of Qt, build the library again. Until then,
   `isSupported()` is false, each `read()` gives a reason, and the log has one warning for each run of the program.
 - **A source that allows no copy gets no read.** Qt answers "move" to such a source, also when the window asked for a
   copy, and the source can then delete its files. Refuse the drag.
+- **`answerOnlyCopy()` leaves a short gap.** Qt repeats its own answer after each move that the window accepts, and
+  sends it before the one of this class. A release between the two can still make the source hear "move". In a test on
+  one machine, with the protocol log on, the second answer followed 66 of 66 times. It came after 0.16 ms (median), and
+  after 0.25 ms at most. Qt has no public function that closes the gap. Check this point first before you use the
+  class on a compositor that does not follow the preferred action of the target.
 - **`End::Complete` does not prove that the list is whole.** A source that stops in the middle also closes the pipe.
   Before you move or delete the files of a list, ask `endsWithLineEnd()`. It is false for a list that was cut in a
   line. It is also false for each list of Chromium, which does not end its last line. A list that was cut exactly

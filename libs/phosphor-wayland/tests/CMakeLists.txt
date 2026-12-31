@@ -390,13 +390,14 @@ target_sources(test_dragofferreader_anotherqt PRIVATE
     ../src/dragofferreader.cpp
     ../src/clipboardpipereader.cpp
 )
-target_include_directories(test_dragofferreader_anotherqt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_compile_definitions(test_dragofferreader_anotherqt PRIVATE
     TEST_ANOTHER_QT
     PHOSPHORWAYLAND_DRAG_OFFER_QT_VERSION="6.0.1"
     DragOfferReader=DragOfferReaderOfAnotherQt)
 set_target_properties(test_dragofferreader_anotherqt PROPERTIES UNITY_BUILD OFF)
 foreach(_test test_dragofferreader test_dragofferreader_anotherqt)
+    # For the header of the library that a private header of Qt needs.
+    target_include_directories(${_test} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
     target_compile_definitions(${_test} PRIVATE
         PHOSPHORWAYLAND_QPA_PLUGIN="$<TARGET_FILE:phosphorwayland-qpa>")
     target_link_libraries(${_test}

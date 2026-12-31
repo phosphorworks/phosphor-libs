@@ -30,6 +30,7 @@ namespace PhosphorWayland {
  *
  * To know the content before the drop, call `read()` for each `QEvent::DragEnter` of the window. Refuse the drag in
  * the moves until the answer comes, and accept it as a copy after that. Qt sends the new answer with the next move.
+ * Call `answerOnlyCopy()` for each event that you accept.
  * Ask `isReadOf()` in each move and in the drop, because a drag can also come without an enter or go without a leave.
  *
  * Qt has no public function for the offer of a drag. This class works only with the exact version of Qt that the
@@ -90,6 +91,24 @@ public:
     /// True when the last read is @p id and @p event belongs to the drag that it read. Do not use the content of a read
     /// for an event where this is false. After a modal window, Qt can give the moves of a new drag without an enter.
     [[nodiscard]] bool isReadOf(quint64 id, const QDropEvent& event) const;
+
+    /// Tells the compositor that this window can only copy, directly after Qt answered @p event. Call it in the handler
+    /// of each enter and each move that you accept as a copy.
+    ///
+    /// Qt always answers with all actions of the source, and only prefers "copy". A compositor that looks at the keys
+    /// first then tells the source "move" while the user holds Shift, and the source can delete its files. A compositor
+    /// that follows the preferred action of the target needs no call.
+    ///
+    /// Qt repeats its answer after each move that the window accepts, and sends it before this one. A release between
+    /// the two can still make the source hear "move". Qt has no public function that closes this gap.
+    ///
+    /// Nothing happens for a drag that is not the one of the last `read()`, for a drop, and when the source allows only
+    /// a copy. The next enter or move ends the call, so another item of the window can still take the drag as a move.
+    /// Run no event loop in the handler: the answer of Qt would then come last.
+    ///
+    /// Call it in the handler of the window or of an item. No event filter may take an enter, a move or a drop before
+    /// this object, or call this function. The call would then have no effect, or its answer would come too late.
+    void answerOnlyCopy(const QDropEvent& event);
 
     /// True when the last line of @p list, a `text/uri-list`, has its line end. A program that stopped in the middle
     /// gives a list that `End::Complete` cannot tell from a whole one, and here it mostly ends in a cut line. Ask this
