@@ -676,6 +676,23 @@ private Q_SLOTS:
         QCOMPARE(m_controller->currentPageId(), QStringLiteral("extender:own"));
     }
 
+    void theButtonOfAFailedSectionSaysWhereItGoes()
+    {
+        QVariantMap toHost = failed(QStringLiteral("extender:pageless"), QStringLiteral("it failed to load"));
+        toHost.insert(QStringLiteral("modulePageAction"), QStringLiteral("Open About"));
+        m_listed = {failed(QStringLiteral("extender:broken"), QStringLiteral("it failed to load")), toHost};
+        QQuickItem* const slot = createSlot(m_controller.get());
+        QVERIFY(slot);
+        const auto textOf = [slot](const QString& id) {
+            QQuickItem* const frame = findItem(slot, QString(QStringLiteral("module-extension:") + id));
+            QObject* const open =
+                frame ? frame->findChild<QObject*>(QStringLiteral("module-extension-open-module")) : nullptr;
+            return open ? open->property("text").toString() : QStringLiteral("no button");
+        };
+        QCOMPARE(textOf(QStringLiteral("extender:broken")), QStringLiteral("Open Module Page"));
+        QCOMPARE(textOf(QStringLiteral("extender:pageless")), QStringLiteral("Open About"));
+    }
+
     void aSectionIsASearchAnchorOnItsPage()
     {
         // A page's reveal registry, as an app's scrolling page has one,

@@ -221,6 +221,15 @@ private Q_SLOTS:
         QVERIFY(brokenPane->isVisible());
         QQuickItem* const errorCard = findItem(brokenPane, QStringLiteral("module-extension-error"));
         QVERIFY(errorCard && errorCard->isVisible());
+        // Its button has the text of the host for a page of the host.
+        QObject* const open = brokenPane->findChild<QObject*>(QStringLiteral("module-extension-open-module"));
+        QVERIFY(open);
+        QCOMPARE(open->property("text").toString(), QStringLiteral("Open Module Page"));
+        QVariantMap toHost = m_listed.last().toMap();
+        toHost.insert(QStringLiteral("modulePageAction"), QStringLiteral("Open About"));
+        m_listed.last() = toHost;
+        m_controller->notifyExtensionsChanged(QStringLiteral("placement:screens"));
+        QTRY_COMPARE(open->property("text").toString(), QStringLiteral("Open About"));
 
         // Selecting an unknown tab returns false and leaves currentTabId alone.
         QVERIFY(QMetaObject::invokeMethod(slot, "selectTab", Q_RETURN_ARG(bool, ok),

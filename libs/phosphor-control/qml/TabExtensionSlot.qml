@@ -437,6 +437,7 @@ ColumnLayout {
             required property string extensionId
             required property string moduleName
             required property string modulePageId
+            required property string modulePageAction
             required property QtObject domain
             required property bool failed
             required property bool moduleFailed
@@ -552,6 +553,7 @@ ColumnLayout {
                         extensionId: pane.extensionId
                         moduleName: pane.moduleName
                         modulePageId: pane.modulePageId
+                        modulePageAction: pane.modulePageAction
                         qmlSource: pane.qmlSource
                         domain: pane.domain
                         failed: pane.failed

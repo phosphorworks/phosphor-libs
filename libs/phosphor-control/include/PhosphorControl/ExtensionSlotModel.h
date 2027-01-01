@@ -47,6 +47,7 @@ public:
         ErrorRole,
         IconRole,
         OrderRole,
+        ModulePageActionRole,
     };
     Q_ENUM(Role)
 

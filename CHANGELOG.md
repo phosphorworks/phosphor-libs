@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-control: `ModuleHost::setModulesPage()` names the page of the host that lists its modules, and the text of the
+  button that opens it. The card of a section whose module did not load has this button when that module has no page of
+  its own. The entries of a slot and its models have the text as `modulePageAction`.
+  ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 - phosphor-wayland: `LayerSurface::letCompositorChooseScreen()` requests no output, so that the compositor puts the
   surface on the output that it prefers, which usually is the active one.
   ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
@@ -256,6 +260,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- **Breaking:** phosphor-control: `ModuleHost` adds a private field for `setModulesPage()`. This changes the object
+  layout, so consumers of `PhosphorControl` must rebuild.
+  ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 - phosphor-control: a control module that has `Extensions` can have no `Pages`. Before, each module needed a page.
   ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 - **Breaking:** phosphor-control: `ModulePageMetadata` adds `order`. This changes the struct layout, so consumers of

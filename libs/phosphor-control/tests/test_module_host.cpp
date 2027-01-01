@@ -456,6 +456,20 @@ QVariantMap findResult(SearchController& search, const QString& query, const QSt
     return QVariantMap();
 }
 
+// The value of @p key of a section in the slot "top" of the page good:general. It is not a lambda in its test: a
+// lambda that holds a Harness gives -Wsubobject-linkage in a unity build.
+QString topSectionValue(const Harness& h, const QString& sectionId, const QString& key)
+{
+    const QVariantList top = h.controller.extensionsFor(QStringLiteral("good:general"), QStringLiteral("top"));
+    for (const QVariant& entry : top) {
+        const QVariantMap map = entry.toMap();
+        if (map.value(QStringLiteral("id")).toString() == sectionId) {
+            return map.value(key).toString();
+        }
+    }
+    return QStringLiteral("no such section");
+}
+
 } // namespace
 
 class TestModuleHost : public QObject
@@ -2512,6 +2526,46 @@ private Q_SLOTS:
         const QVariantList working = h.controller.extensionsFor(QStringLiteral("good:general"), QStringLiteral("top"));
         QCOMPARE(working.size(), 1);
         QVERIFY(working.first().toMap().value(QStringLiteral("domain")).value<QObject*>());
+    }
+
+    void theModulesPageStandsInForAModuleWithNoPages()
+    {
+        Harness h({QStringLiteral("good")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        QVERIFY(stage(h.modules, QStringLiteral("extenderbroken"), QStringLiteral("extender")));
+        QVERIFY(stage(h.modules, QStringLiteral("pagelessbroken"), QStringLiteral("pageless")));
+        // A button has a place to go and a text that says so, or the card has no button.
+        for (const auto& [page, action] :
+             {std::pair{QStringLiteral("about"), QString()}, std::pair{QString(), QStringLiteral("Open About")}}) {
+            QTest::ignoreMessage(QtWarningMsg, "ModuleHost: setModulesPage needs a page and the text of its button");
+            h.host->setModulesPage(page, action);
+        }
+        h.host->setModulesPage(QStringLiteral("about"), QStringLiteral("Open About"));
+        h.host->start();
+        h.controller.setCurrentPageId(QStringLiteral("good:general"));
+        const QString page = QStringLiteral("modulePageId");
+        const QString action = QStringLiteral("modulePageAction");
+        const QString pageless = QStringLiteral("pageless:section");
+        const QString extender = QStringLiteral("extender:top-b");
+        // The host has no such page yet, so there is nothing to open.
+        QCOMPARE(topSectionValue(h, pageless, page), QString());
+        QCOMPARE(topSectionValue(h, pageless, action), QString());
+
+        PageRegistry::Entry about;
+        about.id = QStringLiteral("about");
+        about.title = QStringLiteral("About");
+        about.controller = new SimplePage(QStringLiteral("about"), &h.controller);
+        about.qmlSource = QUrl(QStringLiteral("qrc:/fake/Page.qml"));
+        QVERIFY(h.registry()->registerPage(std::move(about)));
+        QCOMPARE(topSectionValue(h, pageless, page), QStringLiteral("about"));
+        QCOMPARE(topSectionValue(h, pageless, action), QStringLiteral("Open About"));
+        // A module with a page of its own keeps it, and the text that the frame has for it.
+        QCOMPARE(topSectionValue(h, extender, page), QStringLiteral("extender:own"));
+        QCOMPARE(topSectionValue(h, extender, action), QString());
+
+        QTest::ignoreMessage(QtWarningMsg, "ModuleHost: setModulesPage after start() is ignored");
+        h.host->setModulesPage(QString(), QString());
+        QCOMPARE(topSectionValue(h, pageless, page), QStringLiteral("about"));
     }
 
     void aDisabledExtenderSaysSoInItsSlot()

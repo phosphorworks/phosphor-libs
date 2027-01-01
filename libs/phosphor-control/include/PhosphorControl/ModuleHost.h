@@ -279,6 +279,15 @@ public:
     /// as any module does. Before start(), ignored with a warning after.
     /// Default: empty, which makes no module primary.
     void setPrimaryModule(const QString& moduleId);
+    /// The page of the host application that lists its modules, with the
+    /// state and a retry for each (moduleSummaries(), retryModule()). The card
+    /// of a section whose module did not load opens it when that module has no
+    /// page of its own in the sidebar. @p actionText is the translated text of
+    /// that button, which says where it goes, for example "Open About". While
+    /// the registry has no page @p pageId, the card has no button. Both are
+    /// empty, or neither is. Before start(), ignored with a warning after.
+    /// Default: empty, which names no page.
+    void setModulesPage(const QString& pageId, const QString& actionText);
     /// Display name of the host application, shown in diagnostic messages on
     /// refused or disabled module pages (for example, "The <Module> settings do
     /// not fit this version of <hostDisplayName>. Update both packages.").
@@ -692,12 +701,18 @@ private:
     [[nodiscard]] QHash<QString, QStringList> extensionIdsByPage() const;
     /// The first of @p module's pages that is in the sidebar, or empty.
     [[nodiscard]] QString firstPlacedPage(const Module& module) const;
+    /// The page that says why @p module did not load: its first placed page,
+    /// else the page of setModulesPage(), or empty when neither is there.
+    [[nodiscard]] QString statePage(const Module& module) const;
     [[nodiscard]] QVariantList extensionsFor(const QString& pageId, const QString& slot) const;
 
     QPointer<ApplicationController> m_controller;
     QPointer<SearchController> m_search;
     /// setPrimaryModule().
     QString m_primaryModule;
+    /// setModulesPage().
+    QString m_modulesPage;
+    QString m_modulesPageAction;
     /// setHostDisplayName().
     QString m_hostDisplayName;
     /// The one provider the host keeps in m_search, from start() on.

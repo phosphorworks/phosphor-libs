@@ -129,6 +129,8 @@ QVariant ExtensionSlotModel::data(const QModelIndex& index, int role) const
         return entry.value(ModuleExtensionEntry::keyName()).toString();
     case ModulePageIdRole:
         return entry.value(ModuleExtensionEntry::keyModulePageId()).toString();
+    case ModulePageActionRole:
+        return entry.value(ModuleExtensionEntry::keyModulePageAction()).toString();
     case QmlSourceRole:
         return entry.value(ModuleExtensionEntry::keyQmlSource()).toUrl();
     case DomainRole:
@@ -166,6 +168,7 @@ QHash<int, QByteArray> ExtensionSlotModel::roleNames() const
         {ErrorRole, QByteArrayLiteral("error")},
         {IconRole, QByteArrayLiteral("iconName")},
         {OrderRole, QByteArrayLiteral("order")},
+        {ModulePageActionRole, QByteArrayLiteral("modulePageAction")},
     };
     return roles;
 }

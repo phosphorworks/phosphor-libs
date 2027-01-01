@@ -229,7 +229,9 @@ public:
     /// The sections other modules add to slot @p slot of page @p pageId, for
     /// ExtensionSlot and TabExtensionSlot. Each entry is a map with id,
     /// moduleId, moduleName, name, icon, order and modulePageId (a page of the
-    /// section's module, empty when it has none in the sidebar), plus either
+    /// section's module, else the page of ModuleHost::setModulesPage(), empty
+    /// when neither is in the sidebar; for the page of the host, modulePageAction
+    /// is the text of the button that opens it), plus either
     /// qmlSource and domain for a section that can be shown, or error for one
     /// that cannot, with moduleFailed set when the reason is that its module
     /// did not load and disabledAfterCrash when that module is turned off after
