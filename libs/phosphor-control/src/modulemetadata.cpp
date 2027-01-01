@@ -631,11 +631,14 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
     QList<ModulePageMetadata> declared;
     QSet<QString> pageIds;
     const QJsonValue pagesValue = json.value(QLatin1String("Pages"));
-    if (!pagesValue.isArray() || pagesValue.toArray().isEmpty()) {
-        // A module's own page is where the host says why it did not load and
-        // offers to load it again, which a module that only adds sections to
-        // other modules' pages needs as much as any other.
-        problems.append(QStringLiteral("\"Pages\" must list at least one page"));
+    // A module that adds sections to pages of other modules can have no page
+    // of its own. A module with neither shows nothing.
+    const bool addsSections = !json.value(QLatin1String("Extensions")).toArray().isEmpty();
+    const bool hasNoPages = pagesValue.isUndefined() || (pagesValue.isArray() && pagesValue.toArray().isEmpty());
+    if (hasNoPages ? !addsSections : !pagesValue.isArray()) {
+        problems.append(hasNoPages
+                            ? QStringLiteral("\"Pages\" must list at least one page, or \"Extensions\" one section")
+                            : QStringLiteral("\"Pages\" must be a list of at least one page"));
     }
     const QList<QJsonObject> pages = objectsIn(pagesValue.toArray(), QLatin1String("Pages"), &problems);
     declared.reserve(pages.size());

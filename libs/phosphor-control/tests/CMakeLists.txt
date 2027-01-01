@@ -423,6 +423,14 @@ phosphorcontrol_add_fake_module(extender MODE 0 METADATA "${_extender_metadata}"
 # one module, in a library that cannot be loaded. The live-reload test
 # replaces it with the working extender.
 phosphorcontrol_add_fake_module(extenderbroken MODE 44 METADATA "${_extender_metadata}")
+# A module with a section and no page of its own, and a broken build of it.
+set(_pageless_metadata [=[{
+    "Id": "pageless", "ApiVersion": 1, "Name": "Pageless",
+    "PageAliases": { "old-about": "good:general" },
+    "Extensions": [
+        { "Id": "section", "Target": "good:general", "Slot": "top", "Name": "Section" } ] }]=])
+phosphorcontrol_add_fake_module(pageless MODE 0 METADATA "${_pageless_metadata}")
+phosphorcontrol_add_fake_module(pagelessbroken MODE 44 METADATA "${_pageless_metadata}")
 # Its one extension is aimed at badmetadata, a module whose metadata is
 # invalid.
 phosphorcontrol_add_fake_module(targetsbad MODE 0 METADATA [=[{

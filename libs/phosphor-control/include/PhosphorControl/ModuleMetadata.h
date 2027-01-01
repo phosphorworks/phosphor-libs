@@ -235,9 +235,12 @@ struct PHOSPHORCONTROL_EXPORT ModuleSearchEntryMetadata
 /// and no module has to change.
 /// `DividerAfter`, `Group` and `Collapsible` are true or false, and false by
 /// default (ModulePageMetadata::group, ModulePageMetadata::collapsible).
-/// A module must declare at least one page, even one that only adds sections
-/// to other modules' pages: its own page is where the host says why it did not
-/// load and offers to load it again. Keys parse() does not know are reported
+/// A module must declare at least one page or one extension. A module with no
+/// page has no row in the sidebar while no other module nests under it. The
+/// host can then say why it did not load only on the pages it extends and where
+/// it lists its modules (ModuleHost::moduleSummaries()). A module that the
+/// catalog refuses gets its diagnostic page (ModuleHost::refusedPageId()) in
+/// any case. Keys parse() does not know are reported
 /// as warnings, not errors, so metadata written for a newer PhosphorControl still loads.
 ///
 /// Anchors match `[A-Za-z0-9][A-Za-z0-9._-]*`, and a search entry's anchor

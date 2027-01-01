@@ -11,6 +11,7 @@
 #include <PhosphorControl/PageRegistry.h>
 #include <PhosphorControl/SearchController.h>
 #include <PhosphorControl/SearchEntry.h>
+#include <PhosphorControl/SidebarRows.h>
 #include <PhosphorControl/StagingDomain.h>
 
 #include "module_fixtures.h"
@@ -2444,6 +2445,73 @@ private Q_SLOTS:
             QVERIFY(map.value(QStringLiteral("domain")).value<QObject*>());
             QVERIFY(!map.contains(QStringLiteral("error")));
         }
+    }
+
+    void aModuleWithNoPagesAddsItsSections()
+    {
+        Harness h({QStringLiteral("good"), QStringLiteral("pageless")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QCOMPARE(h.host->state(QStringLiteral("pageless")), std::optional<State>(State::Available));
+        QCOMPARE(h.host->resolvePageAlias(QStringLiteral("old-about")), QStringLiteral("good:general"));
+
+        // No row for it, and none for the category that holds only it.
+        SidebarRows rows;
+        rows.setRegistry(h.registry());
+        rows.setController(&h.controller);
+        const QString category = ModuleHost::categoryNodeId(QStringLiteral("apps"));
+        for (const bool flat : {false, true}) {
+            const QVariantList built = rows.build(flat, QString(), QString(), {}, {});
+            QVERIFY(!built.isEmpty());
+            for (const QVariant& row : built) {
+                const QString id = row.toMap().value(QStringLiteral("pageId")).toString();
+                QVERIFY2(id != QLatin1String("pageless") && id != category, qPrintable(id));
+            }
+            const QVariantList nav = rows.navModel(flat);
+            QVERIFY(!nav.isEmpty());
+            const QByteArray text = QJsonDocument::fromVariant(nav).toJson();
+            QVERIFY2(text.contains("good:general"), text.constData());
+            // By id and by title, since a heading has no id.
+            for (const char* const word : {"pageless", "Pageless", "\"Apps\""}) {
+                QVERIFY2(!text.contains(word), text.constData());
+            }
+        }
+
+        h.controller.setCurrentPageId(QStringLiteral("good:general"));
+        QCOMPARE(h.host->state(QStringLiteral("pageless")), std::optional<State>(State::Loaded));
+        const QVariantList top = h.controller.extensionsFor(QStringLiteral("good:general"), QStringLiteral("top"));
+        QCOMPARE(top.size(), 1);
+        const QVariantMap section = top.first().toMap();
+        QCOMPARE(section.value(QStringLiteral("id")).toString(), QStringLiteral("pageless:section"));
+        QVERIFY(section.value(QStringLiteral("domain")).value<QObject*>());
+        QVERIFY(section.value(QStringLiteral("modulePageId")).toString().isEmpty());
+    }
+
+    void aModuleWithNoPagesThatFailedSaysSoInItsSlot()
+    {
+        Harness h({QStringLiteral("good")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        QVERIFY(stage(h.modules, QStringLiteral("pagelessbroken"), QStringLiteral("pageless")));
+        h.host->start();
+        h.controller.setCurrentPageId(QStringLiteral("good:general"));
+        QCOMPARE(h.host->state(QStringLiteral("pageless")), std::optional<State>(State::Failed));
+        QVERIFY(h.host->canRetry(QStringLiteral("pageless")));
+        const QVariantList top = h.controller.extensionsFor(QStringLiteral("good:general"), QStringLiteral("top"));
+        QCOMPARE(top.size(), 1);
+        const QVariantMap section = top.first().toMap();
+        QVERIFY(section.value(QStringLiteral("moduleFailed")).toBool());
+        QVERIFY(!section.value(QStringLiteral("error")).toString().isEmpty());
+        // ExtensionFrame shows its button only for a page id.
+        QVERIFY(section.value(QStringLiteral("modulePageId")).toString().isEmpty());
+
+        // A page of the host can load it again, and the section shows.
+        QVERIFY(stage(h.root.path(), QStringLiteral("pageless"), QStringLiteral("pageless-next")));
+        QVERIFY(replaceFile(h.root.filePath(QStringLiteral("pageless-next.so")),
+                            h.modules + QStringLiteral("/pageless.so")));
+        QVERIFY(h.host->retryModule(QStringLiteral("pageless")));
+        const QVariantList working = h.controller.extensionsFor(QStringLiteral("good:general"), QStringLiteral("top"));
+        QCOMPARE(working.size(), 1);
+        QVERIFY(working.first().toMap().value(QStringLiteral("domain")).value<QObject*>());
     }
 
     void aDisabledExtenderSaysSoInItsSlot()

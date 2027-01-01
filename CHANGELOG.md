@@ -256,6 +256,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- phosphor-control: a control module that has `Extensions` can have no `Pages`. Before, each module needed a page.
+  ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 - **Breaking:** phosphor-control: `ModulePageMetadata` adds `order`. This changes the struct layout, so consumers of
   `PhosphorControl` must rebuild. ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 - phosphor-control: the name of the category `window-management` is "Window management". An app that translates
