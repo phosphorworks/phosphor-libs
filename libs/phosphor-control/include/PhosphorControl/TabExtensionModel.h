@@ -87,6 +87,7 @@ public:
         ModuleFailedRole,
         DisabledAfterCrashRole,
         ErrorRole,
+        ModulePageActionRole,
     };
     Q_ENUM(Role)
 
@@ -147,6 +148,7 @@ private:
         QString moduleId;
         QString moduleName;
         QString modulePageId;
+        QString modulePageAction;
         QPointer<QObject> domain;
         bool failed = false;
         bool moduleFailed = false;

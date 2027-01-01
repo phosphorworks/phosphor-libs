@@ -73,6 +73,8 @@ ColumnLayout {
         }
 
         delegate: ExtensionFrame {
+            required modulePageAction
+
             Layout.fillWidth: true
             settingsApp: root.settingsApp
             onShownChanged: root._countShown()

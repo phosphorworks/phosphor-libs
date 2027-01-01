@@ -24,8 +24,12 @@ inline constexpr QLatin1String Name("name");
 inline constexpr QLatin1String Icon("icon");
 /// Integer sort order declared by the extension's metadata.
 inline constexpr QLatin1String Order("order");
-/// A page of the section's module, empty when none is in the sidebar.
+/// A page of the section's module, else the page of
+/// ModuleHost::setModulesPage(), empty when neither is in the sidebar.
 inline constexpr QLatin1String ModulePageId("modulePageId");
+/// The text of the button that opens the page of ModuleHost::setModulesPage().
+/// Not there for a page of the section's module.
+inline constexpr QLatin1String ModulePageAction("modulePageAction");
 /// Set once the section's module is loaded and its domain is alive.
 inline constexpr QLatin1String QmlSource("qmlSource");
 inline constexpr QLatin1String Domain("domain");
@@ -69,6 +73,11 @@ inline const QString& keyOrder()
 inline const QString& keyModulePageId()
 {
     static const QString k(ModulePageId);
+    return k;
+}
+inline const QString& keyModulePageAction()
+{
+    static const QString k(ModulePageAction);
     return k;
 }
 inline const QString& keyQmlSource()

@@ -756,6 +756,20 @@ void ModuleHost::setPrimaryModule(const QString& moduleId)
     m_primaryModule = moduleId;
 }
 
+void ModuleHost::setModulesPage(const QString& pageId, const QString& actionText)
+{
+    if (m_started) {
+        qCWarning(lcModuleHost) << "ModuleHost: setModulesPage after start() is ignored";
+        return;
+    }
+    if (pageId.isEmpty() != actionText.isEmpty()) {
+        qCWarning(lcModuleHost) << "ModuleHost: setModulesPage needs a page and the text of its button";
+        return;
+    }
+    m_modulesPage = pageId;
+    m_modulesPageAction = actionText;
+}
+
 void ModuleHost::setHostDisplayName(const QString& name)
 {
     if (m_hostDisplayName == name) {
@@ -3691,6 +3705,15 @@ QString ModuleHost::firstPlacedPage(const Module& module) const
     return QString();
 }
 
+QString ModuleHost::statePage(const Module& module) const
+{
+    const QString own = firstPlacedPage(module);
+    if (!own.isEmpty() || m_modulesPage.isEmpty() || !m_controller->registry()->hasPage(m_modulesPage)) {
+        return own;
+    }
+    return m_modulesPage;
+}
+
 QVariantList ModuleHost::extensionsFor(const QString& pageId, const QString& slot) const
 {
     QVariantList list;
@@ -3746,7 +3769,11 @@ QVariantList ModuleHost::extensionsFor(const QString& pageId, const QString& slo
         entry.insert(ModuleExtensionEntry::Name, extension.name);
         entry.insert(ModuleExtensionEntry::Icon, extension.icon);
         entry.insert(ModuleExtensionEntry::Order, extension.order);
-        entry.insert(ModuleExtensionEntry::ModulePageId, firstPlacedPage(*module));
+        const QString statePageId = statePage(*module);
+        entry.insert(ModuleExtensionEntry::ModulePageId, statePageId);
+        if (!statePageId.isEmpty() && statePageId == m_modulesPage) {
+            entry.insert(ModuleExtensionEntry::ModulePageAction, m_modulesPageAction);
+        }
         list.append(entry);
     }
     return list;

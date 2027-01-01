@@ -284,6 +284,8 @@ QVariant TabExtensionModel::data(const QModelIndex& index, int role) const
         return row.moduleName;
     case ModulePageIdRole:
         return row.modulePageId;
+    case ModulePageActionRole:
+        return row.modulePageAction;
     case DomainRole:
         return QVariant::fromValue<QObject*>(row.domain.data());
     case FailedRole:
@@ -316,6 +318,7 @@ QHash<int, QByteArray> TabExtensionModel::roleNames() const
         {ModuleIdRole, QByteArrayLiteral("moduleId")},
         {ModuleNameRole, QByteArrayLiteral("moduleName")},
         {ModulePageIdRole, QByteArrayLiteral("modulePageId")},
+        {ModulePageActionRole, QByteArrayLiteral("modulePageAction")},
         {DomainRole, QByteArrayLiteral("domain")},
         {FailedRole, QByteArrayLiteral("failed")},
         {ModuleFailedRole, QByteArrayLiteral("moduleFailed")},
@@ -369,6 +372,9 @@ QList<int> TabExtensionModel::changedRolesFor(const Row& current, const Row& wan
     }
     if (current.modulePageId != wanted.modulePageId) {
         roles.append(ModulePageIdRole);
+    }
+    if (current.modulePageAction != wanted.modulePageAction) {
+        roles.append(ModulePageActionRole);
     }
     if (current.domain != wanted.domain) {
         roles.append(DomainRole);
@@ -449,6 +455,7 @@ void TabExtensionModel::refresh()
                 row.moduleId = entry.value(ModuleExtensionEntry::keyModuleId()).toString();
                 row.moduleName = entry.value(ModuleExtensionEntry::keyModuleName()).toString();
                 row.modulePageId = entry.value(ModuleExtensionEntry::keyModulePageId()).toString();
+                row.modulePageAction = entry.value(ModuleExtensionEntry::keyModulePageAction()).toString();
                 row.domain = entry.value(ModuleExtensionEntry::keyDomain()).value<QObject*>();
                 row.failed = entry.contains(ModuleExtensionEntry::keyError());
                 row.moduleFailed = entry.value(ModuleExtensionEntry::keyModuleFailed()).toBool();

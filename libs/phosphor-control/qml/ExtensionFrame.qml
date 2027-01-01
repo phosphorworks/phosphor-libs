@@ -52,8 +52,10 @@ ColumnLayout {
 
     required property string extensionId
     required property string moduleName
-    /** A page of the section's module, where it says why it did not load. */
+    /** The page that says why the module did not load: one of its own, or the page of the host that lists the modules. */
     required property string modulePageId
+    /** The text of the button to that page. Empty for a page of the module, which has a text of its own. */
+    property string modulePageAction: ""
     required property url qmlSource
     required property QtObject domain
     /** The section cannot be shown: see moduleFailed and error. */
@@ -206,7 +208,7 @@ ColumnLayout {
                 objectName: "module-extension-open-module"
                 visible: root.moduleFailed && root.modulePageId.length > 0
                 icon.name: "go-next"
-                text: qsTr("Open Module Page")
+                text: root.modulePageAction.length > 0 ? root.modulePageAction : qsTr("Open Module Page")
                 onTriggered: root.settingsApp.currentPageId = root.modulePageId
             }
         ]
