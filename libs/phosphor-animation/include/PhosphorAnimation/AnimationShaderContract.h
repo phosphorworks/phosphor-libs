@@ -73,8 +73,8 @@ namespace PhosphorAnimationShaders {
 ///     AnimationUniforms { ... };` — std140-aligned with
 ///     `PhosphorShaders::BaseUniforms` covering the base footprint
 ///     (672 bytes; pinned by BaseUniforms.h's static_asserts) plus the
-///     720-byte anchor + transition + surface-layer/color-space + old-content
-///     anchor extension (AnimationUniformExtension, total 1392),
+///     768-byte anchor + transition + surface-layer/color-space + old-content
+///     anchor + output-primaries extension (AnimationUniformExtension, total 1440),
 ///     populated by Qt-RHI's binding=0 upload.
 ///
 ///   • `#ifdef PHOSPHOR_KWIN` branch (compositor path): plain
@@ -589,6 +589,16 @@ inline constexpr const char* kIWindowOpacity = "iWindowOpacity";
 /// (sRGB-encoded premultiplied output, no conversion).
 inline constexpr const char* kIOutputLinearColor = "iOutputLinearColor";
 
+/// `float iOutputPeak` — the brightest white that the output can show,
+/// relative to the white of SDR content. It is 1.0 on an SDR output. A glow
+/// can use the range above 1.0. UBO offset 1372.
+inline constexpr const char* kIOutputPeak = "iOutputPeak";
+
+/// `mat3 iOutputColorMatrix` — from linear light with sRGB primaries to the
+/// primaries of a linear output target. `phosphorFinalizeColor()` applies it
+/// while `iOutputLinearColor` is set. UBO offset 1392.
+inline constexpr const char* kIOutputColorMatrix = "iOutputColorMatrix";
+
 /// Maximum number of user-declared textures per animation effect.
 ///
 /// Each declared texture binds to one of the canonical samplers
@@ -758,7 +768,7 @@ inline QString colorKey(int slot)
 // The C++ side of the contract is pinned by `static_assert(offsetof(...))`
 // statements in `<PhosphorShaders/BaseUniforms.h>` for every BASE field
 // declared in the GLSL UBO (through iLegSeed at byte 664); the anchor
-// tail (iSurfaceScreenPos .. iOldAnchorRectInTexture, bytes 672-1391, 1392 total)
+// tail (iSurfaceScreenPos .. iOutputColorMatrix, bytes 672-1439, 1440 total)
 // is supplied by AnimationUniformExtension and pinned by the size
 // static_asserts in `<PhosphorAnimation/AnimationUniformExtension.h>`.
 // If anyone reorders `BaseUniforms`, those asserts fail at compile time

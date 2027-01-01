@@ -15,6 +15,7 @@
 #include <QVector2D>
 #include <QVector4D>
 
+#include <array>
 #include <atomic>
 #include <span>
 
@@ -74,6 +75,12 @@ public:
     /// `uPointerState.w` = the count actually filled. @p trail is newest
     /// first, as `PointerFrameState::trail` holds it.
     void setTrail(std::span<const QVector4D> trail);
+
+    /// `uOutputInfo` and `uOutputColorMatrix`: if the target holds linear
+    /// light, the brightest white of the output relative to SDR white (1.0 or
+    /// more), and three columns of four floats that convert linear light with
+    /// sRGB primaries to the primaries of the target.
+    void setOutputColor(bool isLinear, float peak, const std::array<float, 12>& matrixColumns);
 
     /// Push a whole frame at once. Atomic with respect to `write`: the mutex
     /// is held for the whole frame, so the render thread copies either the

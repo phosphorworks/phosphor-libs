@@ -82,8 +82,8 @@ void TestPointerUniformExtension::testTailLayoutMatchesTheGlslContract()
     // pointer_uniforms.glsl. Both sides must agree or the pack reads noise.
     QCOMPARE(sizeof(PhosphorShaders::BaseUniforms), size_t{672});
     QCOMPARE(kPointerTailOffset, size_t{672});
-    QCOMPARE(sizeof(PointerUniformsTail), size_t{608});
-    QCOMPARE(sizeof(PhosphorShaders::BaseUniforms) + sizeof(PointerUniformsTail), size_t{1280});
+    QCOMPARE(sizeof(PointerUniformsTail), size_t{672});
+    QCOMPARE(sizeof(PhosphorShaders::BaseUniforms) + sizeof(PointerUniformsTail), size_t{1344});
 
     QCOMPARE(offsetof(PointerUniformsTail, uPointerVelocity) + kPointerTailOffset, size_t{672});
     QCOMPARE(offsetof(PointerUniformsTail, uPointerPress) + kPointerTailOffset, size_t{688});
@@ -104,7 +104,7 @@ void TestPointerUniformExtension::testWriteLandsAtTheDeclaredTailOffset()
     PointerUniformExtension ext;
     QCOMPARE(ext.extensionSize(), static_cast<int>(sizeof(PointerUniformsTail)));
 
-    std::vector<char> buffer(1280, char{0x7f});
+    std::vector<char> buffer(1344, char{0x7f});
     ext.setVelocity(QVector2D(12.0f, -5.0f), 7.5);
     ext.write(buffer.data(), static_cast<int>(kPointerTailOffset));
 
@@ -133,7 +133,7 @@ void TestPointerUniformExtension::testApplyPopulatesEveryDeclaredField()
     ext.setReachLogicalPx(48.0);
     ext.apply(state);
 
-    std::vector<char> buffer(1280, char{0});
+    std::vector<char> buffer(1344, char{0});
     ext.write(buffer.data(), static_cast<int>(kPointerTailOffset));
 
     const auto velocity = vec4At(buffer, offsetof(PointerUniformsTail, uPointerVelocity));
@@ -199,7 +199,7 @@ void TestPointerUniformExtension::testTrailIsTruncatedAndCountReported()
     PointerUniformExtension ext;
     ext.setTrail(std::span<const QVector4D>(overlong));
 
-    std::vector<char> buffer(1280, char{0});
+    std::vector<char> buffer(1344, char{0});
     ext.write(buffer.data(), static_cast<int>(kPointerTailOffset));
 
     const auto pointerState = vec4At(buffer, offsetof(PointerUniformsTail, uPointerState));
@@ -227,7 +227,7 @@ void TestPointerUniformExtension::testUnusedTrailSlotsAreZeroed()
     const std::array<QVector4D, 1> shortened{QVector4D(1.0f, 1.0f, 0.0f, 0.0f)};
     ext.setTrail(std::span<const QVector4D>(shortened));
 
-    std::vector<char> buffer(1280, char{0});
+    std::vector<char> buffer(1344, char{0});
     ext.write(buffer.data(), static_cast<int>(kPointerTailOffset));
 
     const auto pointerState = vec4At(buffer, offsetof(PointerUniformsTail, uPointerState));
@@ -339,7 +339,7 @@ void TestPointerUniformExtension::testApplyingAnIdenticalFrameLeavesTheTailClean
     ext.setReachLogicalPx(48.0);
     ext.apply(scaled);
 
-    std::vector<char> buffer(1280, char{0});
+    std::vector<char> buffer(1344, char{0});
     ext.write(buffer.data(), static_cast<int>(kPointerTailOffset));
     const auto stateLane = vec4At(buffer, offsetof(PointerUniformsTail, uPointerState));
     QCOMPARE(stateLane[2], 3.0f);
