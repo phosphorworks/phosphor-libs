@@ -196,7 +196,8 @@ public:
     /// Entry-point scaffold, matching the overlay (`pZone`/`pImage`) and
     /// animation (`pTransition`/`pIn`+`pOut`) categories. A pack may define
     /// `vec4 pSurface(vec2 uv)` and omit `main()`; the harness generates a
-    /// `main()` that writes `pSurface(vTexCoord)` to fragColor, multiplied by
+    /// `main()` that writes `pSurface(vTexCoord)` to fragColor through the
+    /// `PHOSPHOR_FINALIZE_COLOR` of surface_uniforms.glsl, multiplied by
     /// `qt_Opacity` on the Qt RHI hosts and unmultiplied under
     /// `PHOSPHOR_KWIN`, and prepends the prologue (`#version`,
     /// `#include <surface_lib.glsl>`, the vertex-in / fragColor-out

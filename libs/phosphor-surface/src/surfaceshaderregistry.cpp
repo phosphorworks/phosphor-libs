@@ -877,16 +877,22 @@ QList<PhosphorShaders::EntryCandidate> SurfaceShaderRegistry::surfaceEntryCandid
     // the Qt RHI hosts the generated main() scales it by qt_Opacity, the host's
     // fade times the scene graph's inherited opacity (see
     // ShaderNodeRhi::setSurfaceOpacity); the compositor build defines
-    // PHOSPHOR_KWIN and has no qt_Opacity, so there it is written as is. A
+    // PHOSPHOR_KWIN and has no qt_Opacity, so there it is not scaled. The write
+    // goes through PHOSPHOR_FINALIZE_COLOR of surface_uniforms.glsl, which
+    // converts the color for the linear scene of an HDR output. The header of
+    // older packs does not define it, and such a pack still draws in sRGB. A
     // pack that writes its own main() bypasses this scaffold and so gets no
     // opacity applied on any host. Single candidate — surface packs have no
     // per-element loop (that is the overlay category's pZone).
     static const QString surfaceMain = QStringLiteral(
+        "#ifndef PHOSPHOR_FINALIZE_COLOR\n"
+        "#define PHOSPHOR_FINALIZE_COLOR(c) (c)\n"
+        "#endif\n"
         "void main() {\n"
         "#ifndef PHOSPHOR_KWIN\n"
-        "    fragColor = pSurface(vTexCoord) * qt_Opacity;\n"
+        "    fragColor = PHOSPHOR_FINALIZE_COLOR(pSurface(vTexCoord)) * qt_Opacity;\n"
         "#else\n"
-        "    fragColor = pSurface(vTexCoord);\n"
+        "    fragColor = PHOSPHOR_FINALIZE_COLOR(pSurface(vTexCoord));\n"
         "#endif\n"
         "}\n");
     return {PhosphorShaders::EntryCandidate{QStringLiteral("pSurface"), surfaceMain}};

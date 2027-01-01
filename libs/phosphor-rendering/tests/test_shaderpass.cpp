@@ -421,6 +421,34 @@ private Q_SLOTS:
         PhosphorRendering::ShaderCompiler::clearCache();
     }
 
+    void theColorsOfTheOutputReachTheProfile()
+    {
+        NullRhiFixture fx;
+        QVERIFY(fx.init(QSize(64, 64)));
+        auto profile = std::make_unique<SpyProfile>();
+        SpyProfile* spy = profile.get();
+        PhosphorRendering::ShaderPass pass(std::move(profile));
+        pass.setVertexShaderSource(QString::fromLatin1(kSimpleVert));
+        pass.setFragmentShaderSource(QString::fromLatin1(kSimpleFrag));
+
+        QString err;
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        QCOMPARE(spy->lastState.outputInfo[0], 0.0f);
+
+        std::array<float, 12> fromSrgb{};
+        for (std::size_t i = 0; i < fromSrgb.size(); ++i) {
+            fromSrgb[i] = static_cast<float>(i);
+        }
+        pass.setOutputColor(/*isLinear=*/true, 4.0f, fromSrgb);
+        QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+        QCOMPARE(spy->lastState.outputInfo[0], 1.0f);
+        QCOMPARE(spy->lastState.outputInfo[1], 4.0f);
+        QCOMPARE(spy->lastState.outputColorMatrix[1][2], 6.0f);
+        QCOMPARE(spy->lastState.outputColorMatrix[2][0], 8.0f);
+
+        pass.releaseResources();
+    }
+
     void externalUserAndBackdropTextures()
     {
         NullRhiFixture fx;

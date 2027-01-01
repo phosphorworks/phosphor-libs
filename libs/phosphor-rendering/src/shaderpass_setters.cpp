@@ -233,6 +233,18 @@ void ShaderPass::setBackdropRect(float x, float y, float w, float h)
     m_sceneDataDirty = true;
 }
 
+void ShaderPass::setOutputColor(bool isLinear, float peak, const std::array<float, 12>& fromSrgb)
+{
+    const std::array<float, 2> info{isLinear ? 1.0f : 0.0f, peak};
+    if (m_outputInfo == info && m_outputColorMatrix == fromSrgb) {
+        return;
+    }
+    m_outputInfo = info;
+    m_outputColorMatrix = fromSrgb;
+    m_uniformsDirty = true;
+    m_sceneDataDirty = true;
+}
+
 void ShaderPass::setSurfaceFrameTopLeft(float x, float y)
 {
     if (m_surfaceFrameTopLeft[0] != x || m_surfaceFrameTopLeft[1] != y) {

@@ -11,8 +11,8 @@
 namespace PhosphorSurfaceShaders {
 
 /// IUboProfile implementation for the surface-decoration runtime — the
-/// distinct 672-byte SurfaceUniforms layout, the same size as the
-/// overlay/animation BaseUniforms but not the same members.
+/// distinct 736-byte SurfaceUniforms layout, which has other members than the
+/// overlay/animation BaseUniforms.
 ///
 /// Reuses the shared PhosphorRendering::ShaderNodeRhi engine with the surface
 /// UBO. The surface binding map (UBO@0, iChannel0-7@2-9, uTexture0@11,
