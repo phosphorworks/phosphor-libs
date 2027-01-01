@@ -231,6 +231,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   sets nothing gets the colors of an SDR output.
   ([workspace#328](https://github.com/phosphorworks/workspace/issues/328), [workspace#332](https://github.com/phosphorworks/workspace/issues/332))
 - phosphor-rendering: add `ShaderPass::setOutputColor()`, which gives a surface pack these values.
+- phosphor-animation: add `iCoverCount` and `iCoverRects` to the contract (`kICoverCount`, `kICoverRects`, `kMaxCovers`),
+  and `AnimationUniformExtension::setICovers()`. They give an animation pack the windows that covered its window when the
+  transition started, so that the pack can handle the covered parts itself. The default is no covers, and the pack then
+  plays on the whole window.
+  ([workspace#318](https://github.com/phosphorworks/workspace/issues/318))
 - phosphor-surface: add `usesHighlights` to the metadata of a pack and to `SurfaceShaderEffect`. A pack sets it when it
   draws light above SDR white of its own. A host can then give the pack a target that holds it.
 - `cmake/PhosphorTestIsolation.cmake`: add `phosphor_add_test_data_dirs()` and the `DATA_DIRS` option of
@@ -310,6 +315,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   and `inputMethodFromSetting()`. `PhosphorAudio` now links `libpipewire-0.3 >= 1.0.0` privately behind a pimpl and
   captures desktop monitor audio natively. Rebuild consumers against `PipeWireSpectrumProvider`.
   ([workspace#191](https://github.com/phosphorworks/workspace/issues/191))
+- **Breaking:** phosphor-animation: `AnimationUniformExtension` grows from 768 to 848 bytes, so the animation UBO grows
+  from 1440 to 1520 bytes, with `iCoverCount` at UBO offset 1440 and `iCoverRects` at 1456. Update the host and
+  phosphor-shader-packs together.
+  ([workspace#318](https://github.com/phosphorworks/workspace/issues/318))
 - **Breaking:** phosphor-animation: `AnimationUniformExtension` grows from 720 to 768 bytes, so the animation UBO grows
   from 1392 to 1440 bytes. phosphor-pointer: the pointer UBO grows from 1280 to 1344 bytes. phosphor-surface:
   `SurfaceUniforms` grows from 672 to 736 bytes, and the generated `main()` of a surface pack uses
