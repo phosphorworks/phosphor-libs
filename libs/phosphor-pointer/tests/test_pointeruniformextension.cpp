@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -64,6 +65,7 @@ private Q_SLOTS:
     void testUnusedTrailSlotsAreZeroed();
     void testDirtyFlagTracksRealChangesOnly();
     void testApplyingAnIdenticalFrameLeavesTheTailClean();
+    void theColorsOfTheOutputReachTheTail();
 
 private:
     /// Read the vec4 at @p tailByteOffset out of a buffer written by the
@@ -92,11 +94,49 @@ void TestPointerUniformExtension::testTailLayoutMatchesTheGlslContract()
     QCOMPARE(offsetof(PointerUniformsTail, uCursorRect) + kPointerTailOffset, size_t{736});
     QCOMPARE(offsetof(PointerUniformsTail, uPointerFlags) + kPointerTailOffset, size_t{752});
     QCOMPARE(offsetof(PointerUniformsTail, uPointerTrail) + kPointerTailOffset, size_t{768});
+    QCOMPARE(offsetof(PointerUniformsTail, uOutputInfo) + kPointerTailOffset, size_t{1280});
+    QCOMPARE(offsetof(PointerUniformsTail, uOutputColorMatrix) + kPointerTailOffset, size_t{1296});
 
-    // The trail array is the tail's whole remainder, so a capacity change
-    // would silently move nothing but would break the shader's loop bound.
+    // A change of the capacity moves the lanes after the trail and breaks the
+    // shader's loop bound.
     QCOMPARE(PointerShaderContract::kMaxTrailPoints, 32);
     QCOMPARE(sizeof(PointerUniformsTail::uPointerTrail), size_t{512});
+}
+
+void TestPointerUniformExtension::theColorsOfTheOutputReachTheTail()
+{
+    PointerUniformExtension ext;
+    std::vector<char> buffer(1344);
+    const auto info = [&] {
+        ext.write(buffer.data(), static_cast<int>(kPointerTailOffset));
+        return vec4At(buffer, offsetof(PointerUniformsTail, uOutputInfo));
+    };
+    const auto column = [&](size_t index) {
+        return vec4At(buffer, offsetof(PointerUniformsTail, uOutputColorMatrix) + index * 16);
+    };
+    // An SDR output with sRGB colors, until the host says otherwise.
+    QCOMPARE(info(), (std::array<float, 4>{0.0f, 1.0f, 0.0f, 0.0f}));
+    QCOMPARE(column(0), (std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f}));
+    QCOMPARE(column(1), (std::array<float, 4>{0.0f, 1.0f, 0.0f, 0.0f}));
+    QCOMPARE(column(2), (std::array<float, 4>{0.0f, 0.0f, 1.0f, 0.0f}));
+
+    const std::array<float, 12> matrix{1.0f, 2.0f, 3.0f, 0.0f, 4.0f, 5.0f, 6.0f, 0.0f, 7.0f, 8.0f, 9.0f, 0.0f};
+    ext.clearDirty();
+    ext.setOutputColor(/*isLinear=*/true, 2.5f, matrix);
+    QVERIFY(ext.isDirty());
+    QCOMPARE(info(), (std::array<float, 4>{1.0f, 2.5f, 0.0f, 0.0f}));
+    QCOMPARE(column(1), (std::array<float, 4>{4.0f, 5.0f, 6.0f, 0.0f}));
+
+    ext.clearDirty();
+    ext.setOutputColor(/*isLinear=*/true, 2.5f, matrix);
+    QVERIFY(!ext.isDirty());
+
+    // No output is darker than the white of SDR content.
+    for (const float peak :
+         {0.5f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        ext.setOutputColor(/*isLinear=*/true, peak, matrix);
+        QCOMPARE(info()[1], 1.0f);
+    }
 }
 
 void TestPointerUniformExtension::testWriteLandsAtTheDeclaredTailOffset()

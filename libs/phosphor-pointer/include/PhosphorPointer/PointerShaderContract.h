@@ -83,7 +83,7 @@ inline constexpr const char* kIChannelResolution = "iChannelResolution";
 /// only, for the same reason as kIChannelResolution above.
 inline constexpr const char* kITextureResolution = "iTextureResolution";
 
-// ── Pointer tail (UBO offsets 672..1279, see PointerShaderUniforms.h) ────
+// ── Pointer tail (UBO offsets 672..1343, see PointerShaderUniforms.h) ────
 
 /// `vec4 uPointerVelocity` — `.xy` device px/s, `.z` speed (length), `.w`
 /// the filtered speed over the current stroke

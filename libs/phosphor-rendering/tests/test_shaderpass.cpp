@@ -15,6 +15,8 @@
 
 #include <rhi/qrhi.h>
 
+#include <array>
+#include <limits>
 #include <memory>
 
 namespace {
@@ -445,6 +447,14 @@ private Q_SLOTS:
         QCOMPARE(spy->lastState.outputInfo[1], 4.0f);
         QCOMPARE(spy->lastState.outputColorMatrix[1][2], 6.0f);
         QCOMPARE(spy->lastState.outputColorMatrix[2][0], 8.0f);
+
+        // No output is darker than the white of SDR content.
+        for (const float peak :
+             {0.5f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+            pass.setOutputColor(/*isLinear=*/true, peak, fromSrgb);
+            QVERIFY2(runPassFrame(fx, pass, QRectF(0, 0, 64, 64), &err), qPrintable(err));
+            QCOMPARE(spy->lastState.outputInfo[1], 1.0f);
+        }
 
         pass.releaseResources();
     }

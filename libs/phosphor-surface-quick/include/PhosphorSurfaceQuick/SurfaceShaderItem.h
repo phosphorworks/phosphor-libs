@@ -35,9 +35,8 @@ namespace PhosphorSurfaceQuick {
  * consumer escape-hatch int slots. The ONLY thing that differs from the base
  * render path is the UBO: the node is created with a
  * PhosphorSurfaceShaders::SurfaceUniformProfile so it uploads the DISTINCT
- * 672-byte surface UBO instead of the overlay one. Distinct, not smaller: both
- * layouts static_assert to 672 bytes, and past the shared qt_Matrix / qt_Opacity
- * lead (offsets 0 and 64, plus iTextureResolution at 592) the members do not line
+ * 736-byte surface UBO instead of the 672-byte overlay one. Past the shared
+ * qt_Matrix / qt_Opacity lead (offsets 0 and 64, plus iTextureResolution at 592) the members do not line
  * up. createShaderNode() supplies that profile to a stock
  * PhosphorRendering::ShaderNodeRhi — there is no SurfaceShaderItem-specific node
  * subclass.
@@ -193,7 +192,7 @@ protected:
      *
      * Returns a stock PhosphorRendering::ShaderNodeRhi constructed with a
      * PhosphorSurfaceShaders::SurfaceUniformProfile, so the shared render engine
-     * uploads the 672-byte surface UBO. No node subclass — the profile is the
+     * uploads the 736-byte surface UBO. No node subclass — the profile is the
      * only difference from the base/overlay path.
      */
     PhosphorRendering::ShaderNodeRhi* createShaderNode() override;
