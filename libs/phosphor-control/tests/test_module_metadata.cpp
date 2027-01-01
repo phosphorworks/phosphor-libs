@@ -653,6 +653,12 @@ private Q_SLOTS:
         row("no pages", R"({ "Id": "m", "Name": "M" })", QStringLiteral("at least one page"));
         row("empty pages", R"({ "Id": "m", "Name": "M", "Pages": [] })", QStringLiteral("at least one page"));
         row("pages not a list", R"({ "Id": "m", "Name": "M", "Pages": { "Id": "p" } })",
+            QStringLiteral("must be a list"));
+        row("pages not a list, with extensions",
+            R"({ "Id": "m", "Name": "M", "Pages": "p",
+                 "Extensions": [ { "Id": "s", "Target": "o:p", "Slot": "top", "Name": "S" } ] })",
+            QStringLiteral("must be a list"));
+        row("no pages and an empty list of extensions", R"({ "Id": "m", "Name": "M", "Extensions": [] })",
             QStringLiteral("at least one page"));
         row("page with colon", R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a:b", "Name": "X" } ] })",
             QStringLiteral("page id a:b"));
@@ -1342,6 +1348,24 @@ private Q_SLOTS:
         QCOMPARE(metadata.appDirectory, QStringLiteral("example-app"));
         QCOMPARE(metadata.releaseNotes, QStringLiteral("phosphor-works/example-app/whatsnew.json"));
         QCOMPARE(metadata.issuesUrl, QStringLiteral("https://example.org/team/example/issues"));
+    }
+
+    void aModuleWithExtensionsNeedsNoPages()
+    {
+        for (const char* const text : {R"({ "Id": "m", "Name": "M",
+                   "Extensions": [ { "Id": "s", "Target": "o:p", "Slot": "top", "Name": "S" } ] })",
+                                       R"({ "Id": "m", "Name": "M", "Pages": [],
+                   "Extensions": [ { "Id": "s", "Target": "o:p", "Slot": "top", "Name": "S" } ] })"}) {
+            QJsonObject object;
+            QVERIFY(json(text, &object));
+            QStringList errors;
+            QStringList warnings;
+            const ModuleMetadata metadata = ModuleMetadata::parse(object, QLocale::c(), &errors, &warnings);
+            QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+            QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
+            QVERIFY(metadata.pages.isEmpty());
+            QCOMPARE(metadata.extensions.size(), 1);
+        }
     }
 
     void parsesFactsAboutTheApp()

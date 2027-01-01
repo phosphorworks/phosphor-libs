@@ -61,7 +61,8 @@ namespace PhosphorControl {
 ///     anchor is gone unless the page's anchors version went up, the anchors
 ///     version did not go down, and no named extension point is gone or went
 ///     down in version. A page can never go, since other modules may extend
-///     it, whatever its version.
+///     it, whatever its version. A change that retires a page on purpose, and
+///     gives its address a new target, takes the page out of that file.
 ///
 /// When the module is refused, its metadata is invalid or it does not load,
 /// run() reports that and stops, since the later checks need a loaded

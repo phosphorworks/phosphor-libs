@@ -128,6 +128,8 @@ metadata of each module without loading it, and fills the page registry before a
   search and in keyboard navigation.
 - A page can be under one of the pages of its module, under the page of another module (`<module>:<page>`), or
   directly in a category. It gets its tier, divider, counterpart and collapsible flag from the metadata.
+- A module that only adds sections to pages of other modules can have no `Pages`. It has no row in the sidebar,
+  unless another module names it as `Parent` or the host refuses it. A module with no page and no extension is refused.
 - A page in a category can have an `Order` (see "The order of pages in a category").
 - A group (`"Group": true`) is a node of the module, like a category. It has no QML and no controller, and the host
   keeps its placeholder. It needs at least one child page of its own module. It cannot have `Anchors`, a
