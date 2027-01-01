@@ -607,8 +607,7 @@ void ShortcutTableModel::refresh()
     if (conflictingSequences.size() == 1) {
         nextSummary = tr("%1 is assigned to %2.").arg(conflictingSequences.first(), singleConflictLabels);
     } else if (conflictingSequences.size() > 1) {
-        nextSummary = tr("%1 shortcut conflicts: %2.")
-                          .arg(conflictingSequences.size())
+        nextSummary = tr("%n shortcut conflicts: %1.", nullptr, static_cast<int>(conflictingSequences.size()))
                           .arg(conflictingSequences.join(QStringLiteral(", ")));
     }
 
