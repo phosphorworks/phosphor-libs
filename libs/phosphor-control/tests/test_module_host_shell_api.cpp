@@ -217,6 +217,43 @@ private Q_SLOTS:
         QVERIFY(!loaded.value(QStringLiteral("canRetry")).toBool());
     }
 
+    void moduleSummariesNameTheApp()
+    {
+        StagingHarness stage;
+        for (const QString& variant : {QStringLiteral("rnplain"), QStringLiteral("appnamed"),
+                                       QStringLiteral("appnamedrefused"), QStringLiteral("appblankrefused")}) {
+            QVERIFY(!stage.stage(variant).isEmpty());
+        }
+        ApplicationController app;
+        ModuleHost host(&app);
+        host.setLiveReload(false);
+        host.setLocale(QLocale::c());
+        host.setSearchPaths(stage.searchPaths());
+        host.setSentinelPath(stage.sentinelPath());
+        host.start();
+
+        const QVariantList summaries = host.moduleSummaries();
+        QCOMPARE(findSummary(summaries, QStringLiteral("appnamed")).value(QStringLiteral("name")).toString(),
+                 QStringLiteral("Aardvark App"));
+        QCOMPARE(findSummary(summaries, QStringLiteral("appnamedrefused")).value(QStringLiteral("name")).toString(),
+                 QStringLiteral("Old App"));
+        QCOMPARE(findSummary(summaries, QStringLiteral("appblankrefused")).value(QStringLiteral("name")).toString(),
+                 QStringLiteral("Plain Name"));
+        // Modules with the same order sort by the names that show: "Aardvark App", then "Plain Module".
+        QStringList ids;
+        for (const QVariant& summary : summaries) {
+            ids.append(summary.toMap().value(QStringLiteral("id")).toString());
+        }
+        QCOMPARE(ids,
+                 (QStringList{QStringLiteral("appnamed"), QStringLiteral("rnplain"), QStringLiteral("appblankrefused"),
+                              QStringLiteral("appnamedrefused")}));
+
+        // The sidebar keeps the name of the module.
+        QCOMPARE(app.registry()->entry(QStringLiteral("appnamed")).title, QStringLiteral("Zebra"));
+        QCOMPARE(app.registry()->entry(ModuleHost::refusedPageId(QStringLiteral("appnamedrefused"))).title,
+                 QStringLiteral("Old Name"));
+    }
+
     void aggregatesShortcutTableAndConfigFilesAcrossPrepareAndLoad()
     {
         const auto cleanup = qScopeGuard([]() {

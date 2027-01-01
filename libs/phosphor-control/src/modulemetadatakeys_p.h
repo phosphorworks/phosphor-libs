@@ -101,6 +101,10 @@ inline constexpr Key Module[] = {
     {QLatin1String("AppDirectory")},
     {QLatin1String("ReleaseNotes")},
     {QLatin1String("IssuesUrl")},
+    {QLatin1String("AppName")},
+    {QLatin1String("License")},
+    {QLatin1String("SourceUrl")},
+    {QLatin1String("DocumentationUrl")},
     {QLatin1String("Categories")},
     {QLatin1String("Pages")},
     {QLatin1String("ExtensionPoints")},
@@ -306,16 +310,24 @@ inline bool isValidRelativeDataPath(QStringView s)
     return true;
 }
 
-/// Validated https:// base URL with a non-empty host and no userinfo, '@',
-/// query, fragment, backslash, or '.'/'..' path segments.
-inline bool isValidIssuesUrl(const QString& s, QUrl* parsedOut = nullptr)
+/// Name of an app to show: not blank, and no control character, U+FFFE, U+FFFF
+/// or half of a surrogate pair.
+inline bool isValidAppName(QStringView s)
+{
+    return !s.trimmed().isEmpty() && !hasControlCharacter(s) && s.isValidUtf16() && !s.contains(QChar(0xFFFE))
+        && !s.contains(QChar(0xFFFF));
+}
+
+/// Validated https:// URL of a web page that a host can open, with a non-empty
+/// host and no userinfo, '@', backslash, or '.'/'..' path segments.
+inline bool isValidWebUrl(const QString& s, QUrl* parsedOut = nullptr)
 {
     if (s.isEmpty() || s != s.trimmed() || s.contains(u'\\') || hasControlCharacter(s)) {
         return false;
     }
     const QUrl url(s, QUrl::StrictMode);
     if (!url.isValid() || url.scheme() != QLatin1String("https") || url.host().isEmpty() || !url.userInfo().isEmpty()
-        || url.authority(QUrl::FullyEncoded).contains(QLatin1Char('@')) || url.hasQuery() || url.hasFragment()) {
+        || url.authority(QUrl::FullyEncoded).contains(QLatin1Char('@'))) {
         return false;
     }
     const auto hasUnsafePath = [](QStringView p) {
@@ -344,6 +356,35 @@ inline bool isValidIssuesUrl(const QString& s, QUrl* parsedOut = nullptr)
         *parsedOut = url;
     }
     return true;
+}
+
+/// Validated https:// base URL for IssuesUrl: a web URL (isValidWebUrl()) with
+/// no query and no fragment, since the number of an issue goes after its path.
+inline bool isValidIssuesUrl(const QString& s, QUrl* parsedOut = nullptr)
+{
+    QUrl url;
+    if (!isValidWebUrl(s, &url) || url.hasQuery() || url.hasFragment()) {
+        return false;
+    }
+    if (parsedOut) {
+        *parsedOut = url;
+    }
+    return true;
+}
+
+/// The characters of an SPDX license expression, such as
+/// `GPL-3.0-or-later` or `(MIT OR Apache-2.0)`: letters, digits, `.`, `-`,
+/// `+`, `:`, parentheses and single spaces between the words.
+inline bool isValidLicense(QStringView s)
+{
+    if (s.isEmpty() || s != s.trimmed() || s.contains(QLatin1String("  "))) {
+        return false;
+    }
+    return std::all_of(s.begin(), s.end(), [](QChar c) {
+        const char16_t u = c.unicode();
+        return (u >= u'0' && u <= u'9') || (u >= u'A' && u <= u'Z') || (u >= u'a' && u <= u'z') || u == u'.'
+            || u == u'-' || u == u'+' || u == u':' || u == u'(' || u == u')' || u == u' ';
+    });
 }
 
 /// Safe path for a runtime ReleaseNotesSource::releaseFilePath: accepts a

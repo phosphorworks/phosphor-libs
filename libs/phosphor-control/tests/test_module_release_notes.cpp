@@ -194,6 +194,33 @@ private Q_SLOTS:
         QCOMPARE(list.at(3).toMap().value(QStringLiteral("unseen")).toBool(), false);
     }
 
+    void releasesNameTheAppOfAModuleWithAnotherName()
+    {
+        QTemporaryDir pluginsDir(stagingTemplate(QStringLiteral("named")));
+        QTemporaryDir dataDir;
+        QTemporaryDir stateDir;
+        QVERIFY(pluginsDir.isValid());
+        QVERIFY(dataDir.isValid());
+        QVERIFY(stateDir.isValid());
+        QVERIFY(stageFixtures(pluginsDir.path(), {QStringLiteral("appnamed")}));
+        QVERIFY(writeTextFile(
+            dataDir.filePath(QStringLiteral("phosphor-works/named-app/whatsnew.json")),
+            QByteArrayLiteral(
+                R"({"releases":[{"version":"1.0.0","date":"2026-06-01","highlights":["New: A feature"]}]})")));
+
+        ApplicationController app;
+        ModuleHost host(&app);
+        host.setLiveReload(false);
+        host.setSentinelPath(QString());
+        host.setSearchPaths({{pluginsDir.path(), PhosphorRegistry::PluginOrigin::Development}});
+        host.start();
+
+        ModuleReleaseNotes notes(&host, {dataDir.path()}, stateDir.path());
+        const QVariantList list = notes.releases();
+        QCOMPARE(list.size(), 1);
+        QCOMPARE(list.at(0).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Aardvark App"));
+    }
+
     void markAllSeenWritesPerAppStateAndRefreshSyncsDisk()
     {
         QTemporaryDir pluginsDir(stagingTemplate(QStringLiteral("seen")));

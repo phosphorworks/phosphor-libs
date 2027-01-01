@@ -545,14 +545,45 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
             }
         }
     }
-    if (json.contains(QLatin1String("IssuesUrl"))) {
-        const qsizetype issuesUrlProblemsBefore = problems.size();
-        const QString issuesUrl = stringValue(json, QLatin1String("IssuesUrl"), top, &problems);
-        if (problems.size() == issuesUrlProblemsBefore) {
-            if (!ModuleMetadataKeys::isValidIssuesUrl(issuesUrl)) {
-                problems.append(QStringLiteral("\"IssuesUrl\" must be an https:// URL with a non-empty host"));
+    const auto webUrl = [&json, &top, &problems](QLatin1String key, const auto& isValid, QLatin1String rule) {
+        if (!json.contains(key)) {
+            return QString();
+        }
+        const qsizetype problemsBefore = problems.size();
+        const QString url = stringValue(json, key, top, &problems);
+        if (problems.size() != problemsBefore) {
+            return QString();
+        }
+        if (!isValid(url, nullptr)) {
+            problems.append(QStringLiteral("\"%1\" must be an https:// URL with a non-empty host%2").arg(key, rule));
+            return QString();
+        }
+        return url;
+    };
+    metadata.issuesUrl = webUrl(QLatin1String("IssuesUrl"), ModuleMetadataKeys::isValidIssuesUrl,
+                                QLatin1String(" and no query or fragment"));
+    metadata.sourceUrl = webUrl(QLatin1String("SourceUrl"), ModuleMetadataKeys::isValidWebUrl, QLatin1String());
+    metadata.documentationUrl =
+        webUrl(QLatin1String("DocumentationUrl"), ModuleMetadataKeys::isValidWebUrl, QLatin1String());
+    if (json.contains(QLatin1String("AppName"))) {
+        const qsizetype appNameProblemsBefore = problems.size();
+        const QString appName = stringValue(json, QLatin1String("AppName"), top, &problems);
+        if (problems.size() == appNameProblemsBefore) {
+            if (!ModuleMetadataKeys::isValidAppName(appName)) {
+                problems.append(QStringLiteral("\"AppName\" must be a name with no control characters"));
             } else {
-                metadata.issuesUrl = issuesUrl;
+                metadata.appName = appName;
+            }
+        }
+    }
+    if (json.contains(QLatin1String("License"))) {
+        const qsizetype licenseProblemsBefore = problems.size();
+        const QString license = stringValue(json, QLatin1String("License"), top, &problems);
+        if (problems.size() == licenseProblemsBefore) {
+            if (!ModuleMetadataKeys::isValidLicense(license)) {
+                problems.append(QStringLiteral("\"License\" must be an SPDX license expression"));
+            } else {
+                metadata.license = license;
             }
         }
     }
@@ -1109,6 +1140,11 @@ const ModuleExtensionMetadata* ModuleMetadata::extension(const QString& id) cons
         }
     }
     return nullptr;
+}
+
+QString ModuleMetadata::displayAppName() const
+{
+    return appName.isEmpty() ? name : appName;
 }
 
 int ModuleMetadata::slotVersion(const QString& pageId, const QString& slot) const
