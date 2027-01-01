@@ -364,6 +364,18 @@ phosphorcontrol_add_fake_module(goodnext MODE 0 METADATA [=[{
 # catalog is what refuses the module.
 phosphorcontrol_add_fake_module(wrongapi MODE 0 METADATA [=[{
     "Id": "wrongapi", "ApiVersion": 2, "Name": "Wrong Api", "Pages": [ { "Id": "page", "Name": "Page" } ] }]=])
+# The name of the app is not the name in the sidebar: one module that works,
+# one that the catalog refuses, and a refused one with a blank app name.
+phosphorcontrol_add_fake_module(appnamed MODE 0 METADATA [=[{
+    "Id": "appnamed", "ApiVersion": 1, "Name": "Zebra", "AppName": "Aardvark App",
+    "Version": "1.0.0", "AppDirectory": "named-app",
+    "Pages": [ { "Id": "main", "Name": "Main" } ] }]=])
+phosphorcontrol_add_fake_module(appnamedrefused MODE 0 METADATA [=[{
+    "Id": "appnamedrefused", "ApiVersion": 2, "Name": "Old Name", "AppName": "Old App",
+    "Pages": [ { "Id": "main", "Name": "Main" } ] }]=])
+phosphorcontrol_add_fake_module(appblankrefused MODE 0 INVALID METADATA [=[{
+    "Id": "appblankrefused", "ApiVersion": 2, "Name": "Plain Name", "AppName": " ",
+    "Pages": [ { "Id": "main", "Name": "Main" } ] }]=])
 phosphorcontrol_add_fake_module(badmetadata MODE 0 INVALID METADATA [=[{
     "Id": "badmetadata", "ApiVersion": 1,
     "Pages": [ { "Id": "a:b", "Name": "Colon" } ] }]=])

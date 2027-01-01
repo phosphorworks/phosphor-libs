@@ -166,6 +166,10 @@ struct PHOSPHORCONTROL_EXPORT ModuleSearchEntryMetadata
 ///       "Version": "1.2.0", "AppDirectory": "display",
 ///       "ReleaseNotes": "phosphor-works/display/whatsnew.json",
 ///       "IssuesUrl": "https://example.org/org/display/issues",
+///       "AppName": "Example Display",
+///       "License": "GPL-3.0-or-later",
+///       "SourceUrl": "https://example.org/org/display",
+///       "DocumentationUrl": "https://example.org/docs/display",
 ///       "Categories": [{"Id": "...", "Name": "...", "Icon": "...", "Order": 0}],
 ///       "Pages": [{"Id": "colors", "Name": "Colors", "Icon": "...",
 ///                  "Parent": "", "Category": "input", "Order": 20, "Keywords": ["gamma"],
@@ -275,6 +279,17 @@ struct PHOSPHORCONTROL_EXPORT ModuleMetadata
     /// Optional `https://` base URL for the app's issue tracker (for example
     /// `https://example.org/org/app/issues`).
     QString issuesUrl;
+    /// Optional name of the app that the module belongs to, for a module whose
+    /// `name` in the sidebar is another one. It is the name of a product, so
+    /// it has no translations. See displayAppName().
+    QString appName;
+    /// Optional SPDX license expression of the app (for example
+    /// `GPL-3.0-or-later`). A host shows it where it names the apps.
+    QString license;
+    /// Optional `https://` URL of the page with the source code of the app.
+    QString sourceUrl;
+    /// Optional `https://` URL of the documentation of the app.
+    QString documentationUrl;
     QList<ModuleCategoryMetadata> categories;
     /// Pre-order: each page is followed by its local descendants, and
     /// siblings keep their declaration order, which is the order the sidebar
@@ -305,6 +320,10 @@ struct PHOSPHORCONTROL_EXPORT ModuleMetadata
     /// variant no locale lists, such as `Name[no]`, is not reported.
     static ModuleMetadata parse(const QJsonObject& json, const QLocale& locale, QStringList* errors,
                                 QStringList* warnings = nullptr);
+
+    /// The name of the app where a host names the apps: `appName`, or `name`
+    /// for a module that sets none.
+    [[nodiscard]] QString displayAppName() const;
 
     /// The page with local id @p id, or nullptr.
     [[nodiscard]] const ModulePageMetadata* page(const QString& id) const;

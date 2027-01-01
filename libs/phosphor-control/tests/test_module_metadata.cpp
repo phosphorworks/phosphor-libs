@@ -1259,6 +1259,25 @@ private Q_SLOTS:
             "{\"Id\":\"m\",\"Name\":\"M\",\"IssuesUrl\":\"https://example.org/a\\\\b\",\"Pages\":[{\"Id\":\"p\","
             "\"Name\":\"P\"}]}",
             QStringLiteral("\"IssuesUrl\" must be an https:// URL"));
+        row("source url http rejected",
+            R"({ "Id": "m", "Name": "M", "SourceUrl": "http://a.org/m", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"SourceUrl\" must be an https:// URL"));
+        row("documentation url http rejected",
+            R"({ "Id": "m", "Name": "M", "DocumentationUrl": "http://a", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"DocumentationUrl\" must be an https:// URL"));
+        row("source url not a string",
+            R"({ "Id": "m", "Name": "M", "SourceUrl": 3, "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("SourceUrl"));
+        row("app name empty", R"({ "Id": "m", "Name": "M", "AppName": " ", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppName\" must be a name with no control characters"));
+        row("app name with a line break",
+            R"({ "Id": "m", "Name": "M", "AppName": "A\nB", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"AppName\" must be a name with no control characters"));
+        row("license empty", R"({ "Id": "m", "Name": "M", "License": "", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"License\" must be an SPDX license expression"));
+        row("license with markup",
+            R"({ "Id": "m", "Name": "M", "License": "<b>GPL</b>", "Pages": [ { "Id": "p", "Name": "P" } ] })",
+            QStringLiteral("\"License\" must be an SPDX license expression"));
         row("prepare not a boolean",
             R"({ "Id": "m", "Name": "M", "Prepare": "yes", "Pages": [ { "Id": "p", "Name": "P" } ] })",
             QStringLiteral("\"Prepare\" must be true or false"));
@@ -1323,6 +1342,36 @@ private Q_SLOTS:
         QCOMPARE(metadata.appDirectory, QStringLiteral("example-app"));
         QCOMPARE(metadata.releaseNotes, QStringLiteral("phosphor-works/example-app/whatsnew.json"));
         QCOMPARE(metadata.issuesUrl, QStringLiteral("https://example.org/team/example/issues"));
+    }
+
+    void parsesFactsAboutTheApp()
+    {
+        QJsonObject object;
+        QVERIFY(
+            json("{\"Id\":\"example\",\"Name\":\"Example\",\"AppName\":\"Example App\",\"License\":\"(GPL-3.0-or-later "
+                 "OR MIT)\","
+                 "\"SourceUrl\":\"https://example.org/team/example\","
+                 "\"DocumentationUrl\":\"https://docs.example.org/example/?v=2#start\","
+                 "\"Pages\":[{\"Id\":\"general\",\"Name\":\"General\"}]}",
+                 &object));
+        QStringList errors;
+        QStringList warnings;
+        const ModuleMetadata metadata = ModuleMetadata::parse(object, QLocale::c(), &errors, &warnings);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
+        QCOMPARE(metadata.appName, QStringLiteral("Example App"));
+        QCOMPARE(metadata.displayAppName(), QStringLiteral("Example App"));
+        QCOMPARE(metadata.license, QStringLiteral("(GPL-3.0-or-later OR MIT)"));
+        QCOMPARE(metadata.sourceUrl, QStringLiteral("https://example.org/team/example"));
+        QCOMPARE(metadata.documentationUrl, QStringLiteral("https://docs.example.org/example/?v=2#start"));
+
+        // Each of them is optional.
+        QVERIFY(json(R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "p", "Name": "P" } ] })", &object));
+        const ModuleMetadata bare = ModuleMetadata::parse(object, QLocale::c(), &errors, &warnings);
+        QVERIFY(errors.isEmpty());
+        QVERIFY(bare.appName.isEmpty());
+        QCOMPARE(bare.displayAppName(), QStringLiteral("M"));
+        QVERIFY(bare.license.isEmpty() && bare.sourceUrl.isEmpty() && bare.documentationUrl.isEmpty());
     }
 
     void parsesPrepareAndPageAliasesFields()

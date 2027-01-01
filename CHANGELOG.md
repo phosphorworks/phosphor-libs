@@ -307,6 +307,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   `MigrationRunner::runOnFile()` now acquire `PhosphorFsLoader::FileLock` around disk flushes and schema migrations
   to serialize concurrent writers.
   ([workspace#198](https://github.com/phosphorworks/workspace/issues/198))
+- **Breaking:** phosphor-control: `ModuleMetadata` adds `appName`, `license`, `sourceUrl` and `documentationUrl`, from the
+  keys `AppName`, `License`, `SourceUrl` and `DocumentationUrl`. A host can show them where it names the apps.
+  `ModuleHost::moduleSummaries()` and `ModuleReleaseNotes` name a module with `AppName` by it. The sidebar keeps
+  `Name`. This changes the struct layout, so consumers of `PhosphorControl` must rebuild.
+  ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 - **Breaking:** phosphor-control: `ModuleMetadata` adds `version`, `appDirectory`, `releaseNotes`, and `issuesUrl`
   fields. This changes the struct layout, so consumers of `PhosphorControl` must rebuild.
   ([workspace#60](https://github.com/phosphorworks/workspace/issues/60))

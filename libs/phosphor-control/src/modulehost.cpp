@@ -5,6 +5,7 @@
 
 #include "moduleconfigbackends_p.h"
 #include "moduleextensionentry_p.h"
+#include "modulemetadatakeys_p.h"
 #include "moduleloadrecord_p.h"
 
 #include "PhosphorControl/ApplicationController.h"
@@ -338,6 +339,7 @@ struct ModuleHost::RefusedEntry
     QPointer<RefusedModulePlaceholderPage> controller;
     bool visible = false;
     QString version;
+    QString appName;
 };
 
 struct ModuleHost::ResolvedShortcut
@@ -1348,12 +1350,18 @@ void ModuleHost::syncRefusedModules()
             category = DefaultCategory;
         }
         const QString version = own.value(QLatin1String("Version")).toString();
+        // parse() did not check it, since it reads no module that is refused.
+        QString appName = own.value(QLatin1String("AppName")).toString();
+        if (!ModuleMetadataKeys::isValidAppName(appName)) {
+            appName.clear();
+        }
 
         const QString pageId = refusedPageId(id);
         if (const std::shared_ptr<RefusedEntry> entry = m_refusedPages.value(id)) {
             entry->reason = refused.reason;
             entry->filePath = refused.filePath;
             entry->version = version;
+            entry->appName = appName;
             if (entry->controller) {
                 entry->controller->updateReason(refused.reason);
             }
@@ -1399,6 +1407,7 @@ void ModuleHost::syncRefusedModules()
         entry->controller = rawController;
         entry->visible = true;
         entry->version = version;
+        entry->appName = appName;
         m_refusedPages.insert(id, std::move(entry));
     }
 
@@ -4016,8 +4025,10 @@ void ModuleHost::updateModuleSummaries(bool emitSignal)
         if (a.second->metadata.order != b.second->metadata.order) {
             return a.second->metadata.order < b.second->metadata.order;
         }
-        const QString aName = a.second->metadata.name.isEmpty() ? a.first : a.second->metadata.name;
-        const QString bName = b.second->metadata.name.isEmpty() ? b.first : b.second->metadata.name;
+        const QString aAppName = a.second->metadata.displayAppName();
+        const QString bAppName = b.second->metadata.displayAppName();
+        const QString& aName = aAppName.isEmpty() ? a.first : aAppName;
+        const QString& bName = bAppName.isEmpty() ? b.first : bAppName;
         const int byName = m_collator.compare(aName, bName);
         if (byName != 0) {
             return byName < 0;
@@ -4046,7 +4057,8 @@ void ModuleHost::updateModuleSummaries(bool emitSignal)
         seenIds.insert(id);
         QVariantMap map;
         map.insert(QStringLiteral("id"), id);
-        map.insert(QStringLiteral("name"), module->metadata.name.isEmpty() ? id : module->metadata.name);
+        const QString appName = module->metadata.displayAppName();
+        map.insert(QStringLiteral("name"), appName.isEmpty() ? id : appName);
         map.insert(QStringLiteral("version"), module->metadata.version);
         map.insert(QStringLiteral("state"), stateToString(module->state));
         map.insert(QStringLiteral("reason"), module->reason);
@@ -4068,7 +4080,9 @@ void ModuleHost::updateModuleSummaries(bool emitSignal)
         QString name = id;
         QString version;
         if (const std::shared_ptr<RefusedEntry> entry = m_refusedPages.value(id)) {
-            if (!entry->title.isEmpty()) {
+            if (!entry->appName.isEmpty()) {
+                name = entry->appName;
+            } else if (!entry->title.isEmpty()) {
                 name = entry->title;
             }
             version = entry->version;

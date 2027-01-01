@@ -34,7 +34,7 @@ struct PHOSPHORCONTROL_EXPORT ReleaseNotesSource
     /// metadata `issuesUrl`.
     QString issuesUrl;
     /// Optional display name shown on release entries. Empty falls back to
-    /// metadata `name`.
+    /// ModuleMetadata::displayAppName().
     QString appName;
     /// Optional explicit absolute path to the per-app seen state file. When
     /// set, overrides the default path derived from `appDirectory`.

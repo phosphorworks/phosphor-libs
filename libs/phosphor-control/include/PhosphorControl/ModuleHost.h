@@ -369,7 +369,8 @@ public:
     /// QML-facing list of known and refused modules in deterministic order.
     /// Each map contains `id`, `name`, `version`, `state` (`"available"`,
     /// `"loaded"`, `"failed"`, `"stopped"`, `"refused"`), `reason`, and
-    /// `canRetry`.
+    /// `canRetry`. `name` is the name of the app
+    /// (ModuleMetadata::displayAppName()).
     [[nodiscard]] QVariantList moduleSummaries() const;
 
     /// An extension that will not be shown, and why: its target module is

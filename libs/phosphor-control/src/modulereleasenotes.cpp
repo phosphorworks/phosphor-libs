@@ -174,7 +174,7 @@ struct ModuleReleaseNotes::Private
                 const QString effectiveVersion =
                     (registered && !registered->appVersion.isEmpty()) ? registered->appVersion : meta->version;
                 const QString effectiveName =
-                    (registered && !registered->appName.isEmpty()) ? registered->appName : meta->name;
+                    (registered && !registered->appName.isEmpty()) ? registered->appName : meta->displayAppName();
                 const QString rawIssuesUrl =
                     (registered && !registered->issuesUrl.isEmpty()) ? registered->issuesUrl : meta->issuesUrl;
 
