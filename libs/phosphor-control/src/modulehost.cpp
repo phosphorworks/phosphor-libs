@@ -110,7 +110,7 @@ struct BaseCategory
     int order;
 };
 constexpr BaseCategory BaseCategories[] = {
-    {"window-management", QT_TRANSLATE_NOOP("PhosphorControl::ModuleHost", "Window Management"),
+    {"window-management", QT_TRANSLATE_NOOP("PhosphorControl::ModuleHost", "Window management"),
      "preferences-system-windows", 10},
     {"appearance", QT_TRANSLATE_NOOP("PhosphorControl::ModuleHost", "Appearance"), "preferences-desktop-theme-global",
      20},
@@ -1886,6 +1886,41 @@ bool ModuleHost::categorySortsBefore(const ModuleCategoryMetadata& a, const Modu
     return a.id < b.id;
 }
 
+std::optional<int> ModuleHost::pageOrder(const QString& pageId) const
+{
+    const std::shared_ptr<Module> module = m_modules.value(owningModule(pageId));
+    if (!module || pageId == module->metadata.id) {
+        return std::nullopt;
+    }
+    const ModulePageMetadata* const page = module->metadata.page(pageId.mid(module->metadata.id.size() + 1));
+    return page ? page->order : std::nullopt;
+}
+
+qsizetype ModuleHost::orderedSlot(const QString& categoryNode, const Module& module, std::optional<int> order) const
+{
+    return siblingSlot(categoryNode, [this, &module, order](const QString& siblingId) {
+        const std::shared_ptr<Module> other = m_modules.value(owningModule(siblingId));
+        if (other && siblingId == other->metadata.id && other->nodeRegistered) {
+            // A module node. At one value, it comes before a page.
+            return order ? *order < other->metadata.order : moduleSortsBefore(module, *other);
+        }
+        const std::optional<int> siblingOrder = pageOrder(siblingId);
+        if (!siblingOrder) {
+            // A page with no place of its own, of a module or of the
+            // application, comes after every entry that has one.
+            return true;
+        }
+        if (!order) {
+            return module.metadata.order <= *siblingOrder;
+        }
+        if (*order != *siblingOrder) {
+            return *order < *siblingOrder;
+        }
+        // The pages of one module are placed in declaration order.
+        return other.get() != &module && moduleSortsBefore(module, *other);
+    });
+}
+
 qsizetype ModuleHost::siblingSlot(const QString& parentId,
                                   const std::function<bool(const QString& siblingId)>& sortsAfter) const
 {
@@ -1964,18 +1999,18 @@ bool ModuleHost::registerPlaceholder(const QString& id, const QString& parentId,
     qsizetype slot = pageSlot;
     if (!page) {
         // A module node: before the first sibling module that sorts after
-        // it. Under a category, entries that are not module nodes are pages
-        // placed in the category directly, which come after the modules.
-        // Under a module node, they are that module's own pages, which come
-        // before its nested modules.
-        const bool underCategory = parentId.startsWith(CategoryPrefix);
-        slot = siblingSlot(parentId, [this, &module, underCategory](const QString& siblingId) {
-            const std::shared_ptr<Module> other = m_modules.value(siblingId);
-            if (!other || !other->nodeRegistered || other.get() == &module) {
-                return underCategory;
-            }
-            return moduleSortsBefore(module, *other);
-        });
+        // it. Under a category, pages placed in the category directly can
+        // have a place among the modules. Under a module node, the other
+        // entries are that module's own pages, which come before its nested
+        // modules.
+        if (parentId.startsWith(CategoryPrefix)) {
+            slot = orderedSlot(parentId, module, std::nullopt);
+        } else {
+            slot = siblingSlot(parentId, [this, &module](const QString& siblingId) {
+                const std::shared_ptr<Module> other = m_modules.value(siblingId);
+                return other && other->nodeRegistered && other.get() != &module && moduleSortsBefore(module, *other);
+            });
+        }
     }
     if (!m_controller->registry()->registerPage(std::move(entry), slot)) {
         return false;
@@ -2262,19 +2297,27 @@ void ModuleHost::placeModules(QList<std::shared_ptr<Module>> modules)
                 const std::shared_ptr<Module> other = m_modules.value(siblingId);
                 return other && other->nodeRegistered;
             });
+        } else if (rootPage.order && parent.startsWith(CategoryPrefix)) {
+            slot = orderedSlot(parent, module, rootPage.order);
         } else {
             // Anywhere else it goes before the first page another module
             // placed there from outside itself whose module sorts after this
             // one. Everything else there comes first: module nodes, the
-            // target page's own child pages, the application's pages. A start
-            // places these pages in module order, each after those already
-            // there, so this puts a page of a module that arrives while the app
-            // runs where a restart would.
+            // target page's own child pages, the application's pages, and in
+            // a category the pages that have an `Order`. Only the page of a
+            // refused module comes after it. A start places these pages in
+            // module order, each after those already there, and the refused
+            // modules last, so this puts a page of a module that arrives
+            // while the app runs where a restart would.
             const QString parentOwner = owningModule(parent);
             slot = siblingSlot(parent, [this, &module, &parentOwner](const QString& siblingId) {
+                if (siblingId.startsWith(RefusedPrefix)) {
+                    return true;
+                }
                 const QString siblingOwner = owningModule(siblingId);
                 const std::shared_ptr<Module> other = m_modules.value(siblingOwner);
-                if (!other || other.get() == &module || siblingId == siblingOwner || siblingOwner == parentOwner) {
+                if (!other || other.get() == &module || siblingId == siblingOwner || siblingOwner == parentOwner
+                    || pageOrder(siblingId)) {
                     return false;
                 }
                 return moduleSortsBefore(module, *other);

@@ -241,9 +241,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   shows a list instead of a number. `ShaderRegistry::ParameterInfo::options` and the map of `shaderInfo()` have them.
   An older release does not load a pack that has the key.
   ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
+- phosphor-control: a page of a control module that has a `Category` can have an `Order`
+  (`ModulePageMetadata::order`). Pages of different modules in one category then follow this number, on one scale with
+  the `Order` of the modules there. A page without `Order` keeps its place after them.
+  ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 
 ### Changed
 
+- **Breaking:** phosphor-control: `ModulePageMetadata` adds `order`. This changes the struct layout, so consumers of
+  `PhosphorControl` must rebuild. ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
+- phosphor-control: the name of the category `window-management` is "Window management". An app that translates
+  `PhosphorControl::ModuleHost` must change this source text in its catalogs.
+  ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 - **Breaking:** phosphor-control: `ApplicationController`, `ModuleHost`, `ModuleContext`, `ModulePrepareContext`, and
   `SidebarRows` add private fields for shell module summaries, config files, shortcut tables, and `navModel()`. This
   changes their object layouts, so consumers of `PhosphorControl` must rebuild.
@@ -354,6 +363,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-control: a page that a module puts in a category while the app runs goes before the page of a refused module,
+  as after a restart. ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 - phosphor-wayland: a second `setSelection()` of a `ClipboardDevice` replaces the first one with no empty clipboard
   between them. ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))
 - phosphor-wayland: a read of `ClipboardDevice` fails when the system gives the program no more files. Before, it could

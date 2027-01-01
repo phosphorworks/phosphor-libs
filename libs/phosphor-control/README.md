@@ -128,6 +128,7 @@ metadata of each module without loading it, and fills the page registry before a
   search and in keyboard navigation.
 - A page can be under one of the pages of its module, under the page of another module (`<module>:<page>`), or
   directly in a category. It gets its tier, divider, counterpart and collapsible flag from the metadata.
+- A page in a category can have an `Order` (see "The order of pages in a category").
 - A group (`"Group": true`) is a node of the module, like a category. It has no QML and no controller, and the host
   keeps its placeholder. It needs at least one child page of its own module. It cannot have `Anchors`, a
   `Counterpart`, an extension point or a search entry, and no extension can target it.
@@ -137,6 +138,29 @@ the app. The module gets no node and no category node. Its root pages go to the 
 The top level holds, in this order, the pages that the app registered before `start()`, these pages, and the category
 nodes. Its pages that name a `Category` still go to that category. A module that names the primary module as its
 `Parent` goes under its category. The primary module loads, fails and retries like any other module.
+
+### The order of pages in a category
+
+Pages of different modules can share a category. By default, such a page comes after the module nodes of the category.
+These pages follow the order of their modules, and the pages of one module stay together. `Order` on a page, a whole number, gives the
+page a place of its own:
+
+```json
+{ "Id": "pointer", "Name": "Pointer", "Category": "input", "Order": 30 }
+```
+
+- The lower value comes first. The `Order` of a module whose node is in the category counts on the same scale (0 when
+  the module has none), so a page can go between two modules.
+- At equal values, module nodes come before pages. Pages then follow the order of their modules (`Order`, name, id),
+  and the pages of one module follow the order of declaration.
+- A page without `Order` comes after all entries that have a place. 0 is a value like any other.
+- `Order` works for the pages of the primary module too. It has no effect on a page without a `Category`, and the
+  host warns about it.
+- A value that is not a whole number is an error, and the host refuses the module.
+
+A module does not know which other modules are installed. Thus use numbers with space between them: 10, 20, 30. A page
+that belongs between two others then takes a number between theirs, and no other module has to change. A module that
+only needs to be in the category leaves `Order` out.
 
 ### Loading
 

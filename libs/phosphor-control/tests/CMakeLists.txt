@@ -269,6 +269,28 @@ phosphorcontrol_add_fake_module(loopb MODE 0 METADATA [=[{
 phosphorcontrol_add_fake_module(looptail MODE 0 METADATA [=[{
     "Id": "looptail", "ApiVersion": 1, "Name": "Loop Tail", "Parent": "loopa",
     "Pages": [ { "Id": "page", "Name": "Page" } ] }]=])
+# Two modules whose nodes and pages share the category desktop. orderb sorts
+# before ordera by its module's Order. Some pages have an Order of their own,
+# two of them the same one, and some have none.
+phosphorcontrol_add_fake_module(ordera MODE 0 METADATA [=[{
+    "Id": "ordera", "ApiVersion": 1, "Name": "Order A", "Category": "desktop", "Order": 20,
+    "Pages": [ { "Id": "general", "Name": "General" },
+               { "Id": "plain", "Name": "Plain", "Category": "desktop" },
+               { "Id": "late", "Name": "Late", "Category": "desktop", "Order": 30 },
+               { "Id": "late/child", "Name": "Child", "Parent": "late" },
+               { "Id": "tie", "Name": "Tie", "Category": "desktop", "Order": 20 },
+               { "Id": "again", "Name": "Again", "Category": "desktop", "Order": 20 },
+               { "Id": "early", "Name": "Early", "Category": "desktop", "Order": 10 } ] }]=])
+phosphorcontrol_add_fake_module(orderb MODE 0 METADATA [=[{
+    "Id": "orderb", "ApiVersion": 1, "Name": "Order B", "Category": "desktop", "Order": 5,
+    "Pages": [ { "Id": "general", "Name": "General" },
+               { "Id": "plain", "Name": "Plain", "Category": "desktop" },
+               { "Id": "tie", "Name": "Tie", "Category": "desktop", "Order": 20 },
+               { "Id": "middle", "Name": "Middle", "Category": "desktop", "Order": 15 },
+               { "Id": "zero", "Name": "Zero", "Category": "desktop", "Order": 0 },
+               { "Id": "other", "Name": "Other", "Category": "apps" },
+               { "Id": "app", "Name": "App", "Category": "apps", "Order": 10 },
+               { "Id": "windows", "Name": "Windows", "Category": "window-management" } ] }]=])
 # An absent parent module, with a known category: the node goes to that
 # category, and its page under the absent module's page stays under its own
 # module.

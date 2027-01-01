@@ -64,21 +64,23 @@ class StagingDomain;
 /// when loading again can help.
 ///
 /// Siblings follow `Order`, then the name: categories at the top level, and
-/// modules under their category or parent module. A module's own pages
-/// follow their declaration order and come before the modules nested under
-/// it; a page that falls back under its module (its target is missing)
-/// comes after the others. A page a module places outside itself, in a
-/// category or under another module's page, comes after everything else
-/// there, among the pages other modules placed there in the order of their
-/// modules. A module added while the app runs has its node and those pages
-/// slotted in the same way, so it lands where a restart would put it. Pages
-/// that modules place under each other's in a cycle cannot all go where they
-/// ask: the one that sorts first stays under its own module, and the others
-/// go under their targets. Once a module's pages have taken their place, the
-/// host checks their counterparts (`Counterpart`) as
-/// PageRegistry::validateCounterparts does, and the counterparts of the
-/// pages already there that name one of them, and warns about each that does
-/// not resolve.
+/// modules under their category or parent module. A module's own pages follow
+/// their declaration order and come before the modules nested under it; a page
+/// that falls back under its module (its target is missing) comes after the
+/// others. A page a module places outside itself, in a category or under
+/// another module's page, comes after everything else there, among the pages
+/// other modules placed there in the order of their modules. A page in a
+/// category that has an `Order` comes before those: it takes its place among
+/// the module nodes and the other pages with an `Order`, by that value
+/// (ModulePageMetadata::order). A module added while the app runs has its node
+/// and those pages slotted in the same way, so it lands where a restart would
+/// put it. Pages that modules place under each other's in a cycle cannot all go
+/// where they ask: the one that sorts first stays under its own module, and the
+/// others go under their targets. Once a module's pages have taken their place,
+/// the host checks their counterparts (`Counterpart`) as
+/// PageRegistry::validateCounterparts does, and the counterparts of the pages
+/// already there that name one of them, and warns about each that does not
+/// resolve.
 ///
 /// The host application can make one module its primary module
 /// (setPrimaryModule), the module the application is built around. That
@@ -630,6 +632,13 @@ private:
                                         const std::function<bool(const QString& siblingId)>& sortsAfter) const;
     [[nodiscard]] bool moduleSortsBefore(const Module& a, const Module& b) const;
     [[nodiscard]] bool categorySortsBefore(const ModuleCategoryMetadata& a, const ModuleCategoryMetadata& b) const;
+    /// The `Order` of the page @p pageId, or nothing when it is not the page
+    /// of a module or has none.
+    [[nodiscard]] std::optional<int> pageOrder(const QString& pageId) const;
+    /// Where an entry of @p module goes in the category node @p categoryNode:
+    /// its page with the `Order` @p order, or its node when there is none.
+    [[nodiscard]] qsizetype orderedSlot(const QString& categoryNode, const Module& module,
+                                        std::optional<int> order) const;
     void onNavigation(const QString& pageId);
     /// What a navigation to @p pageId loads: its own module, when it is
     /// Available, then the modules that extend it (loadExtenders). Stops, as

@@ -12,6 +12,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
+
 namespace PhosphorControl {
 
 /// A top-level sidebar category a module defines.
@@ -37,6 +39,15 @@ struct PHOSPHORCONTROL_EXPORT ModulePageMetadata
     /// A category to put the page in directly, instead of under its module.
     /// Exclusive with `parent`.
     QString category;
+    /// The place of the page among the entries of its category: the lower
+    /// value comes first. The `Order` of a module whose node is in the same
+    /// category counts on the same scale. At one value, module nodes come
+    /// before pages. Pages at one value follow the order of their modules
+    /// (`Order`, name, id), then their declaration order. Absent, the page
+    /// comes after every entry that has a place, and 0 is a place. Only a
+    /// page with a `category` has one: parse() warns about any other `Order`
+    /// and leaves it out.
+    std::optional<int> order;
     /// Search terms for the page. ModuleHost passes them, with the module's
     /// own keywords, to its SearchController (ModuleHost::setSearchController),
     /// so the page is found before its module loads.
@@ -157,7 +168,7 @@ struct PHOSPHORCONTROL_EXPORT ModuleSearchEntryMetadata
 ///       "IssuesUrl": "https://example.org/org/display/issues",
 ///       "Categories": [{"Id": "...", "Name": "...", "Icon": "...", "Order": 0}],
 ///       "Pages": [{"Id": "colors", "Name": "Colors", "Icon": "...",
-///                  "Parent": "", "Category": "", "Keywords": ["gamma"],
+///                  "Parent": "", "Category": "input", "Order": 20, "Keywords": ["gamma"],
 ///                  "Visibility": "AdvancedOnly", "DividerAfter": false,
 ///                  "Counterpart": "", "Anchors": ["gamma"]},
 ///                 {"Id": "tools", "Name": "Tools", "Group": true, "Collapsible": true},
@@ -214,6 +225,10 @@ struct PHOSPHORCONTROL_EXPORT ModuleSearchEntryMetadata
 /// pair, and every `Keywords` entry must be a non-empty string.
 ///
 /// `Visibility` is `Always` (the default), `AdvancedOnly` or `SimpleOnly`.
+/// `Order` on a page is a whole number and has no default
+/// (ModulePageMetadata::order). Use numbers with space between them, such as
+/// 10, 20 and 30, so that a page of another module fits between two others
+/// and no module has to change.
 /// `DividerAfter`, `Group` and `Collapsible` are true or false, and false by
 /// default (ModulePageMetadata::group, ModulePageMetadata::collapsible).
 /// A module must declare at least one page, even one that only adds sections
@@ -263,7 +278,7 @@ struct PHOSPHORCONTROL_EXPORT ModuleMetadata
     QList<ModuleCategoryMetadata> categories;
     /// Pre-order: each page is followed by its local descendants, and
     /// siblings keep their declaration order, which is the order the sidebar
-    /// shows them in.
+    /// shows them in, except for pages in a category that have an `order`.
     QList<ModulePageMetadata> pages;
     QList<ModuleExtensionPointMetadata> extensionPoints;
     QList<ModuleExtensionMetadata> extensions;
@@ -284,7 +299,8 @@ struct PHOSPHORCONTROL_EXPORT ModuleMetadata
     /// and the metadata is usable only when none was added. What leaves it
     /// usable is appended to @p warnings when it is given: an unknown key or
     /// a search entry of an unknown `Kind`, either of which a newer PhosphorControl may
-    /// know, and a `[<locale>]` variant whose locale is malformed
+    /// know, an `Order` on a page with no `Category`, which has no effect,
+    /// and a `[<locale>]` variant whose locale is malformed
     /// (`Name[pt-BR]`, `Name[]`), which no locale ever picks. A well-formed
     /// variant no locale lists, such as `Name[no]`, is not reported.
     static ModuleMetadata parse(const QJsonObject& json, const QLocale& locale, QStringList* errors,
