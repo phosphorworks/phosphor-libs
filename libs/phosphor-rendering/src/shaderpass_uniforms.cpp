@@ -5,6 +5,7 @@
 
 #include <PhosphorRendering/ShaderCompiler.h>
 
+#include <cstring>
 #include <type_traits>
 
 namespace PhosphorRendering {
@@ -97,6 +98,10 @@ void ShaderPass::syncBaseUniforms(QRhi* rhi, QRhiRenderTarget* rt)
     for (std::size_t i = 0; i < std::size(state.backdropRect); ++i) {
         state.backdropRect[i] = m_backdropRect[i];
     }
+    state.outputInfo[0] = m_outputInfo[0];
+    state.outputInfo[1] = m_outputInfo[1];
+    static_assert(sizeof(state.outputColorMatrix) == sizeof(m_outputColorMatrix));
+    std::memcpy(state.outputColorMatrix, m_outputColorMatrix.data(), sizeof(state.outputColorMatrix));
 
     // Custom params
     for (int i = 0; i < kMaxCustomParams; ++i) {

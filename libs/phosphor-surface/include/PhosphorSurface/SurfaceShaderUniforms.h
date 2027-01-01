@@ -17,7 +17,7 @@ namespace PhosphorSurfaceShaders {
 /// classic default-block branch instead and never touches this layout.
 ///
 /// This is a DIFFERENT layout from PhosphorShaders::BaseUniforms
-/// (overlay/animation), not a smaller one — both are 672 bytes, and past the
+/// (overlay/animation), not an extension of it. Past the
 /// shared qt_Matrix / qt_Opacity lead (and iTextureResolution, at 592 in both)
 /// the members do not line up. Surface decoration needs only geometry +
 /// focus + time + the pack parameter slots, and it binds its samplers
@@ -69,7 +69,7 @@ struct alignas(16) SurfaceUniforms
     // Multipass: iChannelResolution[i] = buffer-pass output texture size (.xy).
     //
     // The FIRST FOUR channels only, while the pass budget is eight. Widening
-    // this would move every offset below it and break the 672-byte layout the
+    // this would move every offset below it and break the layout the
     // GLSL branch pins, so a pass reading iChannel4..7 sizes it with
     // textureSize() instead. The static_assert below ties the count to
     // Bindings::kChannelResolutionSlots, which the offset asserts cannot: they
@@ -114,9 +114,20 @@ struct alignas(16) SurfaceUniforms
     // APPENDED deliberately: every member above keeps its offset, so the pinned
     // static_asserts and the GLSL block's stated offsets are all still true.
     float uBackdropRect[4]; // vec4: 16 bytes at offset 656
-}; // total 672 bytes
 
-static_assert(sizeof(SurfaceUniforms) == 672, "SurfaceUniforms must be exactly 672 bytes (surface UBO contract)");
+    // The colors of the target. .x is 1 when the target holds linear light with
+    // the primaries of an HDR output, and the final-color hook of
+    // surface_uniforms.glsl then converts the result of the pack. .y is the
+    // brightest white of the output relative to SDR white. Zero in both says
+    // "sRGB target with no highlights", so a host that knows no HDR leaves them.
+    float uOutputInfo[4]; // vec4: 16 bytes at offset 672
+
+    // From linear light with sRGB primaries to the primaries of a linear
+    // target, column by column. Only read when uOutputInfo.x is set.
+    float uOutputColorMatrix[3][4]; // mat3: 48 bytes at offset 688
+}; // total 736 bytes
+
+static_assert(sizeof(SurfaceUniforms) == 736, "SurfaceUniforms must be exactly 736 bytes (surface UBO contract)");
 
 static_assert(offsetof(SurfaceUniforms, qt_Matrix) == 0, "SurfaceUniforms::qt_Matrix must remain at std140 offset 0");
 static_assert(offsetof(SurfaceUniforms, qt_Opacity) == 64,
@@ -149,6 +160,10 @@ static_assert(offsetof(SurfaceUniforms, iTextureResolution) == 592,
               "SurfaceUniforms::iTextureResolution must remain at std140 offset 592");
 static_assert(offsetof(SurfaceUniforms, uBackdropRect) == 656,
               "SurfaceUniforms::uBackdropRect must remain at std140 offset 656");
+static_assert(offsetof(SurfaceUniforms, uOutputInfo) == 672,
+              "SurfaceUniforms::uOutputInfo must remain at std140 offset 672");
+static_assert(offsetof(SurfaceUniforms, uOutputColorMatrix) == 688,
+              "SurfaceUniforms::uOutputColorMatrix must remain at std140 offset 688");
 
 // The offset asserts above catch a resize of iChannelResolution. This catches
 // the drift in the other direction: the shared constant being raised while this

@@ -188,6 +188,12 @@ struct UboFrameState
     /// every surface the SAME desktop wallpaper, so it narrows this to the part
     /// lying behind each one.
     float backdropRect[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    /// The colors of the target: 1 when it holds linear light, and the peak of
+    /// the output relative to SDR white. Zero in both is an sRGB target.
+    float outputInfo[4] = {};
+    /// From linear light with sRGB primaries to the primaries of a linear
+    /// target, as a std140 mat3.
+    float outputColorMatrix[3][4] = {};
 };
 
 /// Pluggable UBO concern for the shared shader render engine.

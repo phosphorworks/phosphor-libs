@@ -282,6 +282,22 @@ private Q_SLOTS:
         QVERIFY(!(flipped == e));
     }
 
+    void usesHighlights_flag_parses_and_roundtrips()
+    {
+        QJsonObject meta;
+        meta.insert(QLatin1String("id"), QStringLiteral("sparks"));
+        meta.insert(QLatin1String("fragmentShader"), QStringLiteral("effect.frag"));
+        const SurfaceShaderEffect plain = SurfaceShaderEffect::fromJson(meta);
+        QVERIFY(!plain.usesHighlights);
+        QVERIFY(!plain.toJson().contains(QLatin1String("usesHighlights")));
+
+        meta.insert(QLatin1String("usesHighlights"), true);
+        const SurfaceShaderEffect e = SurfaceShaderEffect::fromJson(meta);
+        QVERIFY(e.usesHighlights);
+        QVERIFY(SurfaceShaderEffect::fromJson(e.toJson()).usesHighlights);
+        QVERIFY(!(plain == e));
+    }
+
     void providesBorder_flag_parses_and_roundtrips()
     {
         // "providesBorder" marks a decoration pack that renders the window
@@ -1057,13 +1073,24 @@ private Q_SLOTS:
         const QString main = candidates.first().generatedMain;
         const qsizetype guard = main.indexOf(QLatin1String("#ifndef PHOSPHOR_KWIN"));
         const qsizetype elseArm = main.indexOf(QLatin1String("#else"));
-        const qsizetype endif = main.indexOf(QLatin1String("#endif"));
+        const qsizetype endif = main.indexOf(QLatin1String("#endif"), elseArm);
         QVERIFY(guard >= 0 && guard < elseArm && elseArm < endif);
         const QString rhiArm = main.mid(guard, elseArm - guard);
         const QString kwinArm = main.mid(elseArm, endif - elseArm);
-        QVERIFY(rhiArm.contains(QLatin1String("fragColor = pSurface(vTexCoord) * qt_Opacity;")));
-        QVERIFY(kwinArm.contains(QLatin1String("fragColor = pSurface(vTexCoord);")));
+        QVERIFY(
+            rhiArm.contains(QLatin1String("fragColor = PHOSPHOR_FINALIZE_COLOR(pSurface(vTexCoord)) * qt_Opacity;")));
+        QVERIFY(kwinArm.contains(QLatin1String("fragColor = PHOSPHOR_FINALIZE_COLOR(pSurface(vTexCoord));")));
         QVERIFY(!kwinArm.contains(QLatin1String("qt_Opacity")));
+    }
+
+    /// The shared header of older packs has no final-color hook. Their colors then stay as they are.
+    void entry_main_works_without_the_final_color_hook()
+    {
+        const QString main = SurfaceShaderRegistry::surfaceEntryCandidates().first().generatedMain;
+        const qsizetype fallback = main.indexOf(
+            QLatin1String("#ifndef PHOSPHOR_FINALIZE_COLOR\n#define PHOSPHOR_FINALIZE_COLOR(c) (c)\n#endif\n"));
+        QVERIFY(fallback >= 0);
+        QVERIFY(fallback < main.indexOf(QLatin1String("void main()")));
     }
 };
 

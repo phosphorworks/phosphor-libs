@@ -132,11 +132,11 @@ private:
     }
 
 private Q_SLOTS:
-    void baseSize_is_672()
+    void baseSize_is_736()
     {
         SurfaceUniformProfile profile;
         QCOMPARE(profile.baseSize(), static_cast<int>(sizeof(SurfaceUniforms)));
-        QCOMPARE(profile.baseSize(), 672);
+        QCOMPARE(profile.baseSize(), 736);
     }
 
     void golden_bytes_match_reference()
@@ -203,7 +203,7 @@ private Q_SLOTS:
     /// struct they are meant to police.
     void std140_offsets_are_pinned()
     {
-        QCOMPARE(static_cast<int>(sizeof(SurfaceUniforms)), 672);
+        QCOMPARE(static_cast<int>(sizeof(SurfaceUniforms)), 736);
         QCOMPARE(static_cast<int>(offsetof(SurfaceUniforms, qt_Opacity)), 64);
         QCOMPARE(static_cast<int>(offsetof(SurfaceUniforms, uSurfaceScale)), 68);
         QCOMPARE(static_cast<int>(offsetof(SurfaceUniforms, uSurfaceFocused)), 72);
@@ -219,11 +219,47 @@ private Q_SLOTS:
         QCOMPARE(static_cast<int>(offsetof(SurfaceUniforms, iAudioSpectrumSize)), 560);
         QCOMPARE(static_cast<int>(offsetof(SurfaceUniforms, iMouse)), 576);
         QCOMPARE(static_cast<int>(offsetof(SurfaceUniforms, iTextureResolution)), 592);
-        // The tail member, and so the one a future append or reorder is most
-        // likely to move. Pinned with a literal here rather than left to the
+        // The tail members, and so the ones a future append or reorder is most
+        // likely to move. Pinned with literals here rather than left to the
         // offsetof-derived assertions elsewhere in this file, which cannot
         // police the struct because they read their expected value from it.
         QCOMPARE(static_cast<int>(offsetof(SurfaceUniforms, uBackdropRect)), 656);
+        QCOMPARE(static_cast<int>(offsetof(SurfaceUniforms, uOutputInfo)), 672);
+        QCOMPARE(static_cast<int>(offsetof(SurfaceUniforms, uOutputColorMatrix)), 688);
+    }
+
+    /// A Qt Quick host draws into an sRGB target. The output fields stay zero
+    /// there, which makes the final-color hook of the packs an identity.
+    void a_qt_quick_host_has_an_srgb_target()
+    {
+        SurfaceUniformProfile profile;
+        profile.fill(makeFixedState());
+        for (std::size_t offset = offsetof(SurfaceUniforms, uOutputInfo); offset < sizeof(SurfaceUniforms);
+             offset += sizeof(float)) {
+            QCOMPARE(readFloatAt(profile, offset), 0.0f);
+        }
+    }
+
+    void the_output_colors_go_into_the_tail()
+    {
+        PhosphorShaders::UboFrameState state = makeFixedState();
+        state.outputInfo[0] = 1.0f;
+        state.outputInfo[1] = 4.0f;
+        for (int column = 0; column < 3; ++column) {
+            for (int row = 0; row < 3; ++row) {
+                state.outputColorMatrix[column][row] = static_cast<float>(10 * column + row);
+            }
+        }
+        SurfaceUniformProfile profile;
+        profile.fill(state);
+        QCOMPARE(readFloatAt(profile, offsetof(SurfaceUniforms, uOutputInfo)), 1.0f);
+        QCOMPARE(readFloatAt(profile, offsetof(SurfaceUniforms, uOutputInfo) + 4), 4.0f);
+        for (std::size_t column = 0; column < 3; ++column) {
+            for (std::size_t row = 0; row < 3; ++row) {
+                QCOMPARE(readFloatAt(profile, offsetof(SurfaceUniforms, uOutputColorMatrix) + 16 * column + 4 * row),
+                         static_cast<float>(10 * column + row));
+            }
+        }
     }
 
     /// iMouse.zw on a surface whose size has not been pushed yet.
@@ -327,7 +363,7 @@ private Q_SLOTS:
         // No flags → no regions.
         QVERIFY(profile.dirtyRegions(PhosphorShaders::UboDirtyFlags{}).empty());
 
-        // Any relevant flag → matrix {0,64} + scene {64, 672-64}.
+        // Any relevant flag → matrix {0,64} + scene {64, 736-64}.
         //
         // Designated rather than positional: UboDirtyFlags is four bools, so
         // inserting or reordering one silently retargets a positional

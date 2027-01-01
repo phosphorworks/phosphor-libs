@@ -186,6 +186,10 @@ public:
     void setSurfaceFocused(bool focused);
     void setSurfaceSize(float width, float height);
     void setBackdropRect(float x, float y, float w, float h);
+    /// What the target holds, for a surface pack. @p isLinear is true for the linear scene of an HDR output, whose
+    /// primaries @p fromSrgb (a std140 mat3) makes from linear sRGB. @p peak is the brightest white of the output
+    /// relative to SDR white.
+    void setOutputColor(bool isLinear, float peak, const std::array<float, 12>& fromSrgb);
     void setSurfaceFrameTopLeft(float x, float y);
     void setSurfaceFrameSize(float width, float height);
 
@@ -551,6 +555,8 @@ private:
     bool m_surfaceFocused = false;
     float m_surfaceSize[2] = {0.0f, 0.0f};
     float m_backdropRect[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    std::array<float, 2> m_outputInfo{}; ///< See PhosphorShaders::UboFrameState::outputInfo
+    std::array<float, 12> m_outputColorMatrix{};
     float m_surfaceFrameTopLeft[2] = {0.0f, 0.0f};
     float m_surfaceFrameSize[2] = {0.0f, 0.0f};
 

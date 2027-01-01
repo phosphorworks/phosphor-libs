@@ -23,7 +23,7 @@ The namespace is `PhosphorSurfaceShaders`.
 | `SurfaceShaderContract` | Named-uniform contract shared by both runtimes (`uTexture0`, `uSurfaceSize`, `uSurfaceFrameTopLeft`, `uSurfaceFrameSize`, `uSurfaceScale`, `uSurfaceFocused`) |
 | `SurfaceShaderEffect` | Parsed `metadata.json` of one pack: id, shader paths, parameters, texture slots |
 | `SurfaceShaderRegistry` | `Registry<SurfacePack>` and `MetadataPackLoader<SurfacePack>`: search paths, live reload, parameter translation, the generated `p_<id>` preamble |
-| `SurfaceUniforms`, `SurfaceUniformProfile` | C++ mirror of the 672-byte std140 surface UBO, and the profile that fills it |
+| `SurfaceUniforms`, `SurfaceUniformProfile` | C++ mirror of the 736-byte std140 surface UBO, and the profile that fills it |
 | `DecorationProfile`, `DecorationProfileTree` | The pack chain and parameters of one surface, and a tree over dot paths (for example `window.tiled`) with walk-up inheritance |
 | `DecorationSurface`, `registerDecorationSurfaces()` | The table of the dot paths that a decoration profile can be set at. The library holds only `shell` and `pointer`, and each host registers its own surfaces |
 | `setSurfacePackDataSubdir()` | Sets where the installed surface packs are, relative to each `GenericDataLocation` directory |

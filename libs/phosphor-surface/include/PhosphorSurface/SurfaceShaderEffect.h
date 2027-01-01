@@ -184,6 +184,14 @@ struct PHOSPHORSURFACE_EXPORT SurfaceShaderEffect
     /// translucent texels. Default false — the safe direction.
     bool interiorOpaque = false;
 
+    /// Declares that the pack draws light brighter than SDR white, up to
+    /// `outputPeak()`, on an HDR output. A host that runs the pack into an
+    /// intermediate target then gives that target a format with highlights, so
+    /// that the pack looks the same at each place in a chain. Without the
+    /// declaration a host can use 8-bit sRGB for SDR content, and
+    /// `outputPeak()` is 1 there.
+    bool usesHighlights = false;
+
     /// Declares that the pack draws a window border of its own (the border
     /// family: border, border-sweep, border-rgb, ...). Semantic contract
     /// flag, deliberately NOT keyed off the browsing category: a

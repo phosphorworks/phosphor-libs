@@ -78,6 +78,11 @@ void SurfaceUniformProfile::fill(const PhosphorShaders::UboFrameState& state)
     static_assert(std::is_same_v<decltype(m_u.uBackdropRect), decltype(state.backdropRect)>,
                   "uBackdropRect type or shape mismatch between SurfaceUniforms and UboFrameState");
     std::memcpy(m_u.uBackdropRect, state.backdropRect, sizeof(m_u.uBackdropRect));
+    static_assert(std::is_same_v<decltype(m_u.uOutputInfo), decltype(state.outputInfo)>
+                      && std::is_same_v<decltype(m_u.uOutputColorMatrix), decltype(state.outputColorMatrix)>,
+                  "the output color types must match between SurfaceUniforms and UboFrameState");
+    std::memcpy(m_u.uOutputInfo, state.outputInfo, sizeof(m_u.uOutputInfo));
+    std::memcpy(m_u.uOutputColorMatrix, state.outputColorMatrix, sizeof(m_u.uOutputColorMatrix));
 
     // Contiguous std140 float arrays. Each static_assert pins type and extent
     // against UboFrameState so a layout growth fails at compile time.

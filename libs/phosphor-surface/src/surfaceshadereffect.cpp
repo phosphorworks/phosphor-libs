@@ -57,6 +57,8 @@ QJsonObject SurfaceShaderEffect::toJson() const
         obj.insert(QLatin1String("needsBackdrop"), true);
     if (interiorOpaque)
         obj.insert(QLatin1String("interiorOpaque"), true);
+    if (usesHighlights)
+        obj.insert(QLatin1String("usesHighlights"), true);
     if (providesBorder)
         obj.insert(QLatin1String("providesBorder"), true);
     if (providesOpacityTint)
@@ -189,6 +191,7 @@ SurfaceShaderEffect SurfaceShaderEffect::fromJson(const QJsonObject& obj)
     e.paddingParam = obj.value(QLatin1String("paddingParam")).toString();
     e.needsBackdrop = obj.value(QLatin1String("needsBackdrop")).toBool(false);
     e.interiorOpaque = obj.value(QLatin1String("interiorOpaque")).toBool(false);
+    e.usesHighlights = obj.value(QLatin1String("usesHighlights")).toBool(false);
     e.providesBorder = obj.value(QLatin1String("providesBorder")).toBool(false);
     e.providesOpacityTint = obj.value(QLatin1String("providesOpacityTint")).toBool(false);
     e.audio = obj.value(QLatin1String("audio")).toBool(false);
@@ -459,9 +462,9 @@ bool SurfaceShaderEffect::operator==(const SurfaceShaderEffect& other) const
         return false;
     if (isMultipass != other.isMultipass || animated != other.animated || paddingParam != other.paddingParam
         || needsBackdrop != other.needsBackdrop || interiorOpaque != other.interiorOpaque || audio != other.audio
-        || providesBorder != other.providesBorder || providesOpacityTint != other.providesOpacityTint
-        || bufferFeedback != other.bufferFeedback || useDepthBuffer != other.useDepthBuffer
-        || halfFloatBuffers != other.halfFloatBuffers)
+        || usesHighlights != other.usesHighlights || providesBorder != other.providesBorder
+        || providesOpacityTint != other.providesOpacityTint || bufferFeedback != other.bufferFeedback
+        || useDepthBuffer != other.useDepthBuffer || halfFloatBuffers != other.halfFloatBuffers)
         return false;
     if (!qFuzzyCompare(bufferScale + 1.0, other.bufferScale + 1.0))
         return false;

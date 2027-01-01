@@ -225,6 +225,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   metadata, and buffer renegotiation.
 - phosphor-wayland: add `ShmBuffer` (`ShmBuffer.h`), a move-only `wl_shm` buffer backed by sealed `memfd` with format
   selection and `QImage` readback.
+- phosphor-animation, phosphor-pointer and phosphor-surface: the uniform blocks tell a pack what its target holds: if it
+  is the linear light of an HDR output, the matrix from sRGB to the primaries of that output, and its brightest white
+  relative to SDR white. With a default block, a host sets only the peak (`kIOutputPeak`, `kUOutputInfo`). A host that
+  sets nothing gets the colors of an SDR output.
+  ([workspace#328](https://github.com/phosphorworks/workspace/issues/328), [workspace#332](https://github.com/phosphorworks/workspace/issues/332))
+- phosphor-rendering: add `ShaderPass::setOutputColor()`, which gives a surface pack these values.
+- phosphor-surface: add `usesHighlights` to the metadata of a pack and to `SurfaceShaderEffect`. A pack sets it when it
+  draws light above SDR white of its own. A host can then give the pack a target that holds it.
 - `cmake/PhosphorTestIsolation.cmake`: add `phosphor_add_test_data_dirs()` and the `DATA_DIRS` option of
   `phosphor_gtest_discover_tests()`, which give a test the folders of the data that it reads.
 - `cmake/PhosphorTestIsolation.cmake`: add the `NO_LAUNCHER` option of `phosphor_check_test_isolation()`, for a
@@ -293,6 +301,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
   and `inputMethodFromSetting()`. `PhosphorAudio` now links `libpipewire-0.3 >= 1.0.0` privately behind a pimpl and
   captures desktop monitor audio natively. Rebuild consumers against `PipeWireSpectrumProvider`.
   ([workspace#191](https://github.com/phosphorworks/workspace/issues/191))
+- **Breaking:** phosphor-animation: `AnimationUniformExtension` grows from 720 to 768 bytes, so the animation UBO grows
+  from 1392 to 1440 bytes. phosphor-pointer: the pointer UBO grows from 1280 to 1344 bytes. phosphor-surface:
+  `SurfaceUniforms` grows from 672 to 736 bytes, and the generated `main()` of a surface pack uses
+  `PHOSPHOR_FINALIZE_COLOR`. Update the host and phosphor-shader-packs together.
+  ([workspace#328](https://github.com/phosphorworks/workspace/issues/328))
 - **Breaking:** phosphor-animation: `AnimationUniformExtension` grows from 704 to 720 bytes, so the animation UBO
   grows from 1376 to 1392 bytes. The new `iOldAnchorRectInTexture` at UBO offset 1376 gives the UV sub-rect of the
   card within the old-content snapshot, and `setIOldAnchorRectInTexture()` sets it. It is (0, 0, 0, 0) by default,
