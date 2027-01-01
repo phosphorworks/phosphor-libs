@@ -761,6 +761,89 @@ private Q_SLOTS:
         QCOMPARE(h.childIds(QStringLiteral("pagecyclea:leaf")), restartOrder);
     }
 
+    void pagesInACategoryFollowTheirOrder_data()
+    {
+        QTest::addColumn<QString>("arriving");
+        QTest::newRow("both at the start") << QString();
+        QTest::newRow("ordera arrives") << QStringLiteral("ordera");
+        QTest::newRow("orderb arrives") << QStringLiteral("orderb");
+    }
+
+    void pagesInACategoryFollowTheirOrder()
+    {
+        QFETCH(QString, arriving);
+        QStringList variants{QStringLiteral("ordera"), QStringLiteral("orderb")};
+        variants.removeAll(arriving);
+        Harness h(variants, QString(), !arriving.isEmpty());
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        if (!arriving.isEmpty()) {
+            QVERIFY(stage(h.modules, arriving, arriving));
+            QTRY_VERIFY_WITH_TIMEOUT(h.registry()->hasPage(arriving + QStringLiteral(":plain")), 10000);
+        }
+        // The nodes and the pages with an Order share one scale. At 20, the
+        // node comes first, then the pages by module, then by declaration.
+        // The pages with no Order come last, by module.
+        QCOMPARE(
+            h.childIds(ModuleHost::categoryNodeId(QStringLiteral("desktop"))),
+            (QStringList{QStringLiteral("orderb:zero"), QStringLiteral("orderb"), QStringLiteral("ordera:early"),
+                         QStringLiteral("orderb:middle"), QStringLiteral("ordera"), QStringLiteral("orderb:tie"),
+                         QStringLiteral("ordera:tie"), QStringLiteral("ordera:again"), QStringLiteral("ordera:late"),
+                         QStringLiteral("orderb:plain"), QStringLiteral("ordera:plain")}));
+        // A page brings its own pages along.
+        QCOMPARE(h.childIds(QStringLiteral("ordera:late")), QStringList{QStringLiteral("ordera:late/child")});
+    }
+
+    void pagesOfThePrimaryModuleFollowTheirOrder_data()
+    {
+        pagesInACategoryFollowTheirOrder_data();
+    }
+
+    void pagesOfThePrimaryModuleFollowTheirOrder()
+    {
+        QFETCH(QString, arriving);
+        QStringList variants{QStringLiteral("ordera"), QStringLiteral("orderb")};
+        variants.removeAll(arriving);
+        Harness h(variants, QString(), !arriving.isEmpty());
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->setPrimaryModule(QStringLiteral("ordera"));
+        h.host->start();
+        if (!arriving.isEmpty()) {
+            QVERIFY(stage(h.modules, arriving, arriving));
+            QTRY_VERIFY_WITH_TIMEOUT(h.registry()->hasPage(arriving + QStringLiteral(":plain")), 10000);
+        }
+        QCOMPARE(h.childIds(QString()).first(), QStringLiteral("ordera:general"));
+        QCOMPARE(
+            h.childIds(ModuleHost::categoryNodeId(QStringLiteral("desktop"))),
+            (QStringList{QStringLiteral("orderb:zero"), QStringLiteral("orderb"), QStringLiteral("ordera:early"),
+                         QStringLiteral("orderb:middle"), QStringLiteral("orderb:tie"), QStringLiteral("ordera:tie"),
+                         QStringLiteral("ordera:again"), QStringLiteral("ordera:late"), QStringLiteral("orderb:plain"),
+                         QStringLiteral("ordera:plain")}));
+    }
+
+    void arrivingPagesGoBeforeARefusedModule()
+    {
+        Harness h({QStringLiteral("wrongapi")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        const QString apps = ModuleHost::categoryNodeId(QStringLiteral("apps"));
+        const QString refused = ModuleHost::refusedPageId(QStringLiteral("wrongapi"));
+        QCOMPARE(h.childIds(apps), QStringList{refused});
+        QVERIFY(stage(h.modules, QStringLiteral("orderb"), QStringLiteral("orderb")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.registry()->hasPage(QStringLiteral("orderb:app")), 10000);
+        QCOMPARE(h.childIds(apps),
+                 (QStringList{QStringLiteral("orderb:app"), QStringLiteral("orderb:other"), refused}));
+    }
+
+    void theHeadingsHaveTheirText()
+    {
+        Harness h({QStringLiteral("orderb")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QCOMPARE(h.registry()->entry(ModuleHost::categoryNodeId(QStringLiteral("window-management"))).title,
+                 QStringLiteral("Window management"));
+    }
+
     void pagesPlacedUnderEachOtherBreakTheirCycleAtOnePage_data()
     {
         QTest::addColumn<bool>("chain");

@@ -11,6 +11,7 @@
 #include <QThread>
 
 #include <memory>
+#include <optional>
 
 using namespace PhosphorControl;
 
@@ -48,7 +49,8 @@ private Q_SLOTS:
             "Pages": [ { "Id": "snapping", "Name": "Snapping", "Icon": "snap", "Keywords": ["drag"],
                          "Visibility": "AdvancedOnly", "DividerAfter": true, "Counterpart": "other:page",
                          "Anchors": ["A.b_c-d", "9"] },
-                       { "Id": "pinned", "Name": "Pinned", "Category": "appearance" } ] })",
+                       { "Id": "pinned", "Name": "Pinned", "Category": "appearance" },
+                       { "Id": "first", "Name": "First", "Category": "appearance", "Order": 0 } ] })",
                      &object));
         QStringList errors;
         QStringList warnings;
@@ -69,7 +71,7 @@ private Q_SLOTS:
         QCOMPARE(metadata.categories.first().name, QStringLiteral("Accessibility"));
         QCOMPARE(metadata.categories.first().icon, QStringLiteral("a11y"));
         QCOMPARE(metadata.categories.first().order, 70);
-        QCOMPARE(metadata.pages.size(), 2);
+        QCOMPARE(metadata.pages.size(), 3);
         const ModulePageMetadata* const snapping = metadata.page(QStringLiteral("snapping"));
         QVERIFY(snapping);
         QCOMPARE(snapping->icon, QStringLiteral("snap"));
@@ -81,6 +83,11 @@ private Q_SLOTS:
         const ModulePageMetadata* const pinned = metadata.page(QStringLiteral("pinned"));
         QVERIFY(pinned);
         QCOMPARE(pinned->category, QStringLiteral("appearance"));
+        // No Order is not the Order 0.
+        QCOMPARE(pinned->order, std::optional<int>());
+        const ModulePageMetadata* const first = metadata.page(QStringLiteral("first"));
+        QVERIFY(first);
+        QCOMPARE(first->order, std::optional<int>(0));
         QVERIFY(!metadata.page(QStringLiteral("nope")));
     }
 
@@ -353,6 +360,12 @@ private Q_SLOTS:
                             "in Name[pt_BR]"),
              QStringLiteral("page p: \"Keywords[de-AT]\" is never picked: a locale is written with letters, digits "
                             "and '_', as in Keywords[pt_BR]")});
+        row("order of a page outside a category",
+            R"({ "Id": "m", "Name": "M",
+                 "Pages": [ { "Id": "p", "Name": "P", "Order": 10 },
+                            { "Id": "q", "Name": "Q", "Parent": "p", "Order": 20 } ] })",
+            {QStringLiteral("page p: \"Order\" has no effect without a \"Category\", so it is left out"),
+             QStringLiteral("page q: \"Order\" has no effect without a \"Category\", so it is left out")});
         // A kind a newer PhosphorControl added costs the entry, not the module.
         row("search entry of an unknown kind",
             R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "p", "Name": "P", "Anchors": ["a"] } ],
@@ -622,6 +635,10 @@ private Q_SLOTS:
         row("order not a whole number",
             R"({ "Id": "m", "Name": "M", "Order": 1.5, "Pages": [ { "Id": "p", "Name": "P" } ] })",
             QStringLiteral("\"Order\" must be a whole number"));
+        row("page order not a whole number",
+            R"({ "Id": "m", "Name": "M",
+                 "Pages": [ { "Id": "p", "Name": "P", "Category": "input", "Order": "first" } ] })",
+            QStringLiteral("page p: \"Order\" must be a whole number"));
         row("bad category",
             R"({ "Id": "m", "Name": "M", "Category": "Bad Cat", "Pages": [ { "Id": "p", "Name": "P" } ] })",
             QStringLiteral("\"Category\" Bad Cat"));

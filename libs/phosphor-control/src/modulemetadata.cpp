@@ -622,6 +622,15 @@ ModuleMetadata ModuleMetadata::parse(const QJsonObject& json, const QLocale& loc
         page.icon = stringValue(object, QLatin1String("Icon"), where, &problems);
         page.parent = stringValue(object, QLatin1String("Parent"), where, &problems);
         page.category = stringValue(object, QLatin1String("Category"), where, &problems);
+        if (object.contains(QLatin1String("Order"))) {
+            const int order = integerValue(object, QLatin1String("Order"), 0, where, &problems);
+            if (!page.category.isEmpty()) {
+                page.order = order;
+            } else {
+                notes.append(
+                    QStringLiteral("%1\"Order\" has no effect without a \"Category\", so it is left out").arg(where));
+            }
+        }
         baseKindOk(object, QLatin1String("Keywords"), Localizable::List, where, &problems);
         page.keywords = stringList(localized(object, QLatin1String("Keywords"), Localizable::List, variants));
         page.counterpart = stringValue(object, QLatin1String("Counterpart"), where, &problems);

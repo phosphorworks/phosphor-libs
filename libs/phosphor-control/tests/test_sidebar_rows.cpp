@@ -844,7 +844,7 @@ private Q_SLOTS:
         auto* catSys = new StubPage(QStringLiteral("@category/system"), &app);
         auto* about = new StubPage(QStringLiteral("about"), &app);
 
-        app.registerPage(catWin, {}, QStringLiteral("Window Management"), QUrl(), {}, /*isCollapsible=*/true);
+        app.registerPage(catWin, {}, QStringLiteral("Window management"), QUrl(), {}, /*isCollapsible=*/true);
         app.registerPage(snapping, QStringLiteral("@category/window"), QStringLiteral("Snapping"), QUrl(),
                          QStringLiteral("icon-snap"));
         app.registerPage(snapGen, QStringLiteral("snapping"), QStringLiteral("General"),
@@ -874,12 +874,12 @@ private Q_SLOTS:
         const QVariantMap badges{{QStringLiteral("about"), 3}};
         const QVariantList tree = rows.navModel(false, {}, badges);
 
-        // Expect: heading(Window Management), drill(snapping), leaf(tiling),
+        // Expect: heading(Window management), drill(snapping), leaf(tiling),
         // heading(Advanced), leaf(adv-only), heading(System), leaf(about).
         // Divider after tiling is trimmed because a heading immediately follows.
         QCOMPARE(tree.size(), 7);
         QVERIFY(tree.at(0).toMap().value(QStringLiteral("heading")).toBool());
-        QCOMPARE(tree.at(0).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Window Management"));
+        QCOMPARE(tree.at(0).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Window management"));
 
         const QVariantMap snapRow = tree.at(1).toMap();
         QVERIFY(!snapRow.contains(QStringLiteral("id")));
@@ -911,7 +911,7 @@ private Q_SLOTS:
         const QVariantList simpleTree = rows.navModel(false, {}, badges);
         QCOMPARE(simpleTree.size(), 5);
         QCOMPARE(simpleTree.at(0).toMap().value(QStringLiteral("text")).toString(),
-                 QStringLiteral("Window Management"));
+                 QStringLiteral("Window management"));
         const QVariantMap collapsedSnap = simpleTree.at(1).toMap();
         QCOMPARE(collapsedSnap.value(QStringLiteral("id")).toString(), QStringLiteral("snapping/general"));
         QCOMPARE(collapsedSnap.value(QStringLiteral("text")).toString(), QStringLiteral("Snapping"));
