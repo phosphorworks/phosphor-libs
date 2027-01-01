@@ -235,7 +235,8 @@ void ShaderPass::setBackdropRect(float x, float y, float w, float h)
 
 void ShaderPass::setOutputColor(bool isLinear, float peak, const std::array<float, 12>& fromSrgb)
 {
-    const std::array<float, 2> info{isLinear ? 1.0f : 0.0f, peak};
+    const float safePeak = (std::isfinite(peak) && peak > 1.0f) ? peak : 1.0f;
+    const std::array<float, 2> info{isLinear ? 1.0f : 0.0f, safePeak};
     if (m_outputInfo == info && m_outputColorMatrix == fromSrgb) {
         return;
     }

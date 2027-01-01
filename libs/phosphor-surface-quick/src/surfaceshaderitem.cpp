@@ -307,7 +307,7 @@ SurfaceShaderItem::~SurfaceShaderItem()
 PhosphorRendering::ShaderNodeRhi* SurfaceShaderItem::createShaderNode()
 {
     // The surface UBO profile is the ONLY thing that differs from the base/
-    // overlay render path — a stock ShaderNodeRhi driven by the 672-byte
+    // overlay render path — a stock ShaderNodeRhi driven by the 736-byte
     // SurfaceUniformProfile rather than a SurfaceShaderItem-specific subclass.
     return new PhosphorRendering::ShaderNodeRhi(this,
                                                 std::make_unique<PhosphorSurfaceShaders::SurfaceUniformProfile>());
