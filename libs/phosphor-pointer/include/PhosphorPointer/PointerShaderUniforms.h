@@ -22,7 +22,7 @@ static_assert(sizeof(PhosphorShaders::BaseUniforms) == kPointerTailOffset,
 /// branch of `data/pointer/shared/pointer_uniforms.glsl`. The compositor
 /// pushes the same fields as loose uniforms and never touches this layout.
 ///
-/// Every field is a `vec4` (or a `vec4` array), so std140 introduces no
+/// Every field is a `vec4`, a `vec4` array or a `mat3` (three `vec4`), so std140 introduces no
 /// padding and the offsets below are simply cumulative. The static_asserts
 /// pin them: reorder or resize a field here and the corresponding assert
 /// fails at compile time, at which point the GLSL block's documented offsets
@@ -53,11 +53,20 @@ struct alignas(16) PointerUniformsTail
 
     /// Newest first: .xy canvas px, .z age seconds, .w speed at the sample.
     float uPointerTrail[32][4]; // vec4[32]: 512 bytes at tail offset 96, UBO offset 768
-}; // total 608 bytes, UBO total 1280 bytes
 
-static_assert(sizeof(PointerUniformsTail) == 608, "PointerUniformsTail must be exactly 608 bytes (pointer UBO tail)");
-static_assert(sizeof(PhosphorShaders::BaseUniforms) + sizeof(PointerUniformsTail) == 1280,
-              "BaseUniforms + PointerUniformsTail must total 1280 bytes (pointer UBO contract)");
+    /// What the target of the main pass is: .x = 1 when it holds linear light,
+    /// .y the brightest white of the output relative to SDR white (1.0 on an
+    /// SDR output), .z and .w unused.
+    float uOutputInfo[4]; // vec4: 16 bytes at tail offset 608, UBO offset 1280
+
+    /// From linear light with sRGB primaries to the primaries of a linear
+    /// target. A std140 mat3: three columns of 16 bytes.
+    float uOutputColorMatrix[3][4]; // mat3: 48 bytes at tail offset 624, UBO offset 1296
+}; // total 672 bytes, UBO total 1344 bytes
+
+static_assert(sizeof(PointerUniformsTail) == 672, "PointerUniformsTail must be exactly 672 bytes (pointer UBO tail)");
+static_assert(sizeof(PhosphorShaders::BaseUniforms) + sizeof(PointerUniformsTail) == 1344,
+              "BaseUniforms + PointerUniformsTail must total 1344 bytes (pointer UBO contract)");
 
 static_assert(offsetof(PointerUniformsTail, uPointerVelocity) == 0,
               "PointerUniformsTail::uPointerVelocity must remain at tail offset 0 (UBO 672)");
@@ -73,5 +82,9 @@ static_assert(offsetof(PointerUniformsTail, uPointerFlags) == 80,
               "PointerUniformsTail::uPointerFlags must remain at tail offset 80 (UBO 752)");
 static_assert(offsetof(PointerUniformsTail, uPointerTrail) == 96,
               "PointerUniformsTail::uPointerTrail must remain at tail offset 96 (UBO 768)");
+static_assert(offsetof(PointerUniformsTail, uOutputInfo) == 608,
+              "PointerUniformsTail::uOutputInfo must remain at tail offset 608 (UBO 1280)");
+static_assert(offsetof(PointerUniformsTail, uOutputColorMatrix) == 624,
+              "PointerUniformsTail::uOutputColorMatrix must remain at tail offset 624 (UBO 1296)");
 
 } // namespace PhosphorPointerShaders

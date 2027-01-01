@@ -16,7 +16,9 @@
 #include <QVector2D>
 #include <QVector4D>
 
+#include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 
@@ -42,14 +44,15 @@ namespace PhosphorAnimation {
 /// fields through this extension isolates the two pipelines: zone
 /// shaders attach `ZoneUniformExtension` (`kZoneExtensionBytes` after base) and
 /// never observe these fields at all; animation shaders attach
-/// `AnimationUniformExtension` (720 bytes after base) — `iSurfaceScreenPos`
+/// `AnimationUniformExtension` (768 bytes after base) — `iSurfaceScreenPos`
 /// at offset 672, `iAnchorSize` at 688, `iAnchorPosInFbo` at 696,
 /// `iAnchorRectInTexture` at 704, the transition-class tail
 /// (`iSwitchDelta` 720 through `iHasOldWindow` 812, `iIconRect` 816,
 /// `iMoveTrail` 832, `iMoveMesh` 1088-1343), and the surface-layer /
 /// linear-color tail (`iLayerRectInTexture` 1344, `iWindowOpacity` 1360,
-/// `iHasSurfaceLayer` 1364, `iOutputLinearColor` 1368, `_reservedPad0` 1372),
-/// and the old-content anchor (`iOldAnchorRectInTexture` 1376-1391)
+/// `iHasSurfaceLayer` 1364, `iOutputLinearColor` 1368, `iOutputPeak` 1372),
+/// the old-content anchor (`iOldAnchorRectInTexture` 1376-1391), and the
+/// primaries of the output (`iOutputColorMatrix` 1392-1439)
 /// — matching the trailing-field layout
 /// `data/animations/shared/animation_uniforms.glsl`'s UBO branch declares.
 ///
@@ -82,7 +85,7 @@ class PHOSPHORANIMATIONSHADERS_EXPORT AnimationUniformExtension : public Phospho
 public:
     /// The size of the extension in bytes, the same as extensionSize(). A host
     /// that sizes its UBO at compile time uses it instead of a literal.
-    static constexpr int kExtensionBytes = 720;
+    static constexpr int kExtensionBytes = 768;
 
     AnimationUniformExtension()
     {
@@ -98,6 +101,10 @@ public:
         m_data.iLayerRectInTexture[2] = 1.0f;
         m_data.iLayerRectInTexture[3] = 1.0f;
         m_data.iWindowOpacity = 1.0f;
+        m_data.iOutputPeak = 1.0f;
+        for (int i = 0; i < 3; ++i) {
+            m_data.iOutputColorMatrix[i][i] = 1.0f;
+        }
     }
 
     int extensionSize() const override
@@ -419,6 +426,35 @@ public:
         m_dirty.store(true, std::memory_order_release);
     }
 
+    /// The brightest white that the output can show, relative to the white of
+    /// SDR content. It is 1.0 on an SDR output. A value below 1.0 or one that
+    /// is not finite sets 1.0.
+    void setIOutputPeak(float peak)
+    {
+        QMutexLocker lock(&m_mutex);
+        const float v = (std::isfinite(peak) && peak > 1.0f) ? peak : 1.0f;
+        if (m_data.iOutputPeak == v) {
+            return;
+        }
+        m_data.iOutputPeak = v;
+        m_dirty.store(true, std::memory_order_release);
+    }
+
+    /// The matrix from linear light with sRGB primaries to the primaries of a
+    /// linear output target. `PHOSPHOR_FINALIZE_COLOR` applies it only when
+    /// `iOutputLinearColor` is set. @p columns holds three columns of four
+    /// floats, as std140 stores a mat3. The fourth float of each has no use.
+    void setIOutputColorMatrix(const std::array<float, 12>& columns)
+    {
+        static_assert(sizeof(m_data.iOutputColorMatrix) == sizeof(columns));
+        QMutexLocker lock(&m_mutex);
+        if (std::memcmp(m_data.iOutputColorMatrix, columns.data(), sizeof(columns)) == 0) {
+            return;
+        }
+        std::memcpy(m_data.iOutputColorMatrix, columns.data(), sizeof(columns));
+        m_dirty.store(true, std::memory_order_release);
+    }
+
 private:
     /// Shared identity-short-circuiting vec4 write for the transition-tail
     /// setters above.
@@ -478,17 +514,20 @@ private:
         float iWindowOpacity; // offset 688 (4 bytes), UBO offset 1360
         int iHasSurfaceLayer; // offset 692 (4 bytes), UBO offset 1364
         int iOutputLinearColor; // offset 696 (4 bytes), UBO offset 1368
-        int _reservedPad0; // offset 700 (4 bytes), UBO offset 1372
+        float iOutputPeak; // offset 700 (4 bytes), UBO offset 1372
         float iOldAnchorRectInTexture[4]; // offset 704 (16 bytes), UBO offset 1376. Card's UV sub-rect
                                           //   within uOldWindow; see setIOldAnchorRectInTexture.
+        float iOutputColorMatrix[3][4]; // offset 720 (48 bytes), UBO offset 1392. A std140 mat3: three
+                                        //   columns of 16 bytes; see setIOutputColorMatrix.
     };
-    static_assert(
-        sizeof(AnimationExtensionData) == kExtensionBytes,
-        "AnimationExtensionData must be exactly 720 bytes (std140 vec4-aligned, including explicit _reservedPad0)");
+    static_assert(sizeof(AnimationExtensionData) == kExtensionBytes,
+                  "AnimationExtensionData must be exactly 768 bytes (std140 vec4-aligned)");
     static_assert(offsetof(AnimationExtensionData, iOldAnchorRectInTexture) == 704,
                   "iOldAnchorRectInTexture must sit at extension offset 704 (UBO offset 1376)");
-    static_assert(sizeof(PhosphorShaders::BaseUniforms) + sizeof(AnimationExtensionData) == 1392,
-                  "BaseUniforms + AnimationExtensionData must total 1392 bytes — matches the trailing-field "
+    static_assert(offsetof(AnimationExtensionData, iOutputColorMatrix) == 720,
+                  "iOutputColorMatrix must sit at extension offset 720 (UBO offset 1392)");
+    static_assert(sizeof(PhosphorShaders::BaseUniforms) + sizeof(AnimationExtensionData) == 1440,
+                  "BaseUniforms + AnimationExtensionData must total 1440 bytes — matches the trailing-field "
                   "layout declared in data/animations/shared/animation_uniforms.glsl");
     static_assert(sizeof(PhosphorShaders::BaseUniforms) == 672,
                   "BaseUniforms must remain at 672 bytes — growing it shifts ZoneUniformExtension's "

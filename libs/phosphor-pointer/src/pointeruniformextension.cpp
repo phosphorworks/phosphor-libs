@@ -24,6 +24,26 @@ PointerUniformExtension::PointerUniformExtension()
     // No motion yet, unit scale.
     m_data.uPointerState[1] = never;
     m_data.uPointerState[2] = 1.0f;
+    // An SDR output with sRGB colors.
+    m_data.uOutputInfo[1] = 1.0f;
+    for (int i = 0; i < 3; ++i) {
+        m_data.uOutputColorMatrix[i][i] = 1.0f;
+    }
+}
+
+void PointerUniformExtension::setOutputColor(bool isLinear, float peak, const std::array<float, 12>& matrixColumns)
+{
+    static_assert(sizeof(m_data.uOutputColorMatrix) == sizeof(matrixColumns));
+    const float safePeak = (std::isfinite(peak) && peak > 1.0f) ? peak : 1.0f;
+    QMutexLocker lock(&m_mutex);
+    bool changed = setVec4Locked(m_data.uOutputInfo, isLinear ? 1.0f : 0.0f, safePeak, 0.0f, 0.0f);
+    if (std::memcmp(m_data.uOutputColorMatrix, matrixColumns.data(), sizeof(matrixColumns)) != 0) {
+        std::memcpy(m_data.uOutputColorMatrix, matrixColumns.data(), sizeof(matrixColumns));
+        changed = true;
+    }
+    if (changed) {
+        m_dirty.store(true, std::memory_order_release);
+    }
 }
 
 int PointerUniformExtension::extensionSize() const

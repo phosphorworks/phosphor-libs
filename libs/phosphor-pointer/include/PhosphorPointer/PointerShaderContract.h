@@ -129,6 +129,16 @@ inline constexpr const char* kUPointerFlags = "uPointerFlags";
 /// Entries at or past `uPointerState.w` are zero. UBO offset 768, 512 bytes.
 inline constexpr const char* kUPointerTrail = "uPointerTrail";
 
+/// `vec4 uOutputInfo` — `.x` = 1 when the main pass draws into linear light,
+/// `.y` = the brightest white of the output relative to SDR white (1.0 on an
+/// SDR output). Packs read `.y` through `outputPeak()`. UBO offset 1280.
+inline constexpr const char* kUOutputInfo = "uOutputInfo";
+
+/// `mat3 uOutputColorMatrix` — from linear light with sRGB primaries to the
+/// primaries of a linear target. UBO branch only, offset 1296: on KWin the
+/// final-color hook of the host does this conversion.
+inline constexpr const char* kUOutputColorMatrix = "uOutputColorMatrix";
+
 // ── Samplers ─────────────────────────────────────────────────────────────
 
 /// `sampler2D uCursorSprite` — the cursor image, bound only for packs that
