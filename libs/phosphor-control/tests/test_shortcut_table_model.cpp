@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Phosphor Works Team
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#include "PluralForms.h"
+
 #include <QAbstractItemModel>
 #include <QSignalSpy>
 #include <QTest>
@@ -411,6 +413,28 @@ private Q_SLOTS:
         QCoreApplication::processEvents();
         QCOMPARE(model.rowCount(), 1);
         QCOMPARE(model.data(model.index(0), ShortcutTableModel::ModuleIdRole).toString(), QStringLiteral("direct"));
+    }
+
+    // Polish has a form for 2 to 4, and another one for 5.
+    void conflictSummaryHasTheFormOfItsNumber()
+    {
+        const auto summary = [](int conflicts) {
+            QList<ShortcutTableEntry> entries;
+            for (int i = 0; i < conflicts; ++i) {
+                const QString sequence = QStringLiteral("Meta+%1").arg(i);
+                for (const QLatin1String side : {QLatin1String("left"), QLatin1String("right")}) {
+                    entries.append(makeEntry(QStringLiteral("Windows"), side + QString::number(i), side, sequence));
+                }
+            }
+            StagedShortcutProvider provider(entries);
+            ShortcutTableModel model;
+            model.registerProvider(QStringLiteral("module"), &provider, provider.notifier());
+            return model.conflictSummary();
+        };
+        QCOMPARE(summary(2), QStringLiteral("2 shortcut conflicts: Meta+0, Meta+1."));
+        const PluralForms forms("PhosphorControl::ShortcutTableModel");
+        QCOMPARE(summary(3), QStringLiteral("few: 3 shortcut conflicts: Meta+0, Meta+1, Meta+2."));
+        QVERIFY(summary(5).startsWith(QStringLiteral("many: 5 shortcut conflicts: Meta+0, ")));
     }
 };
 
