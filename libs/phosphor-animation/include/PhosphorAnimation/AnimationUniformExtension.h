@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <PhosphorAnimation/AnimationShaderContract.h>
 #include <PhosphorAnimation/phosphoranimationshaders_export.h>
 
 #include <PhosphorShaders/BaseUniforms.h>
@@ -44,15 +45,16 @@ namespace PhosphorAnimation {
 /// fields through this extension isolates the two pipelines: zone
 /// shaders attach `ZoneUniformExtension` (`kZoneExtensionBytes` after base) and
 /// never observe these fields at all; animation shaders attach
-/// `AnimationUniformExtension` (768 bytes after base) — `iSurfaceScreenPos`
+/// `AnimationUniformExtension` (848 bytes after base) — `iSurfaceScreenPos`
 /// at offset 672, `iAnchorSize` at 688, `iAnchorPosInFbo` at 696,
 /// `iAnchorRectInTexture` at 704, the transition-class tail
 /// (`iSwitchDelta` 720 through `iHasOldWindow` 812, `iIconRect` 816,
 /// `iMoveTrail` 832, `iMoveMesh` 1088-1343), and the surface-layer /
 /// linear-color tail (`iLayerRectInTexture` 1344, `iWindowOpacity` 1360,
 /// `iHasSurfaceLayer` 1364, `iOutputLinearColor` 1368, `iOutputPeak` 1372),
-/// the old-content anchor (`iOldAnchorRectInTexture` 1376-1391), and the
-/// primaries of the output (`iOutputColorMatrix` 1392-1439)
+/// the old-content anchor (`iOldAnchorRectInTexture` 1376-1391), the
+/// primaries of the output (`iOutputColorMatrix` 1392-1439), and the covers
+/// (`iCoverCount` 1440, `iCoverRects` 1456-1519)
 /// — matching the trailing-field layout
 /// `data/animations/shared/animation_uniforms.glsl`'s UBO branch declares.
 ///
@@ -85,7 +87,7 @@ class PHOSPHORANIMATIONSHADERS_EXPORT AnimationUniformExtension : public Phospho
 public:
     /// The size of the extension in bytes, the same as extensionSize(). A host
     /// that sizes its UBO at compile time uses it instead of a literal.
-    static constexpr int kExtensionBytes = 768;
+    static constexpr int kExtensionBytes = 848;
 
     AnimationUniformExtension()
     {
@@ -455,7 +457,35 @@ public:
         m_dirty.store(true, std::memory_order_release);
     }
 
+    /// The windows that covered this one when the transition started, each as
+    /// (left, top, right, bottom) in logical pixels of the rect that
+    /// `vTexCoord` spans, Y-down. It sets `iCoverRects` and `iCoverCount`
+    /// together. Only the first `kMaxCovers` are used, and the other entries
+    /// are zero. The default is no covers: the pack then plays on the whole
+    /// window.
+    void setICovers(const QVector<QVector4D>& covers)
+    {
+        QMutexLocker lock(&m_mutex);
+        const int count = static_cast<int>(qMin<qsizetype>(covers.size(), kMaxCovers));
+        float rects[kMaxCovers][4] = {};
+        for (int i = 0; i < count; ++i) {
+            rects[i][0] = covers[i].x();
+            rects[i][1] = covers[i].y();
+            rects[i][2] = covers[i].z();
+            rects[i][3] = covers[i].w();
+        }
+        static_assert(sizeof(m_data.iCoverRects) == sizeof(rects));
+        if (m_data.iCoverCount == count && std::memcmp(m_data.iCoverRects, rects, sizeof(rects)) == 0) {
+            return;
+        }
+        m_data.iCoverCount = count;
+        std::memcpy(m_data.iCoverRects, rects, sizeof(rects));
+        m_dirty.store(true, std::memory_order_release);
+    }
+
 private:
+    static constexpr int kMaxCovers = PhosphorAnimationShaders::AnimationShaderContract::kMaxCovers;
+
     /// Shared identity-short-circuiting vec4 write for the transition-tail
     /// setters above.
     void setVec4(float (&dst)[4], const QVector4D& v)
@@ -519,15 +549,23 @@ private:
                                           //   within uOldWindow; see setIOldAnchorRectInTexture.
         float iOutputColorMatrix[3][4]; // offset 720 (48 bytes), UBO offset 1392. A std140 mat3: three
                                         //   columns of 16 bytes; see setIOutputColorMatrix.
+        int iCoverCount; // offset 768 (4 bytes), UBO offset 1440; see setICovers.
+        int _pad_after_iCoverCount[3]; // offset 772 (12 bytes). std140 aligns the array to 16 bytes.
+        float iCoverRects[kMaxCovers][4]; // offset 784 (64 bytes), UBO offset 1456. It is last, so that the
+                                          //   block ends at a member and has no padding at its end.
     };
     static_assert(sizeof(AnimationExtensionData) == kExtensionBytes,
-                  "AnimationExtensionData must be exactly 768 bytes (std140 vec4-aligned)");
+                  "AnimationExtensionData must be exactly 848 bytes (std140 vec4-aligned)");
     static_assert(offsetof(AnimationExtensionData, iOldAnchorRectInTexture) == 704,
                   "iOldAnchorRectInTexture must sit at extension offset 704 (UBO offset 1376)");
     static_assert(offsetof(AnimationExtensionData, iOutputColorMatrix) == 720,
                   "iOutputColorMatrix must sit at extension offset 720 (UBO offset 1392)");
-    static_assert(sizeof(PhosphorShaders::BaseUniforms) + sizeof(AnimationExtensionData) == 1440,
-                  "BaseUniforms + AnimationExtensionData must total 1440 bytes — matches the trailing-field "
+    static_assert(offsetof(AnimationExtensionData, iCoverCount) == 768,
+                  "iCoverCount must sit at extension offset 768 (UBO offset 1440)");
+    static_assert(offsetof(AnimationExtensionData, iCoverRects) == 784,
+                  "iCoverRects must sit at extension offset 784 (UBO offset 1456)");
+    static_assert(sizeof(PhosphorShaders::BaseUniforms) + sizeof(AnimationExtensionData) == 1520,
+                  "BaseUniforms + AnimationExtensionData must total 1520 bytes — matches the trailing-field "
                   "layout declared in data/animations/shared/animation_uniforms.glsl");
     static_assert(sizeof(PhosphorShaders::BaseUniforms) == 672,
                   "BaseUniforms must remain at 672 bytes — growing it shifts ZoneUniformExtension's "

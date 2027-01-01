@@ -73,8 +73,8 @@ namespace PhosphorAnimationShaders {
 ///     AnimationUniforms { ... };` — std140-aligned with
 ///     `PhosphorShaders::BaseUniforms` covering the base footprint
 ///     (672 bytes; pinned by BaseUniforms.h's static_asserts) plus the
-///     768-byte anchor + transition + surface-layer/color-space + old-content
-///     anchor + output-primaries extension (AnimationUniformExtension, total 1440),
+///     848-byte anchor + transition + surface-layer/color-space + old-content
+///     anchor + output-primaries + covers extension (AnimationUniformExtension, total 1520),
 ///     populated by Qt-RHI's binding=0 upload.
 ///
 ///   • `#ifdef PHOSPHOR_KWIN` branch (compositor path): plain
@@ -599,6 +599,24 @@ inline constexpr const char* kIOutputPeak = "iOutputPeak";
 /// while `iOutputLinearColor` is set. UBO offset 1392.
 inline constexpr const char* kIOutputColorMatrix = "iOutputColorMatrix";
 
+/// `int iCoverCount` — how many entries of `iCoverRects` hold the rect of a
+/// window that covered this one when the transition started. It is 0 when the
+/// pack plays on the whole window, and also when a host does not fill it. A
+/// pack that reads it handles the covered parts itself, so a host that masks
+/// the output of other packs leaves the output of this one alone. A pack gets
+/// it from `covers.glsl`, which declares it under `PHOSPHOR_KWIN`. UBO offset
+/// 1440.
+inline constexpr const char* kICoverCount = "iCoverCount";
+
+/// `vec4 iCoverRects[kMaxCovers]` — the covers, each as (left, top, right,
+/// bottom) in logical pixels of the rect that `vTexCoord` spans, Y-down. In
+/// the same pixels, a fragment is at `vTexCoord * iResolution`. Entries at or
+/// past `iCoverCount` have no meaning. UBO offset 1456, 64 bytes.
+inline constexpr const char* kICoverRects = "iCoverRects";
+
+/// Number of entries in `iCoverRects`.
+inline constexpr int kMaxCovers = 4;
+
 /// Maximum number of user-declared textures per animation effect.
 ///
 /// Each declared texture binds to one of the canonical samplers
@@ -768,7 +786,7 @@ inline QString colorKey(int slot)
 // The C++ side of the contract is pinned by `static_assert(offsetof(...))`
 // statements in `<PhosphorShaders/BaseUniforms.h>` for every BASE field
 // declared in the GLSL UBO (through iLegSeed at byte 664); the anchor
-// tail (iSurfaceScreenPos .. iOutputColorMatrix, bytes 672-1439, 1440 total)
+// tail (iSurfaceScreenPos .. iCoverRects, bytes 672-1519, 1520 total)
 // is supplied by AnimationUniformExtension and pinned by the size
 // static_asserts in `<PhosphorAnimation/AnimationUniformExtension.h>`.
 // If anyone reorders `BaseUniforms`, those asserts fail at compile time
