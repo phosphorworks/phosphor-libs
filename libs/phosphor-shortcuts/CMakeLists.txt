@@ -83,6 +83,8 @@ set(phosphorshortcuts_SRCS
     src/factory.cpp
     src/globalshortcutblock.cpp
     src/portalbackend.cpp
+    src/portaltrigger.cpp
+    src/portaltrigger.h
     src/shortcutslogging.cpp
 )
 

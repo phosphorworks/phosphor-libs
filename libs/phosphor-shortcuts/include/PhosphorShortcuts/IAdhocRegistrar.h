@@ -73,9 +73,8 @@ public:
      * Batch forms. The defaults forward to the per-id calls, so existing
      * implementations keep working unchanged. Implementations whose backend
      * pays a round-trip per flush should override to bind every entry and
-     * flush ONCE: on the XDG Portal each BindShortcuts request supersedes
-     * the prior in-flight Response, so a burst of per-id flushes loses the
-     * read-back confirmation for every batch but the last.
+     * flush ONCE: on the XDG Portal the first of several flushes opens a
+     * request, and the others wait for its end and need a second one.
      */
     virtual void registerAdhocShortcuts(const QVector<AdhocBinding>& bindings)
     {

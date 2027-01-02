@@ -53,6 +53,9 @@ phosphorshortcuts_add_test(test_factory)
 if(_phosphorshortcuts_have_kglobalaccel)
     target_compile_definitions(test_factory PRIVATE PHOSPHORSHORTCUTS_HAVE_KGLOBALACCEL)
 endif()
+# PortalBackend against a stand-in org.freedesktop.portal.Desktop on the private
+# bus (it skips where a real one owns the name).
+phosphorshortcuts_add_test(test_portal_backend)
 # GlobalShortcutBlock against a stand-in org.kde.kglobalaccel the test
 # registers on the private bus (it skips where a real one owns the name).
 phosphorshortcuts_add_test(test_globalshortcutblock)
