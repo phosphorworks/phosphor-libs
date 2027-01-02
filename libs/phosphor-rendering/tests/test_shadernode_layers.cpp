@@ -34,6 +34,7 @@ class RecordingEffect : public PhosphorRendering::ShaderEffect
 
 public:
     QRectF drawn;
+    PhosphorRendering::DrawViewport viewport;
     QSize target;
 
 protected:
@@ -53,6 +54,13 @@ protected:
                 m_effect->drawn = drawRect();
                 m_effect->target = renderTarget()->pixelSize();
                 ShaderNodeRhi::render(state);
+            }
+
+        protected:
+            void draw(const PhosphorRendering::DrawViewport& viewport) override
+            {
+                m_effect->viewport = viewport;
+                ShaderNodeRhi::draw(viewport);
             }
 
         private:
@@ -238,6 +246,66 @@ private Q_SLOTS:
         QCOMPARE(scene.effect->target, (target * scene.ratio).toSize());
         const QRectF want(expected.topLeft() * scene.ratio, expected.size() * scene.ratio);
         QVERIFY2(isNear(scene.effect->drawn, want), qPrintable(difference(scene.effect->drawn, want)));
+    }
+
+    /// The scissor is the part of the item that the clips of its parents show.
+    void itemStaysInsideTheClip_data()
+    {
+        QTest::addColumn<QByteArray>("qml");
+        QTest::addColumn<QSize>("layer");
+        QTest::addColumn<QRect>("item");
+        QTest::addColumn<QRect>("shown");
+
+        const QSize window = kWindow;
+        QTest::newRow("no clip") << QByteArray("P.ShaderEffect { x: 40; y: 20; width: 60; height: 40 }") << window
+                                 << QRect(40, 20, 60, 40) << QRect(40, 20, 60, 40);
+        QTest::newRow("over the end of a clip") << QByteArray(
+            "Item { x: 32; y: 12; width: 120; height: 100; clip: true\n"
+            "P.ShaderEffect { x: 20; y: 80; width: 40; height: 60 } }")
+                                                << window << QRect(52, 92, 40, 60) << QRect(52, 92, 40, 20);
+        QTest::newRow("over the start of a clip") << QByteArray(
+            "Item { x: 32; y: 12; width: 120; height: 100; clip: true\n"
+            "P.ShaderEffect { x: -20; y: -8; width: 40; height: 60 } }")
+                                                  << window << QRect(12, 4, 40, 60) << QRect(32, 12, 20, 52);
+        QTest::newRow("outside a clip") << QByteArray(
+            "Item { x: 32; y: 12; width: 120; height: 60; clip: true\n"
+            "P.ShaderEffect { x: 20; y: 80; width: 40; height: 40 } }")
+                                        << window << QRect(52, 92, 40, 40) << QRect();
+        QTest::newRow("two clips") << QByteArray(
+            "Item { x: 32; y: 12; width: 120; height: 100; clip: true\n"
+            "Item { x: 20; y: 40; width: 120; height: 100; clip: true\n"
+            "P.ShaderEffect { x: -8; y: 20; width: 40; height: 60 } } }")
+                                   << window << QRect(44, 72, 40, 60) << QRect(52, 72, 32, 40);
+        QTest::newRow("a clip in a layer") << QByteArray(
+            "Item { x: 8; y: 4; width: 160; height: 140; layer.enabled: true\n"
+            "Item { x: 20; y: 4; width: 120; height: 100; clip: true\n"
+            "P.ShaderEffect { x: 20; y: 80; width: 40; height: 60 } } }")
+                                           << QSize(160, 140) << QRect(40, 84, 40, 60) << QRect(40, 84, 40, 20);
+    }
+
+    void itemStaysInsideTheClip()
+    {
+        QFETCH(QByteArray, qml);
+        QFETCH(QSize, layer);
+        QFETCH(QRect, item);
+        QFETCH(QRect, shown);
+
+        Scene scene(qml);
+        QVERIFY2(scene.error.isEmpty(), qPrintable(scene.error));
+        scene.sync();
+        scene.render();
+
+        // Each position is a multiple of 4, so it is a full pixel at the ratio 1.25 too. Framebuffer y points up.
+        const auto toFramebuffer = [height = layer.height(), ratio = scene.ratio](const QRect& rect) {
+            return QRectF(QPointF(rect.x(), height - rect.y() - rect.height()) * ratio, QSizeF(rect.size()) * ratio)
+                .toRect();
+        };
+        QCOMPARE(scene.effect->viewport.viewport, toFramebuffer(item));
+        if (shown.isEmpty()) {
+            QVERIFY(scene.effect->viewport.scissor.isEmpty());
+        } else {
+            QCOMPARE(scene.effect->viewport.scissor, toFramebuffer(shown));
+        }
     }
 
     /// The application thread can resize the item while the render thread draws.

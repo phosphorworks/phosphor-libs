@@ -195,6 +195,11 @@ protected:
     /// target. Empty outside a frame and for an item that is gone.
     QRectF drawRect() const;
 
+    /// Draws into the current render target. render() calls it with the full rectangle of the item as the viewport. The
+    /// scissor is the part that the target and the rectangular clips of the scene graph allow, and it can be empty. A
+    /// clip that needs the stencil is not in it.
+    virtual void draw(const DrawViewport& viewport);
+
 private:
     QQuickItem* m_item = nullptr;
     std::atomic<bool> m_itemValid{true};
