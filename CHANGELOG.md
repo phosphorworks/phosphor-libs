@@ -405,6 +405,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-shortcuts: the portal backend keeps one request open at a time. Changes during that time go out in one request
   when it ends. Each request carries every shortcut, because the portal of KDE forgets the ones that a request leaves
   out. ([workspace#449](https://github.com/phosphorworks/workspace/issues/449))
+- phosphor-rendering: a shader item that covers only a part of a layer draws in its place. Before, it drew at its
+  position in the window, which often is outside the layer, so nothing was visible.
+  The node also draws the size that its item had at the sync, not a size that changes during the frame.
+  ([workspace#464](https://github.com/phosphorworks/workspace/issues/464))
 - phosphor-paths: `commonTranslationDirs()` also gives the folder `phosphor-works/translations` of each XDG data root,
   after the one beside the program. So an app finds the shared catalogs when the package of another app owns them and has
   a prefix of its own, as with Nix. ([workspace#461](https://github.com/phosphorworks/workspace/issues/461))

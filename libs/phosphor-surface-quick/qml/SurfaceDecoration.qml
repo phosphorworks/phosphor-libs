@@ -199,8 +199,8 @@ Item {
     ///
     /// Mandatory for a host that rotates or clips this component. A
     /// SurfaceShaderItem stage is a QSGRenderNode that discards the RenderState
-    /// it is handed (ShaderNodeRhi::render, shadernoderhicore.cpp) and computes
-    /// its own viewport from the item's rect mapped into the window. That
+    /// it is handed (ShaderNodeRhi::render) and computes its own viewport from
+    /// the matrices of the scene graph, in the window or in a layer. That
     /// follows a translation or scale, but a rotation draws as its axis-aligned
     /// bounding box, and the node overwrites the scissor Qt set for an
     /// ancestor's clip, so a clipped stage spills over whatever is beside it.

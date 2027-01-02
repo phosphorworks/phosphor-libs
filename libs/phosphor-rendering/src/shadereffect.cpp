@@ -576,6 +576,8 @@ qreal ShaderEffect::effectiveResolutionScale() const
 
 void ShaderEffect::syncBasePropertiesToNode(ShaderNodeRhi* node)
 {
+    node->setItemSize(size());
+
     // ── Shadertoy uniforms ───────────────────────────────────────────
     // iTime is passed as double; the node splits into wrapped-lo + wrap-offset
     // before GPU float32 cast.
