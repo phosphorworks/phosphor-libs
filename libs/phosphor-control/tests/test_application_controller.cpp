@@ -1157,7 +1157,7 @@ private Q_SLOTS:
         QVERIFY(app.currentPageId().isEmpty());
     }
 
-    void setCurrentPageIdSameIdIsNoOp()
+    void setCurrentPageIdSameIdOnlyRequestsThePage()
     {
         // The setter's "no change" early-return must NOT emit
         // currentPageIdChanged. Without the guard QML bindings
@@ -1168,12 +1168,17 @@ private Q_SLOTS:
         auto* page = new StubPage(QStringLiteral("p"));
         app.registerPage(page, {}, QStringLiteral("P"), QUrl());
 
+        QSignalSpy requested(&app, &ApplicationController::currentPageRequested);
+        app.setCurrentPageId(QString());
+        QCOMPARE(requested.count(), 0);
         app.setCurrentPageId(QStringLiteral("p"));
         QCOMPARE(app.currentPageId(), QStringLiteral("p"));
+        QCOMPARE(requested.count(), 0);
 
         QSignalSpy spy(&app, &ApplicationController::currentPageIdChanged);
         app.setCurrentPageId(QStringLiteral("p"));
         QCOMPARE(spy.count(), 0);
+        QCOMPARE(requested.count(), 1);
         QCOMPARE(app.currentPageId(), QStringLiteral("p"));
     }
 

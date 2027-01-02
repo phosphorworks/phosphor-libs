@@ -474,6 +474,10 @@ public:
 Q_SIGNALS:
     void dirtyChanged();
     void currentPageIdChanged();
+    /// Emitted when setCurrentPageId() gets the page that is already current,
+    /// for example from a search result. A page that shows something else in
+    /// place of its settings shows its settings again.
+    void currentPageRequested();
     /// Emitted when canGoBack / canGoForward may have flipped (shared
     /// NOTIFY for both properties — they always change together or not
     /// at all from the QML binding system's perspective).
