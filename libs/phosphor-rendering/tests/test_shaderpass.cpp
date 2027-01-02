@@ -195,6 +195,52 @@ class TestShaderPass : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void theScissorStaysInsideTheOutputAndTheClip_data()
+    {
+        QTest::addColumn<QRectF>("rect");
+        QTest::addColumn<QRect>("viewport");
+        QTest::addColumn<QRect>("scissor");
+        QTest::addColumn<QRect>("clipped");
+
+        // The output is 100 x 80, and the clip is its lower half: y 0 to 40, because framebuffer y points up.
+        QTest::newRow("across the clip") << QRectF(10, 20, 30, 40) << QRect(10, 20, 30, 40) << QRect(10, 20, 30, 40)
+                                         << QRect(10, 20, 30, 20);
+        QTest::newRow("inside the clip") << QRectF(10, 50, 30, 20) << QRect(10, 10, 30, 20) << QRect(10, 10, 30, 20)
+                                         << QRect(10, 10, 30, 20);
+        QTest::newRow("outside the clip")
+            << QRectF(10, 0, 30, 20) << QRect(10, 60, 30, 20) << QRect(10, 60, 30, 20) << QRect();
+        QTest::newRow("past the top left")
+            << QRectF(-10, -10, 30, 60) << QRect(-10, 30, 30, 60) << QRect(0, 30, 20, 50) << QRect(0, 30, 20, 10);
+        QTest::newRow("past the bottom right")
+            << QRectF(90, 70, 30, 20) << QRect(90, -10, 30, 20) << QRect(90, 0, 10, 10) << QRect(90, 0, 10, 10);
+        QTest::newRow("outside the output") << QRectF(200, 0, 30, 20) << QRect(200, 60, 30, 20) << QRect() << QRect();
+        // Each edge is rounded, not the size, so two items side by side have no gap.
+        QTest::newRow("fractional edges")
+            << QRectF(0.4, 0, 30.2, 20) << QRect(0, 60, 31, 20) << QRect(0, 60, 31, 20) << QRect();
+        QTest::newRow("no area") << QRectF(10, 10, 0, 20) << QRect() << QRect() << QRect();
+        QTest::newRow("negative size") << QRectF(50, 50, -20, -20) << QRect() << QRect() << QRect();
+    }
+
+    void theScissorStaysInsideTheOutputAndTheClip()
+    {
+        QFETCH(QRectF, rect);
+        QFETCH(QRect, viewport);
+        QFETCH(QRect, scissor);
+        QFETCH(QRect, clipped);
+
+        const auto vp = PhosphorRendering::DrawViewport::fromTopLeftRect(rect, QSize(100, 80));
+        QCOMPARE(vp.viewport, viewport);
+        QCOMPARE(vp.scissor.isEmpty(), scissor.isEmpty());
+        if (!scissor.isEmpty()) {
+            QCOMPARE(vp.scissor, scissor);
+        }
+        const QRect both = vp.scissor & QRect(0, 0, 100, 40);
+        QCOMPARE(both.isEmpty(), clipped.isEmpty());
+        if (!clipped.isEmpty()) {
+            QCOMPARE(both, clipped);
+        }
+    }
+
     void normalizeHelpers()
     {
         using PhosphorRendering::ShaderPass;

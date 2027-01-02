@@ -158,11 +158,21 @@ QRectF ShaderNodeRhi::drawRect() const
 
 void ShaderNodeRhi::render(const RenderState* state)
 {
-    Q_UNUSED(state)
     if (!m_pass.isReadyToRender()) {
         return;
     }
-    m_pass.render(commandBuffer(), renderTarget(), drawRect());
+    QRhiRenderTarget* const rt = renderTarget();
+    if (!rt) {
+        return;
+    }
+    DrawViewport vp = DrawViewport::fromTopLeftRect(drawRect(), rt->pixelSize());
+    // The scissor of this node replaces the one that the scene graph set for a rectangular clip, so keep to both.
+    // Each is in bottom-left Y-up framebuffer pixels. A clip that needs the stencil, such as a rotated one, has no
+    // effect here.
+    if (state && state->scissorEnabled()) {
+        vp.scissor &= state->scissorRect();
+    }
+    m_pass.render(commandBuffer(), rt, vp);
 }
 
 void ShaderNodeRhi::releaseResources()

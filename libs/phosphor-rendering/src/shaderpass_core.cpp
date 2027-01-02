@@ -728,31 +728,10 @@ void ShaderPass::prepare(QRhi* rhi, QRhiCommandBuffer* cb, QRhiRenderTarget* rt,
 
 void ShaderPass::render(QRhiCommandBuffer* cb, QRhiRenderTarget* rt, const QRectF& rect)
 {
-    if (!cb || !rt || rect.width() <= 0.0 || rect.height() <= 0.0) {
+    if (!rt) {
         return;
     }
-    const QSize outputSize = rt->pixelSize();
-    const int sceneLeftPx = qRound(rect.left());
-    const int sceneRightPx = qRound(rect.right());
-    const int sceneTopPx = qRound(rect.top());
-    const int sceneBottomPx = qRound(rect.bottom());
-    const int drawPxW = sceneRightPx - sceneLeftPx;
-    const int drawPxH = sceneBottomPx - sceneTopPx;
-    if (drawPxW <= 0 || drawPxH <= 0) {
-        return;
-    }
-    const int rawVpX = sceneLeftPx;
-    const int rawVpY = outputSize.height() - sceneBottomPx;
-    const int leftPx = qMax(0, rawVpX);
-    const int bottomPx = qMax(0, rawVpY);
-    const int rightPx = qMin(outputSize.width(), rawVpX + drawPxW);
-    const int topPx = qMin(outputSize.height(), rawVpY + drawPxH);
-    if (leftPx >= rightPx || bottomPx >= topPx) {
-        return;
-    }
-    render(cb, rt,
-           DrawViewport{QRect(rawVpX, rawVpY, drawPxW, drawPxH),
-                        QRect(leftPx, bottomPx, rightPx - leftPx, topPx - bottomPx)});
+    render(cb, rt, DrawViewport::fromTopLeftRect(rect, rt->pixelSize()));
 }
 
 void ShaderPass::render(QRhiCommandBuffer* cb, QRhiRenderTarget* rt, const DrawViewport& vp)

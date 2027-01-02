@@ -73,6 +73,25 @@ struct DrawViewport
 {
     QRect viewport;
     QRect scissor;
+
+    /**
+     * @brief The viewport of @p rect, with the scissor held inside the output.
+     *
+     * @p rect is in top-left Y-down framebuffer pixels of an output of
+     * @p outputSize. The scissor is empty when nothing of @p rect is inside.
+     */
+    static DrawViewport fromTopLeftRect(const QRectF& rect, const QSize& outputSize)
+    {
+        const int left = qRound(rect.left());
+        const int top = qRound(rect.top());
+        const int width = qRound(rect.right()) - left;
+        const int height = qRound(rect.bottom()) - top;
+        if (width <= 0 || height <= 0) {
+            return {};
+        }
+        const QRect viewport(left, outputSize.height() - top - height, width, height);
+        return {viewport, viewport & QRect(QPoint(0, 0), outputSize)};
+    }
 };
 
 /**

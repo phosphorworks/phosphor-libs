@@ -197,13 +197,14 @@ Item {
     /// Route the LAST stage, the one that reaches the screen, through a layer
     /// texture.
     ///
-    /// Mandatory for a host that rotates or clips this component. A
-    /// SurfaceShaderItem stage is a QSGRenderNode that discards the RenderState
-    /// it is handed (ShaderNodeRhi::render) and computes its own viewport from
-    /// the matrices of the scene graph, in the window or in a layer. That
+    /// Mandatory for a host that rotates this component, or that clips it to a
+    /// shape other than an upright rectangle. A SurfaceShaderItem stage is a
+    /// QSGRenderNode that computes its own viewport from the matrices of the
+    /// scene graph, in the window or in a layer (ShaderNodeRhi::render). That
     /// follows a translation or scale, but a rotation draws as its axis-aligned
-    /// bounding box, and the node overwrites the scissor Qt set for an
-    /// ancestor's clip, so a clipped stage spills over whatever is beside it.
+    /// bounding box. The node keeps to the scissor Qt set for the rectangular
+    /// clip of an ancestor, but not to a stencil clip, so a stage in a rotated
+    /// clip spills over whatever is beside it.
     ///
     /// Layering removes the problem rather than working around it: the node
     /// renders into an FBO sized to its own item (which is what it thinks it
