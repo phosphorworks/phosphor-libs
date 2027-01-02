@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #include "backends.h"
+#include "portaltrigger.h"
 #include "shortcutslogging.h"
 
 #include <QCoreApplication>
@@ -13,7 +14,40 @@
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusServiceWatcher>
+#include <QGuiApplication>
 #include <QUuid>
+
+#include <utility>
+
+namespace PhosphorShortcuts::detail {
+
+/// One element (sa{sv}) of the lists that BindShortcuts takes and gives back.
+/// QtDBus writes an array only of a registered type. Not in an anonymous
+/// namespace: see DBusKeySequence in kglobalaccelbackend.cpp.
+struct PortalShortcut
+{
+    QString id;
+    QVariantMap options;
+};
+
+inline QDBusArgument& operator<<(QDBusArgument& arg, const PortalShortcut& shortcut)
+{
+    arg.beginStructure();
+    arg << shortcut.id << shortcut.options;
+    arg.endStructure();
+    return arg;
+}
+
+inline const QDBusArgument& operator>>(const QDBusArgument& arg, PortalShortcut& shortcut)
+{
+    arg.beginStructure();
+    arg >> shortcut.id >> shortcut.options;
+    arg.endStructure();
+    return arg;
+}
+
+} // namespace PhosphorShortcuts::detail
 
 namespace PhosphorShortcuts {
 
@@ -25,6 +59,7 @@ namespace {
 const QString kPortalService = QStringLiteral("org.freedesktop.portal.Desktop");
 const QString kPortalPath = QStringLiteral("/org/freedesktop/portal/desktop");
 const QString kPortalInterface = QStringLiteral("org.freedesktop.portal.GlobalShortcuts");
+const QString kRegistryInterface = QStringLiteral("org.freedesktop.host.portal.Registry");
 const QString kRequestInterface = QStringLiteral("org.freedesktop.portal.Request");
 const QString kSessionInterface = QStringLiteral("org.freedesktop.portal.Session");
 const QString kResponseSignal = QStringLiteral("Response");
@@ -32,11 +67,10 @@ const QString kResponseSignal = QStringLiteral("Response");
 // Portal session handles embed a caller-chosen token. Each app using
 // GlobalShortcuts needs its own or sessions collide on-bus. Derive from the
 // Qt application name (set by QCoreApplication::setApplicationName()) and
-// sanitize to match the portal's path-component grammar. Append a per-run
-// UUID so a crashed prior run that left a lingering session at portal side
-// doesn't make the next CreateSession fail with a path collision — without
-// the UUID, the portal would refuse to register a session handle whose path
-// already exists.
+// sanitize to match the portal's path-component grammar. Append a UUID for
+// each session. A session that a crashed run left behind, or that a backend
+// keeps when the portal is replaced, has a path that the portal refuses to
+// register again.
 QString sessionTokenFromApplication()
 {
     QString name = QCoreApplication::applicationName();
@@ -82,9 +116,10 @@ QString requestPathFor(const QString& sender, const QString& handleToken)
 
 PortalBackend::PortalBackend(QObject* parent)
     : IBackend(parent)
-    , m_sessionToken(sessionTokenFromApplication())
 {
-    qCInfo(lcPhosphorShortcuts) << "PortalBackend: initializing (session token:" << m_sessionToken << ")";
+    qCInfo(lcPhosphorShortcuts) << "PortalBackend: initializing";
+    qDBusRegisterMetaType<detail::PortalShortcut>();
+    qDBusRegisterMetaType<QList<detail::PortalShortcut>>();
 
     // Subscribe ONCE to org.freedesktop.portal.Request::Response for any path
     // on the portal service. The slot filters on QDBusMessage::path() to
@@ -108,6 +143,16 @@ PortalBackend::PortalBackend(QObject* parent)
         return;
     }
 
+    // The portal emits Activated on its own path. The session is the first
+    // argument. All four arguments of the signal must be named in the SLOT()
+    // macro or Qt's D-Bus dispatcher silently drops the connection.
+    QDBusConnection::sessionBus().connect(kPortalService, kPortalPath, kPortalInterface, QStringLiteral("Activated"),
+                                          this, SLOT(onActivated(QDBusObjectPath, QString, qulonglong, QVariantMap)));
+
+    auto* watcher = new QDBusServiceWatcher(kPortalService, QDBusConnection::sessionBus(),
+                                            QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, &PortalBackend::onPortalOwnerChanged);
+
     createSession();
 }
 
@@ -128,6 +173,37 @@ PortalBackend::~PortalBackend()
     QDBusConnection::sessionBus().asyncCall(msg);
 }
 
+void PortalBackend::onPortalOwnerChanged(const QString& /*service*/, const QString& oldOwner, const QString& newOwner)
+{
+    if (!oldOwner.isEmpty()) {
+        // The session and the open requests went with the portal.
+        const bool waited = m_flushRequested || !m_bindRequestPath.isEmpty();
+        m_sessionHandle.clear();
+        m_createRequestPath.clear();
+        m_bindRequestPath.clear();
+        m_openBind.clear();
+        m_confirmedBound.clear();
+        const QStringList described = std::exchange(m_confirmedTriggers, {}).keys();
+        m_lastSentPreferred.clear();
+        m_flushRequested = false;
+        m_sessionFailed = false;
+        m_pending = QSet<QString>(m_wanted.keyBegin(), m_wanted.keyEnd());
+        // First the answer to the flush() of before: a slot can call flush() again.
+        if (waited) {
+            Q_EMIT ready();
+        }
+        for (const QString& id : described) {
+            Q_EMIT triggersChanged(id);
+        }
+    }
+    // The next portal gets every shortcut. At the first start, a session is on its way already.
+    if (!newOwner.isEmpty() && m_sessionHandle.isEmpty() && m_createRequestPath.isEmpty()) {
+        m_sessionFailed = false;
+        m_flushRequested = !m_pending.isEmpty();
+        createSession();
+    }
+}
+
 void PortalBackend::registerShortcut(const QString& id, const QKeySequence& defaultSeq, const QKeySequence& currentSeq,
                                      const QString& description, bool persistent)
 {
@@ -142,8 +218,20 @@ void PortalBackend::registerShortcut(const QString& id, const QKeySequence& defa
     // KGlobalAccelBackend has to defend against.
     Q_UNUSED(currentSeq);
     Q_UNUSED(persistent);
-    m_pending.insert(id, {defaultSeq, description});
-    m_descriptions.insert(id, description);
+    m_wanted.insert(id, {defaultSeq, description});
+    queue(id);
+}
+
+void PortalBackend::queue(const QString& id)
+{
+    // A value that changes and changes back while the request is open needs no
+    // second request.
+    const auto open = m_openBind.constFind(id);
+    if (open != m_openBind.constEnd() && *open == m_wanted.value(id)) {
+        m_pending.remove(id);
+    } else {
+        m_pending.insert(id);
+    }
 }
 
 void PortalBackend::updateShortcut(const QString& id, const QKeySequence& defaultSeq,
@@ -152,7 +240,8 @@ void PortalBackend::updateShortcut(const QString& id, const QKeySequence& defaul
     // Only allow update for ids the Registry has previously passed to
     // registerShortcut — otherwise we'd silently synthesise a registration
     // with an empty description, which is a spec violation.
-    if (!m_descriptions.contains(id)) {
+    const auto wanted = m_wanted.find(id);
+    if (wanted == m_wanted.end()) {
         qCWarning(lcPhosphorShortcuts) << "Portal updateShortcut: unknown id" << id
                                        << "— ignoring (call registerShortcut first)";
         return;
@@ -167,54 +256,39 @@ void PortalBackend::updateShortcut(const QString& id, const QKeySequence& defaul
     // value. The user-customized key still has effect through KGlobalAccel /
     // any compositor that surfaces preferred_trigger as a default — but
     // that's a behavior the consumer chose by binding both seqs.
-    auto it = m_pending.find(id);
-    if (it != m_pending.end()) {
-        // Already queued for next flush — refresh the preferred in-place.
-        // No short-circuit here: the pending entry hasn't reached the portal
-        // yet, so even a same-value update still needs the flush to happen.
-        it->preferred = defaultSeq;
-        return;
-    }
+    wanted->preferred = defaultSeq;
 
-    // Not in pending. Short-circuit when defaultSeq matches what we last
-    // successfully delivered to the compositor: Portal ignores newTrigger,
-    // so with defaultSeq unchanged the RPC would carry no new information
-    // and only cost a BindShortcuts round-trip. Without this gate every
-    // user rebind of currentSeq (which Registry funnels through
-    // updateShortcut) would trigger a useless flush.
+    // Short-circuit when defaultSeq matches what we last successfully
+    // delivered to the compositor: Portal ignores newTrigger, so with
+    // defaultSeq unchanged the RPC would carry no new information and only
+    // cost a BindShortcuts round-trip. Without this gate every user rebind of
+    // currentSeq (which Registry funnels through updateShortcut) would trigger
+    // a useless flush. An id that an open request or the next one carries has
+    // a value on the way, so the last confirmed one does not count.
     const auto lastIt = m_lastSentPreferred.constFind(id);
-    if (lastIt != m_lastSentPreferred.constEnd() && *lastIt == defaultSeq) {
+    if (!m_pending.contains(id) && !m_openBind.contains(id) && lastIt != m_lastSentPreferred.constEnd()
+        && *lastIt == defaultSeq) {
         return;
     }
-
-    // defaultSeq has drifted from the last confirmed send (or was never
-    // confirmed). Re-queue so the next flush carries the new preferred.
-    Pending p;
-    p.preferred = defaultSeq;
-    p.description = m_descriptions.value(id);
-    m_pending.insert(id, p);
+    queue(id);
 }
 
 void PortalBackend::unregisterShortcut(const QString& id)
 {
     const bool wasConfirmed = m_confirmedBound.remove(id);
     m_pending.remove(id);
-    m_descriptions.remove(id);
+    m_wanted.remove(id);
     m_lastSentPreferred.remove(id);
     m_confirmedTriggers.remove(id);
-    // If an in-flight BindShortcuts batch was carrying this id, drop it from
-    // the snapshot so a successful Response doesn't promote a since-released
-    // grab back into m_lastSentPreferred.
-    m_pendingBindResponse.remove(id);
     // IMPORTANT: the XDG GlobalShortcuts spec has no per-id UnbindShortcuts —
-    // BindShortcuts is additive (it "binds new shortcuts", it does not
-    // replace the full set), and the only release path is closing the
-    // session, which drops every shortcut. Net effect: once a grab reaches
-    // the compositor on a Portal backend, the key stays grabbed by our
-    // session until the PortalBackend is destroyed. Registry::unbind()
-    // removes the callback + local entry so onActivated drops the signal
-    // silently, but the compositor still routes the key to us instead of
-    // other apps.
+    // and the only sure release path is closing the session, which drops every
+    // shortcut. Net effect: once a grab reaches the compositor on a Portal
+    // backend, the key stays grabbed by our session, at least until the next
+    // request leaves it out (KDE's portal then forgets it, another one may
+    // not) and at most until the PortalBackend is destroyed.
+    // Registry::unbind() removes the callback + local entry so onActivated
+    // drops the signal silently, but the compositor still routes the key to us
+    // instead of other apps.
     //
     // Consumers that need genuinely transient grabs on Portal-based
     // compositors should bind the shortcut once for the lifetime of the app
@@ -222,7 +296,7 @@ void PortalBackend::unregisterShortcut(const QString& id)
     // relying on bind/unbind cycles.
     if (wasConfirmed) {
         qCDebug(lcPhosphorShortcuts) << "PortalBackend::unregisterShortcut: id" << id
-                                     << "was already bound compositor-side — key stays grabbed by this session"
+                                     << "was already bound compositor-side — the key can stay grabbed by this session"
                                      << "until the portal session closes (XDG GlobalShortcuts has no per-id release).";
     }
 }
@@ -242,6 +316,15 @@ void PortalBackend::flush()
         // Defer until the CreateSession Response arrives — ready() fires
         // from there (or from onCreateSessionResponse's error path).
         m_flushRequested = true;
+        if (m_createRequestPath.isEmpty()) {
+            createSession(); // the portal left the bus: the call starts it again
+        }
+        return;
+    }
+    if (!m_bindRequestPath.isEmpty()) {
+        // One request at a time: the portal can show a dialog for each. The
+        // newest values go out when this one ends, and ready() fires then.
+        m_flushRequested = true;
         return;
     }
     if (m_pending.isEmpty()) {
@@ -251,7 +334,18 @@ void PortalBackend::flush()
     sendBindShortcuts();
 }
 
-void PortalBackend::createSession()
+void PortalBackend::finishBind()
+{
+    m_openBind.clear();
+    m_bindRequestPath.clear();
+    if (std::exchange(m_flushRequested, false) && !m_pending.isEmpty()) {
+        sendBindShortcuts();
+        return;
+    }
+    Q_EMIT ready();
+}
+
+void PortalBackend::createSession(bool again)
 {
     // Per the XDG Desktop Portal spec, CreateSession returns a Request
     // object handle synchronously; the actual session_handle arrives via
@@ -267,8 +361,44 @@ void PortalBackend::createSession()
     const QString handleToken = freshHandleToken();
     m_createRequestPath = requestPathFor(sender, handleToken);
 
+    // The portal refuses a session of a program without an app id. It knows the
+    // id of a program that a desktop started as an app. Any other program must
+    // register its id with each portal process, before its other calls. Qt does
+    // so for the first portal only. The portal runs its calls in threads, so
+    // CreateSession waits for the answer. An error is normal: the portal has the
+    // id already, or it is older than the registry.
+    const QString appId = QGuiApplication::desktopFileName();
+    if (appId.isEmpty()) {
+        sendCreateSession(handleToken);
+        return;
+    }
+    QDBusMessage msg =
+        QDBusMessage::createMethodCall(kPortalService, kPortalPath, kRegistryInterface, QStringLiteral("Register"));
+    msg.setArguments({appId, QVariantMap{}});
+    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, watcher, handleToken, again, predicted = m_createRequestPath]() {
+                watcher->deleteLater();
+                if (watcher->isError()) {
+                    qCInfo(lcPhosphorShortcuts) << "Portal Register:" << watcher->error().message();
+                }
+                if (m_createRequestPath != predicted) {
+                    return; // the portal went away
+                }
+                // The portal can end during the call, and its next process does
+                // not have the id.
+                if (watcher->error().type() == QDBusError::NoReply && !again) {
+                    createSession(true);
+                    return;
+                }
+                sendCreateSession(handleToken);
+            });
+}
+
+void PortalBackend::sendCreateSession(const QString& handleToken)
+{
     QVariantMap options;
-    options.insert(QStringLiteral("session_handle_token"), m_sessionToken);
+    options.insert(QStringLiteral("session_handle_token"), sessionTokenFromApplication());
     options.insert(QStringLiteral("handle_token"), handleToken);
 
     QDBusMessage msg =
@@ -277,7 +407,13 @@ void PortalBackend::createSession()
 
     QDBusPendingCall pending = QDBusConnection::sessionBus().asyncCall(msg);
     auto* watcher = new QDBusPendingCallWatcher(pending, this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, &PortalBackend::onSessionCreated);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, predicted = m_createRequestPath]() {
+        if (m_createRequestPath == predicted) {
+            onSessionCreated(watcher);
+        } else {
+            watcher->deleteLater(); // the Response came first, or the portal went away
+        }
+    });
 }
 
 void PortalBackend::onSessionCreated(QDBusPendingCallWatcher* watcher)
@@ -353,14 +489,6 @@ void PortalBackend::handleCreateSessionResponse(uint response, const QVariantMap
         return;
     }
 
-    // Subscribe to Activated on the now-confirmed session handle. Signal
-    // signature per spec is (o session_handle, s shortcut_id, t timestamp,
-    // a{sv} options); all four args must be named in the SLOT() macro or
-    // Qt's D-Bus dispatcher silently drops the connection.
-    QDBusConnection::sessionBus().connect(kPortalService, m_sessionHandle, kPortalInterface,
-                                          QStringLiteral("Activated"), this,
-                                          SLOT(onActivated(QDBusObjectPath, QString, qulonglong, QVariantMap)));
-
     qCInfo(lcPhosphorShortcuts) << "Portal GlobalShortcuts session ready:" << m_sessionHandle;
 
     // Honor the IBackend contract: registerShortcut queues, and only an
@@ -384,33 +512,22 @@ void PortalBackend::sendBindShortcuts()
 {
     // BindShortcuts(o session, a(sa{sv}) shortcuts, s parent_window, a{sv} options)
     //
-    // The shortcuts array is a D-Bus struct `(sa{sv})` — id plus options dict
-    // whose keys are { "description", "preferred_trigger" }. Qt's QVariant
-    // system can't synthesise the struct directly, so we build it via
-    // QDBusArgument explicitly.
-    QDBusArgument shortcutsArg;
-    shortcutsArg.beginArray(qMetaTypeId<QDBusArgument>());
-    for (auto it = m_pending.constBegin(); it != m_pending.constEnd(); ++it) {
-        shortcutsArg.beginStructure();
-        shortcutsArg << it.key();
-
-        QVariantMap shortcutOptions;
+    // Each options dict has the keys "description" and "preferred_trigger".
+    QList<detail::PortalShortcut> shortcuts;
+    shortcuts.reserve(m_wanted.size());
+    for (auto it = m_wanted.constBegin(); it != m_wanted.constEnd(); ++it) {
+        detail::PortalShortcut shortcut{it.key(), {}};
         if (!it.value().description.isEmpty()) {
-            shortcutOptions.insert(QStringLiteral("description"), it.value().description);
+            shortcut.options.insert(QStringLiteral("description"), it.value().description);
         }
-        if (!it.value().preferred.isEmpty()) {
-            // PortableText spelled explicitly (it is also toString()'s
-            // default): the string crosses a process boundary and must stay
-            // locale/platform-independent, unlike NativeText — same
-            // convention as every other on-the-wire sequence string in this
-            // library.
-            shortcutOptions.insert(QStringLiteral("preferred_trigger"),
-                                   it.value().preferred.toString(QKeySequence::PortableText));
+        if (const QString trigger = portalTrigger(it.value().preferred); !trigger.isEmpty()) {
+            shortcut.options.insert(QStringLiteral("preferred_trigger"), trigger);
+        } else if (!it.value().preferred.isEmpty()) {
+            qCInfo(lcPhosphorShortcuts) << "Portal: the key" << it.value().preferred << "of" << it.key()
+                                        << "has no portal form, so the portal gets no preferred key";
         }
-        shortcutsArg << shortcutOptions;
-        shortcutsArg.endStructure();
+        shortcuts.append(std::move(shortcut));
     }
-    shortcutsArg.endArray();
 
     // BindShortcuts also returns a Request handle. Like CreateSession, the
     // canonical "done" signal is Response on that handle — that's where the
@@ -418,10 +535,8 @@ void PortalBackend::sendBindShortcuts()
     // the expected Request path so the unified Response dispatcher
     // (onAnyRequestResponse) can recognize the signal as ours; the
     // subscription itself is the global path-less one wired in the
-    // constructor, so no per-call connect is needed. If a prior
-    // BindShortcuts is still in-flight (m_bindRequestPath non-empty), its
-    // pending Response is discarded when we overwrite the path — the new
-    // batch supersedes the old one, matching the pre-refactor semantics.
+    // constructor, so no per-call connect is needed. No other request is open
+    // here (see flush()).
     const QString sender = sanitisedSender(QDBusConnection::sessionBus());
     const QString handleToken = freshHandleToken();
     m_bindRequestPath = requestPathFor(sender, handleToken);
@@ -431,170 +546,129 @@ void PortalBackend::sendBindShortcuts()
 
     QDBusMessage msg =
         QDBusMessage::createMethodCall(kPortalService, kPortalPath, kPortalInterface, QStringLiteral("BindShortcuts"));
-    msg.setArguments({QVariant::fromValue(QDBusObjectPath(m_sessionHandle)), QVariant::fromValue(shortcutsArg),
+    msg.setArguments({QVariant::fromValue(QDBusObjectPath(m_sessionHandle)), QVariant::fromValue(shortcuts),
                       QVariant::fromValue(QString()), QVariant::fromValue(callOptions)});
 
     QDBusPendingCall pending = QDBusConnection::sessionBus().asyncCall(msg);
 
-    // Snapshot the entries we just dispatched so (a) a failure path can
-    // restore them into m_pending for the next flush() to retry, and (b) a
-    // successful Response can promote their preferred_trigger into
-    // m_lastSentPreferred for the updateShortcut short-circuit. Store on
-    // the member rather than a lambda capture so handleBindShortcutsResponse
-    // (which runs via the unified Response dispatcher, not this watcher) can
-    // consume it. A second sendBindShortcuts supersedes any prior snapshot —
-    // the superseded Response is dropped at onAnyRequestResponse by path
-    // compare, so the snapshot is safe to overwrite.
-    m_pendingBindResponse = std::move(m_pending);
+    m_openBind = m_wanted;
     m_pending.clear();
 
-    // Capture the path this watcher belongs to. If a second sendBindShortcuts
-    // overwrites m_bindRequestPath before this lambda runs, our cleanup must
-    // not clear the SUCCESSOR's path — that would orphan its Response and
-    // hang the consumer. Compare against m_bindRequestPath before clearing,
-    // and only emit ready() if WE were the live request.
-    const QString myRequestPath = m_bindRequestPath;
     auto* watcher = new QDBusPendingCallWatcher(pending, this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, myRequestPath]() {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, predicted = m_bindRequestPath]() {
         watcher->deleteLater();
-        QDBusPendingReply<> reply = *watcher;
+        if (m_bindRequestPath != predicted) {
+            return; // the Response came first, or the portal went away
+        }
+        const QDBusPendingReply<QDBusObjectPath> reply = *watcher;
         if (!reply.isError()) {
-            // Happy path: Response will arrive via onAnyRequestResponse and
-            // emit ready() from handleBindShortcutsResponse, which also
-            // consumes m_pendingBindResponse.
+            // The Response arrives through onAnyRequestResponse, on the path
+            // that the portal chose (see onSessionCreated).
+            if (const QString actual = reply.value().path(); !actual.isEmpty()) {
+                m_bindRequestPath = actual;
+            }
             return;
         }
-
         qCWarning(lcPhosphorShortcuts) << "Portal BindShortcuts failed:" << reply.error().message();
-
-        // Superseded request: a newer sendBindShortcuts has replaced our
-        // snapshot and owns m_bindRequestPath. Don't touch shared state —
-        // the live request's own completion path will fire ready() and
-        // consume its own snapshot.
-        if (m_bindRequestPath != myRequestPath) {
-            return;
-        }
-
-        // Restore the grabs we tried to send so a subsequent flush() (or
-        // the consumer's own retry) can re-attempt. Only restore ids the
-        // consumer hasn't unregistered in the meantime — m_descriptions is
-        // the live "still wanted" set. Do NOT promote into
-        // m_lastSentPreferred: these ids never reached the portal.
-        for (auto it = m_pendingBindResponse.constBegin(); it != m_pendingBindResponse.constEnd(); ++it) {
-            if (m_descriptions.contains(it.key()) && !m_pending.contains(it.key())) {
-                m_pending.insert(it.key(), it.value());
+        // The ids did not reach the portal. They wait for the next flush().
+        for (auto it = m_openBind.constBegin(); it != m_openBind.constEnd(); ++it) {
+            if (m_wanted.contains(it.key())) {
+                m_pending.insert(it.key());
             }
         }
-        m_pendingBindResponse.clear();
-        m_bindRequestPath.clear();
-        Q_EMIT ready();
+        finishBind();
     });
 }
 
 void PortalBackend::handleBindShortcutsResponse(uint response, const QVariantMap& results)
 {
-    // Clear the path so later (duplicate / replayed) Responses on the same
-    // Request path are dropped by the unified dispatcher. Response is
-    // documented as once-per-Request, but portals differ and a replay is
-    // cheaper to defend against than to debug.
-    m_bindRequestPath.clear();
-
+    // finishBind() clears the path, so later (duplicate / replayed) Responses
+    // on the same Request path are dropped by the unified dispatcher.
     if (response != 0) {
         qCWarning(lcPhosphorShortcuts) << "Portal BindShortcuts Response: failed with response code" << response;
-        // Portal rejected the batch. Drop the snapshot without promoting
-        // any id into m_lastSentPreferred — nothing reached the compositor.
-        // We don't restore m_pending here (unlike the RPC-failure path):
-        // the portal acknowledged receipt of the call but refused the
-        // contents, and blindly re-queuing would loop. Consumers can
-        // re-bind explicitly if they want to retry.
-        m_pendingBindResponse.clear();
-        Q_EMIT ready();
+        // Portal rejected the batch. No id goes into m_lastSentPreferred —
+        // nothing reached the compositor. The ids do not wait again (unlike
+        // the RPC-failure path): the portal acknowledged receipt of the call
+        // but refused the contents, and blindly re-queuing would loop.
+        // Consumers can re-bind explicitly if they want to retry.
+        finishBind();
         return;
     }
 
-    // results contains "shortcuts" (a(sa{sv})) — the compositor-confirmed
-    // binding set including any trigger the user/compositor substituted for
-    // our preferred_trigger. We don't surface the triggers today — consumers
-    // get activation events by id and don't need to know which physical key
-    // was assigned — but the id list is captured in m_confirmedBound so
-    // unregisterShortcut can tell consumers when a release is a no-op
-    // versus when it leaves a grab dangling (spec limitation — see
-    // unregisterShortcut).
+    // "shortcuts" (a(sa{sv})) has every bound shortcut. The ids go to
+    // m_confirmedBound, so that unregisterShortcut knows a release that leaves
+    // a grab. The keys go to m_confirmedTriggers.
     const QVariant shortcutsVar = results.value(QStringLiteral("shortcuts"));
     // Ids whose trigger_description changed this Response. Collected and
     // emitted AFTER the parse loop: a synchronous triggersChanged consumer
     // that mutates backend state (unregisterShortcut) mid-iteration would
     // otherwise invalidate the maps this loop is reading.
     QStringList changedTriggerIds;
-    if (shortcutsVar.canConvert<QDBusArgument>()) {
-        QDBusArgument arg = shortcutsVar.value<QDBusArgument>();
-        arg.beginArray();
-        while (!arg.atEnd()) {
-            arg.beginStructure();
-            QString id;
-            QVariantMap opts;
-            arg >> id >> opts;
-            arg.endStructure();
-            // Filter against m_descriptions: if the id was unregisterShortcut'd
-            // between the BindShortcuts call and this Response, it's gone from
-            // m_descriptions. Reinserting into m_confirmedBound would leak a
-            // stale id that no consumer can clean up (only cosmetic — affects
-            // the "still grabbed compositor-side" log in unregisterShortcut —
-            // but cheap to avoid).
-            if (!id.isEmpty() && m_descriptions.contains(id)) {
-                m_confirmedBound.insert(id);
-                // Promote into m_lastSentPreferred using the preferred we
-                // actually sent (from the dispatch snapshot). If the id
-                // wasn't in the snapshot (Response carries ids from prior
-                // batches too — BindShortcuts is additive), leave
-                // m_lastSentPreferred unchanged: we never claimed to have
-                // refreshed it in this batch.
-                const auto snapIt = m_pendingBindResponse.constFind(id);
-                if (snapIt != m_pendingBindResponse.constEnd()) {
-                    m_lastSentPreferred.insert(id, snapIt->preferred);
+    // QtDBus does not check the type while it reads.
+    const bool valid = shortcutsVar.metaType() != QMetaType::fromType<QDBusArgument>()
+        || shortcutsVar.value<QDBusArgument>().currentSignature() == QLatin1String("a(sa{sv})");
+    const auto bound =
+        valid ? qdbus_cast<QList<detail::PortalShortcut>>(shortcutsVar) : QList<detail::PortalShortcut>{};
+    QSet<QString> described;
+    for (const auto& [id, opts] : bound) {
+        // Filter against m_wanted: if the id was unregisterShortcut'd
+        // between the BindShortcuts call and this Response, it's gone from
+        // m_wanted. Reinserting into m_confirmedBound would leak a
+        // stale id that no consumer can clean up (only cosmetic — affects
+        // the "still grabbed compositor-side" log in unregisterShortcut —
+        // but cheap to avoid).
+        if (!id.isEmpty() && m_wanted.contains(id)) {
+            m_confirmedBound.insert(id);
+            // Promote into m_lastSentPreferred using the preferred we
+            // actually sent.
+            const auto openIt = m_openBind.constFind(id);
+            if (openIt != m_openBind.constEnd()) {
+                m_lastSentPreferred.insert(id, openIt->preferred);
+            }
+            // trigger_description is the compositor's human-readable
+            // statement of the key(s) it actually assigned — the only
+            // read-back the spec offers. Capture it for
+            // currentTriggers() and notify on change so binding
+            // displays can refresh. A request carries every id, so this
+            // also picks up compositor-side rebinds between requests.
+            // An empty text says that the shortcut has no key, such as one
+            // that the user refused in the dialog of KDE.
+            std::optional<QStringList> triggers;
+            if (const auto text = opts.constFind(QStringLiteral("trigger_description")); text != opts.constEnd()) {
+                triggers = QStringList{text->toString()};
+                triggers->removeAll(QString());
+                described.insert(id);
+            }
+            if (triggers != currentTriggers(id)) {
+                if (triggers) {
+                    m_confirmedTriggers.insert(id, *triggers);
+                } else {
+                    m_confirmedTriggers.remove(id);
                 }
-                // trigger_description is the compositor's human-readable
-                // statement of the key(s) it actually assigned — the only
-                // read-back the spec offers. Capture it for
-                // currentTriggers() and notify on change so binding
-                // displays can refresh. The Response covers ids from prior
-                // batches too (BindShortcuts is additive), so this also
-                // picks up compositor-side rebinds between batches.
-                const QString trigger = opts.value(QStringLiteral("trigger_description")).toString();
-                QStringList triggers;
-                if (!trigger.isEmpty()) {
-                    triggers.append(trigger);
-                }
-                const auto prevIt = m_confirmedTriggers.constFind(id);
-                const bool unchanged =
-                    (prevIt == m_confirmedTriggers.constEnd()) ? triggers.isEmpty() : (*prevIt == triggers);
-                if (!unchanged) {
-                    if (triggers.isEmpty()) {
-                        m_confirmedTriggers.remove(id);
-                    } else {
-                        m_confirmedTriggers.insert(id, std::move(triggers));
-                    }
-                    changedTriggerIds.append(id);
-                }
+                changedTriggerIds.append(id);
             }
         }
-        arg.endArray();
     }
-    m_pendingBindResponse.clear();
+    // The answer has every shortcut, so an older key of another one is not true any more.
+    m_confirmedTriggers.removeIf([&](const auto& known) {
+        const bool gone = !described.contains(known.key());
+        if (gone) {
+            changedTriggerIds.append(known.key());
+        }
+        return gone;
+    });
     for (const QString& changedId : std::as_const(changedTriggerIds)) {
         Q_EMIT triggersChanged(changedId);
     }
     qCDebug(lcPhosphorShortcuts) << "Portal BindShortcuts Response: success, results=" << results;
-    Q_EMIT ready();
+    finishBind();
 }
 
 std::optional<QStringList> PortalBackend::currentTriggers(const QString& id) const
 {
-    // Engaged only for ids the compositor has explicitly described in a
-    // BindShortcuts Response. An id bound but never described yields
-    // nullopt ("cannot report" — caller falls back to its stored
-    // sequence); the portal has no "cleared binding" concept, so an
-    // engaged-empty result never occurs here.
+    // Engaged only for ids that the portal described in its last answer, and
+    // empty for one without a key. Without a description, the caller falls back
+    // to its stored sequence.
     const auto it = m_confirmedTriggers.constFind(id);
     if (it == m_confirmedTriggers.constEnd()) {
         return std::nullopt;
@@ -602,10 +676,13 @@ std::optional<QStringList> PortalBackend::currentTriggers(const QString& id) con
     return *it;
 }
 
-void PortalBackend::onActivated(const QDBusObjectPath& /*sessionHandle*/, const QString& shortcutId,
+void PortalBackend::onActivated(const QDBusObjectPath& sessionHandle, const QString& shortcutId,
                                 qulonglong /*timestamp*/, const QVariantMap& /*options*/)
 {
-    if (!m_descriptions.contains(shortcutId)) {
+    if (sessionHandle.path() != m_sessionHandle) {
+        return; // another session of this process
+    }
+    if (!m_wanted.contains(shortcutId)) {
         qCDebug(lcPhosphorShortcuts) << "Portal Activated for unknown id" << shortcutId;
         return;
     }
@@ -629,10 +706,9 @@ void PortalBackend::onAnyRequestResponse(uint response, const QVariantMap& resul
         handleBindShortcutsResponse(response, results);
         return;
     }
-    // Not a Request we're tracking. Dropping this is the safe default —
-    // a stale Response from a superseded BindShortcuts is the most likely
-    // cause, but even a portal that replays Responses or a different
-    // sender's Request sharing the same path prefix would end up here.
+    // Not a Request we're tracking. Dropping this is the safe default: a
+    // portal that replays Responses or a different sender's Request sharing
+    // the same path prefix ends up here.
     qCDebug(lcPhosphorShortcuts) << "Portal Response: untracked path" << path << "— dropping";
 }
 

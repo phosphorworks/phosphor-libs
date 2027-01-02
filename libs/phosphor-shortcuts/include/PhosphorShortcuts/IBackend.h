@@ -108,7 +108,7 @@ public:
      *
      * PortalBackend caveat: XDG GlobalShortcuts has no per-id release, so
      * this is a LOCAL-ONLY clear on that backend (onActivated will drop
-     * the event, but the key stays grabbed compositor-side until the
+     * the event, but the key can stay grabbed compositor-side until the
      * session closes). Consumers needing truly transient grabs on Portal
      * compositors should bind once and gate via a flag inside the
      * callback.

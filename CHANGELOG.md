@@ -389,6 +389,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-shortcuts: the portal backend gives the portal the list of the shortcuts and reads the keys in its answer.
+  QtDBus refused the type of the list. ([workspace#462](https://github.com/phosphorworks/workspace/issues/462))
+- phosphor-shortcuts: the shortcuts come back when the portal starts again or another one takes its place. The backend
+  registers the app id of the program with each portal, which refuses a program without one.
+  ([workspace#467](https://github.com/phosphorworks/workspace/issues/467))
+- phosphor-shortcuts: a shortcut that has no key in the portal says so.
+  ([workspace#462](https://github.com/phosphorworks/workspace/issues/462))
+- phosphor-shortcuts: a global shortcut of the portal reaches the program. The backend listened on the path of its
+  session, and the portal sends the signal from its own path.
+  ([workspace#452](https://github.com/phosphorworks/workspace/issues/452))
+- phosphor-shortcuts: the portal backend writes the preferred key in the form of the XDG shortcuts specification, such as
+  `LOGO+a`. The portal of KDE refused the text form of Qt and offered each shortcut with no key.
+  ([workspace#451](https://github.com/phosphorworks/workspace/issues/451))
+- phosphor-shortcuts: the portal backend keeps one request open at a time. Changes during that time go out in one request
+  when it ends. Each request carries every shortcut, because the portal of KDE forgets the ones that a request leaves
+  out. ([workspace#449](https://github.com/phosphorworks/workspace/issues/449))
 - phosphor-paths: `commonTranslationDirs()` also gives the folder `phosphor-works/translations` of each XDG data root,
   after the one beside the program. So an app finds the shared catalogs when the package of another app owns them and has
   a prefix of its own, as with Nix. ([workspace#461](https://github.com/phosphorworks/workspace/issues/461))

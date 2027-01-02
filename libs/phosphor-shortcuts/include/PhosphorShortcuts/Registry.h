@@ -167,9 +167,9 @@ public:
      * ready() fires after flushes settle, including no-op flushes where no
      * entry actually changed, so consumers can gate UI on "any flush has
      * settled" without per-entry bookkeeping. Do NOT assume a 1:1
-     * flush→ready count: during asynchronous backend bring-up
-     * (PortalBackend before its session handle lands) multiple queued
-     * flushes coalesce into a single ready(). If you need "only fire when
+     * flush→ready count: while the backend waits for an answer
+     * (PortalBackend before its session handle lands, and during each
+     * request) multiple flushes coalesce into a single ready(). If you need "only fire when
      * something actually changed", track that on the caller side.
      */
     void flush();

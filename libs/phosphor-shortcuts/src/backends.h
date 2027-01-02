@@ -45,7 +45,8 @@ public:
     }
 
 private Q_SLOTS:
-    void onSessionCreated(QDBusPendingCallWatcher* watcher);
+    // The portal left the bus, came back, or another one took its name.
+    void onPortalOwnerChanged(const QString& service, const QString& oldOwner, const QString& newOwner);
     // Unified dispatcher for every org.freedesktop.portal.Request::Response
     // signal from the portal service, regardless of Request path. The trailing
     // QDBusMessage carries the signal path, which tells us whether this
@@ -60,27 +61,35 @@ private Q_SLOTS:
                      const QVariantMap& options);
 
 private:
-    struct Pending
+    struct Wanted
     {
         QKeySequence preferred;
         QString description;
+        bool operator==(const Wanted&) const = default;
     };
 
-    void createSession();
+    // Registers the app id of the program with the portal, and then asks for the
+    // session. AGAIN: the portal ended during the last registration.
+    void createSession(bool again = false);
+    void sendCreateSession(const QString& handleToken);
+    void onSessionCreated(QDBusPendingCallWatcher* watcher);
     void sendBindShortcuts();
+    // Marks an id for the next request, unless the open one carries its values.
+    void queue(const QString& id);
+    // The open request ended. Sends the one that waited for it, or emits ready().
+    void finishBind();
     // Called from onAnyRequestResponse once the Response has been identified
     // as belonging to the CreateSession / BindShortcuts request by path.
     void handleCreateSessionResponse(uint response, const QVariantMap& results);
     void handleBindShortcutsResponse(uint response, const QVariantMap& results);
 
-    QString m_sessionToken; // used for session_handle_token — derived from applicationName()
     QString m_sessionHandle; // populated once Request::Response delivers session_handle
-    // Request paths we're currently expecting Response on. Cleared the moment
-    // the matching Response arrives OR the request fails, so later Responses
-    // can't re-enter the same handler and the unified slot knows when to drop
-    // unknown-path signals.
+    // Request paths we're currently expecting Response on. Empty when no such
+    // request is open, so the unified slot knows when to drop unknown-path
+    // signals.
     QString m_createRequestPath;
     QString m_bindRequestPath;
+    // flush() came while the session or a request was still open.
     bool m_flushRequested = false;
     // Latched true if CreateSession failed. flush() then keeps emitting
     // ready() synchronously (with a warning) so consumers don't hang waiting
@@ -88,13 +97,14 @@ private:
     // something is wrong from the logs.
     bool m_sessionFailed = false;
 
-    // Pending set = shortcuts that still need BindShortcuts sent to the portal.
-    // On each flush() we send everything in pending and clear; subsequent
-    // register/update calls re-populate it.
-    QHash<QString, Pending> m_pending;
+    // Every id that the consumer holds, with the values it wants. A request
+    // always carries all of them: xdg-desktop-portal-kde forgets each shortcut
+    // that a later request leaves out.
+    QHash<QString, Wanted> m_wanted;
 
-    // Full table of known ids + descriptions, kept for bookkeeping + logs.
-    QHash<QString, QString> m_descriptions;
+    // Ids whose values the portal does not have yet. flush() sends a request
+    // when there is one.
+    QSet<QString> m_pending;
 
     // Ids the compositor has confirmed bound (BindShortcuts Response success).
     // Used by unregisterShortcut to distinguish "never reached the compositor"
@@ -103,18 +113,15 @@ private:
     // until session close — see unregisterShortcut for the full rationale).
     QSet<QString> m_confirmedBound;
 
-    // Snapshot of m_pending captured right before the most recent
-    // sendBindShortcuts dispatch. Consumed by handleBindShortcutsResponse on
-    // a successful Response to promote ids into m_lastSentPreferred; cleared
-    // on RPC failure (no promotion). Superseded responses never reach this
-    // field because onAnyRequestResponse drops them by path compare.
-    QHash<QString, Pending> m_pendingBindResponse;
+    // What the open BindShortcuts request carries. Its Response moves the ids
+    // into m_lastSentPreferred. Empty while no request is open.
+    QHash<QString, Wanted> m_openBind;
 
     // Per-id trigger_description strings from the most recent successful
     // BindShortcuts Response — the compositor's own human-readable statement
     // of what the user actually presses. This is the only read-back the XDG
     // spec offers (no structured key sequences). Absent for ids the
-    // compositor never described.
+    // compositor never described, and empty for one without a key.
     QHash<QString, QStringList> m_confirmedTriggers;
 
     // Per-id preferred_trigger that the compositor has successfully
