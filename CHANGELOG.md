@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 - phosphor-shortcuts: `IBackend::takenKey()` gives the key of a shortcut that another program gets. KGlobalAccel reports
   no such conflict by itself. ([workspace#469](https://github.com/phosphorworks/workspace/issues/469))
+- `phosphor-rendering`: `DrawViewport::fromTopLeftRect()` gives the viewport and the scissor of a rect in an output.
 - phosphor-control: `ModuleHost::setModulesPage()` names the page of the host that lists its modules, and the text of the
   button that opens it. The card of a section whose module did not load has this button when that module has no page of
   its own. The entries of a slot and its models have the text as `modulePageAction`.
@@ -391,6 +392,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- `phosphor-rendering`: a shader item stays inside a parent that clips to an upright rectangle, for example a view that
+  scrolls. Before, it painted over the items around that parent.
 - phosphor-shortcuts: the portal backend gives the portal the list of the shortcuts and reads the keys in its answer.
   QtDBus refused the type of the list. ([workspace#462](https://github.com/phosphorworks/workspace/issues/462))
 - phosphor-shortcuts: the shortcuts come back when the portal starts again or another one takes its place. The backend
