@@ -54,6 +54,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-control: add `SettingsReorderList`, `SettingsShortcutField` and `AccessibleExpansion` to the settings page
   kit. They come from the settings pages of phosphor-engine-libs. `SettingsShortcutField` also works without an object
   that knows the other shortcuts. ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
+- phosphor-control: add the signal `ApplicationController::currentPageRequested()`. It tells that the user opened the
+  page that is already current, for example with a search result.
+  ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 - phosphor-control: add `ModuleContext::moduleIds()`. A page can leave out a setting that another module shows.
   ([workspace#28](https://github.com/phosphorworks/workspace/issues/28))
 - phosphor-paths: add `appConfigDirFor()`, the writable config directory of another app. A settings module that runs in

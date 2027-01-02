@@ -149,6 +149,9 @@ void ApplicationController::setCurrentPageId(const QString& requestedId)
     // hook below runs arbitrary code that may change them.
     const QString id = requestedId;
     if (m_currentPageId == id) {
+        if (!id.isEmpty()) {
+            Q_EMIT currentPageRequested();
+        }
         return;
     }
     if (!id.isEmpty() && !m_registry->hasPage(id)) {
