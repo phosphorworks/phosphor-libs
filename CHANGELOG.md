@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-shortcuts: `IBackend::takenKey()` gives the key of a shortcut that another program gets. KGlobalAccel reports
+  no such conflict by itself. ([workspace#469](https://github.com/phosphorworks/workspace/issues/469))
 - phosphor-control: `ModuleHost::setModulesPage()` names the page of the host that lists its modules, and the text of the
   button that opens it. The card of a section whose module did not load has this button when that module has no page of
   its own. The entries of a slot and its models have the text as `modulePageAction`.

@@ -71,6 +71,10 @@ phosphorshortcuts_add_test(test_globalshortcutblock)
 # The isolation is kept anyway so an un-opted run can never touch the real
 # bus by accident.
 phosphorshortcuts_add_test(test_kglobalaccel_backend)
+if(_phosphorshortcuts_have_kglobalaccel)
+    # takenKey() against a stand-in org.kde.kglobalaccel on the private bus.
+    phosphorshortcuts_add_test(test_kglobalaccel_takenkey)
+endif()
 phosphorshortcuts_add_test(test_shortcuts_dod)
 target_link_libraries(test_shortcuts_dod PRIVATE ${CMAKE_DL_LIBS})
 phosphorshortcuts_add_test(test_shortcuts_benchmark)
