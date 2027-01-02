@@ -26,6 +26,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-rendering: a shader item that covers only a part of a layer draws in its place. Before, it drew at its
+  position in the window, which often is outside the layer, so nothing was visible.
+  The node also draws the size that its item had at the sync, not a size that changes during the frame.
+  ([workspace#464](https://github.com/phosphorworks/workspace/issues/464))
 - phosphor-wayland: a read of `ClipboardDevice` fails when the system gives the program no more files. Before, it could
   end the connection to the compositor, and Qt then ended the program.
   ([workspace#287](https://github.com/phosphorworks/workspace/issues/287))

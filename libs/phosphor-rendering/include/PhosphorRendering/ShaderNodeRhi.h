@@ -7,6 +7,7 @@
 #include <PhosphorRendering/ShaderPass.h>
 #include <PhosphorRendering/phosphorrendering_export.h>
 
+#include <QMatrix4x4>
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickItem>
@@ -67,6 +68,21 @@ public:
     void releaseResources() override;
     void preprocess() override;
 
+    /**
+     * @brief The rectangle that an item covers in its render target.
+     *
+     * @param itemToNdc The projection matrix times the matrix of the node.
+     * @param itemSize The size of the item in its own coordinates.
+     * @param targetSize The size of the render target in pixels.
+     * @param yUpInNdc QRhi::isYUpInNDC() of the target.
+     * @return The rectangle in target pixels from the top left corner, as
+     *         ShaderPass::render() takes it. The edges are on a grid of 1/256
+     *         pixel, so that the rounding of the float matrices does not move
+     *         an edge at half a pixel to the other side.
+     */
+    static QRectF rectInTarget(const QMatrix4x4& itemToNdc, const QSizeF& itemSize, const QSize& targetSize,
+                               bool yUpInNdc);
+
     // ── Uniform Extension ──────────────────────────────────────────────
     void setUniformExtension(std::shared_ptr<PhosphorShaders::IUniformExtension> extension);
     std::shared_ptr<PhosphorShaders::IUniformExtension> uniformExtension() const
@@ -105,6 +121,9 @@ public:
     bool removeExtraBinding(int binding);
 
     // ── Geometry ───────────────────────────────────────────────────────
+    /// The size of the item at the sync. The node draws this size, because the
+    /// item itself can change while the render thread draws.
+    void setItemSize(const QSizeF& size);
     void setGridSubdivisions(int subdivisions);
     static constexpr int kMaxGridSubdivisions = ShaderPass::kMaxGridSubdivisions;
 
@@ -171,6 +190,10 @@ protected:
     QRhi* safeRhi() const;
     void retractLiveness() noexcept;
     void requestAnotherFrame() const;
+
+    /// The rectangle that render() draws into, in pixels of the current render
+    /// target. Empty outside a frame and for an item that is gone.
+    QRectF drawRect() const;
 
 private:
     QQuickItem* m_item = nullptr;

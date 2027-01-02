@@ -4,7 +4,8 @@
 #include "internal.h"
 
 #include <QQuickWindow>
-#include <QtMath>
+
+#include <cmath>
 
 namespace PhosphorRendering {
 
@@ -92,8 +93,6 @@ QRectF ShaderNodeRhi::rect() const
 void ShaderNodeRhi::prepare()
 {
     QRhi* rhi = nullptr;
-    qreal itemWidth = 0.0;
-    qreal itemHeight = 0.0;
     {
         std::lock_guard<std::mutex> guard(m_itemMutex);
         if (!m_itemValid.load(std::memory_order_acquire) || !m_item || !m_item->window()) {
@@ -103,11 +102,7 @@ void ShaderNodeRhi::prepare()
         }
         QQuickWindow* win = m_item->window();
         rhi = win->rhi();
-        itemWidth = m_item->width();
-        itemHeight = m_item->height();
     }
-    m_cachedWidth.store(static_cast<float>(itemWidth), std::memory_order_release);
-    m_cachedHeight.store(static_cast<float>(itemHeight), std::memory_order_release);
     if (!rhi) {
         qCDebug(lcShaderNode) << "prepare(): bail, rhi is null";
         return;
@@ -128,7 +123,37 @@ void ShaderNodeRhi::prepare()
         m_pass.setSourceTextureOverride(false);
     }
 
-    m_pass.prepare(rhi, cb, rt, QRectF(0, 0, itemWidth, itemHeight), static_cast<float>(inheritedOpacity()));
+    m_pass.prepare(rhi, cb, rt, rect(), static_cast<float>(inheritedOpacity()));
+}
+
+QRectF ShaderNodeRhi::rectInTarget(const QMatrix4x4& itemToNdc, const QSizeF& itemSize, const QSize& targetSize,
+                                   bool yUpInNdc)
+{
+    const QRectF ndc = itemToNdc.mapRect(QRectF(QPointF(0, 0), itemSize));
+    const qreal halfWidth = targetSize.width() / 2.0;
+    const qreal halfHeight = targetSize.height() / 2.0;
+    const qreal top = yUpInNdc ? 1.0 - ndc.bottom() : 1.0 + ndc.top();
+    const qreal bottom = yUpInNdc ? 1.0 - ndc.top() : 1.0 + ndc.bottom();
+    const auto snap = [](qreal edge) {
+        constexpr qreal kStepsPerPixel = 256.0;
+        return std::round(edge * kStepsPerPixel) / kStepsPerPixel;
+    };
+    return QRectF(QPointF(snap((1.0 + ndc.left()) * halfWidth), snap(top * halfHeight)),
+                  QPointF(snap((1.0 + ndc.right()) * halfWidth), snap(bottom * halfHeight)));
+}
+
+QRectF ShaderNodeRhi::drawRect() const
+{
+    const QRhiRenderTarget* const rt = renderTarget();
+    const QMatrix4x4* const projection = projectionMatrix();
+    const QMatrix4x4* const modelView = matrix();
+    const QSizeF itemSize = rect().size();
+    if (!rt || !projection || !modelView || itemSize.isEmpty()) {
+        return {};
+    }
+    // The target is the window or a layer, and the item can cover a part of
+    // either. Only the matrices of the scene graph know where that part is.
+    return rectInTarget(*projection * *modelView, itemSize, rt->pixelSize(), rt->rhi()->isYUpInNDC());
 }
 
 void ShaderNodeRhi::render(const RenderState* state)
@@ -137,49 +162,7 @@ void ShaderNodeRhi::render(const RenderState* state)
     if (!m_pass.isReadyToRender()) {
         return;
     }
-    QRhiCommandBuffer* cb = commandBuffer();
-    QRhiRenderTarget* rt = renderTarget();
-    if (!cb || !rt) {
-        return;
-    }
-
-    const QSize outputSize = rt->pixelSize();
-    bool offScreen = false;
-    bool isLayerFbo = false;
-    QRect layerRect;
-    QRectF directRectPx;
-    {
-        std::lock_guard<std::mutex> guard(m_itemMutex);
-        if (!m_itemValid.load(std::memory_order_acquire) || !m_item || !m_item->window() || m_item->width() <= 0
-            || m_item->height() <= 0) {
-            offScreen = true;
-        } else {
-            QQuickWindow* win = m_item->window();
-            const qreal dpr = win->devicePixelRatio();
-            const int itemPxW = qRound(m_item->width() * dpr);
-            const int itemPxH = qRound(m_item->height() * dpr);
-            const int isLayerTolerance = qCeil(dpr) + 1;
-            isLayerFbo = qAbs(outputSize.width() - itemPxW) <= isLayerTolerance
-                && qAbs(outputSize.height() - itemPxH) <= isLayerTolerance;
-            if (isLayerFbo) {
-                layerRect = QRect(0, 0, itemPxW, itemPxH);
-            } else {
-                const QRectF mapped =
-                    m_item->mapRectToItem(win->contentItem(), QRectF(0, 0, m_item->width(), m_item->height()));
-                directRectPx = QRectF(QPointF(mapped.left() * dpr, mapped.top() * dpr),
-                                      QPointF(mapped.right() * dpr, mapped.bottom() * dpr));
-            }
-        }
-    }
-    if (offScreen) {
-        return;
-    }
-
-    if (isLayerFbo) {
-        m_pass.render(cb, rt, DrawViewport{layerRect, layerRect});
-    } else {
-        m_pass.render(cb, rt, directRectPx);
-    }
+    m_pass.render(commandBuffer(), renderTarget(), drawRect());
 }
 
 void ShaderNodeRhi::releaseResources()
@@ -193,6 +176,12 @@ void ShaderNodeRhi::releaseResources()
 void ShaderNodeRhi::setUniformExtension(std::shared_ptr<PhosphorShaders::IUniformExtension> extension)
 {
     m_pass.setUniformExtension(std::move(extension));
+}
+
+void ShaderNodeRhi::setItemSize(const QSizeF& size)
+{
+    m_cachedWidth.store(static_cast<float>(size.width()), std::memory_order_release);
+    m_cachedHeight.store(static_cast<float>(size.height()), std::memory_order_release);
 }
 
 void ShaderNodeRhi::setTime(double time)
