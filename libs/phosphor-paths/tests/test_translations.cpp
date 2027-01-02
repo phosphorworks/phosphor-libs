@@ -18,6 +18,7 @@
 #include <QtGlobal>
 
 #include <memory>
+#include <optional>
 
 namespace {
 
@@ -47,6 +48,38 @@ QStringList installedCatalogs()
     }
     return files;
 }
+
+/// Sets or removes a variable of the environment, and puts the old state back at the end.
+class ScopedEnv
+{
+public:
+    ScopedEnv(const char* name, const std::optional<QByteArray>& value)
+        : m_name(name)
+    {
+        if (qEnvironmentVariableIsSet(name)) {
+            m_old = qgetenv(name);
+        }
+        set(value);
+    }
+    ~ScopedEnv()
+    {
+        set(m_old);
+    }
+    Q_DISABLE_COPY_MOVE(ScopedEnv)
+
+private:
+    void set(const std::optional<QByteArray>& value)
+    {
+        if (value) {
+            qputenv(m_name, *value);
+        } else {
+            qunsetenv(m_name);
+        }
+    }
+
+    const char* m_name;
+    std::optional<QByteArray> m_old;
+};
 
 } // namespace
 
@@ -80,8 +113,59 @@ private Q_SLOTS:
         QCOMPARE(PhosphorPaths::appTranslationDirs(),
                  (QStringList{programDir + QStringLiteral("/../share/phosphor-works/example-app/translations"),
                               programDir + QStringLiteral("/.."), programDir + QStringLiteral("/../translations")}));
+        QCOMPARE(PhosphorPaths::commonTranslationDirs().value(0),
+                 programDir + QStringLiteral("/../share/phosphor-works/translations"));
+    }
+
+    /// The package of another app can own the shared catalogs, and its prefix can be another one, as with Nix.
+    void theCommonDirectoriesAreAlsoInEachDataFolder()
+    {
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        const ScopedEnv dataHome("XDG_DATA_HOME", home.path().toUtf8());
+        const ScopedEnv dataDirs("XDG_DATA_DIRS", "/first/share:/second/share");
         QCOMPARE(PhosphorPaths::commonTranslationDirs(),
-                 QStringList{programDir + QStringLiteral("/../share/phosphor-works/translations")});
+                 (QStringList{QCoreApplication::applicationDirPath()
+                                  + QStringLiteral("/../share/phosphor-works/translations"),
+                              home.filePath(QStringLiteral("phosphor-works/translations")),
+                              QStringLiteral("/first/share/phosphor-works/translations"),
+                              QStringLiteral("/second/share/phosphor-works/translations")}));
+    }
+
+    void withNoDataFoldersTheStandardOnesApply_data()
+    {
+        QTest::addColumn<bool>("isSet");
+        QTest::newRow("not set") << false;
+        QTest::newRow("empty") << true;
+    }
+
+    void withNoDataFoldersTheStandardOnesApply()
+    {
+        QFETCH(bool, isSet);
+        const ScopedEnv dataDirs("XDG_DATA_DIRS", isSet ? std::optional(QByteArray("")) : std::nullopt);
+        const QStringList dirs = PhosphorPaths::commonTranslationDirs();
+        QCOMPARE(dirs.size(), 4);
+        QCOMPARE(dirs.sliced(2),
+                 (QStringList{QStringLiteral("/usr/local/share/phosphor-works/translations"),
+                              QStringLiteral("/usr/share/phosphor-works/translations")}));
+    }
+
+    void aCommonCatalogLoadsFromTheSecondDataFolder()
+    {
+        QTemporaryDir home;
+        QTemporaryDir first;
+        QTemporaryDir second;
+        QVERIFY(home.isValid() && first.isValid() && second.isValid());
+        const ScopedEnv dataHome("XDG_DATA_HOME", home.path().toUtf8());
+        const ScopedEnv dataDirs("XDG_DATA_DIRS", (first.path() + QLatin1Char(':') + second.path()).toUtf8());
+        const QString subdir = PhosphorPaths::commonDataSubdir(QStringLiteral("translations"));
+        QVERIFY(QDir(first.path()).mkpath(subdir) && QDir(second.path()).mkpath(subdir));
+        const QString name = QStringLiteral("phosphor-paths-test-%1-shared").arg(QCoreApplication::applicationPid());
+        const QString file = QDir(second.filePath(subdir)).filePath(name + QStringLiteral("_de.qm"));
+        QVERIFY(writeCatalog(file));
+
+        PhosphorPaths::loadTranslations(QCoreApplication::instance(), {}, {name});
+        QCOMPARE(installedCatalogs(), QStringList{QFileInfo(file).canonicalFilePath()});
     }
 
     void theFirstDirectoryWithTheCatalogWins()

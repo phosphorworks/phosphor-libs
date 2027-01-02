@@ -389,6 +389,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-paths: `commonTranslationDirs()` also gives the folder `phosphor-works/translations` of each XDG data root,
+  after the one beside the program. So an app finds the shared catalogs when the package of another app owns them and has
+  a prefix of its own, as with Nix. ([workspace#461](https://github.com/phosphorworks/workspace/issues/461))
 - phosphor-control: a page that a module puts in a category while the app runs goes before the page of a refused module,
   as after a restart. ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
 - phosphor-wayland: a second `setSelection()` of a `ClipboardDevice` replaces the first one with no empty clipboard
