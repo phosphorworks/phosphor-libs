@@ -7,6 +7,7 @@
 
 #include <QDateTime>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 #include <QStringView>
@@ -61,11 +62,16 @@ struct PHOSPHORCONFIG_EXPORT HostDescriptor
     /// Each entry matches `[a-z0-9][a-z0-9._-]*`. parse() refuses invalid or
     /// duplicate entries.
     QStringList capabilities = {};
+    /// The product names of other programs that belong to the host, such as
+    /// `layout-editor`. A settings page shows such a name in the place of a
+    /// general one. A key matches `[a-z0-9][a-z0-9-]*`, and a name is not
+    /// empty. The JSON key is `ProgramNames`, an object of strings.
+    QMap<QString, QString> programNames = {};
 
     /// Parse @p json. Returns nullopt and sets @p error when a field is
-    /// missing or invalid. `Desktops`, `ConfigVersion` and `Capabilities`
-    /// may be left out, and a key that is not one of the descriptor's is
-    /// ignored.
+    /// missing or invalid. `Desktops`, `ConfigVersion`, `Capabilities`
+    /// and `ProgramNames` may be left out, and a key that is not one of the
+    /// descriptor's is ignored.
     [[nodiscard]] static std::optional<HostDescriptor> parse(const QJsonObject& json, QString* error);
 
     /// True when @p capability is listed in capabilities (exact match).

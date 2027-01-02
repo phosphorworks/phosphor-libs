@@ -217,6 +217,24 @@ std::optional<HostDescriptor> HostDescriptor::parse(const QJsonObject& json, QSt
             descriptor.capabilities.append(token);
         }
     }
+    if (json.contains(QLatin1String("ProgramNames"))) {
+        const QJsonValue names = json.value(QLatin1String("ProgramNames"));
+        if (!names.isObject()) {
+            return fail(QStringLiteral("\"ProgramNames\" must be an object of strings"));
+        }
+        const QJsonObject object = names.toObject();
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            if (!idPattern().match(it.key()).hasMatch()) {
+                return fail(QStringLiteral("\"ProgramNames\" keys must match [a-z0-9][a-z0-9-]*"));
+            }
+            const QString name = it.value().toString();
+            if (name.trimmed().isEmpty() || hasControlCharacter(name)) {
+                return fail(
+                    QStringLiteral("\"ProgramNames\" values must be non-empty strings with no control character"));
+            }
+            descriptor.programNames.insert(it.key(), name);
+        }
+    }
     return descriptor;
 }
 

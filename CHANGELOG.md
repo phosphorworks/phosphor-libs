@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-config: `HostDescriptor::programNames` gives the names of other programs that belong to a host, from the
+  object `ProgramNames` of its descriptor. A settings page can then show the name of the layout editor of the host. The
+  new field changes the size of the struct. Programs that use the library need a rebuild.
+  ([workspace#476](https://github.com/phosphorworks/workspace/issues/476))
 - phosphor-shortcuts: `IBackend::takenKey()` gives the key of a shortcut that another program gets. KGlobalAccel reports
   no such conflict by itself. ([workspace#469](https://github.com/phosphorworks/workspace/issues/469))
 - `phosphor-rendering`: `DrawViewport::fromTopLeftRect()` gives the viewport and the scissor of a rect in an output.

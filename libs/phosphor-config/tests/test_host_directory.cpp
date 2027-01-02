@@ -167,6 +167,54 @@ private Q_SLOTS:
         QVERIFY(!(other == *parsed));
     }
 
+    void parsesProgramNames()
+    {
+        QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "sample", "Name": "Sample",
+            "SocketRole": "phosphor-placement", "Backend": "json", "ConfigPath": "$HOME/x.json" })")
+                               .object();
+        QString error;
+        std::optional<HostDescriptor> parsed = HostDescriptor::parse(json, &error);
+        QVERIFY2(parsed, qPrintable(error));
+        QVERIFY(parsed->programNames.isEmpty());
+
+        json.insert(QStringLiteral("ProgramNames"),
+                    QJsonObject{{QStringLiteral("layout-editor"), QStringLiteral("Sample Editor")}});
+        parsed = HostDescriptor::parse(json, &error);
+        QVERIFY2(parsed, qPrintable(error));
+        QCOMPARE(parsed->programNames.value(QStringLiteral("layout-editor")), QStringLiteral("Sample Editor"));
+        QVERIFY(parsed->programNames.value(QStringLiteral("other")).isEmpty());
+
+        HostDescriptor other = *parsed;
+        other.programNames.clear();
+        QVERIFY(!(other == *parsed));
+    }
+
+    void refusesInvalidProgramNames_data()
+    {
+        QTest::addColumn<QJsonValue>("names");
+        QTest::newRow("a string") << QJsonValue(QStringLiteral("Sample Editor"));
+        QTest::newRow("an array") << QJsonValue(QJsonArray{QStringLiteral("Sample Editor")});
+        QTest::newRow("a bad key") << QJsonValue(
+            QJsonObject{{QStringLiteral("Layout Editor"), QStringLiteral("Sample Editor")}});
+        QTest::newRow("a number") << QJsonValue(QJsonObject{{QStringLiteral("layout-editor"), 1}});
+        QTest::newRow("an empty name") << QJsonValue(
+            QJsonObject{{QStringLiteral("layout-editor"), QStringLiteral(" ")}});
+        QTest::newRow("a line break") << QJsonValue(
+            QJsonObject{{QStringLiteral("layout-editor"), QStringLiteral("Sample\nEditor")}});
+    }
+
+    void refusesInvalidProgramNames()
+    {
+        QFETCH(QJsonValue, names);
+        QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "sample", "Name": "Sample",
+            "SocketRole": "phosphor-placement", "Backend": "json", "ConfigPath": "$HOME/x.json" })")
+                               .object();
+        json.insert(QStringLiteral("ProgramNames"), names);
+        QString error;
+        QVERIFY(!HostDescriptor::parse(json, &error));
+        QVERIFY2(error.contains(QLatin1String("ProgramNames")), qPrintable(error));
+    }
+
     void parsesConfigVersion()
     {
         QJsonObject json = QJsonDocument::fromJson(R"({ "Id": "sample", "Name": "Sample",
