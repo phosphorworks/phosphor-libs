@@ -307,6 +307,26 @@ public:
         return std::nullopt;
     }
 
+    /**
+     * The key of a registered id that does nothing for it, because another program gets each press. An id with several
+     * keys gives a key only when none of them works, and then one of them.
+     *
+     * nullopt says that a key works, that the id has no key, or that the backend cannot tell. It is not a promise that
+     * the key works. The default is nullopt: a portal does not say who has a key.
+     *
+     * KGlobalAccel gives a key to the active action that was registered first, also in an earlier session. It does not
+     * matter which action got the key first, and no conflict is reported. The service tells only if a program is
+     * active, not if one action is. So the answer can be wrong when an active program has an old action that it does
+     * not use now, such as a KWin script that is off. A program that gets a press knows better than this answer.
+     *
+     * This call blocks for a few local round trips.
+     */
+    virtual std::optional<QKeySequence> takenKey(const QString& id) const
+    {
+        Q_UNUSED(id);
+        return std::nullopt;
+    }
+
 Q_SIGNALS:
     /**
      * Emitted when the backend observes the user triggering a registered

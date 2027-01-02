@@ -11,6 +11,7 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusMetaType>
+#include <QDBusObjectPath>
 #include <QDBusPendingCall>
 #include <QHash>
 
@@ -105,6 +106,68 @@ QDBusMessage kglobalaccelCall(const QString& method)
 QString ownComponent()
 {
     return QCoreApplication::applicationName();
+}
+
+/// Registered once per process, not once per call: qDBusRegisterMetaType is
+/// idempotent but takes a lock and hashes the type on every invocation, and
+/// setForeignShortcuts runs per action during a walk.
+void registerWireTypes()
+{
+    static const bool registered = [] {
+        qDBusRegisterMetaType<detail::DBusKeySequence>();
+        qDBusRegisterMetaType<QList<detail::DBusKeySequence>>();
+        return true;
+    }();
+    Q_UNUSED(registered);
+}
+
+detail::DBusKeySequence wireSequence(const QKeySequence& sequence)
+{
+    detail::DBusKeySequence wire;
+    wire.keys.reserve(qMax(1, sequence.count()));
+    for (int i = 0; i < sequence.count(); ++i) {
+        wire.keys.append(sequence[i].toCombined());
+    }
+    return wire;
+}
+
+/// The first argument of the answer to @p call. Invalid when the service gives an error, no answer or no argument.
+QVariant answerTo(const QDBusMessage& call)
+{
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, kRawCallTimeoutMs);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
+        qCDebug(lcPhosphorShortcuts) << call.member() << "gave no answer:" << reply.errorMessage();
+        return {};
+    }
+    return reply.arguments().constFirst();
+}
+
+/// The component that gets the presses of @p sequence, as far as the order of registration tells. Empty when no action
+/// has the key or the service does not say.
+QString firstComponentWith(const QKeySequence& sequence)
+{
+    // globalShortcutsByKey also lists the actions with a key, but not in the order that decides. actionList gives the
+    // action with the lowest serial number, and a press goes to the active action with the lowest one.
+    registerWireTypes();
+    QDBusMessage call = kglobalaccelCall(QStringLiteral("actionList"));
+    call << QVariant::fromValue(wireSequence(sequence));
+    const QVariant answer = answerTo(call);
+    return answer.typeId() == QMetaType::QStringList ? answer.toStringList().value(0) : QString();
+}
+
+/// If @p component has an action that a running program holds.
+bool isActiveComponent(const QString& component)
+{
+    QDBusMessage find = kglobalaccelCall(QStringLiteral("getComponent"));
+    find << component;
+    const QString path = answerTo(find).value<QDBusObjectPath>().path();
+    if (path.isEmpty()) {
+        return false;
+    }
+    QDBusMessage ask = QDBusMessage::createMethodCall(
+        kKGlobalAccelService, path, QStringLiteral("org.kde.kglobalaccel.Component"), QStringLiteral("isActive"));
+    ask.setAutoStartService(false);
+    return answerTo(ask).toBool();
 }
 
 } // namespace
@@ -594,15 +657,7 @@ bool KGlobalAccelBackend::setForeignShortcuts(const QString& componentName, cons
     // That covers the common slow case, a teardown at logout after the
     // compositor hosting kglobalacceld has gone.
     const QStringList actionId{componentName, actionName, QString(), QString()};
-    // Registered once per process, not once per call: qDBusRegisterMetaType is
-    // idempotent but takes a lock and hashes the type on every invocation, and
-    // this runs per action during a walk.
-    static const bool wireTypesRegistered = [] {
-        qDBusRegisterMetaType<detail::DBusKeySequence>();
-        qDBusRegisterMetaType<QList<detail::DBusKeySequence>>();
-        return true;
-    }();
-    Q_UNUSED(wireTypesRegistered);
+    registerWireTypes();
     QList<detail::DBusKeySequence> wire;
     wire.reserve(qMax<qsizetype>(1, sequences.size()));
     if (sequences.isEmpty()) {
@@ -612,11 +667,7 @@ bool KGlobalAccelBackend::setForeignShortcuts(const QString& componentName, cons
         wire.append(std::move(unbound));
     } else {
         for (const QKeySequence& sequence : sequences) {
-            detail::DBusKeySequence seq;
-            seq.keys.reserve(qMax(1, sequence.count()));
-            for (int i = 0; i < sequence.count(); ++i) {
-                seq.keys.append(sequence[i].toCombined());
-            }
+            detail::DBusKeySequence seq = wireSequence(sequence);
             if (seq.keys.isEmpty()) {
                 seq.keys.append(0);
             }
@@ -690,6 +741,29 @@ std::optional<QList<QKeySequence>> KGlobalAccelBackend::foreignShortcuts(const Q
     }
     arg.endArray();
     return sequences;
+}
+
+std::optional<QKeySequence> KGlobalAccelBackend::takenKey(const QString& id) const
+{
+    const auto it = m_impl->entries.constFind(id);
+    if (it == m_impl->entries.constEnd() || !it->action) {
+        return std::nullopt;
+    }
+    std::optional<QKeySequence> taken;
+    const QList<QKeySequence> sequences = KGlobalAccel::self()->shortcut(it->action);
+    for (const QKeySequence& sequence : sequences) {
+        if (sequence.isEmpty()) {
+            continue;
+        }
+        const QString component = firstComponentWith(sequence);
+        if (component.isEmpty() || component == ownComponent() || !isActiveComponent(component)) {
+            return std::nullopt;
+        }
+        if (!taken) {
+            taken = sequence;
+        }
+    }
+    return taken;
 }
 
 } // namespace PhosphorShortcuts

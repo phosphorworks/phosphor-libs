@@ -160,6 +160,7 @@ public:
                              const QList<QKeySequence>& sequences) override;
     std::optional<QList<QKeySequence>> foreignShortcuts(const QString& componentName,
                                                         const QString& actionName) const override;
+    std::optional<QKeySequence> takenKey(const QString& id) const override;
 
 private:
     // QAction ownership is an implementation detail of this backend —
