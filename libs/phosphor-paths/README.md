@@ -36,7 +36,7 @@ It depends on Qt6::Core only.
 | `appDataSubdirFor(app)`, `appStateDirFor(app)`, `appConfigDirFor(app)` | `SuiteDirectories.h` | The data folder of another app relative to the data roots, and its writable state and config directories. Empty if `isValidDirectoryName()` refuses the name |
 | `appPackagesSubdir()`, `appPackagesDir()` | `SuiteDirectories.h` | The package library of the app: `phosphor-works/<app>/packages` relative to the data roots, and its writable directory |
 | `appPackagesLockFile()` | `SuiteDirectories.h` | `packages.lock.json` beside the config of the app, which the package installer writes |
-| `appTranslationDirs()`, `commonTranslationDirs()` | `Translations.h` | The directories of the app's own Qt translation catalogs (installed in `share/phosphor-works/<app>/translations`, or in a build tree) and of the suite's shared ones (`share/phosphor-works/translations`), relative to the program's directory |
+| `appTranslationDirs()`, `commonTranslationDirs()` | `Translations.h` | The directories of the app's own Qt translation catalogs (installed in `share/phosphor-works/<app>/translations`, or in a build tree) and of the suite's shared ones (`share/phosphor-works/translations`), relative to the program's directory. The shared ones are also in each XDG data root |
 | `installTranslationCatalog(app, name, dirs)` | `Translations.h` | Installs the catalog `<name>_<locale>.qm` of the current locale from the first directory that has it, as a child of the application object |
 | `loadTranslations(app, appCatalogs, commonCatalogs)` | `Translations.h` | Installs the app's catalogs, then the shared ones. Call it for each application object |
 | `applyQmlRuntimeFixes()` | `QmlRuntime.h` | Turns off the incremental garbage collector of the QML engine below Qt 6.12.2 (QTBUG-152364), unless the user set `QV4_GC_TIMELIMIT`. Call it in `main()` before the first QML engine |
@@ -64,8 +64,8 @@ int main(int argc, char** argv)
 }
 ```
 
-The app's catalogs (`myapp_de.qm`) and the shared catalog of a component library (`components_de.qm`) load from
-beside the program. Qt asks the catalog installed last first:
+The app's catalogs (`myapp_de.qm`) load from beside the program. The shared catalog of a component library
+(`components_de.qm`) loads from there too, or else from `phosphor-works/translations` in an XDG data root. Qt asks the catalog installed last first:
 
 ```cpp
 #include <PhosphorPaths/Translations.h>

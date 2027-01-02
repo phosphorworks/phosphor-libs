@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QLocale>
 #include <QLoggingCategory>
+#include <QStandardPaths>
 #include <QTranslator>
 
 #include <memory>
@@ -34,7 +35,13 @@ QStringList appTranslationDirs()
 
 QStringList commonTranslationDirs()
 {
-    return {shareDir() + commonDataSubdir(QStringLiteral("translations"))};
+    const QString subdir = commonDataSubdir(QStringLiteral("translations"));
+    QStringList dirs{shareDir() + subdir};
+    const QStringList dataDirs = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+    for (const QString& dataDir : dataDirs) {
+        dirs.append(dataDir + QLatin1Char('/') + subdir);
+    }
+    return dirs;
 }
 
 bool installTranslationCatalog(QCoreApplication* app, const QString& name, const QStringList& searchDirs)

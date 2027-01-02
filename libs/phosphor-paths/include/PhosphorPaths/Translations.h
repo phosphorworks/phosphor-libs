@@ -13,9 +13,9 @@ class QCoreApplication;
 namespace PhosphorPaths {
 
 // Where an app finds the Qt translation catalogs (`<name>_<locale>.qm`) of
-// its own and of the suite, beside its program. The directories are relative
-// to the program's directory, so an install in any prefix and a build tree
-// both work.
+// its own and of the suite. The directories beside the program come first. They
+// are relative to the program's directory, so an install in any prefix and a
+// build tree both work.
 
 /// The directories of the app's own catalogs, highest priority first:
 ///   1. `<program dir>/../share/phosphor-works/<app>/translations` (installed)
@@ -24,10 +24,13 @@ namespace PhosphorPaths {
 /// Needs setAppDirectoryName() and a QCoreApplication.
 PHOSPHORPATHS_EXPORT QStringList appTranslationDirs();
 
-/// The directory of the catalogs that every app of the suite shares, such as
-/// that of a shared QML component library:
-/// `<program dir>/../share/phosphor-works/translations`. Needs a
-/// QCoreApplication.
+/// The directories of the catalogs that every app of the suite shares, such as
+/// that of a shared QML component library, highest priority first:
+///   1. `<program dir>/../share/phosphor-works/translations`
+///   2. `phosphor-works/translations` in each XDG data root, the writable one
+///      first. The package of another app can own the shared catalogs, and it
+///      can have a prefix of its own.
+/// Needs a QCoreApplication.
 PHOSPHORPATHS_EXPORT QStringList commonTranslationDirs();
 
 /// Installs the catalog @p name for the current locale (QLocale()) on @p app,
