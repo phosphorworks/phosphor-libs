@@ -183,6 +183,7 @@ whether the host runs or not:
   phosphor-ipc socket of the host, such as `phosphor-placement`. The config path starts with `$XDG_CONFIG_HOME`,
   `$XDG_DATA_HOME`, `$XDG_STATE_HOME` or `$HOME`. An optional `ConfigVersion` declares the positive integer schema
   version of the host's config file. An optional `Capabilities` array lists capability tokens that the host supports.
+  An optional `ProgramNames` object gives the names of other programs of the host, such as `"layout-editor"`.
   `HostDirectory::descriptors()` reads the descriptors. A per-user descriptor
   overrides a system one with the same id. The key of a descriptor is the `Id` in the file. The library does not
   compare the file name with it.
