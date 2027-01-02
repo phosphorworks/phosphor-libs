@@ -158,9 +158,6 @@ QRectF ShaderNodeRhi::drawRect() const
 
 void ShaderNodeRhi::render(const RenderState* state)
 {
-    if (!m_pass.isReadyToRender()) {
-        return;
-    }
     QRhiRenderTarget* const rt = renderTarget();
     if (!rt) {
         return;
@@ -172,7 +169,14 @@ void ShaderNodeRhi::render(const RenderState* state)
     if (state && state->scissorEnabled()) {
         vp.scissor &= state->scissorRect();
     }
-    m_pass.render(commandBuffer(), rt, vp);
+    draw(vp);
+}
+
+void ShaderNodeRhi::draw(const DrawViewport& viewport)
+{
+    if (m_pass.isReadyToRender()) {
+        m_pass.render(commandBuffer(), renderTarget(), viewport);
+    }
 }
 
 void ShaderNodeRhi::releaseResources()

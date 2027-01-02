@@ -263,6 +263,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Changed
 
+- **Breaking:** phosphor-rendering: add the virtual function `ShaderNodeRhi::draw()`, which `render()` calls with the
+  viewport and the scissor of the item. This changes the ABI of `ShaderNodeRhi` and its subclasses.
 - **Breaking:** phosphor-control: `ModuleHost` adds a private field for `setModulesPage()`. This changes the object
   layout, so consumers of `PhosphorControl` must rebuild.
   ([workspace#57](https://github.com/phosphorworks/workspace/issues/57))
